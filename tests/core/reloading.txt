@@ -1,0 +1,82 @@
+# A data pack goes away, and comes back, while machines are at work on its recipes. Nothing's lost.
+forceload add -16 -16 16 16
+gamerule spawn_mobs false
+tick 20
+fill -8 79 -8 15 79 15 minecraft:stone
+# A press over a depot, and one with a sequenced assembly.
+setblock 0 80 0 create:depot
+setblock 0 82 -1 create:creative_motor[facing=south]
+setblock 0 82 0 create:mechanical_press[facing=south]
+setblock 4 80 0 create:depot
+setblock 4 82 -1 create:creative_motor[facing=south]
+setblock 4 82 0 create:mechanical_press[facing=south]
+# A mixer over a basin.
+setblock 9 80 1 create:basin
+setblock 8 81 0 create:creative_motor[facing=up]
+setblock 8 82 0 create:large_cogwheel[axis=y]
+setblock 9 82 1 create:mechanical_mixer
+# A millstone.
+setblock 0 80 6 create:creative_motor[facing=up]
+setblock 0 81 6 create:millstone
+# A saw that faces up.
+setblock 3 80 6 create:creative_motor[facing=east]
+setblock 4 80 6 create:mechanical_saw[facing=up,axis_along_first=true]
+# Crafters.
+setblock 0 81 11 create:creative_motor[facing=north]
+setblock 0 81 10 create:cogwheel[axis=z]
+setblock -1 80 10 create:mechanical_crafter[facing=north,pointing=left]
+setblock 0 80 10 create:mechanical_crafter[facing=north,pointing=left]
+setblock 1 80 10 create:mechanical_crafter[facing=north,pointing=left]
+tick 5
+join Ada
+tp Ada 0 80 8
+item replace entity Ada weapon.mainhand with minecraft:emerald 8
+use -1 80 10 north
+use 0 80 10 north
+use 1 80 10 north
+tp Ada 1 80 2
+item replace entity Ada weapon.mainhand with minecraft:diamond
+use 0 80 0 up
+tp Ada 4 80 2
+item replace entity Ada weapon.mainhand with minecraft:bowl
+use 4 80 0 up
+execute positioned 9.5 80.8 1.5 run summon item ~ ~ ~ {Item:{id:"minecraft:clay_ball",count:1}}
+execute positioned 9.5 80.8 1.5 run summon item ~ ~ ~ {Item:{id:"minecraft:brick",count:1}}
+execute positioned 0.5 82.2 6.5 run summon item ~ ~ ~ {Item:{id:"minecraft:apple",count:1}}
+execute positioned 4.5 81.2 6.5 run summon item ~ ~ ~ {Item:{id:"minecraft:bone",count:1}}
+tick 25
+data get block 0 82 0
+expect Running: 1b
+data get block 9 82 1
+expect Running: 1b
+data get block -1 80 10
+expect-not Phase: "IDLE"
+datapack disable "file/test"
+tick 1
+reload
+tick 300
+data get block 0 80 0
+expect minecraft:diamond
+data get block 9 80 1
+expect minecraft:clay_ball
+expect minecraft:brick
+data get block 0 81 6
+expect minecraft:apple
+data get block 4 80 0
+expect-not minecraft:diamond_block
+data get block 4 80 6
+expect minecraft:bone
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:emerald",count:3}}]
+expect Count: 1
+datapack enable "file/test"
+tick 600
+data get block 0 80 0
+expect minecraft:stick
+data get block 9 80 1
+expect minecraft:flint
+data get block 0 81 6
+expect minecraft:gold_nugget
+data get block 4 80 0
+expect minecraft:diamond_block
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:bone_meal"}}]
+expect passed

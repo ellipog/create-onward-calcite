@@ -1,0 +1,1 @@
+{"type":"create:sequenced_assembly","ingredient":"minecraft:bowl","transitional_item":"minecraft:arrow","result":{"id":"minecraft:diamond_block"},"sequence":[{"type":"create:pressing","ingredient":"$ingredient","results":["$result"]},{"type":"create:pressing","ingredient":"$ingredient","results":["$result"]}]}
