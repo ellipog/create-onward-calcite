@@ -14,7 +14,7 @@ import gen.blocks
 import gen.ids
 import gen.props
 import kinetics.blocks.{heading, mirror, turn}
-import packages.ports.{add_data, analog, ask_target, destroyed, free, items_at, lazy_tick, port_inv, read, removed, sending, use_port, write}
+import packages.ports.{add_data, analog, ask_target, catch_up, destroyed, free, items_at, lazy_tick, port_inv, read, removed, sending, use_port, write}
 
 pub fn register(w: mut World) {
     for b in blocks.WHITE_POSTBOX..blocks.BLACK_POSTBOX + 1 {
@@ -86,7 +86,10 @@ fn write_box(w: World, be: Be, n: mut Nbt, client: bool) {
     if client and w.packages.ports.at[w.bes[be].data].signal { n.put_bool("Particles", true) }
 }
 
-fn read_box(w: mut World, be: Be, n: Nbt, _client: bool) { read(mut w, be, n) }
+fn read_box(w: mut World, be: Be, n: Nbt, _client: bool) {
+    read(mut w, be, n)
+    catch_up(mut w, be)
+}
 
 // Trains
 

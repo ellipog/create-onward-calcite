@@ -1,0 +1,91 @@
+# A postbox has what trains left as soon as it's loaded, also while its station isn't. Hoppers neither lose nor double packages.
+gamerule spawn_mobs false
+forceload add -16 -16 255 16
+forceload add 256 -16 470 16
+tick 40
+join Ann
+tp Ann 10.5 -60 8.5
+fill 0 -60 3 199 -60 3 create:track[shape=xo]
+fill 200 -60 3 399 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 262 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 390 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+tp Ann 388.5 -60 8.5
+tick 5
+payload create:configure_station 0000618000005fc4000000000103456e64
+tp Ann 260.5 -60 8.5
+tick 5
+payload create:configure_station 0000418000005fc40000000001034d6964
+setblock 454 -59 7 create:white_postbox{AddressFilter:"shed",AcceptsPackages:1b,Target:{type:"create:train_station",relative_pos:[I;-192,-1,-2]},Inventory:[{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"shed","create:package_contents":[{slot:0,item:{id:"minecraft:stick",count:3}}]}}]}
+setblock 458 -59 7 create:white_postbox{AddressFilter:"den",AcceptsPackages:1b,Target:{type:"create:train_station",relative_pos:[I;-196,-1,-2]},Inventory:[{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"den","create:package_contents":[{slot:0,item:{id:"minecraft:bone",count:3}}]}}]}
+tick 25
+tp Ann 10.5 -60 8.5
+tick 5
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 2 -59 3 minecraft:chest
+item replace block 2 -59 3 container.0 with create:cardboard_package_12x12[create:package_address="shed",create:package_contents=[{slot:0,item:{id:"minecraft:apple",count:3}}]]
+item replace block 2 -59 3 container.1 with create:cardboard_package_12x12[create:package_address="den",create:package_contents=[{slot:0,item:{id:"minecraft:gold_ingot",count:3}}]]
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+payload create:configure_station 0000010000005fc4000001010000
+tick 20
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"Mid"}},Conditions:[{Column:[{Id:"create:delay",Data:{Value:3,TimeUnit:1}}]}]},{Instruction:{Id:"create:destination",Data:{Text:"End"}}}],Cyclic:0b}}},InDirection:"up"}}
+tick 5
+forceload remove all
+tick 1400
+# The train went on to the end of the track. The postboxes are loaded, but not their station.
+forceload add 454 7
+tick 20
+data get block 262 -60 5
+expect not loaded
+data get block 454 -59 7 Inventory
+expect minecraft:stick
+expect minecraft:apple
+# Broken, it drops both.
+setblock 458 -59 7 air destroy
+tick 2
+execute if entity @e[type=create:package,nbt={Box:{components:{"create:package_contents":[{item:{id:"minecraft:bone"}}]}}}]
+expect passed
+execute if entity @e[type=create:package,nbt={Box:{components:{"create:package_contents":[{item:{id:"minecraft:gold_ingot"}}]}}}]
+expect passed
+# One takes out what's for here, one puts in what's for elsewhere.
+setblock 454 -60 7 minecraft:hopper
+tick 40
+data get block 454 -60 7 Items
+expect minecraft:stick
+expect minecraft:apple
+setblock 454 -60 7 minecraft:stone
+setblock 454 -58 7 minecraft:hopper{Items:[{Slot:0b,id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"elsewhere","create:package_contents":[{slot:0,item:{id:"minecraft:flint",count:3}}]}}]}
+tick 20
+data get block 454 -59 7 Inventory
+expect minecraft:flint
+expect-not minecraft:stick
+# Now the station too, and nothing comes back or goes.
+forceload add 262 5
+tick 60
+data get block 262 -60 5 Id
+expect has the following
+data get block 454 -59 7 Inventory
+expect minecraft:flint
+expect-not minecraft:stick
+expect-not minecraft:apple
+# Without its station it's a plain container.
+setblock 262 -60 5 air
+tp Ann 10.5 -60 8.5
+forceload remove all
+tick 100
+forceload add 454 7
+tick 20
+item replace block 454 -58 7 container.0 with create:cardboard_package_12x12[create:package_address="elsewhere",create:package_contents=[{slot:0,item:{id:"minecraft:clay_ball",count:3}}]]
+tick 40
+data get block 454 -59 7 Inventory
+expect minecraft:clay_ball
+stop

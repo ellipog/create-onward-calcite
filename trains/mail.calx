@@ -55,6 +55,14 @@ fn restoring(w: mut World, p: PointH, at: Pos, now: bool) {
     w.trains.changed = true
 }
 
+/// The station that has a port for a postbox. That's known without either having ticked, or the station being loaded.
+pub fn station_of_port(w: mut World, l: usize, at: Pos) -> PointH? {
+    for p in w.trains.points.handles() {
+        if w.trains.points[p].ports.contains(at) and level_of_point(mut w, p) == some(l) { return some(p) }
+    }
+    return none
+}
+
 /// `removePackagePort`.
 pub fn remove_port(w: mut World, p: PointH, at: Pos) {
     let port = w.trains.points[p].ports.remove(at) else return

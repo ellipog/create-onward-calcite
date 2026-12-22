@@ -1265,6 +1265,8 @@ pub struct MailClass {
     pub remove: fn(mut World, PointH, Pos)
     /// `GlobalPackagePort.saveOfflineBuffer`: its inventory.
     pub save: fn(mut World, PointH, Pos, Inv)
+    /// The station that has a port for the postbox at a place, if one does.
+    pub station: fn(mut World, usize, Pos) -> PointH?
 }
 
 /// What links and displays ask of a factory gauge, a `ServerFactoryPanelBehaviour`: each is given the

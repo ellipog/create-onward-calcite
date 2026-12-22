@@ -229,6 +229,20 @@ pub fn attach(w: mut World, be: Be) {
     add_port(mut w.packages.conveyors.at[k], now.at.times(-1), ChainPort { at: now.place, connection: now.connection, filter: filter })
 }
 
+/// Has a postbox that was just loaded get what trains left while it wasn't. `attach` only finds its station once that's loaded
+/// too, and hoppers would lose or double packages until then.
+pub fn catch_up(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let t = w.packages.ports.at[i].target else return
+    if not t.station or w.packages.ports.at[i].tracked != none { return }
+    let class = w.links.mail else return
+    let (l, p) = place_of(w, be)
+    let station = (class.station)(mut w, l, p) else return
+    w.packages.ports.at[i].tracked = some(station)
+    let (address, inv) = (w.packages.ports.at[i].address.copy(), port_inv(w, be))
+    (class.attach)(mut w, station, p, address, inv)
+}
+
 /// `PackagePortTarget.deregister`.
 pub fn detach(w: mut World, be: Be) {
     let t = w.packages.ports.at[w.bes[be].data].target else return
