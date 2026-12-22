@@ -25,13 +25,13 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | Area | Java | State |
 | --- | --- | --- |
 | core | `foundation`, `infrastructure` | done, not all of it tried |
-| kinetics | base, relays, cranks, water wheels, gauges, gantry shaft, flywheel, clocks, turntable | all of it; wheels broken by hand wait for the server |
-| belts | belt | all of it; `entityInside`, `onEntityMovement` and the drops wait for the server's callbacks |
+| kinetics | base, relays, cranks, water wheels, gauges, gantry shaft, flywheel, clocks, turntable | all of it; wheels broken by hand wait for the server; reviewed against the Java |
+| belts | belt | all of it; `entityInside`, `onEntityMovement` and the drops wait for the server's callbacks; reviewed against the Java |
 | processing | basin, burner, mixer, press, millstone, crusher, saw, fan, drill, recipes made of others | |
 | crafting | crafter, deployer, mechanical arm | |
 | items | depot, ejector, funnel, tunnel, chute, vault, filters, crates | |
 | fluids | tanks, pipes, pumps, spout, drain, hose pulley, boilers, steam engines, whistles | all of it; honey and chocolate that flow, make stone with lava and are swum in like water wait for the server |
-| redstone | links, displays, nixie tubes, contacts, controllers, logic | all of it; packets, minecarts on controller rails, wire connections and scores wait for the server |
+| redstone | links, displays, nixie tubes, contacts, controllers, logic | all of it; packets, minecarts on controller rails, wire connections and scores wait for the server; reviewed against the Java, but for the controller |
 | contraptions | assembly, collision, actors, pistons, bearings, pulleys, gantries, elevators, carts, glue | |
 | trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | |
 | packages | packager, links, factory gauges, stock, requesters, table cloths, ports, chain conveyors | |
