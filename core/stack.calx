@@ -249,6 +249,21 @@ pub fn stream(w: World, s: Stack) -> List<u8> {
     }
 }
 
+/// Whether the server takes an `item` with this as its component `id`. For what a client wrote: a
+/// stack with a component the server can't read is lost as soon as it's given to someone.
+pub fn sendable(w: World, item: u32, id: str, value: Tag) -> bool {
+    var tags = LinkedMap<String, Tag>()
+    tags.insert(String(id), value.copy())
+    var out = List<u8>()
+    put_u32_le(mut out, item)
+    put_i32_le(mut out, 1)
+    encode_any(Tag.Compound(tags), mut out)
+    return match w.ctx.live_stack_encode(out) {
+        ok(_) => true,
+        err(_) => false,
+    }
+}
+
 /// Reads what `stream` writes. `r` is `short` where the bytes don't hold one.
 pub fn unstream(w: mut World, r: mut Reader) -> Stack {
     if r.short { return EMPTY }

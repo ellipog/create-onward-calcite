@@ -11,7 +11,7 @@ import core.nbt.{NIL, Nbt}
 import core.placing.{place_item}
 import core.player.{cooldown, give, held, hint, hold, is_stand_in, player, reaches, set_stack_in, spectator, stack_in, uuid}
 import core.pos.{Pos, UP, Y, axis_of, from_y_rot, opposite}
-import core.stack.{component_nbt, patch_nbt, save_tag, unstream, with_component, with_patch, without_component}
+import core.stack.{component_nbt, patch_nbt, save_tag, sendable, unstream, with_component, with_patch, without_component}
 import core.state.{AIR, block_name, block_of, default_state, is, on, replaceable, with, with_flag}
 import core.text.{colored, translate}
 import core.types.{Be, Stack}
@@ -378,6 +378,7 @@ fn edited(w: mut World, who: u64, data: List<u8>) {
     let at = if r.bool() { some(r.pos()) } else { none }
     if r.short { return }
     let kept = if let n = sent { if harmless(n) { some(n.copy()) } else { none } } else { none }
+    if let n = kept { if not sendable(w, items.CLIPBOARD, CONTENT, n.copy().tag()) { return } }
     if let p = at {
         let now = player(w, who) else return
         let l = level_of(mut w, now.world)
