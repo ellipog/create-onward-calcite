@@ -127,17 +127,15 @@ fn press_moving(w: mut World, player: u64, _hand: i32, p: Pos, m: Mover) -> bool
     }
     let filter = controlled(mut w, c, i) ?? EMPTY
     var (disable, invert) = (true, false)
-    var left = List<Stack>()
+    var (left, found) = (List<Stack>(), false)
     for s in w.contraptions.all[c].disabled.copy() {
         let same = same_filter(s, filter)
-        if s.is_empty() {
-            disable = false
-            if not same { invert = true }
-        } else if same and disable {
-            disable = false
-        } else {
+        if found or not (same or s.is_empty()) {
             left.push(s)
+            continue
         }
+        disable = false
+        if s.is_empty() { invert = invert or not same } else { found = true }
     }
     w.contraptions.all[c].disabled = left
     if invert {
