@@ -1,0 +1,76 @@
+# A hot restart with Ann on a train on its way, Ben on what a bearing turns and Cid on a second train that stands.
+# restarted.txt goes on from here.
+forceload add -16 -16 64 32
+tick 20
+gamerule spawn_mobs false
+join Ann
+join Ben
+join Cid
+as Ann
+tp Ann 10.5 -60 8.5
+fill 0 -60 3 47 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 40 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+fill 0 -60 13 20 -60 13 create:track[shape=xo]
+setblock 4 -60 15 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+tp Ann 38.5 -60 8.5
+payload create:configure_station 00000a0000005fc4000000000103456e64
+tp Ann 10.5 -60 8.5
+payload create:configure_station 000001000000ffc400000000010453696465
+tick 2
+payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 000001000000ffc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 4 -58 3 create:railway_casing
+setblock 4 -57 3 create:white_seat
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,2.0d,3.0d,0.5d]}
+setblock 3 -59 13 create:small_bogey[axis=x]
+setblock 3 -58 13 create:railway_casing
+setblock 3 -57 13 create:controls[facing=west]
+setblock 4 -58 13 create:railway_casing
+setblock 4 -57 13 create:red_seat
+summon create:super_glue 3.0 -59 13.5 {Box:[-1.0d,0.0d,-0.5d,2.0d,3.0d,0.5d]}
+tick 10
+payload create:configure_station 0000010000005fc4000001010000
+payload create:configure_station 000001000000ffc4000001010000
+tick 2
+execute as @e[type=create:carriage_contraption] run data get entity @s Pos
+# What the bearing turns.
+setblock 20 -58 8 create:mechanical_bearing[facing=up]
+setblock 20 -57 8 minecraft:slime_block
+setblock 21 -57 8 create:white_seat
+setblock 20 -59 8 create:creative_motor[facing=up]
+tick 5
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect create:white_seat
+# They sit down. The trains have the numbers 6 and 7, what the bearing turns 8.
+tp Ann 4.5 -60 5.5
+tp Cid 4.5 -60 15.5
+as Ben
+tp Ben 20.5 -57 10.5
+tick 3
+payload create:contraption_interact 0100000000080000004000000000
+as Cid
+payload create:contraption_interact 0100000000070000004000000002
+as Ann
+payload create:contraption_interact 0100000000060000004000000002
+tick 2
+execute as Ann on vehicle run data get entity @s Pos
+expect -59.0d, 3.5d]
+execute as Cid on vehicle run data get entity @s Pos
+expect -59.0d, 13.5d]
+execute as Ben on vehicle run data get entity @s Pos
+expect [20.0d, -57.0d, 8.0d]
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"End"}}}],Cyclic:0b}}},InDirection:"up"}}
+tick 45
+execute as Ann on vehicle run data get entity @s Pos
+expect-not [3.5d, -59.0d, 3.5d]
+execute as Ben on vehicle run data get entity @s Contraption.Passengers
+restart

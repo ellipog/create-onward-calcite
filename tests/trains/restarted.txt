@@ -1,0 +1,26 @@
+# The world of restarting.txt, loaded again: the players stayed in play, and are where they were.
+forceload add -16 -16 64 32
+tick 5
+as Ann
+execute as Ann on vehicle run data get entity @s Pos
+expect -59.0d, 3.5d]
+data get entity Ann Pos
+execute as Cid on vehicle run data get entity @s Pos
+expect -59.0d, 13.5d]
+execute as Ben on vehicle run data get entity @s Pos
+expect [20.0d, -57.0d, 8.0d]
+# Ann's train arrives with her on it.
+tick 200
+execute as Ann on vehicle run data get entity @s Pos
+expect [39.5d, -59.0d, 3.5d]
+execute if entity @a[name=Ann,x=40.5,y=-57.1,z=3.5,distance=..0.2]
+expect passed
+execute if entity @a[name=Cid,x=4.5,y=-57.1,z=13.5,distance=..0.2]
+expect passed
+execute if entity @e[type=create:carriage_contraption]
+expect Count: 2
+# Who gets off isn't put back.
+ride Cid dismount
+tick 20
+execute as Cid on vehicle run say I have a rider
+expect-not I have a rider

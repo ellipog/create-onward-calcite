@@ -13,6 +13,7 @@ import trains.maps
 import trains.observer
 import trains.placing
 import trains.railway
+import trains.returning
 import trains.riding
 import trains.schedule
 import trains.signal
@@ -42,4 +43,5 @@ pub fn register(w: mut World) {
     asked.register(mut w)
     train_packets.register(mut w)
     railway.register(mut w)
+    returning.register(mut w)
 }

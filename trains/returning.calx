@@ -1,0 +1,106 @@
+/// Players on contraptions and trains stay on their seats as the server restarts with everyone in play. The server
+/// puts players back on what it saved with them, which a contraption never is, `hasExactlyOnePlayerPassenger`. The
+/// mod has nothing like it, as with it a restart has everyone leave.
+module trains.returning
+
+import contraptions.mover.{mover_named, moving}
+import contraptions.passengers.{add_sitting, sitter}
+import core.entity.{IS_PLAYER, by_uuid, entity, feet, is, level_in}
+import core.nbt.{Nbt, Uuid}
+import core.saved.{load_data, save_data}
+import core.world.{World}
+import data.contraptions.{Mover}
+import data.trains.{Returning}
+import trains.cars.{cab_of, movers_of}
+
+const NAME: str = "create_riders"
+/// How many ticks they're waited for, and how far from their seat they may be by then.
+const WAITED: i32 = 200
+const FAR: f64 = 32.0
+
+pub fn register(w: mut World) {
+    w.hooks.started.push(started)
+    w.hooks.saved.push(saved)
+    w.hooks.server_tick.push(tick)
+}
+
+fn started(w: mut World) {
+    let n = load_data(w, NAME) else return
+    for one in n.compounds("Riders") {
+        let player = one.find_uuid("Player") else continue
+        let on = one.find_uuid("On") else continue
+        w.trains.returning.push(Returning { player: player, on: on, carriage: one.i32("Carriage", -1), seat: usize.wrap(one.i32("Seat")) })
+    }
+    w.trains.returning_for = WAITED
+    w.trains.riders_kept = not w.trains.returning.is_empty()
+}
+
+// Where the server stops, everyone leaves: nobody is kept then.
+fn saved(w: mut World) {
+    var all = if w.stopping { List<Returning>() } else { w.trains.returning.copy() }
+    if not w.stopping {
+        for m in w.contraptions.movers.handles() {
+            if not moving(w, m) { continue }
+            let c = w.contraptions.movers[m].con else continue
+            for (rider, (who, _)) in w.contraptions.movers[m].riders {
+                let now = entity(w, rider) else continue
+                if not is(now, IS_PLAYER) { continue }
+                let seat = w.contraptions.all[c].seated.get(who) else continue
+                let (on, i) = known_by(w, m)
+                all.push(Returning { player: who, on: on, carriage: i, seat: usize.wrap(seat) })
+            }
+        }
+    }
+    if all.is_empty() and not w.trains.riders_kept { return }
+    w.trains.riders_kept = not all.is_empty()
+    var n = Nbt.new()
+    n.put_compounds("Riders", all.map(|one| {
+        var r = Nbt.new()
+        r.put_uuid("Player", one.player)
+        r.put_uuid("On", one.on)
+        r.put_i32("Carriage", one.carriage)
+        r.put_i32("Seat", i32.wrap(one.seat))
+        r
+    }))
+    save_data(w, NAME, n)
+}
+
+// What it's known by after a restart: a train and which carriage of it, as a carriage comes back as another
+// entity, or its entity's UUID.
+fn known_by(w: World, m: Mover) -> (Uuid, i32) {
+    if let at = cab_of(w, m) { return (w.trains.cabs.at[at].id, i32.wrap(w.trains.cabs.at[at].index)) }
+    return (w.contraptions.movers[m].uuid, -1)
+}
+
+// Those it can be by now.
+fn found(w: World, one: Returning) -> List<Mover> {
+    if one.carriage < 0 { return if let m = mover_named(w, one.on) { [m] } else { [] } }
+    let t = w.trains.by_id.get(one.on) else return []
+    if usize.wrap(one.carriage) >= w.trains.trains[t].carriages.len() { return [] }
+    return movers_of(w, t, usize.wrap(one.carriage))
+}
+
+fn tick(w: mut World) {
+    if w.trains.returning.is_empty() { return }
+    w.trains.returning_for -= 1
+    let waiting = w.trains.returning.copy()
+    w.trains.returning.clear()
+    if w.trains.returning_for < 0 { return }
+    for one in waiting { if not seated(mut w, one) { w.trains.returning.push(one) } }
+}
+
+// Puts one back, and whether there's nothing more to do for them.
+fn seated(w: mut World, one: Returning) -> bool {
+    let e = by_uuid(w, one.player)
+    let now = entity(w, e) else return false
+    if now.vehicle != 0 { return true }
+    let l = level_in(mut w, now)
+    for m in found(w, one) {
+        let c = w.contraptions.movers[m].con else continue
+        if w.contraptions.movers[m].level != l or one.seat >= w.contraptions.all[c].seats.len() { continue }
+        if feet(now).distance(w.contraptions.movers[m].at) > FAR or sitter(w, m, c, one.seat) != none { return true }
+        add_sitting(mut w, m, e, one.seat)
+        return true
+    }
+    return false
+}

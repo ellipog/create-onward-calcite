@@ -603,6 +603,17 @@ pub struct Follower {
     pub left: i32
 }
 
+/// A player whose seat is still to come back after a restart they stayed in play through.
+@marks
+pub struct Returning {
+    pub player: Uuid
+    /// The contraption's entity, or the train.
+    pub on: Uuid
+    /// Which of the train's carriages, less than 0 for what isn't a train.
+    pub carriage: i32
+    pub seat: usize
+}
+
 @marks
 pub struct Trains {
     pub graphs: SlotMap<Graph>
@@ -653,6 +664,10 @@ pub struct Trains {
     pub pressed: LinkedMap<(usize, Uuid), Pressed>
     /// Players whose seat went to another level where the chunk is only loaded now.
     pub followers: List<Follower>
+    /// Who's to be put back on their seat, for how many more ticks, and whether any are saved.
+    pub returning: List<Returning>
+    pub returning_for: i32 = 0
+    pub riders_kept: bool = false
 }
 
 impl Trains {
@@ -684,6 +699,7 @@ impl Trains {
             got_on: Map<u64, Vec3>(),
             pressed: LinkedMap<(usize, Uuid), Pressed>(),
             followers: [],
+            returning: [],
         }
     }
 

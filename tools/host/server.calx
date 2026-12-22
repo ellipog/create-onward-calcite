@@ -4,7 +4,8 @@
 ///     gw_host DIR SCRIPT PLUGIN...
 ///
 /// DIR holds `plugins/`. `PORTING.md` lists what a line of SCRIPT can be. Exits with 1 if a plugin fails or an `expect`
-/// or `until` isn't met.
+/// or `until` isn't met. With `--keep` it goes on in the world that's there, with the players a script that ended in
+/// `restart` handed over.
 module gw_host
 
 import chat.chat_type.{load_chat_types}
@@ -14,6 +15,7 @@ import pack.vanilla.{data_path, vanilla_data}
 import plugin.datapacks.{find_packs}
 import plugin.loader.{Notice, PluginHost, Settings}
 import plugin.notices.{why}
+import protocol.codec.{Codec}
 import protocol.common.{ClientInformation, ServerboundClientInformation, ServerboundCustomPayload}
 import protocol.configuration.{ServerboundSelectKnownPacks}
 import protocol.ids.{packet_names}
@@ -24,9 +26,11 @@ import registry.load.{load_with_plugins}
 import registry.streams.{Streams}
 import resources.identifier.{Identifier}
 import server.configuration.{Configuration}
+import server.handoff.{HandedServer, Received, contract_changes, from_blob}
 import server.i18n.{Locale}
 import server.link.{Link}
 import server.log.{Entry}
+import server.restart.{plugins_carried}
 import server.rpc.{Setting, Value}
 import storage.players.{PlayerFiles}
 import std.bytes.{put_u32_le}
@@ -36,9 +40,9 @@ import std.net.{Net}
 import std.path.{join}
 import std.process.{exit}
 import std.time.{Instant}
-import storage.level.{DataPacks, LevelData, VANILLA_FEATURES, feature_ids}
+import storage.level.{DataPacks, LevelData, Spawn, VANILLA_FEATURES, feature_ids}
 import storage.symlinks.{AllowList}
-import test.support.hostile.{Rig, Vanilla, answer, hex, load_vanilla_data, open_server_after, packet, stopped, with_plugin_blocks_from}
+import test.support.hostile.{Client, Rig, Vanilla, answer, hex, load_vanilla_data, open_server_after, packet, stopped, with_plugin_blocks_from}
 import world.advancements.{Advancements}
 import world.modes.{Difficulty, GameType}
 import world.pos.{BlockPos}
@@ -226,6 +230,51 @@ fn play(rig: mut Rig, heard: mut Heard, words: List<String>) -> bool {
     return true
 }
 
+// Waits till `done`, for at most a minute.
+fn wait_for(rig: mut Rig, what: str, done: fn(mut Rig) -> bool) {
+    let start = unsafe { Instant.now() }
+    while not done(mut rig) {
+        if unsafe { Instant.now() }.secs_since(start) > 60.0 { panic("{what} took too long: {rig.server.saves_away()} saves, {rig.server.sends_away()} sends, {rig.server.loopback_work_for_test()}") }
+        rig.wait_step()
+    }
+}
+
+fn saved(rig: mut Rig) -> bool {
+    let done = rig.server.restart_settled()
+    if rig.server.restart_failed() { panic("the restart's saves failed: {rig.server.take_logs().map(|e| e.message.copy())}") }
+    return done
+}
+
+fn staged(rig: mut Rig) -> bool { return rig.server.staged_ready() }
+
+// What the old server does in a hot restart: it freezes, and leaves its players to the next.
+fn hand_over(rig: mut Rig, file: String) {
+    rig.server.freeze_for_restart(rig.now)
+    wait_for(mut rig, "saving for the restart", saved)
+    let held = rig.server.seal_world()
+    if not held.is_empty() { panic("still held on to: {held}") }
+    let handed = rig.server.handed(rig.net, -1, rig.port, none, 0, rig.now)
+    fs.write(file, handed.to_blob())!
+}
+
+// What the new one does: it takes the players over, who stay in play.
+fn take_over(rig: mut Rig, heard: mut Heard, from: HandedServer) {
+    var handed = from.copy()
+    let changes = contract_changes(handed.contract.copy(), rig.server.handoff_contract(handed.contract.copy()))
+    if not changes.is_empty() { panic("the players would have to be configured again: {changes}") }
+    for p in mut handed.players {
+        let (conn, socket) = rig.net.pair()!
+        p.socket = socket
+        rig.clients.push(Client { conn: conn, codec: Codec.new(), closed: false, state: State.Play, name: p.profile.name.copy(), listening: true, play_bytes: some([]) })
+        heard.names.push(p.profile.name.copy())
+    }
+    rig.server.stage_handed(handed.players, rig.now)
+    wait_for(mut rig, "loading what's around the players", staged)
+    let came = rig.server.adopt_handed(rig.net, handed.players, changes, rig.now)
+    if came != handed.players.len() { panic("{came} of {handed.players.len()} players were taken over") }
+    rig.server.settle_carried_plugins()
+}
+
 fn main() {
     let args = env.args()
     if args.len() < 3 { panic("gw_host DIR SCRIPT PLUGIN...") }
@@ -237,8 +286,19 @@ fn main() {
     settings.budgets.heap_mb = 1024
     settings.live_terrain = true
     // What plugins kept is read as they load, so a new world starts without it before that.
+    let keep = args.contains(String("--keep"))
     let kept = join(dir.copy(), "plugins-data")
-    if not env.args().contains(String("--keep")) and fs.is_dir(kept.copy()) { fs.remove_dir_all(kept)! }
+    if not keep and fs.is_dir(kept.copy()) { fs.remove_dir_all(kept)! }
+    let file = join(dir.copy(), "handed")
+    var handed: HandedServer? = none
+    if fs.is_file(file.copy()) {
+        if keep {
+            let Received.Handed(from) = from_blob(fs.read(file.copy())!) else panic("{file} doesn't read")
+            settings.carried = plugins_carried(from)!
+            handed = some(from.copy())
+        }
+        fs.remove_file(file.copy())!
+    }
     var loaded = PluginHost.start(settings, [])
     for n in loaded.take_notices() {
         match n {
@@ -249,13 +309,18 @@ fn main() {
         }
     }
     println("plugins loaded in {unsafe { Instant.now() }.secs_since(start)} s")
-    var rig = started(loaded, dir.copy(), not env.args().contains(String("--keep")))
+    var rig = started(loaded, dir.copy(), not keep)
+    var heard = Heard()
+    if let from = handed {
+        rig.server.continue_counts(from)
+        take_over(mut rig, mut heard, from)
+    }
     rig.server.server_started()
     // The advancements and functions of the packs come with a reload.
     rig.console("reload")
-    rig.tick_n(40)
+    // Who's in play can do something in the first tick already.
+    if handed == none { rig.tick_n(40) }
     println("server started in {unsafe { Instant.now() }.secs_since(start)} s")
-    var heard = Heard()
     hear(mut rig, mut heard)
     // With `GW_FAR` something is loaded far away, so the server ticks two regions side by side. A player there would do
     // too, but takes an entity number the scripts count on.
@@ -264,11 +329,15 @@ fn main() {
         rig.tick_n(5)
         hear(mut rig, mut heard)
     }
+    var restarts = false
     for line in script.lines() {
         let command = line.trim()
         if command.is_empty() or command.starts_with("#") { continue }
+        if restarts { panic("nothing can come after restart") }
         let words = command.split(" ")
-        if words[0] == "tick" {
+        if command == "restart" {
+            restarts = true
+        } else if words[0] == "tick" {
             for _ in 0..i32.parse(words[1])! {
                 rig.tick_n(1)
                 hear(mut rig, mut heard)
@@ -340,7 +409,7 @@ fn main() {
             for (id, bytes) in c.play_bytes.copy() ?? List<(i32, List<u8>)>() { keep_packet(names[usize.wrap(id)], bytes) }
         }
     }
-    stopped(mut rig)
+    if restarts { hand_over(mut rig, file) } else { stopped(mut rig) }
     hear(mut rig, mut heard)
     if heard.failed { exit(1) }
     println("ok")
@@ -388,7 +457,10 @@ fn started(host: own PluginHost, dir: String, fresh: bool) -> Rig {
     // The plugins go in before the world opens, so that its levels place their feature types.
     var server = open_server_after(v, Link.live(net), world.copy(), fresh, true, none, none, -1, false, some(ready))
     // Players and what plugins keep are saved too, for `--keep`.
-    server.open_saving(PlayerFiles { folder: join(world.copy(), "players/data") }, world)
+    let players = join(world.copy(), "players/data")
+    fs.make_dir_all(players.copy())!
+    server.set_spawn(Spawn { dimension: Identifier.parse("minecraft:overworld")!, pos: BlockPos { x: 0, y: -60, z: 0 }, yaw: 0.0, pitch: 0.0 }, 0, some(PlayerFiles { folder: players.copy() }))
+    server.open_saving(PlayerFiles { folder: players }, world)
     server.set_level(some(LevelData.new_world(String("world"), GameType.Survival, Difficulty.Normal, false, selected, VANILLA_FEATURES)), String("world"), String("calcite"))
     let port = server.listen("127.0.0.1", 0)!
     return Rig { net: net, server: server, port: port, clients: [], now: 0, loud: false }

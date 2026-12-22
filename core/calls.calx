@@ -57,6 +57,7 @@ fn take(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
     } else if what == LIVE_CALL_START {
         start(mut w)
     } else if what == LIVE_CALL_STOP or what == LIVE_CALL_SAVE {
+        w.stopping = what == LIVE_CALL_STOP
         save_all(mut w)
         for f in w.hooks.saved.copy() { f(mut w) }
     } else if what == LIVE_CALL_CHUNK_LOAD or what == LIVE_CALL_CHUNK_UNLOAD {
