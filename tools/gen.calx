@@ -839,7 +839,8 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     let bounce = float(b, "bounce")
     if bounce != 0.0 { m.insert("bounce", Tag.Float(f32.nearest(bounce))) }
     let loot = text(b, "loot")
-    if not loot.is_empty() { m.insert("loot_table", Tag.String(loot)) }
+    // Without the key it would drop what its template does.
+    m.insert("loot_table", Tag.String(if loot.is_empty() { String("minecraft:empty") } else { loot }))
     let kind = if entities.contains(text(b, "id")) { entities[text(b, "id")].copy() } else { text(b, "block_entity") }
     if not kind.is_empty() { m.insert("block_entity", Tag.String(kind.copy())) }
     let item = text(b, "item")
