@@ -3,7 +3,7 @@ module processing.burner
 
 import calcite.{SOUND_SOURCE_BLOCKS, SOUND_SOURCE_HOSTILE}
 import core.effects.{sound_at, sound_named}
-import core.entity.{entity, feet, kind, level_in, remove}
+import core.entity.{entity, feet, is_guarded, kind, level_in, remove}
 import core.level.{be_of, host, notify, set_block, state}
 import core.nbt.{Nbt}
 import core.player.{creative, give, held, hold, is_stand_in, wear}
@@ -353,7 +353,7 @@ fn use_on_spawner(w: mut World, u: Use) -> i32 {
 
 fn catch(w: mut World, p: u64, hand: i32, e: u64) -> i32 {
     let now = entity(w, e) else return PASS
-    if not tagged(mut w, "minecraft:entity_type", "create:blaze_burner_capturable", kind(now)) { return PASS }
+    if is_guarded(mut w, e) or not tagged(mut w, "minecraft:entity_type", "create:blaze_burner_capturable", kind(now)) { return PASS }
     let l = level_in(mut w, now)
     catch_sounds(w, l, feet(now))
     let s = held(mut w, p, hand)

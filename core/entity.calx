@@ -2,7 +2,7 @@
 module core.entity
 
 import calcite.{Aabb as HostBox, Entity, LIVE_ENTITIES_ITEMS, LIVE_ENTITIES_LIVING, LIVE_ENTITIES_OTHERS, LIVE_ENTITIES_OWN, LIVE_ENTITIES_PLAYERS, LIVE_FIELD_BOX_HEIGHT, LIVE_FIELD_BOX_WIDTH, LIVE_FIELD_CLOSED, LIVE_FIELD_DAMAGE_COOLDOWN, LIVE_FIELD_FLOAT_TICKS, LIVE_FIELD_GLIDING, LIVE_FIELD_NO_ACTION_TIME, LIVE_FIELD_SHAKEN, LIVE_FIELD_SITTING, LIVE_FIELD_UNSEEN, LIVE_MOVER_SELF, LIVE_PLACE_SET, LIVE_PLACE_TELEPORT, LIVE_REMOVE_DISCARD, LIVE_REMOVE_KILL, LIVE_SLOT_ITEM, LIVE_WATCH_COME, LIVE_WATCH_ITEMS, LiveEntity, Location, Player, REGISTRY_ENTITY_TYPE, RegistryEntry, STATUS_NOT_FOUND, Uuid as HostUuid, Vec3 as HostVec}
-import core.level.{host, level_of}
+import core.level.{guarded, host, level_of}
 import core.nbt.{Nbt, Uuid}
 import core.pos.{Aabb, Pos, Vec3}
 import core.stack.{pack, unpack}
@@ -228,8 +228,16 @@ pub fn set_slot(w: World, e: u64, which: u32, s: Stack) {
     if let err(x) = w.ctx.live_entity_stack_set(Entity { raw: e }, which, pack(w, s)) { w.failed("live_entity_stack_set", x) }
 }
 
-/// An item entity's stack: `ItemEntity.getItem`.
-pub fn item_of(w: mut World, e: u64) -> Stack { return slot(mut w, e, LIVE_SLOT_ITEM) }
+/// Whether another plugin guards the place an entity is in, so that it can't be taken away.
+pub fn is_guarded(w: mut World, e: u64) -> bool {
+    if not w.levels.any(|l| l.guards) { return false }
+    let now = entity(w, e) else return false
+    let l = level_in(mut w, now)
+    return guarded(w, l, block_pos(now))
+}
+
+/// An item entity's stack: `ItemEntity.getItem`. One in a guarded place isn't there to be taken.
+pub fn item_of(w: mut World, e: u64) -> Stack { return if is_guarded(mut w, e) { EMPTY } else { slot(mut w, e, LIVE_SLOT_ITEM) } }
 
 /// `setItem`, which takes the entity away once there's nothing left.
 pub fn set_item(w: World, e: u64, s: Stack) { if s.is_empty() { remove(w, e) } else { set_slot(w, e, LIVE_SLOT_ITEM, s) } }

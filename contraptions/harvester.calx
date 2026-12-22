@@ -7,7 +7,7 @@ import contraptions.breakers.{goes_forward, plough_reach}
 import contraptions.traits.{ATTACHED_ACTOR, GROWING_HEAD, VEGETATION, has_trait, is_crop}
 import core.assist.{default_of, solid_side, with_water}
 import core.breaking.{destroy_as, fluid_block}
-import core.level.{set_block, state}
+import core.level.{guarded, set_block, state}
 import core.placing.{can_stay}
 import core.pos.{Pos, Y, axis_of, opposite}
 import core.stack.{block_in_tag, item_of_block}
@@ -60,7 +60,7 @@ fn can_cut(w: mut World, _l: usize, _p: Pos, s: u32) -> bool { return is_ripe(w,
 fn visit(w: mut World, c: Con, i: usize, p: Pos) {
     let l = w.contraptions.all[c].world
     let s = state(w, l, p)
-    if is_air(s) or block_in_tag(mut w, block_of(s), "create:non_harvestable") { return }
+    if is_air(s) or guarded(w, l, p) or block_in_tag(mut w, block_of(s), "create:non_harvestable") { return }
     let crop = is_ripe(w, s)
     if not crop and not is_cuttable(mut w, s) { return }
     let leaves = block_in_tag(mut w, block_of(s), "minecraft:leaves")

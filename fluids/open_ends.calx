@@ -4,7 +4,7 @@ module fluids.open_ends
 
 import core.awards.{award}
 import core.flow.{is_full_source}
-import core.level.{UPDATE_ALL, be_at, loaded, schedule_fluid, set_block, state}
+import core.level.{UPDATE_ALL, be_at, guarded, loaded, schedule_fluid, set_block, state}
 import core.pos.{Aabb, DOWN, Pos}
 import core.state.{default_state, fluid, has, replaceable, with_flag}
 import core.types.{BUCKET, Fluid, NO_FLUID}
@@ -26,7 +26,7 @@ pub fn end_fluid(w: mut World, at: usize, l: usize, f: Face) -> Fluid {
 }
 
 fn reached(w: World, at: usize, l: usize, f: Face) -> bool {
-    return w.fluids.pipes.at[at].sides[usize.wrap(f.side)].end.placed and loaded(w, l, f.pos.to(f.side))
+    return w.fluids.pipes.at[at].sides[usize.wrap(f.side)].end.placed and loaded(w, l, f.pos.to(f.side)) and not guarded(w, l, f.pos.to(f.side))
 }
 
 // `getStack` of the slot that takes from the world.

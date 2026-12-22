@@ -5,7 +5,7 @@ import calcite.{SOUND_SOURCE_PLAYERS}
 import core.assist.{with_water}
 import core.awards.{award}
 import core.effects.{sound, sound_named, survives_blast}
-import core.level.{be_of, break_block, changed, send, update_comparators}
+import core.level.{be_of, break_block, changed, guarded, send, update_comparators}
 import core.nbt.{Nbt}
 import core.placing.{is_block_item}
 import core.player.{CHEST_SLOT, FEET_SLOT, HEAD_SLOT, LEGS_SLOT, creative, feet_of, held, is_stand_in, level_with, set_stack_in, stack_in, subtitle}
@@ -74,7 +74,7 @@ fn placed_by(w: mut World, u: Use) {
 }
 
 fn put_on(w: mut World, u: Use) -> i32 {
-    if u.player == 0 or is_stand_in(u.player) or u.sneaking { return TRY_EMPTY }
+    if u.player == 0 or is_stand_in(u.player) or u.sneaking or guarded(w, u.level, u.pos) { return TRY_EMPTY }
     let main = held(mut w, u.player)
     if is_block_item(main) or not stack_in(mut w, u.player, CHEST_SLOT).is_empty() { return TRY_EMPTY }
     sound_named(w, u.level, u.pos.center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.75, 1.0)

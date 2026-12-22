@@ -141,6 +141,10 @@ Hoppers, droppers and crafters reach every block whose Java class is an `ItemInv
 `/data`, `/setblock` with NBT and `/clone` go through `read`. Before a client gets a chunk, each of the mod's block entities in it is
 written again with `client: true`, so what goes on by itself on clients needs no regular `send`.
 
+Another plugin can guard a place, and then `set_block`, `remove` and `set` do nothing there. Anything that takes a block, an item or a
+fluid and gives it out elsewhere asks `core.level.guarded(w, l, p)` first, or `core.entity.is_guarded` for an entity. `container_at`,
+`item_of`, `destroy_as`, `may_change` and `movement_allowed` do so already.
+
 Order in `set_block`: the state is set, the old block entity's `destroyed` and then `removed` run, then the old block's `removed`, then the
 new block's `placed`, then the new block entity is made. What needs the block entity as its block goes belongs in the kind's `destroyed`.
 
@@ -208,6 +212,7 @@ Each line is one of these; `#` starts a comment. The world is flat, its ground a
 | `click SLOT BUTTON INPUT`, `close` | Clicks in the plugin's open menu (inputs as in `ContainerInput`: 0 pickup, 1 quick move, ...) |
 | `payload CHANNEL HEX` | Sends one of the mod's packets |
 | `got NAME` | Everything they were sent since last asked by that packet name or payload channel, as hex |
+| `claim X Y Z X Y Z`, `unclaim` | Keeps the mod from changing anything in a box, as a land claims plugin does (`tests/plugins/claims`) |
 
 Put players near what they use first (`tp NAME 0 81 2`). Force the chunks loaded and let the world settle: `forceload add -16 -16 16 16`,
 `tick 20`. `data get block` shows what's saved, with what clients are sent under `"calcite:client"`. A forced chunk

@@ -3,7 +3,7 @@
 /// `core` reaches code it can't import.
 module core.world
 
-import calcite.{AbiError, LOG_LEVEL_ERROR, LiveCtx, LiveEntity, LiveEntityCall, STATUS_NOT_FOUND, STATUS_STALE_HANDLE}
+import calcite.{AbiError, LOG_LEVEL_ERROR, LiveCtx, LiveEntity, LiveEntityCall, STATUS_CONFLICT, STATUS_NOT_FOUND, STATUS_STALE_HANDLE}
 import core.config.{Config}
 import core.marks.{marks}
 import core.nbt.{Nbt, Uuid}
@@ -57,6 +57,8 @@ pub struct Level {
     pub at: Map<Pos, Be>
     pub ticking: List<Be>
     pub time: i64
+    /// Whether another plugin guards any of it, as of this tick.
+    pub guards: bool = true
 }
 
 /// A level that isn't one of the server's, such as a schematic or a contraption: level number
@@ -1608,9 +1610,10 @@ impl World {
     /// For a function that has to take the world as `mut` to go in a table, but changes nothing.
     pub fn same(mut self) { self.ticks += 0 }
 
-    /// Logs that a call of the server's failed, unless that's for a place or an entity that's gone.
+    /// Logs that a call of the server's failed, unless that's for a place or an entity that's gone or that
+    /// another plugin guards.
     pub fn failed(self, what: str, e: AbiError) {
-        if e.code == STATUS_NOT_FOUND or e.code == STATUS_STALE_HANDLE { return }
+        if e.code == STATUS_NOT_FOUND or e.code == STATUS_STALE_HANDLE or (e.code == STATUS_CONFLICT and self.levels.any(|l| l.guards)) { return }
         let why = match self.ctx.last_error() {
             ok(text) => text,
             err(_) => String(),

@@ -1,0 +1,28 @@
+/// A plugin for the tests: `/claim X Y Z X Y Z` keeps other plugins from changing anything in a box, as
+/// a land claims plugin does, and `/unclaim` lets go of it.
+import calcite.{AbiError, BlockPos, GlobalCtx}
+import calcite.attrs.{command, plugin}
+import calcite.kit.{Text}
+import calcite.world_tools.{CAUSE_PLUGIN, Guard, mask_of, set_guards}
+
+@plugin(id: "claims")
+pub struct Claims {
+    claim: Claim
+    unclaim: Unclaim
+}
+
+fn keep(ctx: GlobalCtx, boxes: List<Guard>) -> Text {
+    let world = match ctx.world_by_name(String("minecraft:overworld")) {
+        ok(w) => w,
+        err(e) => return Text.plain("failed {e.code}"),
+    }
+    return Text.plain(match set_guards(ctx, world, boxes) { ok => "claimed {boxes.len()}", err(e) => "failed {e.code}" })
+}
+
+@command("claim")
+pub fn claim(ctx: GlobalCtx, x: i32, y: i32, z: i32, to_x: i32, to_y: i32, to_z: i32) -> Text {
+    return keep(ctx, [Guard { min: BlockPos { x: x, y: y, z: z }, max: BlockPos { x: to_x, y: to_y, z: to_z }, deny: mask_of([CAUSE_PLUGIN]) }])
+}
+
+@command("unclaim")
+pub fn unclaim(ctx: GlobalCtx) -> Text { return keep(ctx, []) }

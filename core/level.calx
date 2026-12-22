@@ -84,6 +84,13 @@ pub fn blocks_tick(w: World, l: usize, p: Pos) -> bool { return chunk(w, l, p) &
 
 pub fn entities_tick(w: World, l: usize, p: Pos) -> bool { return chunk(w, l, p) & 4 != 0 }
 
+/// Whether another plugin guards what's at a position, say as a land claim. The server refuses to take
+/// anything away there, so what gives out what it takes asks first, or there'd be two of it.
+pub fn guarded(w: World, l: usize, p: Pos) -> bool {
+    if l >= VIRTUAL or not w.levels[l].guards { return false }
+    return if let ok(what) = w.ctx.live_guarded(host(w, l), p.x, p.y, p.z) { what == 2 } else { false }
+}
+
 /// The mod's block entity at a position.
 pub fn be_at(w: World, l: usize, p: Pos) -> Be? { return if l >= VIRTUAL { w.virtuals.at[l - VIRTUAL].bes.get(p) } else { w.levels[l].at.get(p) } }
 
@@ -735,6 +742,7 @@ pub fn unload(w: mut World, l: usize, p: Pos) {
 /// Ticks the block entities of a level.
 pub fn tick(w: mut World, l: usize) {
     if let ok(now) = w.ctx.live_world(host(w, l)) { w.levels[l].time = now.game_time }
+    w.levels[l].guards = if let ok(what) = w.ctx.live_guarded(host(w, l), 0, 0, 0) { what != 0 } else { false }
     var ticks = Map<i64, bool>()
     // Those made meanwhile start with the next tick.
     let count = w.levels[l].ticking.len()

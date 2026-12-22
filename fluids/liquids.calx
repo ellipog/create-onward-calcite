@@ -4,7 +4,7 @@ module fluids.liquids
 import calcite.{SOUND_SOURCE_BLOCKS}
 import core.effects.{conditions, sound_named}
 import core.flow.{is_full_source}
-import core.level.{UPDATE_ALL, set_block, state}
+import core.level.{UPDATE_ALL, guarded, set_block, state}
 import core.pos.{HORIZONTALS, Pos, opposite}
 import core.stack.{fluid_in_tag}
 import core.state.{block_of, default_state, fluid, full_face, get, has, is_solid, no_collision, with}
@@ -57,6 +57,7 @@ pub fn gives_by_hand(s: u32) -> bool {
 
 /// `VanillaFluidTargets.drainBlock`: takes what's in a full cauldron or hive, or only says what.
 pub fn drain_block(w: mut World, l: usize, p: Pos, s: u32, really: bool) -> Fluid {
+    if guarded(w, l, p) { return NO_FLUID }
     if get(s, props.HONEY_LEVEL) >= 5 {
         if really { _ = set_block(mut w, l, p, with(s, props.HONEY_LEVEL, 0), UPDATE_ALL) }
         return Fluid.new(fluids.HONEY, BOTTLE)

@@ -2,7 +2,7 @@
 module contraptions.checks
 
 import contraptions.traits.{ATTACHED_ACTOR, BED, BELL, BOGEY, CARPET, CHASSIS, DIODE, DOOR, FACED, LADDER, PLATE, POT, RAIL, SAIL, SIGN, SLIDING_DOOR, STANDING_SIGN, TORCH, WALL_SIGN, WALL_TORCH, has_trait}
-import core.level.{be_of, state}
+import core.level.{be_of, guarded, state}
 import core.multi.{connected}
 import core.pos.{DOWN, Pos, UP, axis_of, opposite}
 import core.stack.{block_in_tag}
@@ -40,6 +40,7 @@ pub fn movement_needed(w: mut World, s: u32) -> bool {
 
 /// `isMovementAllowed`.
 pub fn movement_allowed(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    if guarded(w, l, p) { return false }
     let b = block_of(s)
     if has_trait(w, s, CHASSIS) { return true }
     if hardness(s) == -1.0 { return false }

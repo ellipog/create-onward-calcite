@@ -3,7 +3,7 @@ module core.breaking
 
 import core.effects.{conditions, drops, level_event, particle, particles}
 import core.entity.{drops_on, spawn}
-import core.level.{set_block, state}
+import core.level.{guarded, set_block, state}
 import core.nbt.{Nbt}
 import core.player.{count_stat, creative, wear}
 import core.pos.{Pos, Vec3}
@@ -36,6 +36,7 @@ pub fn mine_with(w: mut World, player: u64, tool: Stack, s: u32) {
 /// `destroyBlockAs`: breaks a block with a tool, for a player or with 0 for none, and gives what it
 /// drops, which is left to the caller. `chance` is how likely it shows particles.
 pub fn destroy_as(w: mut World, l: usize, p: Pos, player: u64 = 0, tool: Stack = EMPTY, chance: f32 = 1.0) -> List<Stack> {
+    if guarded(w, l, p) { return [] }
     let s = state(w, l, p)
     var left = fluid_block(s)
     if w.random_f32() < chance { level_event(w, l, p, 2001, i32.wrap(s)) }

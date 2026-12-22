@@ -5,7 +5,7 @@ module core.player
 import calcite.{Connection, LivePlayer, Player, REGISTRY_SOUND_EVENT, SOUND_SOURCE_PLAYERS, STATUS_WRONG_SCOPE, Uuid as HostUuid, Vec3 as HostVec}
 import core.effects.{sound_named}
 import core.entity.{IS_PLAYER, entity, handles, spawn_item}
-import core.level.{host, is_virtual, level_of}
+import core.level.{guarded, host, is_virtual, level_of}
 import core.nbt.{NIL, Nbt, Uuid}
 import core.pos.{Pos, Vec3}
 import core.stack.{damaged, enchantment, has_component, item_name, max_count, max_damage, pack, unpack, unpack_all}
@@ -119,12 +119,17 @@ pub fn game_master(w: World, p: u64) -> bool {
 pub fn may_build(w: World, p: u64) -> bool { return flag(w, p, MAY_BUILD) }
 
 /// `Level.mayInteract`: outside the spawn's protection, or they're an operator, and within the world border.
-/// A stand-in is as its owner is, whether they're there or not.
+/// A stand-in is as its owner is, whether they're there or not. Neither changes anything where the server
+/// lets the mod change nothing.
 pub fn may_change(w: World, p: u64, at: Pos) -> bool {
     if is_stand_in(p) {
         let one = w.stand_ins.at[stand_in(p)].copy()
         if is_virtual(one.level) { return true }
+        if guarded(w, one.level, at) { return false }
         return if let ok(may) = w.ctx.live_may_build_as(host(w, one.level), HostUuid { most: one.uuid.most, least: one.uuid.least }, at.x, at.y, at.z) { may } else { false }
+    }
+    if let now = player(w, p) {
+        for l in 0..w.levels.len() { if w.levels[l].handle == now.world and guarded(w, l, at) { return false } }
     }
     return if let ok(may) = w.ctx.live_may_build(Player { raw: p }, at.x, at.y, at.z) { may } else { false }
 }

@@ -1,0 +1,143 @@
+# Another plugin claims all from x 20 on. Machines beside it take nothing out of it, so there's never two of what's in there.
+gamerule random_tick_speed 0
+gamerule spawn_mobs false
+forceload add -16 -16 47 31
+tick 20
+claim 20 60 -16 40 100 31
+expect claimed 1
+tick 2
+# A bearing with slime on it beside a chest in the claim turns without the chest, as it would beside obsidian.
+setblock 18 80 0 create:mechanical_bearing[facing=east]
+setblock 19 80 0 minecraft:slime_block
+setblock 20 80 0 minecraft:chest{Items:[{Slot:0b,id:"minecraft:diamond",count:5}]}
+setblock 17 80 0 create:creative_motor[facing=east]
+tick 10
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect minecraft:slime_block
+expect-not minecraft:chest
+data get block 20 80 0
+expect minecraft:diamond
+# A drill.
+setblock 18 80 4 create:creative_motor[facing=east]
+setblock 19 80 4 create:mechanical_drill[facing=east]
+setblock 20 80 4 minecraft:stone
+# A chute under a chest, and one under an item that lies there.
+setblock 30 60 8 minecraft:chest{Items:[{Slot:0b,id:"minecraft:emerald",count:5}]}
+setblock 30 59 8 create:chute
+setblock 30 59 12 create:chute
+summon minecraft:item 30.5 60.0 12.5 {Item:{id:"minecraft:gold_ingot",count:3},Age:-32768}
+# A pump at a source of lava.
+fill 20 79 7 21 81 9 minecraft:glass
+setblock 20 80 8 minecraft:lava
+setblock 19 80 8 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 18 80 8 create:mechanical_pump[facing=west]
+setblock 17 80 8 create:fluid_tank
+setblock 18 81 8 create:cogwheel[axis=x]
+setblock 17 81 8 create:creative_motor[facing=east]
+# A piston that pushes a block toward the claim stops before it.
+setblock 15 80 -8 create:mechanical_piston[facing=east,axis_along_first=false]
+fill 7 80 -8 14 80 -8 create:piston_extension_pole[facing=east]
+setblock 16 80 -8 minecraft:gold_block
+setblock 15 80 -7 create:creative_motor[facing=north]
+# A deployer that breaks what's before it.
+setblock 18 80 -4 create:deployer[facing=east,axis_along_first=false]{Mode:"punch",Inventory:{Inventory:[{Slot:0b,id:"minecraft:diamond_pickaxe",count:1}]}}
+setblock 18 80 -3 create:creative_motor[facing=north]
+setblock 20 80 -4 minecraft:andesite
+tick 300
+execute if block 20 80 4 minecraft:stone
+expect Test passed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:cobblestone"}}]
+expect Test failed
+data get block 30 60 8
+expect count: 5
+data get block 30 59 8
+expect-not emerald
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:emerald"}}]
+expect Test failed
+data get block 30 59 12
+expect-not gold_ingot
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:gold_ingot"}}]
+expect Count: 1
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:gold_ingot",count:3}}]
+expect Count: 1
+execute if block 20 80 8 minecraft:lava[level=0]
+expect Test passed
+data get block 17 80 8
+expect-not minecraft:lava
+data get block 15 80 -8
+expect Running: 0b
+execute if block 19 80 -8 minecraft:gold_block
+expect Test passed
+execute if block 20 80 -8 minecraft:air
+expect Test passed
+execute if block 20 80 -4 minecraft:andesite
+expect Test passed
+data get block 18 80 -4
+expect-not minecraft:andesite
+# What a bearing swings into the claim drops beside the bearing as it stops.
+setblock 18 80 22 create:mechanical_bearing[facing=up]
+fill 18 81 21 18 81 23 minecraft:slime_block
+setblock 18 81 20 minecraft:chest{Items:[{Slot:0b,id:"minecraft:lapis_lazuli",count:7}]}
+setblock 18 81 24 minecraft:chest{Items:[{Slot:0b,id:"minecraft:lapis_lazuli",count:7}]}
+setblock 18 79 22 create:creative_motor[facing=up]
+tick 20
+setblock 18 79 22 minecraft:air
+tick 5
+data get block 18 80 22
+expect Running: 0b
+data get block 16 81 22
+expect count: 7
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:chest"}}]
+expect Count: 1
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:lapis_lazuli"}}]
+expect passed
+# A player with a wrench takes nothing either.
+fill 16 79 12 22 79 16 minecraft:stone
+setblock 20 80 14 create:shaft[axis=z]
+join Ada
+gamemode survival Ada
+tp Ada 18.5 80 14.5 -90 30
+clear Ada
+item replace entity Ada weapon.mainhand with create:wrench
+tick 5
+sneak on
+tick 2
+use 20 80 14 west
+tick 5
+execute if block 20 80 14 create:shaft
+expect Test passed
+clear Ada create:shaft 0
+expect No items
+# Once the claim is gone it all goes on.
+setblock 17 80 0 minecraft:air
+unclaim
+expect claimed 0
+tick 2
+use 20 80 14 west
+tick 5
+execute if block 20 80 14 create:shaft
+expect Test failed
+clear Ada create:shaft 0
+expect Found 1
+setblock 17 80 0 create:creative_motor[facing=east]
+tick 10
+data get block 18 80 0
+expect Running: 1b
+execute if block 20 80 0 minecraft:air
+expect Test passed
+tick 300
+execute if block 20 80 4 minecraft:air
+expect Test passed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:cobblestone"}}]
+expect Count: 1
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:emerald"}}]
+expect passed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:gold_ingot"}}]
+expect passed
+data get block 17 80 8
+expect minecraft:lava
+execute if block 20 80 -4 minecraft:air
+expect Test passed
+data get block 18 80 -4
+expect minecraft:andesite
+stop

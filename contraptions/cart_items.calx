@@ -8,7 +8,7 @@ import contraptions.contraption.{block_count, blocks_in, read_contraption, stop,
 import contraptions.entity.{add_to_level, discard, face, new_mover}
 import contraptions.mover.{mover_of, start_at_yaw}
 import core.awards.{award_player}
-import core.entity.{block_pos, entity, feet, kind, level_in, read as read_entity, remove, ride, riders, scatter_all, spawn, write as write_entity}
+import core.entity.{block_pos, entity, feet, is_guarded, kind, level_in, read as read_entity, remove, ride, riders, scatter_all, spawn, write as write_entity}
 import core.player.{creative, give, held, hint, is_stand_in, stand_in, use_up}
 import core.pos.{DOWN, Pos, Vec3, from_y_rot, step_x, step_y, step_z, to_y_rot}
 import core.level.{state}
@@ -106,7 +106,7 @@ fn take_up(w: mut World, player: u64, hand: i32, e: u64) -> i32 {
     let on_it = riders(w, cart.entity)
     if on_it.is_empty() { return PASS }
     let m = mover_of(w, on_it[0]) else return PASS
-    if w.contraptions.movers[m].class != ORIENTED { return PASS }
+    if w.contraptions.movers[m].class != ORIENTED or is_guarded(mut w, cart.entity) { return PASS }
     let c = w.contraptions.movers[m].con else return PASS
     if blocks_in(w, c).any(|b| movement_setting(w, block_of(b.1)) == NO_PICKUP) {
         hint(w, player, colored(translate("create.contraption.minecart_contraption_illegal_pickup"), "red"))

@@ -1,0 +1,4 @@
+id = "claims"
+version = "1.0.0"
+api_version = "1.11"
+capabilities = ["commands", "world_write"]

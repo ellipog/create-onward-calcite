@@ -14,7 +14,7 @@ import core.breaking.{destroy_as, is_breakable, is_liquid}
 import core.effects.{clip, destroy_progress, drops, sound_named}
 import core.entity.{IS_ITEM, entities_in, entity, feet, hurt, is, kind, motion, read as read_entity, riders, root_vehicle, set_motion, spawn_item}
 import core.inventory.{insert}
-import core.level.{loaded, state}
+import core.level.{guarded, loaded, state}
 import core.placing.{sounds_of}
 import core.player.{feet_of, level_with, players}
 import core.pos.{Aabb, Pos, UP, Vec3, Y, axis_of, nearest_direction, opposite}
@@ -124,7 +124,7 @@ fn show_progress(w: World, c: Con, i: usize, p: Pos, progress: i32) {
 fn can_break(w: mut World, c: Con, i: usize, p: Pos, s: u32) -> bool {
     let f = w.movements[usize(block_of(w.contraptions.all[c].actors[i].state))].breaks else return false
     let l = w.contraptions.all[c].world
-    return f(mut w, l, p, s)
+    return not guarded(w, l, p) and f(mut w, l, p, s)
 }
 
 /// `visitNewPosition`.

@@ -6,7 +6,7 @@ import core.breaking.{is_breakable}
 import core.effects.{break_effects, drops}
 import core.flow.{is_full_source}
 import core.inventory.{container_at, insert_merging}
-import core.level.{be_of, loaded, place_of, state}
+import core.level.{be_of, guarded, loaded, place_of, state}
 import core.nbt.{Nbt}
 import core.player.{may_build}
 import core.pos.{HORIZONTALS, Pos, UP, axis_of, opposite}
@@ -116,7 +116,10 @@ fn closed(w: mut World, be: Be) {
     stop_breaking(w, be, w.processing.drills.at[w.bes[be].data].breaker)
 }
 
-fn broken(w: mut World, be: Be, at: Pos, s: u32) { if not keeps_generating(mut w, be, at, s) { break_away(mut w, be, at) } }
+fn broken(w: mut World, be: Be, at: Pos, s: u32) {
+    if guarded(w, w.bes[be].level, at) { return }
+    if not keeps_generating(mut w, be, at, s) { break_away(mut w, be, at) }
+}
 
 /// `optimiseCobbleGen`: where the block would only come back at once and there's something to take
 /// what it drops, it's left alone.

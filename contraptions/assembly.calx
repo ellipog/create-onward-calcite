@@ -14,7 +14,7 @@ import contraptions.transform.{apply_entity, apply_point, apply_pos, apply_state
 import core.assist.{sides_on, with_water}
 import core.effects.{break_effects, conditions, drops}
 import core.entity.{OWN, entities_in, kind, pop, riders, scatter_all}
-import core.level.{UPDATE_ALL, be_at, be_of, break_block, loaded, loose_entity, remove_entity, restore, send_block, set_block, shaped, show_loose, spill_loose, state, update_comparators, update_indirect, update_neighbors, update_shapes}
+import core.level.{UPDATE_ALL, be_at, be_of, break_block, guarded, loaded, loose_entity, remove_entity, restore, send_block, set_block, shaped, show_loose, spill_loose, state, update_comparators, update_indirect, update_neighbors, update_shapes}
 import core.nbt.{Nbt}
 import core.pos.{Aabb, Pos, Y, axis_of, clockwise, counter_clockwise, opposite}
 import core.stack.{block_in_tag, load, load_tag, save_tag, with_component}
@@ -124,7 +124,7 @@ fn move_block(w: mut World, c: Con, l: usize, p: Pos, forced: i32, frontier: mut
     if is_anchoring(w, c, p) { return Tried.Yes }
     let s = state(w, l, p)
     if not movement_needed(mut w, s) { return Tried.Yes }
-    if not may_move(mut w, c, l, p, s) { return unmovable(p, s) }
+    if guarded(w, l, p) or not may_move(mut w, c, l, p, s) { return unmovable(p, s) }
     let b = block_of(s)
     if has_trait(w, s, CHASSIS) {
         let be = be_of(w, l, p, ids.BLOCK_ENTITY_CHASSIS) else return Tried.No
@@ -390,7 +390,9 @@ fn put_block_back(w: mut World, c: Con, l: usize, t: Transform, p: Pos, from: u3
     if not has_room(w, l, at, s) {
         at.y = at.y.max(conditions(w, l).min_y + 1)
         break_effects(w, l, at, s)
-        drop_unplaced(mut w, c, l, at, p, s, drop)
+        // Nothing can lie down in a guarded place, so it does where the contraption is held.
+        let out = if guarded(w, l, at) { apply_pos(t, Pos.zero()) } else { at }
+        drop_unplaced(mut w, c, l, out, p, s, drop)
         return
     }
     s = with_water(w, l, at, s)
@@ -413,7 +415,7 @@ fn put_block_back(w: mut World, c: Con, l: usize, t: Transform, p: Pos, from: u3
 // Whether a block can be placed there, as nothing that can't be broken or that it would fall apart on is in the way.
 fn has_room(w: World, l: usize, at: Pos, s: u32) -> bool {
     let now = conditions(w, l)
-    if at.y < now.min_y or at.y >= now.min_y + now.height { return false }
+    if at.y < now.min_y or at.y >= now.min_y + now.height or guarded(w, l, at) { return false }
     let there = state(w, l, at)
     return hardness(there) != -1.0 and (not no_collision(s) or no_collision(there))
 }

@@ -6,7 +6,7 @@ import calcite.{SOUND_SOURCE_PLAYERS}
 import core.awards.{award_player}
 import core.effects.{sound_named}
 import core.entity.{pop}
-import core.level.{UPDATE_ALL, break_block, set_block}
+import core.level.{UPDATE_ALL, break_block, guarded, set_block}
 import core.placing.{sounds_of}
 import core.player.{creative, give_in_hand, hold, wear}
 import core.recipes.{RECIPE_APPLICATION, assemble, recipe_takes, recipes_for}
@@ -21,7 +21,7 @@ pub fn register(w: mut World) { w.hooks.use_block.push(apply_by_hand) }
 
 // `manualApplicationRecipesApplyInWorld`.
 fn apply_by_hand(w: mut World, u: Use) -> i32 {
-    if u.stack.is_empty() or is_air(u.state) { return PASS }
+    if u.stack.is_empty() or is_air(u.state) or guarded(w, u.level, u.pos) { return PASS }
     let block = Stack.new(item_of_block(block_of(u.state)))
     let fitting = recipes_for(w, RECIPE_APPLICATION, block).filter(|r| recipe_takes(w, r, 1, u.stack))
     if fitting.is_empty() { return PASS }

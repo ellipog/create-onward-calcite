@@ -6,7 +6,7 @@ import calcite.{SOUND_SOURCE_BLOCKS}
 import belts.shape.{carries, is_belt}
 import core.effects.{game_event, sound_named}
 import core.inventory.{container_at, insert, is_nothing, mark, may_take, reached, set, space}
-import core.level.{UPDATE_ALL, be_at, be_of, saved, set_block, state}
+import core.level.{UPDATE_ALL, be_at, be_of, guarded, saved, set_block, state}
 import core.nbt.{Nbt}
 import core.pos.{DOWN, Pos, UP}
 import core.recipes.{RECIPE_CAMPFIRE, recipe_for}
@@ -175,7 +175,7 @@ pub fn offered(w: mut World, l: usize, p: ArmPoint) -> List<(Inv, usize, Stack)>
         return out
     }
     if p.kind == ids.ARM_INTERACTION_POINT_JUKEBOX {
-        if not on(p.state, props.HAS_RECORD) { return out }
+        if not on(p.state, props.HAS_RECORD) or guarded(w, l, p.pos) { return out }
         let inv = Inv.Block(l, p.pos, -1)
         for (slot, s) in reached(mut w, inv) { out.push((inv, slot, s)) }
         return out
@@ -198,13 +198,13 @@ fn is_powered(s: u32) -> bool { return has(s, props.POWERED) and on(s, props.POW
 
 // `placeFood` would find a place for it: it has four.
 fn has_room_to_cook(w: World, l: usize, p: Pos, s: Stack) -> bool {
-    if recipe_for(w, RECIPE_CAMPFIRE, s) == none { return false }
+    if guarded(w, l, p) or recipe_for(w, RECIPE_CAMPFIRE, s) == none { return false }
     let n = saved(w, l, p) else return false
     return n.compounds("Items").len() < 4
 }
 
 fn takes_disc(w: mut World, l: usize, p: ArmPoint, s: Stack) -> bool {
-    if full_component(mut w, s, "minecraft:jukebox_playable") == none or on(p.state, props.HAS_RECORD) { return false }
+    if guarded(w, l, p.pos) or full_component(mut w, s, "minecraft:jukebox_playable") == none or on(p.state, props.HAS_RECORD) { return false }
     return reached(mut w, Inv.Block(l, p.pos, -1)).is_empty()
 }
 

@@ -402,7 +402,7 @@ fn pick_up(w: mut World, be: Be, motion: f32) {
     for e in entities_in(w, l, area, ITEMS) {
         if is(e, GONE) { continue }
         let s = item_of(mut w, e.entity)
-        if not accepts(mut w, be, s) { continue }
+        if s.is_empty() or not accepts(mut w, be, s) { continue }
         let b = bounds(e)
         fill_at(mut w, be, s, f32.nearest((b.min.y + b.max.y) / 2.0 - f64(p.y)))
         remove(w, e.entity)

@@ -3,7 +3,7 @@ module redstone.diodes
 
 import core.effects.{conditions, drops, survives}
 import core.entity.{pop}
-import core.level.{UPDATE_CLIENTS, notify, place_of, remove_block, schedule, set_block, signal_from, state, update_neighbors, update_neighbors_except, update_one}
+import core.level.{UPDATE_CLIENTS, guarded, notify, place_of, remove_block, schedule, set_block, signal_from, state, update_neighbors, update_neighbors_except, update_one}
 import core.nbt.{Nbt}
 import core.player.{may_build}
 import core.pos.{Pos, clockwise, counter_clockwise, opposite}
@@ -123,6 +123,7 @@ fn removed(w: mut World, l: usize, p: Pos, s: u32, _now: u32) {
 
 fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, _from: Pos) {
     if not stands(mut w, l, p, s) {
+        if guarded(w, l, p) { return }
         for x in drops(mut w, l, p, s) { pop(mut w, l, p, x) }
         _ = remove_block(mut w, l, p)
         for d in 0..6i32 { update_neighbors(mut w, l, p.to(d), some(s)) }

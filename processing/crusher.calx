@@ -410,6 +410,7 @@ fn press_in(w: mut World, be: Be, pace: f32, facing: i32, out: Vec3) {
 fn take_in(w: mut World, be: Be, e: u64) {
     let at = w.bes[be].data
     let s = item_of(mut w, e)
+    if s.is_empty() { return }
     empty(mut w, at)
     w.invs.at[w.processing.crushers.at[at].inv].slots[0] = s
     started(mut w, at)

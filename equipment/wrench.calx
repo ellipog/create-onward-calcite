@@ -3,7 +3,7 @@ module equipment.wrench
 
 import core.effects.{drops}
 import core.entity.{entity, hurt, kind}
-import core.level.{break_block}
+import core.level.{break_block, guarded}
 import core.player.{body, creative, give, may_build}
 import core.stack.{block_in_tag, in_tag}
 import core.state.{block_of}
@@ -23,7 +23,7 @@ fn use_wrench(w: mut World, u: Use) -> i32 {
     if u.player == 0 or not may_build(w, u.player) { return PASS }
     let b = block_of(u.state)
     if w.blocks[usize(b)].wrenchable { return if u.sneaking { sneak_wrench(mut w, u) } else { wrench(mut w, u) } }
-    if not u.sneaking or not block_in_tag(mut w, b, "create:wrench_pickup") { return PASS }
+    if not u.sneaking or guarded(w, u.level, u.pos) or not block_in_tag(mut w, b, "create:wrench_pickup") { return PASS }
     if not creative(w, u.player) {
         let who = body(w, u.player)
         for s in drops(mut w, u.level, u.pos, u.state, u.stack, who) { give(mut w, u.player, s) }

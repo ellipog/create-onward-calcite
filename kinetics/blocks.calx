@@ -4,7 +4,7 @@
 module kinetics.blocks
 
 import core.effects.{break_effects, drops, sound_at}
-import core.level.{break_block, powered, set_block, state}
+import core.level.{break_block, guarded, powered, set_block, state}
 import core.placing.{can_stay}
 import core.player.{body, creative, give, looking_order}
 import core.pos.{EAST, HORIZONTALS, NORTH, Pos, SOUTH, X, Y, Z, axis_of, clockwise, clockwise_about, counter_clockwise, direction_on, from_y_rot, opposite}
@@ -215,6 +215,7 @@ pub fn turn_block(w: mut World, u: Use) -> i32 {
 
 /// `onSneakWrenched`, by the block's own or as `IWrenchable` has it.
 pub fn sneak_wrench(w: mut World, u: Use) -> i32 {
+    if guarded(w, u.level, u.pos) { return PASS }
     if let f = w.blocks[usize(block_of(u.state))].sneak_wrench { return f(mut w, u) }
     return pick_up(mut w, u)
 }

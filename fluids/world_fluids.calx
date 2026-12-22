@@ -6,7 +6,7 @@ import core.awards.{award}
 import core.bytes.{Writer}
 import core.effects.{drops, sound_named}
 import core.entity.{pop}
-import core.level.{add_behaviour, behaviour, loaded, place_of, schedule_fluid, send, set_block, state}
+import core.level.{add_behaviour, behaviour, guarded, loaded, place_of, schedule_fluid, send, set_block, state}
 import core.nbt.{Nbt}
 import core.placing.{can_stay}
 import core.player.{feet_of, level_with, players, send_payload}
@@ -338,6 +338,11 @@ pub fn pull_next(w: mut World, be: Be, root: Pos, simulate: bool) -> bool {
     }
     while not w.fluids.reaches.at[i].queue.is_empty() {
         let p = w.fluids.reaches.at[i].queue[0].pos
+        if guarded(w, l, p) {
+            take_first(mut w, i)
+            if w.fluids.reaches.at[i].queue.is_empty() { ran_out(mut w, be, i) }
+            continue
+        }
         let s = state(w, l, p)
         var emptied = s
         var id = fluids.EMPTY
@@ -568,7 +573,7 @@ pub fn try_deposit(w: mut World, be: Be, id: u32, root: Pos, simulate: bool) -> 
             }
         }
         let s = state(w, l, p)
-        let space = space_in(mut w, s, id)
+        let space = if guarded(w, l, p) { SPACE_BLOCKING } else { space_in(mut w, s, id) }
         if space == SPACE_BLOCKING {
             // Only asked, it'd look at the same place again each time.
             if simulate { break }

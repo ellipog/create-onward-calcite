@@ -3,7 +3,7 @@ module fluids.spout
 
 import core.awards.{award}
 import core.effects.{sound_at}
-import core.level.{be_at, notify, set_block, state}
+import core.level.{be_at, guarded, notify, set_block, state}
 import core.nbt.{Nbt}
 import core.pos.{DOWN, Pos}
 import core.recipes.{RECIPE_FILLING, junk, recipes_for, takes_fluid}
@@ -206,6 +206,7 @@ fn spouts_on(s: u32) -> u32 {
 
 // `fillBlock`: how much of what's there goes into the block, and with `really` it does.
 fn fill_block(w: mut World, l: usize, p: Pos, what: u32, f: Fluid, really: bool) -> i32 {
+    if guarded(w, l, p) { return 0 }
     if what == SPOUTS_CAULDRON {
         let (amount, full) = if f.id == fluids.WATER { (BUCKET / 3, vanilla_blocks.WATER_CAULDRON) } else if f.id == fluids.LAVA { (BUCKET, vanilla_blocks.LAVA_CAULDRON) } else { return 0 }
         if f.amount < amount { return 0 }

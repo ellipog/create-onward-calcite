@@ -6,7 +6,7 @@ import calcite.{LIVE_CLIP_FLUID_NONE, LIVE_CLIP_FLUID_SOURCE, LIVE_CLIP_OUTLINE,
 import core.effects.{break_effects, clip, game_event, particle, particles, sound_named}
 import core.entity.{spawn}
 import core.flow.{is_full_source}
-import core.level.{UPDATE_ALL, break_block, set_block, state}
+import core.level.{UPDATE_ALL, break_block, guarded, set_block, state}
 import core.nbt.{Nbt}
 import core.placing.{can_stay}
 import core.player.{give, hold, stand_in}
@@ -76,6 +76,7 @@ pub fn use_bucket(w: mut World, u: Use, from: Vec3, ahead: Vec3) {
 /// `BucketPickup.pickupBlock` of a block: the full bucket and the sound of filling it, or none where
 /// there's nothing to take.
 pub fn pick_up_fluid(w: mut World, l: usize, at: Pos) -> (u32, str)? {
+    if guarded(w, l, at) { return none }
     let s = state(w, l, at)
     let b = block_of(s)
     let id = fluid(s)
