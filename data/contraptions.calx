@@ -44,6 +44,13 @@ pub struct Refusal {
     pub at: Pos? = none
 }
 
+/// What looking for a contraption's blocks came to: whether it's to be moved, or why it can't.
+pub enum Tried {
+    Yes
+    No
+    Refused(Refusal)
+}
+
 /// `StructureTransform`: where a contraption's blocks go in the world.
 pub struct Transform {
     pub offset: Pos
