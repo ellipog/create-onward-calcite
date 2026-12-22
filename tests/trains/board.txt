@@ -1,0 +1,29 @@
+# A display board of two by two blocks, turned by a cog: it's one board, takes text and dye, and splits when a block goes.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:display_board[facing=south]
+setblock 1 80 0 create:display_board[facing=south]
+tick 12
+data get block 0 80 0
+expect Controller: 1b
+expect XSize: 2
+expect YSize: 1
+data get block 1 80 0
+expect Controller: 0b
+setblock 0 79 0 create:display_board[facing=south]
+setblock 1 79 0 create:display_board[facing=south]
+tick 25
+execute if block 0 80 0 create:display_board[down=true,up=false]
+expect passed
+execute if block 1 79 0 create:display_board[down=false,up=true]
+expect passed
+data get block 0 80 0
+expect YSize: 2
+expect Display3
+expect-not Display4
+setblock 0 79 0 minecraft:air
+tick 25
+execute if block 1 79 0 create:display_board[up=false]
+expect passed
+data get block 0 80 0
+expect YSize: 1

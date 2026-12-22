@@ -1,0 +1,32 @@
+# Lines of a display board written by hand: a name tag, a clipboard, dye, and an empty hand that clears them.
+forceload add -16 -16 16 16
+tick 20
+gamerule spawn_mobs false
+fill 0 80 0 3 81 0 create:display_board[facing=south]
+setblock -1 81 -1 create:creative_motor[facing=south]{ScrollValue:64}
+setblock -1 81 0 create:cogwheel[axis=z]
+fill 0 78 2 3 78 4 minecraft:stone
+tick 30
+join Ann
+tp Ann 1.5 79 3.5
+look 180 0
+tick 5
+data get block 0 81 0
+expect-not CustomLine
+item replace entity Ann weapon.mainhand with minecraft:name_tag[minecraft:custom_name={"selector":"@p"}]
+use 1 81 0 south 0.5 0.8 1
+tick 2
+data get block 0 81 0
+expect CustomLine0: 1b
+expect text: "Ann"
+item replace entity Ann weapon.mainhand with minecraft:red_dye
+use 1 81 0 south 0.5 0.3 1
+tick 2
+data get block 0 81 0
+expect Dye1: "red"
+item replace entity Ann weapon.mainhand with minecraft:air
+use 1 81 0 south 0.5 0.8 1
+tick 2
+data get block 0 81 0
+expect-not CustomLine
+expect-not text: "Ann"

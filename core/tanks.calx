@@ -8,7 +8,7 @@ import core.pos.{Pos}
 import core.stack.{full_id, patch_of}
 import core.text.{translate}
 import core.types.{Be, Fluid, NO_FLUID}
-import core.world.{PickFluid, TankInv, Tanks, VIRTUAL, World}
+import core.world.{PickFluid, TankInv, Tanks, World}
 import gen.fluids.{FLUIDS}
 import std.nbt.{Tag}
 
@@ -29,7 +29,6 @@ pub fn new_tanks(w: mut World, count: usize, most: i32, kind: u32 = 0, owner: Be
 
 /// What holds fluids at a position, reached through a side, or -1 for none: `FluidHelper.getFluidInventory`.
 pub fn tanks_at(w: mut World, l: usize, p: Pos, side: i32 = -1) -> Tanks {
-    if l >= VIRTUAL { return Tanks.Nothing }
     let be = be_at(w, l, p) else return Tanks.Nothing
     let f = w.kinds[usize(w.bes[be].kind)].fluids else return Tanks.Nothing
     return f(mut w, be, side)
@@ -90,6 +89,11 @@ pub fn set_fluid(w: mut World, t: Tanks, tank: usize, fluid: Fluid) {
     }
 }
 
+// Tells a train that something was put into its cargo or taken out.
+fn moved_cargo(w: mut World, i: usize) {
+    if let s = w.contraptions.cargo_tanks.get(i) { w.contraptions.stores.at[s].exchanged() }
+}
+
 /// `markDirty`.
 pub fn mark_tanks(w: mut World, t: Tanks) {
     match t {
@@ -99,6 +103,7 @@ pub fn mark_tanks(w: mut World, t: Tanks) {
         },
         Tanks.Joined(i) => {
             for each in w.joined_tanks.at[i].copy() { mark_tanks(mut w, each) }
+            moved_cargo(mut w, i)
         },
         Tanks.Made(kind, _, _) => {
             if let f = w.tank_kinds[usize(kind)].changed { f(mut w, t) }
@@ -166,6 +171,7 @@ fn pour(w: mut World, t: Tanks, fluid: Fluid, really: bool) -> i32 {
             if left == 0 { break }
             left -= pour(mut w, each, fluid.of_amount(left), really)
         }
+        if really and left != fluid.amount { moved_cargo(mut w, j) }
         return fluid.amount - left
     }
     for i in 0..tank_count(mut w, t) {
@@ -252,6 +258,7 @@ pub fn drain_like(w: mut World, t: Tanks, fluid: Fluid, most: i32) -> i32 {
             if left == 0 { break }
             left -= drain_like(mut w, each, fluid, left)
         }
+        if left != most { moved_cargo(mut w, j) }
         return most - left
     }
     for i in 0..tank_count(mut w, t) {

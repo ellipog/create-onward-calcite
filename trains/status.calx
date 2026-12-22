@@ -1,0 +1,115 @@
+/// `TrainStatus`: what a train tells its owner of.
+module trains.status
+
+import core.nbt.{Nbt}
+import core.player.{players, tell, uuid}
+import core.text.{colored, joined, literal, text_of, translate}
+import core.world.{World}
+import data.trains.{Status, TrainH}
+
+const GOOD: str = "#D5ECC2"
+const BAD: str = "#FFD3B4"
+
+fn line(text: Nbt, color: str) -> Nbt { return joined(colored(literal(" - "), "gray"), colored(text.copy(), color)) }
+
+// `addMessage`: keeps the last three.
+fn add(s: mut Status, lines: own List<Nbt>) {
+    s.queued.push(lines)
+    if s.queued.len() > 3 { _ = s.queued.remove(0) }
+}
+
+// `displayInformation`.
+fn inform(s: mut Status, key: str, good: bool, with: own List<Nbt> = []) { add(mut s, [line(translate("create.train.status.{key}", with), if good { GOOD } else { BAD })]) }
+
+fn lost(s: mut Status, key: str, with: own List<Nbt> = []) {
+    if s.navigation { return }
+    inform(mut s, key, false, with)
+    s.navigation = true
+}
+
+/// `failedNavigation`.
+pub fn no_path(s: mut Status) { lost(mut s, "no_path") }
+
+/// `failedNavigationNoTarget`.
+pub fn no_match(s: mut Status, filter: String) { lost(mut s, "no_match", [literal(filter)]) }
+
+/// `failedPackageNoTarget`.
+pub fn no_package_target(s: mut Status, address: String) { lost(mut s, "no_package_target", [literal(address)]) }
+
+/// `successfulNavigation`.
+pub fn found_path(s: mut Status) {
+    if not s.navigation { return }
+    inform(mut s, "navigation_success", true)
+    s.navigation = false
+}
+
+/// `foundConductor`.
+pub fn found_conductor(s: mut Status) {
+    if not s.conductor { return }
+    inform(mut s, "found_driver", true)
+    s.conductor = false
+}
+
+/// `missingConductor`, and with `opposite` `missingCorrectConductor`.
+pub fn missing_conductor(s: mut Status, opposite: bool) {
+    if s.conductor { return }
+    inform(mut s, if opposite { "opposite_driver" } else { "missing_driver" }, false)
+    s.conductor = true
+}
+
+/// `manualControls`.
+pub fn manual_controls(s: mut Status) { inform(mut s, "paused_for_manual", true) }
+
+/// `failedMigration` with `track_missing`, `highStress` with `coupling_stress`, `doublePortal` with
+/// `double_portal` and `endOfTrack` with `end_of_track`.
+pub fn off_track(s: mut Status, key: str) {
+    if s.track { return }
+    inform(mut s, key, false)
+    s.track = true
+}
+
+/// `successfulMigration`.
+pub fn back_on_track(s: mut Status) {
+    if not s.track { return }
+    inform(mut s, "back_on_track", true)
+    s.track = false
+}
+
+/// `crash`: with where it is in each dimension.
+pub fn crashed(w: mut World, t: TrainH) {
+    var lines: List<Nbt> = [line(translate("create.train.status.collision"), BAD)]
+    var seen = LinkedSet<u32>()
+    for c in w.trains.trains[t].carriages {
+        for (dim, _) in c.places { seen.insert(dim) }
+    }
+    for dim in seen {
+        // `getPositionInDimension`: of the first carriage that's there.
+        for c in w.trains.trains[t].carriages {
+            let place = c.places.find(dim) else continue
+            let v = place.at else continue
+            let at = v.block()
+            let where = "{at.x}, {at.y}, {at.z}"
+            lines.push(line(translate("create.train.status.collision.where", [literal(w.trains.dims[usize(dim)]), literal(where)]), BAD))
+            break
+        }
+    }
+    add(mut w.trains.trains[t].status, lines)
+}
+
+/// `tick`: tells its owner, if they're there.
+pub fn status_tick(w: mut World, t: TrainH) {
+    if w.trains.trains[t].status.queued.is_empty() { return }
+    let owner = w.trains.trains[t].owner else return
+    let player = players(w).find(|p| uuid(w, p) == owner) else return
+    tell(w, player, colored(translate("create.train.status", [text_of(w.trains.trains[t].name)]), "gold"))
+    for message in w.trains.trains[t].status.queued {
+        for text in message { tell(w, player, text) }
+    }
+    w.trains.trains[t].status.queued.clear()
+}
+
+/// `newSchedule`.
+pub fn new_schedule(s: mut Status) {
+    s.navigation = false
+    s.conductor = false
+}

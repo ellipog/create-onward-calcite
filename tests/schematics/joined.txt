@@ -1,0 +1,44 @@
+# What a pipe, a belt funnel and a tank join to is still there once they're printed, though it's their block entities that tell.
+forceload add -16 -16 47 47
+tick 20
+fill 0 80 0 4 80 3 stone
+setblock 0 81 0 create:fluid_tank
+setblock 0 82 0 create:fluid_tank
+setblock 1 81 1 create:mechanical_pump[facing=south]
+setblock 1 81 0 create:fluid_pipe[north=false,east=false,south=true,west=true,up=false,down=false]
+setblock 2 81 3 create:belt[facing=east,part=start,slope=horizontal]
+setblock 3 81 3 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 4 81 3 create:belt[facing=east,part=end,slope=horizontal]
+setblock 3 82 3 create:andesite_belt_funnel[facing=south,shape=pushing]
+tick 20
+execute if block 1 81 0 create:fluid_pipe[north=false,east=false,south=true,west=true,up=false,down=false]
+expect passed
+execute if block 3 82 3 create:andesite_belt_funnel[facing=south,shape=pushing]
+expect passed
+data get block 0 81 0
+expect Height: 2
+join Ann
+tp Ann 2 84 6
+give Ann create:schematic_and_quill
+tick 5
+payload create:instant_schematic 0970697065732e6e627400000000000000500000014000004003
+tick 20
+payload create:place_schematic 01c0120700980105030494010970697065732e6e62749701009501000000000000a050930103416e6e920101960100
+tick 40
+execute if block 1 81 10 create:fluid_pipe[north=false,east=false,south=true,west=true,up=false,down=false]
+expect passed
+execute if block 1 81 11 create:mechanical_pump[facing=south]
+expect passed
+execute if block 3 82 13 create:andesite_belt_funnel[facing=south,shape=pushing]
+expect passed
+execute if block 0 82 10 create:fluid_tank[bottom=false,top=true]
+expect passed
+data get block 0 81 10
+expect Height: 2
+# A quarter around its anchor.
+payload create:place_schematic 01c0120700980105030494010970697065732e6e62749701009501000005000000a050930103416e6e920101960101
+tick 40
+execute if block 20 81 11 create:fluid_pipe[north=true,east=false,south=false,west=true,up=false,down=false]
+expect passed
+execute if block 17 82 13 create:andesite_belt_funnel[facing=west,shape=pushing]
+expect passed

@@ -1,0 +1,81 @@
+/// `GlobalStation`: the trains at a station and on their way to it, and how one gives up on its way.
+module trains.stops
+
+import core.world.{World}
+import data.trains.{IN_TRANSIT, NodeH, PRE_TRANSIT, PointH, Runtime, SIGNAL, STATION, Train, TrainH}
+import trains.graph.{is_first, side_of}
+
+/// `canApproachFrom`: whether trains stop there on their way to a node.
+pub fn may_stop(w: World, p: PointH, to: NodeH) -> bool { return is_first(w, p, to) and not w.trains.points[p].assembling }
+
+/// `canNavigateVia` of any point: whether trains may go past it to a node.
+pub fn may_pass(w: World, p: PointH, to: NodeH) -> bool {
+    let point = w.trains.points.find(p) else return true
+    if point.kind == SIGNAL { return not point.sides[side_of(w, p, to)].blocks.is_empty() }
+    return point.kind != STATION or not point.assembling
+}
+
+/// `getCurrentStation` of a train.
+pub fn station_at(w: World, t: Train) -> PointH? {
+    let id = t.station else return none
+    let g = t.graph else return none
+    return w.trains.graphs[g].points[usize(STATION)].get(id)
+}
+
+/// `getNearestTrain`.
+pub fn nearest(w: World, p: PointH) -> TrainH? {
+    let t = w.trains.points[p].nearest else return none
+    return if w.trains.trains.contains(t) { some(t) } else { none }
+}
+
+/// `reserveFor` a train, unless another is nearer.
+pub fn reserve(w: mut World, p: PointH, t: TrainH) {
+    if let o = nearest(w, p) {
+        if w.trains.trains[o].nav.distance <= w.trains.trains[t].nav.distance { return }
+    }
+    w.trains.points[p].nearest = some(t)
+}
+
+/// `cancelReservation`, and `trainDeparted`.
+pub fn release(w: mut World, p: PointH, t: TrainH) {
+    if w.trains.points[p].nearest == some(t) { w.trains.points[p].nearest = none }
+}
+
+/// `getPresentTrain`.
+pub fn present_train(w: World, p: PointH) -> TrainH? {
+    let t = nearest(w, p) else return none
+    return if station_at(w, w.trains.trains[t]) == some(p) { some(t) } else { none }
+}
+
+/// `getImminentTrain`: the one that's there, or on its way and near.
+pub fn imminent_train(w: World, p: PointH) -> TrainH? {
+    let t = nearest(w, p) else return none
+    let train = w.trains.trains.find(t) else return none
+    if station_at(w, train) == some(p) { return some(t) }
+    if train.nav.destination == none or train.nav.distance > 30.0 { return none }
+    return some(t)
+}
+
+// `transitInterrupted`.
+fn interrupt(run: mut Runtime) {
+    if run.schedule == none or run.state != IN_TRANSIT { return }
+    run.state = PRE_TRANSIT
+    run.cooldown = 0
+}
+
+/// `cancelNavigation`.
+pub fn cancel(w: mut World, t: TrainH) {
+    let p = give_up(mut w.trains.trains[t]) else return
+    if w.trains.points.contains(p) { release(mut w, p, t) }
+}
+
+fn give_up(train: mut Train) -> PointH? {
+    train.nav.distance = 0.0
+    train.nav.path.clear()
+    let p = train.nav.destination else return none
+    train.nav.destination = none
+    interrupt(mut train.run)
+    train.reserved.clear()
+    return some(p)
+}
+

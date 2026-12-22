@@ -1,0 +1,223 @@
+/// `content/logistics/packagePort/frogport`: frogports, which take packages off a chain conveyor for what's below them, and
+/// hang on it what that has for elsewhere.
+module packages.frogport
+
+import core.awards.{award}
+import core.entity.{pop}
+import core.inventory.{container_at, extract_first, get, insert, is_nothing, mark, set}
+import core.lerp.{CHASE_LINEAR}
+import core.level.{be_at, be_of, changed, notify, place_of, send}
+import core.nbt.{Nbt}
+import core.player.{feet_of}
+import core.pos.{DOWN, Pos, UP}
+import core.stack.{load_tag, save_tag}
+import core.types.{Be, EMPTY, Stack}
+import core.world.{BlockClass, Inv, KindClass, Pick, TRY_EMPTY, Use, World}
+import gen.blocks
+import gen.ids
+import packages.boxes.{default_box, is_box}
+import packages.chains.{DEGREES}
+import packages.packager.{is_packager_inv}
+import packages.ports.{add_data, analog, ask_target, attach, destroyed, free, hand_over, is_for, is_full, items_at, port_inv, read, sending, use_port, write}
+import std.math
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.PACKAGE_FROGPORT)] = BlockClass {
+        placed_by: some(placed_by),
+        use_item: some(use_item),
+        wrenchable: true,
+        analog: some(analog),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_PACKAGE_FROGPORT)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        before: some(before),
+        tick: some(tick),
+        lazy_tick: some(lazy_tick),
+        destroyed: some(destroyed),
+        write: some(write_frog),
+        read: some(read_frog),
+        items: some(items_at),
+    }
+    w.links.wake_frogport = some(wake)
+}
+
+/// The frogport at a position.
+pub fn frogport_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_PACKAGE_FROGPORT) }
+
+// The block
+
+fn placed_by(w: mut World, u: Use) {
+    ask_target(w, u)
+    let be = frogport_at(w, u.level, u.pos) else return
+    if u.player == 0 { return }
+    let diff = u.pos.center() - feet_of(w, u.player)
+    let yaw = f32.nearest(math.atan2(diff.x, diff.z)) * DEGREES
+    w.packages.ports.at[w.bes[be].data].yaw = (yaw / 11.25 + 0.5).floor() * 11.25
+    notify(mut w, be)
+}
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    let be = frogport_at(w, u.level, u.pos) else return TRY_EMPTY
+    return use_port(mut w, u.player, be)
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) { add_data(mut w, be) }
+
+/// `isAnimationInProgress`.
+pub fn is_busy(w: World, be: Be) -> bool { return w.packages.ports.at[w.bes[be].data].progress.target == 1.0 }
+
+/// `sendAnticipate`: clients see it open its mouth for a package that's near.
+pub fn await_package(w: mut World, be: Be) {
+    if is_busy(w, be) or is_full(w, be) { return }
+    w.packages.ports.at[w.bes[be].data].signal = true
+    send(mut w, be)
+}
+
+// What clients were told once isn't told again.
+fn before(w: mut World, be: Be) { if not w.bes[be].stale { w.packages.ports.at[w.bes[be].data].signal = false } }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if not w.packages.ports.at[i].waiting.is_empty() {
+        let (box, deposit) = (w.packages.ports.at[i].waiting, w.packages.ports.at[i].waiting_deposit)
+        w.packages.ports.at[i].waiting = EMPTY
+        start(mut w, be, box, deposit)
+    }
+    if not is_busy(w, be) { return }
+    w.packages.ports.at[i].progress.tick()
+    let now = w.packages.ports.at[i].progress.value
+    let box = w.packages.ports.at[i].box
+    if w.packages.ports.at[i].depositing and now > 0.5 and not box.is_empty() {
+        w.packages.ports.at[i].box = EMPTY
+        if not hands_over_at_once(w, be) and not hand_over(mut w, be, box, false) { drop(mut w, be, box) }
+    }
+    if now < 1.0 { return }
+    w.packages.ports.at[i].progress.start(0.0)
+    if w.packages.ports.at[i].depositing { return }
+    w.packages.ports.at[i].box = EMPTY
+    let inv = port_inv(w, be)
+    sending(mut w, be, true)
+    let went = insert(mut w, inv, box)
+    sending(mut w, be, false)
+    if went != box.count { drop(mut w, be, box.less(went)) }
+}
+
+fn drop(w: mut World, be: Be, box: Stack) {
+    let (l, p) = place_of(w, be)
+    if not box.is_empty() { pop(mut w, l, p, box) }
+}
+
+// `depositImmediately` of what it works with.
+fn hands_over_at_once(w: World, be: Be) -> bool { return if let t = w.packages.ports.at[w.bes[be].data].target { t.station } else { false } }
+
+/// `startAnimation`: it takes a package off the chain, or with `deposit` puts one on it.
+pub fn start(w: mut World, be: Be, box: Stack, deposit: bool) {
+    let i = w.bes[be].data
+    if not is_box(box) { return }
+    if deposit and (w.packages.ports.at[i].target == none or (hands_over_at_once(w, be) and not hand_over(mut w, be, box, false))) { return }
+    w.packages.ports.at[i].progress.start(0.0)
+    w.packages.ports.at[i].progress.chase(1.0, 0.1, CHASE_LINEAR)
+    w.packages.ports.at[i].box = box
+    w.packages.ports.at[i].depositing = deposit
+    if not deposit { award(mut w, be, "frogport") }
+    notify(mut w, be)
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    attach(mut w, be)
+    if is_busy(w, be) { return }
+    let i = w.bes[be].data
+    let failed = w.packages.ports.at[i].failed
+    push_down(mut w, be)
+    pull(mut w, be)
+    if w.packages.ports.at[i].failed != failed { send(mut w, be) }
+}
+
+// `getAdjacentInventory` below it.
+fn below(w: mut World, be: Be) -> Inv {
+    let (l, p) = place_of(w, be)
+    let at = p.to(DOWN)
+    if let other = be_at(w, l, at) { if w.bes[other].kind == ids.BLOCK_ENTITY_PACKAGE_FROGPORT { return Inv.Nothing } }
+    return container_at(mut w, l, at, UP)
+}
+
+// `tryPushingToAdjacentInventories`.
+fn push_down(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    w.packages.ports.at[i].failed = false
+    let inv = port_inv(w, be)
+    if w.invs.at[w.packages.ports.at[i].inv].slots.all(|s| s.is_empty()) { return }
+    let to = below(mut w, be)
+    if is_nothing(to) { return }
+    var any = false
+    for slot in 0..w.invs.at[w.packages.ports.at[i].inv].slots.len() {
+        let s = get(mut w, inv, slot)
+        if s.is_empty() or not is_for(mut w, be, s) { continue }
+        if insert(mut w, to, s.of_count(1)) == 1 {
+            set(mut w, inv, slot, s.less(1))
+            any = true
+        } else {
+            w.packages.ports.at[i].failed = true
+        }
+    }
+    if any {
+        mark(mut w, inv)
+        changed(mut w, be)
+    }
+}
+
+fn wake(w: mut World, l: usize, p: Pos) { if let be = frogport_at(w, l, p) { pull(mut w, be) } }
+
+// `tryPullingFromOwnAndAdjacentInventories`.
+fn pull(w: mut World, be: Be) {
+    if is_busy(w, be) or not hand_over(mut w, be, default_box(), true) { return }
+    let inv = port_inv(w, be)
+    sending(mut w, be, true)
+    let own_box = extract_first(mut w, inv, Pick.Any)
+    sending(mut w, be, false)
+    if not own_box.is_empty() {
+        start(mut w, be, own_box, true)
+        return
+    }
+    let from = below(mut w, be)
+    if is_nothing(from) { return }
+    let box = extract_first(mut w, from, Pick.Test(goes_on, some(be), if is_packager_inv(from) { 1 } else { 0 }))
+    if not box.is_empty() { start(mut w, be, box, true) }
+}
+
+// Those a packager made go on the chain wherever they're for.
+fn goes_on(w: mut World, s: Stack, port: Be?, from_packager: i64) -> bool {
+    let be = port else return false
+    return is_box(s) and (from_packager == 1 or not is_for(mut w, be, s))
+}
+
+fn write_frog(w: World, be: Be, n: mut Nbt, client: bool) {
+    write(w, be, mut n)
+    let i = w.bes[be].data
+    n.put_f32("PlacedYaw", w.packages.ports.at[i].yaw)
+    // One that was read and hasn't begun again yet is still on its way.
+    let (box, deposit) = if w.packages.ports.at[i].waiting.is_empty() { (w.packages.ports.at[i].box, w.packages.ports.at[i].depositing) } else { (w.packages.ports.at[i].waiting, w.packages.ports.at[i].waiting_deposit) }
+    if not box.is_empty() and (is_busy(w, be) or not w.packages.ports.at[i].waiting.is_empty()) {
+        n.put("AnimatedPackage", save_tag(w, box))
+        n.put_bool("Deposit", deposit)
+    }
+    if client and w.packages.ports.at[i].signal { n.put_bool("Anticipate", true) }
+    if w.packages.ports.at[i].failed { n.put_bool("FailedLastExport", true) }
+    if w.packages.ports.at[i].goggles { n.put_bool("Goggles", true) }
+}
+
+fn read_frog(w: mut World, be: Be, n: Nbt, client: bool) {
+    read(mut w, be, n)
+    let i = w.bes[be].data
+    w.packages.ports.at[i].yaw = n.f32("PlacedYaw")
+    w.packages.ports.at[i].failed = n.bool("FailedLastExport")
+    w.packages.ports.at[i].goggles = n.bool("Goggles")
+    if not client { w.packages.ports.at[i].box = EMPTY }
+    let t = n.get("AnimatedPackage") else return
+    w.packages.ports.at[i].waiting = load_tag(mut w, t)
+    w.packages.ports.at[i].waiting_deposit = n.bool("Deposit")
+}

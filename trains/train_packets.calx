@@ -1,0 +1,148 @@
+/// What clients send of trains: the packets of `AllHandle` for their names, speeds, whistles, collisions
+/// and relocation, and for graphs that got out of step.
+module trains.train_packets
+
+import calcite.{SOUND_SOURCE_NEUTRAL}
+import contraptions.mover.{numbered_mover, send_seen}
+import core.awards.{award_player}
+import core.bytes.{Reader, Writer}
+import core.effects.{sound_named}
+import core.entity.{block_pos, bounds, entity, hurt}
+import core.nbt.{Uuid}
+import core.player.{hint, level_with, player, reaches}
+import core.pos.{Aabb, Vec3}
+import core.text.{colored, literal, translate}
+import core.world.{World}
+import data.contraptions.{Mover, ON_TRACK}
+import data.trains.{ICONS, TrainH}
+import trains.cars.{movers_of}
+import trains.relocate.{relocate}
+import trains.riding.{carriage_of}
+import trains.sync.{broadcast, send_graph}
+
+pub fn register(w: mut World) {
+    w.packets.insert("create:c_configure_train", edit)
+    w.packets.insert("create:c_train_hud", throttle)
+    w.packets.insert("create:c_train_honk", honk)
+    w.packets.insert("create:train_collision", collide)
+    w.packets.insert("create:relocate_train", move_train)
+    w.packets.insert("create:track_graph_request", graph_wanted)
+    w.packets.insert("create:train_map_request", map_wanted)
+}
+
+fn named(w: World, id: Uuid) -> TrainH? { return w.trains.by_id.get(id) }
+
+// `onTrainEdit`.
+fn edit(w: mut World, _player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let id = r.uuid()
+    let (name, icon, color) = (r.text(), r.text(), r.i32())
+    if r.short or name.len() > 1024 { return }
+    let t = named(w, id) else return
+    if name.trim() != "" { w.trains.trains[t].name = literal(name).tag() }
+    w.trains.trains[t].icon = ICONS.to_list().position(|i| icon == i) ?? 0
+    w.trains.trains[t].color = color
+    w.trains.changed = true
+    var out = Writer.new()
+    out.uuid(id)
+    out.text(name)
+    out.text(icon)
+    out.i32(color)
+    broadcast(w, "create:s_configure_train", out.bytes)
+}
+
+// `onTrainHUDUpdate`.
+fn throttle(w: mut World, _player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let t = named(w, r.uuid()) else return
+    if not r.bool() { return }
+    let to = r.f64()
+    if not r.short { w.trains.trains[t].throttle = to }
+}
+
+// `onTrainHonk`.
+fn honk(w: mut World, who: u64, bytes: List<u8>) {
+    w.same()
+    var r = Reader.new(bytes.copy())
+    let id = r.uuid()
+    let on = r.bool()
+    if r.short or named(w, id) == none { return }
+    award_player(w, who, "train_whistle")
+    var out = Writer.new()
+    out.uuid(id)
+    out.bool(on)
+    broadcast(w, "create:s_train_honk", out.bytes)
+}
+
+// The carriage whose entity has a number, in a player's level.
+fn carriage_numbered(w: mut World, who: u64, number: i32) -> (Mover, usize)? {
+    let l = level_with(mut w, who)
+    let m = numbered_mover(w, l, number) else return none
+    return if w.contraptions.movers[m].class == ON_TRACK { some((m, l)) } else { none }
+}
+
+// `onTrainCollision`: a client says that a carriage ran its player over.
+fn collide(w: mut World, who: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let (damage, number) = (r.i32(), r.i32())
+    if r.short { return }
+    let (m, l) = carriage_numbered(mut w, who, number) else return
+    let now = player(w, who) else return
+    let e = w.contraptions.movers[m].entity
+    _ = hurt(w, now.entity, "create:run_over", f32.nearest(damage), e, e)
+    let there = entity(w, e) else return
+    sound_named(w, l, block_pos(there).center(), "minecraft:entity.player.attack.crit", SOUND_SOURCE_NEUTRAL, 1.0, 0.75, who)
+}
+
+// `AABB.distanceToSqr`.
+fn from_box(b: Aabb, at: Vec3) -> f64 {
+    let x = (b.min.x - at.x).max(at.x - b.max.x).max(0.0)
+    let y = (b.min.y - at.y).max(at.y - b.max.y).max(0.0)
+    let z = (b.min.z - at.z).max(at.z - b.max.z).max(0.0)
+    return x * x + y * y + z * z
+}
+
+// `isWithinEntityInteractionRange`.
+fn reaches_mover(w: World, who: u64, m: Mover, more: f64) -> bool {
+    let now = player(w, who) else return false
+    let there = entity(w, w.contraptions.movers[m].entity) else return false
+    let far = now.entity_reach + more
+    return from_box(bounds(there), Vec3 { x: now.x, y: now.eye_y, z: now.z }) < far * far
+}
+
+// `onTrainRelocation`.
+fn move_train(w: mut World, who: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let id = r.uuid()
+    let (p, look, number, forward) = (r.pos(), r.vec(), r.i32(), r.bool())
+    let curve = if r.bool() { some((r.pos(), r.i32())) } else { none }
+    if r.short { return }
+    let t = named(w, id) else return
+    let (m, l) = carriage_numbered(mut w, who, number) else return
+    if (if let (its, _) = carriage_of(w, m) { its != t } else { true }) { return }
+    let more = f64(w.config.max_track_placement_length * 2)
+    if not reaches(w, who, p, more) or not reaches_mover(w, who, m, more) { return }
+    if not relocate(mut w, t, l, p, curve, forward, look) { return }
+    hint(w, who, colored(translate("create.train.relocate.success"), "green"))
+    for i in 0..w.trains.trains[t].carriages.len() {
+        for one in movers_of(w, t, i) {
+            w.contraptions.movers[one].harmless = 10
+            send_seen(w, one, "create:contraption_relocation", [])
+        }
+    }
+}
+
+// `onTrackGraphRequest`: a client whose copy of a graph differs asks for all of it.
+fn graph_wanted(w: mut World, who: u64, bytes: List<u8>) {
+    w.same()
+    var r = Reader.new(bytes.copy())
+    let net = r.i32()
+    for g in w.trains.networks.values() {
+        if w.trains.graphs[g].net != net { continue }
+        send_graph(w, g, who)
+        return
+    }
+}
+
+// `onTrainMapSyncRequest` does nothing.
+fn map_wanted(w: mut World, _player: u64, _bytes: List<u8>) { w.same() }

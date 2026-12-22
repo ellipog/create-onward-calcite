@@ -1,0 +1,291 @@
+/// How a station makes a train of what stands on its tracks, `StationBlockEntity.assemble`, and how one
+/// comes apart, `Train.disassemble`.
+module trains.assembling
+
+import contraptions.assembly.{take_blocks}
+import contraptions.contraption.{breaks_blocks, free_contraption, round_bounds, start_moving}
+import contraptions.entity.{disassemble, face, new_mover}
+import contraptions.mover.{move_to}
+import contraptions.storage.{new_store, set_cargo}
+import core.entity.{remove, ride, uuid as uuid_of, entity}
+import core.level.{be_of, place_of}
+import core.nbt.{Uuid}
+import core.player.{player_of}
+import core.pos.{Pos, Vec3, Y, clockwise}
+import core.text.{number, translate}
+import core.types.{Be}
+import core.world.{World}
+import data.contraptions.{Con, ON_TRACK, Refusal, Tried}
+import data.curve.{equal}
+import data.trains.{Bogey, Carriage, EdgeH, GraphH, Loc, NodeH, TrainH, Travel}
+import gen.ids
+import trains.bogey.{WHEEL_SPACING, bogey_data, set_bogey_data}
+import trains.cab.{assemble as find_carriage, new_cab}
+import trains.carriage.{bogey_anchor, place_in}
+import trains.cars.{align, any_mover, bind, kept_player, movers_of, saved_rider, take_away}
+import trains.fleet.{add_train, drop_store, hide_train, new_carriage, new_train, remove_train, show_train}
+import trains.graph.{dim_of, direction_of, graph_at, is_turn, links_from, new_uuid, node_at}
+import trains.passing.{find_blocks}
+import trains.shapes.{normal_of, shape_of}
+import trains.stops.{release, reserve, station_at}
+import trains.target.{point_of, track_of, track_state}
+import trains.walk.{connected, elevation}
+
+/// What came of putting a train together: nothing, a train of so many carriages, and whether it breaks
+/// blocks, or what's wrong with which carriage.
+pub enum Built {
+    No
+    Yes(usize, bool)
+    Wrong(Refusal, i32)
+}
+
+fn wrong(key: str, with: List<i32> = [], carriage: i32 = -1) -> Built {
+    return Built.Wrong(Refusal { text: translate("create.train_assembly.{key}", with.map(|n| number(n))) }, carriage)
+}
+
+/// `assemble`: makes a train of the bogeys `refresh` found on the tracks a station's trains leave to, on
+/// `side`. The station has a track.
+pub fn build_train(w: mut World, be: Be, side: i32, who: Uuid) -> Built {
+    let (l, _) = place_of(w, be)
+    let at = w.bes[be].data
+    let found = w.trains.stations.at[at].bogeys.copy() else return Built.No
+    if found.is_empty() or found[0].at != 0 { return wrong("frontmost_bogey_at_station") }
+    let track = track_of(w, be)
+    let rail = track_state(w, be)
+    let up = normal_of(shape_of(rail)).block()
+    let start = end_toward(mut w, l, track, rail, side) else return Built.No
+    var offsets = List<f64>()
+    for i in 0..found.len() {
+        if i > 0 and found[i].at - found[i - 1].at < 3 { return wrong("bogeys_too_close", [i32.wrap(i), i32.wrap(i) + 1]) }
+        offsets.push(f64(found[i].at) + 0.5 - WHEEL_SPACING / 2.0)
+        offsets.push(f64(found[i].at) + 0.5 + WHEEL_SPACING / 2.0)
+    }
+    let (graph, points) = wheels_along(w, start, side, offsets, w.trains.stations.at[at].length * 2 + 40) else return Built.No
+    var cons = List<Con>()
+    let bad = gather(mut w, l, side, track.plus(up), found.map(|b| b.at), mut cons)
+    if let why = bad {
+        for c in cons { free_contraption(mut w, c) }
+        return why
+    }
+    var carriages = List<Carriage>()
+    var spacing = List<i32>()
+    var next = 0usize
+    for c in cons {
+        if next > 0 { spacing.push(found[next].at - found[next - 1].at) }
+        let cab = w.contraptions.all[c].carriage
+        let spots = [w.contraptions.all[c].anchor, w.trains.cabs.at[cab].second ?? w.contraptions.all[c].anchor]
+        let two = w.trains.cabs.at[cab].second != none
+        var bogeys = List<Bogey>()
+        for n in 0..(if two { 2usize } else { 1usize }) {
+            let there = be_of(w, l, spots[n], ids.BLOCK_ENTITY_BOGEY) else continue
+            bogeys.push(Bogey { kind: found[next + n].kind, data: bogey_data(w, there), at: (next + n) * 2 })
+        }
+        let length = if two { found[next + 1].at - found[next].at } else { 0 }
+        carriages.push(new_carriage(mut w, bogeys, length))
+        next += if two { 2 } else { 1 }
+    }
+    for c in cons {
+        take_blocks(mut w, c, l, Pos.zero())
+        round_bounds(mut w, c, Y)
+    }
+    let id = new_uuid(mut w)
+    let t = new_train(mut w, id, some(graph), carriages, spacing, points)
+    w.trains.trains[t].owner = some(who)
+    w.trains.trains[t].double_ended = cons.any(|c| w.trains.cabs.at[w.contraptions.all[c].carriage].astern)
+    let name = w.trains.stations.at[at].old_name.copy()
+    if let before = name {
+        w.trains.trains[t].name = before.copy()
+        w.trains.trains[t].color = w.trains.stations.at[at].old_color
+        w.trains.stations.at[at].old_name = none
+        w.trains.stations.at[at].old_color = 0
+    }
+    var breaks = false
+    for i in 0..cons.len() {
+        if breaks_blocks(w, cons[i]) { breaks = true }
+        set_contraption(mut w, t, i, cons[i], l)
+    }
+    if let p = point_of(w, be) {
+        w.trains.trains[t].station = some(w.trains.points[p].id)
+        reserve(mut w, p, t)
+    }
+    find_blocks(mut w, t, graph)
+    add_train(mut w, t)
+    show_train(w, t)
+    return Built.Yes(cons.len(), breaks)
+}
+
+// The end of a station's track on the side its trains leave to.
+fn end_toward(w: mut World, l: usize, track: Pos, rail: u32, side: i32) -> Loc? {
+    let center = track.corner() + Vec3 { x: 0.5, y: elevation(rail), z: 0.5 }
+    var end: Loc? = none
+    for one in connected(mut w, l, track, rail, true) {
+        if equal((one.loc.vec() - center).normalized().distance_squared(Vec3.unit(side)), 0.0) { end = some(one.loc) }
+    }
+    return end
+}
+
+// Where wheels so far from the end of a track are on its graph, none where they aren't all on it.
+fn wheels_along(w: World, start: Loc, side: i32, offsets: List<f64>, most: i32) -> (GraphH, List<Travel>)? {
+    var points = List<Travel>()
+    var graph: GraphH? = none
+    var second: NodeH? = none
+    var next = start
+    let way = Vec3.unit(side)
+    for j in 0..most {
+        if points.len() == offsets.len() { break }
+        let far = f64(j) / 2.0
+        let here = next
+        next = Loc.at(here.dim, here.vec() + way * 0.5)
+        if graph == none { graph = graph_at(w, here) }
+        let g = graph else continue
+        let node = node_at(w, g, here) else continue
+        while points.len() < offsets.len() and offsets[points.len()] <= far {
+            let from_node = links_from(w, g, node)
+            if second == none {
+                for (other, edge) in from_node {
+                    if is_turn(w, edge) { continue }
+                    if equal(direction_of(w, edge, true).normalized().dot(way), -1.0) { second = some(other) }
+                }
+            }
+            let other = second else return none
+            var edge: EdgeH? = none
+            for (to, e) in from_node {
+                if to == other { edge = some(e) }
+            }
+            let e = edge else return none
+            points.push(Travel { a: some(node), b: some(other), edge: some(e), position: far - offsets[points.len()] })
+        }
+        second = some(node)
+    }
+    if points.len() != offsets.len() or points.is_empty() { return none }
+    return if let g = graph { some((g, points)) } else { none }
+}
+
+// Finds the blocks of each carriage from its first bogey on. Gives what's wrong, if anything is.
+fn gather(w: mut World, l: usize, side: i32, first: Pos, places: List<i32>, cons: mut List<Con>) -> Built? {
+    var driven = false
+    var i = 0usize
+    while i < places.len() {
+        let far = places[i] + 1
+        let c = new_cab(mut w, l, side)
+        cons.push(c)
+        let number_of = i32.wrap(cons.len())
+        let tried = find_carriage(mut w, c, l, first.toward(side, far))
+        let cab = w.contraptions.all[c].carriage
+        if w.trains.cabs.at[cab].ahead { driven = true }
+        w.trains.cabs.at[cab].sound_offset = far
+        match tried {
+            Tried.Yes => {},
+            Tried.No => return some(wrong("nothing_attached", [i32.wrap(i) + 1])),
+            Tried.Refused(why) => return some(Built.Wrong(why.copy(), number_of)),
+        }
+        if let second = w.trains.cabs.at[cab].second {
+            if i + 1 == places.len() or second != first.toward(side, places[i + 1] + 1) { return some(wrong("not_connected_in_order", [], number_of)) }
+            i += 1
+        }
+        i += 1
+    }
+    return if driven { none } else { some(wrong("no_controls")) }
+}
+
+// `Carriage.setContraption`: the carriage takes over what's stored in it and who sits on it. Its entity
+// comes once the train ticks.
+fn set_contraption(w: mut World, t: TrainH, i: usize, c: Con, l: usize) {
+    let empty = w.trains.trains[t].carriages[i].store
+    drop_store(mut w, empty)
+    let store = w.contraptions.all[c].store
+    w.trains.trains[t].carriages[i].store = store
+    set_cargo(mut w, store, true)
+    w.contraptions.all[c].store = new_store(mut w)
+    let cab = w.contraptions.all[c].carriage
+    let m = new_mover(mut w, ON_TRACK, l, c, Vec3.zero())
+    w.contraptions.movers[m].carriage = cab
+    let facing = clockwise(w.trains.cabs.at[cab].side)
+    face(mut w, m, facing)
+    let dim = dim_of(mut w, l)
+    _ = place_in(mut w, t, i, dim)
+    bind(mut w, m, t, i)
+    start_moving(mut w, c)
+    let seats = w.contraptions.all[c].seats.copy()
+    for n in 0..seats.len() {
+        let who = w.contraptions.all[c].sitting.get(seats[n]) else continue
+        let now = entity(w, who) else continue
+        _ = ride(w, who, 0)
+        if player_of(w, who) != 0 {
+            w.trains.trains[t].carriages[i].riders.insert(i32.wrap(n), kept_player(uuid_of(now)))
+            continue
+        }
+        if let kept = saved_rider(w, who) { w.trains.trains[t].carriages[i].riders.insert(i32.wrap(n), kept) }
+        remove(w, who)
+    }
+    w.contraptions.all[c].sitting.clear()
+    let place = place_in(mut w, t, i, dim)
+    align(mut w, t, i, m, place)
+    take_away(mut w, t, i, dim, m, true)
+}
+
+fn straight(v: f32) -> bool { return v.abs() < 1.0e-5 }
+
+/// `canDisassemble`: whether it's all in one dimension, loaded, and stands straight.
+pub fn may_take_apart(w: World, t: TrainH) -> bool {
+    for i in 0..w.trains.trains[t].carriages.len() {
+        if w.trains.trains[t].carriages[i].places.len() > 1 { return false }
+        let m = any_mover(w, t, i) else return false
+        if not straight(w.contraptions.movers[m].pitch) or not straight((w.contraptions.movers[m].yaw % 90.0 + 360.0) % 90.0) { return false }
+    }
+    return true
+}
+
+/// `disassemble`: puts its blocks back along the tracks, from a place on, toward a side.
+pub fn take_apart(w: mut World, t: TrainH, side: i32, p: Pos) -> bool {
+    if not may_take_apart(w, t) { return false }
+    var offset = 1
+    let back = w.trains.trains[t].backwards
+    let count = w.trains.trains[t].carriages.len()
+    var l = 0usize
+    for n in 0..count {
+        let i = if back { count - 1 - n } else { n }
+        let m = any_mover(w, t, i) else return false
+        let c = w.contraptions.movers[m].con else return false
+        l = w.contraptions.movers[m].level
+        let length = w.trains.trains[t].carriages[i].length
+        return_store(mut w, t, i, c)
+        move_to(mut w, m, p.toward(side, if back { offset + length } else { offset }).corner())
+        disassemble(mut w, m)
+        for b in w.trains.trains[t].carriages[i].bogeys.copy() {
+            let at = bogey_anchor(w, t, b.at) else continue
+            if let there = be_of(w, l, at.block(), ids.BLOCK_ENTITY_BOGEY) { set_bogey_data(mut w, there, b.data.copy()) }
+        }
+        offset += length
+        let spaces = w.trains.trains[t].spacing.len()
+        if n < spaces { offset += w.trains.trains[t].spacing[if back { spaces - n - 1 } else { n }] }
+    }
+    if let station = station_at(w, w.trains.trains[t]) {
+        release(mut w, station, t)
+        if let at = w.trains.points[station].pos {
+            if let be = be_of(w, l, at, ids.BLOCK_ENTITY_TRACK_STATION) {
+                w.trains.stations.at[w.bes[be].data].old_name = some(w.trains.trains[t].name.copy())
+                w.trains.stations.at[w.bes[be].data].old_color = w.trains.trains[t].color
+            }
+        }
+    }
+    let id = w.trains.trains[t].id
+    remove_train(mut w, t)
+    hide_train(w, id)
+    return true
+}
+
+// `returnStorageForDisassembly`: what the carriage kept goes back with its blocks.
+fn return_store(w: mut World, t: TrainH, i: usize, c: Con) {
+    let store = w.trains.trains[t].carriages[i].store
+    set_cargo(mut w, store, false)
+    let own_store = w.contraptions.all[c].store
+    drop_store(mut w, own_store)
+    w.contraptions.all[c].store = store
+    w.trains.trains[t].carriages[i].store = new_store(mut w)
+    for m in movers_of(w, t, i) {
+        if w.contraptions.movers[m].con != some(c) { continue }
+        w.trains.cabs.at[w.contraptions.all[c].carriage].store = none
+    }
+}
+

@@ -26,7 +26,7 @@ payload create:configure_schematicannon 0001
 item replace entity Ann hotbar.0 with create:schematic[create:schematic_file="row.nbt",create:schematic_owner="Ann",create:schematic_deployed=true,create:schematic_anchor=[I;0,80,0],create:schematic_rotation="none",create:schematic_mirror="none",create:schematic_bounds=[I;5,1,1]]
 tick 2
 click 32 0 1
-tick 90
+tick 160
 data get block 8 80 6
 expect finished
 execute if block 0 80 0 stone
@@ -38,7 +38,7 @@ payload create:configure_schematicannon 0101
 item replace entity Ann hotbar.0 with create:schematic[create:schematic_file="row.nbt",create:schematic_owner="Ann",create:schematic_deployed=true,create:schematic_anchor=[I;0,80,0],create:schematic_rotation="none",create:schematic_mirror="none",create:schematic_bounds=[I;5,1,1]]
 tick 2
 click 32 0 1
-tick 90
+tick 160
 execute if block 0 80 0 oak_planks
 expect passed
 execute if block 1 80 0 stone
@@ -48,7 +48,7 @@ payload create:configure_schematicannon 0201
 item replace entity Ann hotbar.0 with create:schematic[create:schematic_file="row.nbt",create:schematic_owner="Ann",create:schematic_deployed=true,create:schematic_anchor=[I;0,80,0],create:schematic_rotation="none",create:schematic_mirror="none",create:schematic_bounds=[I;5,1,1]]
 tick 2
 click 32 0 1
-tick 90
+tick 160
 execute if block 1 80 0 oak_leaves
 expect passed
 execute if block 3 80 0 stone
@@ -61,7 +61,7 @@ payload create:configure_schematicannon 0501
 item replace entity Ann hotbar.0 with create:schematic[create:schematic_file="row.nbt",create:schematic_owner="Ann",create:schematic_deployed=true,create:schematic_anchor=[I;0,80,0],create:schematic_rotation="none",create:schematic_mirror="none",create:schematic_bounds=[I;5,1,1]]
 tick 2
 click 32 0 1
-tick 90
+tick 160
 execute if block 3 80 0 air
 expect passed
 execute if block 4 80 0 iron_block

@@ -1,0 +1,381 @@
+/// `content/logistics/packagePort`: what frogports and postboxes have in common, `PackagePortBlockEntity`, and the chain
+/// conveyors and train stations they work with, `PackagePortTarget`.
+module packages.ports
+
+import core.address.{address_of, match_address}
+import core.bytes.{Reader, Writer}
+import core.effects.{sound_named}
+import core.entity.{scatter_all}
+import core.inventory.{fullness, load_slots, new_inv, save_filled, stacks}
+import core.level.{alive, be_at, be_of, loaded, notify, place_of}
+import core.lerp.{Lerped}
+import core.menu.{MENU_PACKAGE_PORT, add_open_count, add_player_slots, add_slots, new_menu, open_menu, quick_between}
+import core.nbt.{Nbt, text_tag}
+import core.player.{held, hint, hold, is_stand_in, level_with, send_payload, sneaking}
+import core.pos.{Pos, Vec3}
+import core.stack.{component_nbt, with_component}
+import core.text.{lang, literal}
+import core.types.{Be, EMPTY, Stack}
+import core.values.{configured}
+import core.world.{Inv, InvKind, MenuKind, SUCCESS, TRY_EMPTY, Use, World}
+import data.packages.{ChainPort, Port, PortTarget}
+import gen.ids
+import gen.items
+import items.attributes.{plain_text}
+import kinetics.network.{speed}
+import packages.boxes.{is_box}
+import packages.chains.{add_looping, add_port, add_travelling, conveyor_at, hang, has_room_for, package_place, port_here, remove_port, stats}
+import std.nbt.{Tag}
+import trains.target.{point_of}
+
+/// The row of `w.inv_kinds` for `PackagePortInventory`.
+const KIND_PORT: u32 = 152
+const PORT_SLOTS: usize = 18
+
+const CLIPBOARD_CONTENT: str = "create:clipboard_content"
+/// How many lines a page may have for another to go on it.
+const FULL_PAGE: usize = 11
+
+pub fn register(w: mut World) {
+    w.inv_kinds[usize(KIND_PORT)] = InvKind { may_put: some(may_put), may_take: some(may_take), changed: some(inventory_changed) }
+    w.menu_kinds[usize(MENU_PACKAGE_PORT)] = MenuKind { may_put: some(slot_takes), quick: some(quick) }
+    w.packets.insert("create:place_package_port", placement_packet)
+    w.packets.insert("create:package_port_configuration", configuration_packet)
+}
+
+fn is_port(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_PACKAGE_FROGPORT or w.bes[be].kind == ids.BLOCK_ENTITY_PACKAGE_POSTBOX }
+
+pub fn port_inv(w: World, be: Be) -> Inv { return Inv.Own(w.packages.ports.at[w.bes[be].data].inv) }
+
+/// `getFilterString`: none for one that takes no packages.
+pub fn filter_text(w: World, be: Be) -> String? {
+    let i = w.bes[be].data
+    return if w.packages.ports.at[i].accepts { some(w.packages.ports.at[i].address.copy()) } else { none }
+}
+
+/// Whether it takes packages and a stack is one of them.
+pub fn is_for(w: mut World, be: Be, s: Stack) -> bool {
+    let filter = filter_text(w, be) else return false
+    let address = address_of(w, s)
+    return match_address(mut w, address, filter)
+}
+
+// The inventory
+
+fn owner(w: World, inv: Inv) -> Be? {
+    let Inv.Own(i) = inv else return none
+    let be = w.invs.at[i].owner else return none
+    return if w.bes.contains(be) { some(be) } else { none }
+}
+
+// Others put packages in for elsewhere and take those for here. With `sendMode` it's the other way around.
+fn may_put(w: mut World, inv: Inv, _slot: usize, s: Stack) -> bool {
+    let be = owner(w, inv) else return false
+    return is_box(s) and is_for(mut w, be, s) != w.packages.ports.at[w.bes[be].data].receives
+}
+
+fn may_take(w: mut World, inv: Inv, _slot: usize, s: Stack) -> bool {
+    let be = owner(w, inv) else return false
+    return is_for(mut w, be, s) == w.packages.ports.at[w.bes[be].data].receives
+}
+
+fn inventory_changed(w: mut World, inv: Inv) { if let be = owner(w, inv) { told(mut w, be) } }
+
+/// `sendMode`, and with false `receiveMode`.
+pub fn sending(w: mut World, be: Be, on: bool) { w.packages.ports.at[w.bes[be].data].receives = not on }
+
+/// `isBackedUp`.
+pub fn is_full(w: World, be: Be) -> bool { return w.invs.at[w.packages.ports.at[w.bes[be].data].inv].slots.all(|s| not s.is_empty()) }
+
+pub fn items_at(w: mut World, be: Be, _side: i32) -> Inv {
+    w.same()
+    return port_inv(w, be)
+}
+
+/// `getComparatorOutput`.
+pub fn analog(w: mut World, l: usize, p: Pos, _s: u32) -> i32 {
+    let be = be_at(w, l, p) else return 0
+    if not is_port(w, be) { return 0 }
+    let inv = port_inv(w, be)
+    return fullness(mut w, inv)
+}
+
+// The block entity
+
+/// The data of a port, with what's told of the first who opens it and the last who closes it.
+pub fn add_data(w: mut World, be: Be, opened: fn(mut World, Be, bool)? = none) {
+    let inv = new_inv(mut w, PORT_SLOTS, KIND_PORT, some(be))
+    w.bes[be].data = w.packages.ports.add(Port { address: String(), inv: inv, progress: Lerped {} })
+    add_open_count(mut w, be, opened)
+}
+
+pub fn free(w: mut World, at: usize) {
+    w.invs.give_back(w.packages.ports.at[at].inv)
+    w.packages.ports.give_back(at)
+}
+
+/// `notifyUpdate`. A postbox keeps what it holds with its station, `setChanged`.
+pub fn told(w: mut World, be: Be) {
+    if let station = w.packages.ports.at[w.bes[be].data].tracked {
+        if let class = w.links.mail {
+            let (p, inv) = (w.bes[be].pos, port_inv(w, be))
+            if w.trains.points.contains(station) { (class.save)(mut w, station, p, inv) }
+        }
+    }
+    notify(mut w, be)
+}
+
+pub fn lazy_tick(w: mut World, be: Be) { attach(mut w, be) }
+
+/// `destroy`.
+pub fn destroyed(w: mut World, be: Be) {
+    detach(mut w, be)
+    let (l, p) = place_of(w, be)
+    let inv = port_inv(w, be)
+    let there = stacks(mut w, inv)
+    w.invs.at[w.packages.ports.at[w.bes[be].data].inv].slots = [EMPTY; PORT_SLOTS]
+    scatter_all(mut w, l, p, there)
+}
+
+/// `write` of a `PackagePortBlockEntity`.
+pub fn write(w: World, be: Be, n: mut Nbt) {
+    let i = w.bes[be].data
+    if let t = w.packages.ports.at[i].target {
+        var one = Nbt.new()
+        one.put("type", text_tag(if t.station { "create:train_station" } else { "create:chain_conveyor" }))
+        one.put_pos("relative_pos", t.at)
+        if not t.station {
+            one.put_f32("chain_pos", t.place)
+            if let c = t.connection { one.put_pos("connection", c) }
+            one.put_bool("flipped", t.flipped)
+        }
+        n.put_compound("Target", one)
+    }
+    n.put_text("AddressFilter", w.packages.ports.at[i].address.copy())
+    n.put_bool("AcceptsPackages", w.packages.ports.at[i].accepts)
+    n.put("Inventory", save_filled(w, w.packages.ports.at[i].inv))
+}
+
+/// `read` of a `PackagePortBlockEntity`.
+pub fn read(w: mut World, be: Be, n: Nbt) {
+    let i = w.bes[be].data
+    let inv = w.packages.ports.at[i].inv
+    load_slots(mut w, inv, n.get("Inventory"))
+    w.packages.ports.at[i].target = read_target(n.compound("Target"))
+    w.packages.ports.at[i].address = n.text("AddressFilter")
+    w.packages.ports.at[i].accepts = n.bool("AcceptsPackages")
+}
+
+fn read_target(n: Nbt) -> PortTarget? {
+    let at = n.find_pos("relative_pos") else return none
+    return match n.text("type") {
+        "create:train_station" => some(PortTarget { station: true, at: at }),
+        "create:chain_conveyor" => some(PortTarget { station: false, at: at, place: n.f32("chain_pos"), connection: n.find_pos("connection"), flipped: n.bool("flipped") }),
+        _ => none,
+    }
+}
+
+// What it works with
+
+// The chain conveyor or the station, where that's loaded.
+fn target_entity(w: World, be: Be, t: PortTarget) -> Be? {
+    let (l, p) = place_of(w, be)
+    return be_of(w, l, p.plus(t.at), if t.station { ids.BLOCK_ENTITY_TRACK_STATION } else { ids.BLOCK_ENTITY_CHAIN_CONVEYOR })
+}
+
+/// `PackagePortTarget.register`: what it works with learns which packages it takes.
+pub fn attach(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let t = w.packages.ports.at[i].target else return
+    let there = target_entity(w, be, t) else return
+    let (l, p) = place_of(w, be)
+    if t.station {
+        let station = point_of(w, there) else return
+        w.packages.ports.at[i].tracked = some(station)
+        let class = w.links.mail else return
+        let (address, inv) = (w.packages.ports.at[i].address.copy(), port_inv(w, be))
+        (class.attach)(mut w, station, p, address, inv)
+        return
+    }
+    var now = t
+    var conveyor = there
+    if let c = t.connection {
+        // It moves the other way: the port goes on to the chain that's beside this one.
+        if (speed(w, there) < 0.0) != t.flipped {
+            detach(mut w, be)
+            let other = conveyor_at(w, l, w.bes[there].pos.plus(c)) else return
+            if let s = stats(mut w, there, c) { now.place = s.length - now.place }
+            now.connection = some(c.times(-1))
+            now.flipped = not now.flipped
+            now.at = w.bes[other].pos.minus(p)
+            w.packages.ports.at[i].target = some(now)
+            conveyor = other
+            told(mut w, be)
+        }
+    }
+    let k = w.bes[conveyor].data
+    if let c = now.connection { if not w.packages.conveyors.at[k].connections.contains(c) { return } }
+    let filter = filter_text(w, be) else return
+    port_here(mut w.packages.conveyors.at[k], filter, now.connection)
+    add_port(mut w.packages.conveyors.at[k], now.at.times(-1), ChainPort { at: now.place, connection: now.connection, filter: filter })
+}
+
+/// `PackagePortTarget.deregister`.
+pub fn detach(w: mut World, be: Be) {
+    let t = w.packages.ports.at[w.bes[be].data].target else return
+    let there = target_entity(w, be, t) else return
+    if not t.station {
+        let filter = filter_text(w, be)
+        remove_port(mut w.packages.conveyors.at[w.bes[there].data], t.at.times(-1), filter)
+        return
+    }
+    let station = point_of(w, there) else return
+    let p = w.bes[be].pos
+    if let class = w.links.mail { (class.remove)(mut w, station, p) }
+}
+
+/// `PackagePortTarget.export`: hangs a package on the chain. With `simulate` it only says whether it could.
+pub fn hand_over(w: mut World, be: Be, box: Stack, simulate: bool) -> bool {
+    let t = w.packages.ports.at[w.bes[be].data].target else return false
+    if t.station { return false }
+    let there = target_entity(w, be, t) else return false
+    if let c = t.connection { if not w.packages.conveyors.at[w.bes[there].data].connections.contains(c) { return false } }
+    if simulate { return speed(w, there) != 0.0 and has_room_for(w, there, t.connection) }
+    let h = hang(mut w, t.place, box)
+    if let c = t.connection { return add_travelling(mut w, there, h, c) }
+    add_looping(mut w, there, h)
+    return true
+}
+
+// `getExactTargetLocation`.
+fn target_place(w: mut World, be: Be, t: PortTarget) -> Vec3? {
+    if t.station { return some(w.bes[be].pos.plus(t.at).center()) }
+    let there = target_entity(w, be, t) else return none
+    return package_place(mut w, there, t.place, t.connection)
+}
+
+// Players
+
+/// Has the client that placed a port say what it works with, `PackagePortPlacementRequestPacket`.
+pub fn ask_target(w: World, u: Use) {
+    if u.player == 0 or is_stand_in(u.player) { return }
+    var out = Writer.new()
+    out.pos(u.pos)
+    send_payload(w, u.player, "create:s_place_package_port", out.bytes)
+}
+
+/// `use`.
+pub fn use_port(w: mut World, player: u64, be: Be) -> i32 {
+    if player == 0 { return TRY_EMPTY }
+    let i = w.bes[be].data
+    let s = held(mut w, player)
+    if w.bes[be].kind == ids.BLOCK_ENTITY_PACKAGE_FROGPORT and not w.packages.ports.at[i].goggles and s.is(items.GOGGLES) {
+        w.packages.ports.at[i].goggles = true
+        told(mut w, be)
+        sound_named(w, w.bes[be].level, w.bes[be].pos.center(), "minecraft:item.armor.equip_gold", 0, 0.5, 1.0)
+        return SUCCESS
+    }
+    if sneaking(w, player) or is_stand_in(player) { return TRY_EMPTY }
+    if s.is(items.CLIPBOARD) {
+        note_address(mut w, player, be, s)
+        return SUCCESS
+    }
+    open(mut w, player, be)
+    return SUCCESS
+}
+
+// `addAddressToClipboard`.
+fn note_address(w: mut World, player: u64, be: Be, s: Stack) {
+    let address = w.packages.ports.at[w.bes[be].data].address.copy()
+    if address.trim().is_empty() { return }
+    var content = component_nbt(w, s, CLIPBOARD_CONTENT)
+    var pages = content.list("pages").map(|t| lines_of(t))
+    for page in pages {
+        for line in page {
+            let there = plain_text(Nbt.of(line.copy()).get("text") ?? text_tag(""))
+            if there == "#{address}" or there == "# {address}" { return }
+        }
+    }
+    var line = Nbt.new()
+    line.put_bool("checked", false)
+    line.put_compound("text", literal("#{address}"))
+    line.put_compound("icon", Nbt.new())
+    line.put_i32("item_amount", 0)
+    if let at = pages.position(|page| page.len() <= FULL_PAGE) { pages[at].push(line.tag()) } else { pages.push([line.tag()]) }
+    hint(w, player, lang("clipboard.address_added", [literal(address)]))
+    if content.is_empty() {
+        content.put_bool("read_only", false)
+        content.put_i32("previously_opened_page", 0)
+    }
+    content.put_list("pages", pages.map(|page| Tag.List(page.copy())))
+    content.put("type", text_tag("written"))
+    let now = with_component(mut w, s, CLIPBOARD_CONTENT, content.tag())
+    hold(mut w, player, 0, now)
+}
+
+fn lines_of(t: Tag) -> List<Tag> { return if let Tag.List(all) = t { all.copy() } else { [] } }
+
+fn open(w: mut World, player: u64, be: Be) {
+    var m = new_menu(player, MENU_PACKAGE_PORT, some(be))
+    add_slots(mut m, port_inv(w, be), 0, PORT_SLOTS)
+    add_player_slots(mut m)
+    var out = Writer.new()
+    out.pos(w.bes[be].pos)
+    _ = open_menu(mut w, m, literal(""), out.bytes)
+}
+
+// A player may put in any package.
+fn slot_takes(w: mut World, m: usize, slot: usize, s: Stack) -> bool {
+    w.same()
+    return w.menus[m].slots[slot].mine or is_box(s)
+}
+
+fn quick(w: mut World, m: usize, slot: usize) -> Stack { return quick_between(mut w, m, slot, PORT_SLOTS) }
+
+// Packets
+
+// `onPackagePortPlacement`: the client says what the port it placed works with.
+fn placement_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let kind = r.varint()
+    var t = PortTarget { station: kind == i32.wrap(ids.PACKAGE_PORT_TARGET_TRAIN_STATION), at: r.pos() }
+    if not t.station {
+        t.place = r.f32()
+        t.connection = if r.bool() { some(r.pos()) } else { none }
+        t.flipped = r.bool()
+    }
+    let p = r.pos()
+    if r.short or kind < 0 or kind > 1 or t.place != t.place { return }
+    let l = level_with(mut w, player)
+    if not loaded(w, l, p) { return }
+    let be = be_at(w, l, p) else return
+    // `canSupport`
+    if w.bes[be].kind != (if t.station { ids.BLOCK_ENTITY_PACKAGE_POSTBOX } else { ids.BLOCK_ENTITY_PACKAGE_FROGPORT }) { return }
+    let place_at = target_place(mut w, be, t) else return
+    if not place_at.close_to(p.corner() + Vec3 { x: 0.5, y: 0.0, z: 0.5 }, f64(w.config.package_port_range) + 2.0) { return }
+    // `setup`
+    if not t.station { if let there = target_entity(w, be, t) { t.flipped = speed(w, there) < 0.0 } }
+    w.packages.ports.at[w.bes[be].data].target = some(t)
+    told(mut w, be)
+    _ = use_port(mut w, player, be)
+}
+
+// `onPackagePortConfiguration`.
+fn configuration_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let address = r.text()
+    let accepts = r.bool()
+    if r.short { return }
+    let be = configured(mut w, player, p) else return
+    if not is_port(w, be) { return }
+    let i = w.bes[be].data
+    if w.packages.ports.at[i].address != address or w.packages.ports.at[i].accepts != accepts {
+        w.packages.ports.at[i].address = address
+        w.packages.ports.at[i].accepts = accepts
+        // `filterChanged`
+        detach(mut w, be)
+        attach(mut w, be)
+    }
+    if alive(w, be) { told(mut w, be) }
+}

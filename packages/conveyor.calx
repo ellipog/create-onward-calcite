@@ -1,0 +1,589 @@
+/// `content/kinetics/chainConveyor`: chain conveyors, whose wheels turn each other by chains and carry packages along them,
+/// and players who ride those.
+module packages.conveyor
+
+import core.address.{address_of, match_address}
+import core.bytes.{Reader, Writer}
+import core.effects.{sound_named}
+import core.entity.{not_floating, set_field}
+import core.level.{alive, block, loaded, notify, place_of}
+import core.nbt.{Nbt, Uuid, paired, pos_of, pos_tag}
+import core.player.{body, creative, feet_of, give, hand_slot, held, hold, players, send_payload, set_stack_in, stack_in, uuid}
+import core.pos.{Pos, Y, axis_of}
+import core.stack.{load_tag, save_tag, unstream}
+import core.state.{AIR, default_state}
+import core.types.{Be, Stack}
+import core.values.{configured}
+import core.world.{BlockClass, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import calcite.{LIVE_FIELD_FALL_DISTANCE}
+import contraptions.transform.{apply_in_place}
+import data.contraptions.{Transform}
+import data.packages.{ChainPort, Conveyor, Hung, Route}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.vanilla_items
+import kinetics.blocks.{pick_up}
+import kinetics.network.{speed}
+import packages.boxes.{is_box}
+import packages.chains.{OFF_BRANCH, add_looping, add_travelling, advertise, age_routes, chain_cost, chain_gone, connect, conveyor_at, disconnect, drop_hung, exit_for, hang, has_room_for, has_room_on_wheel, prepare, should_advertise, stats, wrapped}
+import packages.frogport.{await_package, frogport_at, is_busy, start}
+import packages.ports.{is_full}
+import std.math
+import std.nbt.{Tag}
+
+/// How many ticks a player rides on without their client saying so.
+const RIDE_TICKS: i32 = 20
+
+const OFFHAND: u32 = 40
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.CHAIN_CONVEYOR)] = BlockClass {
+        placement: some(place),
+        use_item: some(use_item),
+        before_break: some(before_break),
+        wrenchable: true,
+        sneak_wrench: some(sneak_wrench),
+        shaft: some(has_shaft),
+        axis: some(upright),
+        impact: 1.0,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_CHAIN_CONVEYOR)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        before: some(before),
+        tick: some(tick),
+        lazy_tick: some(prepare),
+        destroyed: some(destroyed),
+        write: some(write),
+        read: some(read),
+        safe: some(write_safe),
+        ratio: some(ratio),
+        reaches: some(reaches),
+        transform: some(transform),
+    }
+    w.links.chain_moved = some(chain_moved)
+    w.links.looping_packages = some(looping_packages)
+    w.hooks.server_tick.push(tick_riders)
+    w.packets.insert("create:chain_conveyor_connection", connection_packet)
+    w.packets.insert("create:chain_conveyor_riding", riding_packet)
+    w.packets.insert("create:chain_package_interaction", interaction_packet)
+}
+
+// The block
+
+fn upright(_s: u32) -> i32 { return Y }
+
+fn has_shaft(_w: World, _at: usize, _p: Pos, _s: u32, d: i32) -> bool { return axis_of(d) == Y }
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    for x in -1i32..2 {
+        for z in -1i32..2 { if block(w, u.level, u.pos.offset(x, 0, z)) == blocks.CHAIN_CONVEYOR { return AIR } }
+    }
+    return default_state(blocks.CHAIN_CONVEYOR)
+}
+
+// Chains and frogports are the client's to put on it.
+fn use_item(w: mut World, u: Use) -> i32 {
+    w.same()
+    return if u.stack.is(vanilla_items.IRON_CHAIN) or u.stack.is(items.PACKAGE_FROGPORT) { SUCCESS } else { TRY_EMPTY }
+}
+
+fn before_break(w: mut World, l: usize, p: Pos, _s: u32, player: u64) {
+    if not creative(w, player) { return }
+    if let be = conveyor_at(w, l, p) { w.packages.conveyors.at[w.bes[be].data].no_drops = true }
+}
+
+fn sneak_wrench(w: mut World, u: Use) -> i32 {
+    if u.player == 0 { return pick_up(mut w, u) }
+    if let be = conveyor_at(w, u.level, u.pos) {
+        let i = w.bes[be].data
+        w.packages.conveyors.at[i].no_drops = true
+        if not creative(w, u.player) {
+            for c in positions(w.packages.conveyors.at[i]) { give_chains(mut w, u.player, chain_cost(c)) }
+        }
+    }
+    return pick_up(mut w, u)
+}
+
+fn give_chains(w: mut World, player: u64, many: i32) {
+    var n = many
+    while n > 0 {
+        give(mut w, player, Stack.new(vanilla_items.IRON_CHAIN).of_count(n.min(64)))
+        n -= 64
+    }
+}
+
+fn positions(c: Conveyor) -> List<Pos> {
+    var out = List<Pos>()
+    for p in c.connections { out.push(p) }
+    return out
+}
+
+fn carrying(c: Conveyor) -> List<Pos> {
+    var out = List<Pos>()
+    for (p, _) in c.travelling { out.push(p) }
+    return out
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.packages.conveyors.add(Conveyor {
+        connections: LinkedSet<Pos>(),
+        loop_ports: LinkedMap<Pos, ChainPort>(),
+        travel_ports: LinkedMap<Pos, ChainPort>(),
+        routes: List<Route>(),
+        looping: List<Hung>(),
+        travelling: LinkedMap<Pos, List<Hung>>(),
+    })
+}
+
+fn free(w: mut World, at: usize) { w.packages.conveyors.give_back(at) }
+
+// `propagateRotationTo`.
+fn ratio(w: World, from: Be, to: Be, _by_axis: bool, _by_cogs: bool) -> f32 {
+    let c = w.bes[to].pos.minus(w.bes[from].pos)
+    return if w.bes[to].kind == ids.BLOCK_ENTITY_CHAIN_CONVEYOR and w.packages.conveyors.at[w.bes[from].data].connections.contains(c) { 1.0 } else { 0.0 }
+}
+
+fn reaches(w: World, be: Be, out: mut List<Pos>) { for c in w.packages.conveyors.at[w.bes[be].data].connections { out.push(w.bes[be].pos.plus(c)) } }
+
+// The chains that broke are shown to clients once.
+fn before(w: mut World, be: Be) { if not w.bes[be].stale { w.packages.conveyors.at[w.bes[be].data].gone = none } }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.packages.conveyors.at[i].check {
+        w.packages.conveyors.at[i].check = false
+        drop_invalid(mut w, be)
+    }
+    let v = speed(w, be) / 360.0
+    let was_reversed = w.packages.conveyors.at[i].reversed
+    prepare(mut w, be)
+    age_routes(mut w.packages.conveyors.at[i])
+    if should_advertise(w.packages.conveyors.at[i]) {
+        let (l, p) = place_of(w, be)
+        for c in positions(w.packages.conveyors.at[i]) { if let other = conveyor_at(w, l, p.plus(c)) { advertise(mut w, be, c, other) } }
+        w.packages.conveyors.at[i].changed = false
+        w.packages.conveyors.at[i].updated = 0
+    }
+    if v == 0.0 { return }
+    if was_reversed != w.packages.conveyors.at[i].reversed { turn_back(mut w, be) }
+    travel(mut w, be, v.abs())
+    go_round(mut w, be, v / (f32.nearest(math.PI) * 1.5) * 360.0)
+}
+
+// It turns the other way: what's on the way to another is on the way from it now, on the chain beside.
+fn turn_back(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    for c in carrying(w.packages.conveyors.at[i]) {
+        let other = conveyor_at(w, l, p.plus(c)) else continue
+        let length = f32.nearest(c.corner().length()) - 22.0 / 16.0
+        var stay = List<Hung>()
+        for h in w.packages.conveyors.at[i].travelling[c].copy() {
+            if h.flipped {
+                stay.push(h)
+                continue
+            }
+            var back = h
+            back.flipped = true
+            back.at = length - h.at
+            _ = add_travelling(mut w, other, back, c.times(-1))
+        }
+        w.packages.conveyors.at[i].travelling.insert(c, stay)
+    }
+    notify(mut w, be)
+}
+
+// The packages on the way to others go on by `by` blocks.
+fn travel(w: mut World, be: Be, by: f32) {
+    let i = w.bes[be].data
+    if w.packages.conveyors.at[i].travelling.is_empty() { return }
+    let (l, p) = place_of(w, be)
+    let way: f32 = if w.packages.conveyors.at[i].reversed { -1.0 } else { 1.0 }
+    for c in carrying(w.packages.conveyors.at[i]) {
+        let all = w.packages.conveyors.at[i].travelling[c].copy()
+        if all.is_empty() { continue }
+        let s = stats(mut w, be, c) else continue
+        w.packages.conveyors.at[i].travelling.insert(c, [])
+        let ports = ports_of(w.packages.conveyors.at[i].travel_ports, c)
+        var stay = List<Hung>()
+        for h in all {
+            var now = h
+            now.flipped = false
+            now.at = (h.at + by).min(s.length)
+            let ahead = (now.at + by * 4.0).min(s.length)
+            var taken = false
+            for (at, port) in ports {
+                if h.at > port.at { continue }
+                let near = now.at < port.at
+                if near and ahead < port.at { continue }
+                if not is_at(mut w, now, port) { continue }
+                if near {
+                    await_at(mut w, l, p.plus(at))
+                    continue
+                }
+                if not hand_to(mut w, l, p.plus(at), now) { continue }
+                taken = true
+                break
+            }
+            if taken {
+                notify(mut w, be)
+                continue
+            }
+            if now.at < s.length {
+                stay.push(now)
+                continue
+            }
+            let other = conveyor_at(w, l, p.plus(c)) else {
+                stay.push(now)
+                continue
+            }
+            now.at = wrapped(s.angle + 180.0 + 2.0 * OFF_BRANCH * way)
+            add_looping(mut w, other, now)
+            notify(mut w, be)
+        }
+        w.packages.conveyors.at[i].travelling.insert(c, stay)
+    }
+}
+
+// The packages on the wheel go round by so many degrees.
+fn go_round(w: mut World, be: Be, by: f32) {
+    let i = w.bes[be].data
+    if w.packages.conveyors.at[i].looping.is_empty() { return }
+    let (l, p) = place_of(w, be)
+    let reversed = w.packages.conveyors.at[i].reversed
+    let all = w.packages.conveyors.at[i].looping.copy()
+    var ports = List<(Pos, ChainPort)>()
+    for (at, port) in w.packages.conveyors.at[i].loop_ports { ports.push((at, port.copy())) }
+    let ways = positions(w.packages.conveyors.at[i])
+    var stay = List<Hung>()
+    for h in all {
+        var now = h
+        now.flipped = false
+        now.at = wrapped(h.at + by)
+        let ahead = wrapped(now.at + by * 4.0)
+        var taken = false
+        for (at, port) in ports {
+            let near = not crossed(now.at, h.at, port.at, reversed)
+            if near and not crossed(ahead, h.at, port.at, reversed) { continue }
+            if not is_at(mut w, now, port) { continue }
+            if near {
+                await_at(mut w, l, p.plus(at))
+                continue
+            }
+            if not hand_to(mut w, l, p.plus(at), now) { continue }
+            taken = true
+            break
+        }
+        if taken {
+            notify(mut w, be)
+            continue
+        }
+        for c in ways {
+            if let other = conveyor_at(w, l, p.plus(c)) { if not has_room_on_wheel(w, other) { continue } }
+            let s = stats(mut w, be, c) else continue
+            if not crossed(now.at, h.at, s.angle, reversed) or exit_for(mut w, be, now.box) != c { continue }
+            now.at = 0.0
+            _ = add_travelling(mut w, be, now, c)
+            taken = true
+            break
+        }
+        if not taken { stay.push(now) }
+    }
+    w.packages.conveyors.at[i].looping = stay
+}
+
+// The ports along a connection.
+fn ports_of(all: LinkedMap<Pos, ChainPort>, c: Pos) -> List<(Pos, ChainPort)> {
+    var out = List<(Pos, ChainPort)>()
+    for (at, port) in all { if port.connection == some(c) { out.push((at, port.copy())) } }
+    return out
+}
+
+fn is_at(w: mut World, h: Hung, port: ChainPort) -> bool {
+    let address = address_of(w, h.box)
+    return match_address(mut w, address, port.filter)
+}
+
+// `getShortestAngleDiff`.
+fn turn_between(from: f32, to: f32) -> f32 { return f32.nearest(((f64(to) % 360.0 - f64(from) % 360.0) % 360.0 + 540.0) % 360.0 - 180.0) }
+
+fn sign(v: f32) -> i32 { return if v > 0.0 { 1 } else if v < 0.0 { -1 } else { 0 } }
+
+/// `loopThresholdCrossed`: whether going from `was` to `now` passes an angle.
+fn crossed(now: f32, was: f32, angle: f32, reversed: bool) -> bool {
+    let (before_it, after_it) = (sign(turn_between(angle, was)), sign(turn_between(angle, now)))
+    return if reversed { before_it > after_it } else { before_it < after_it }
+}
+
+// `exportToPort`.
+fn hand_to(w: mut World, l: usize, p: Pos, h: Hung) -> bool {
+    let port = frogport_at(w, l, p) else return false
+    if is_busy(w, port) or is_full(w, port) { return false }
+    start(mut w, port, h.box, false)
+    return true
+}
+
+// `notifyPortToAnticipate`.
+fn await_at(w: mut World, l: usize, p: Pos) { if let port = frogport_at(w, l, p) { await_package(mut w, port) } }
+
+// `removeInvalidConnections`.
+fn drop_invalid(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    var any = false
+    for c in positions(w.packages.conveyors.at[i]) {
+        if not loaded(w, l, p.plus(c)) { continue }
+        if let other = conveyor_at(w, l, p.plus(c)) { if w.packages.conveyors.at[w.bes[other].data].connections.contains(c.times(-1)) { continue } }
+        w.packages.conveyors.at[i].connections.remove(c)
+        any = true
+    }
+    if any { notify(mut w, be) }
+}
+
+// `notifyConnectedToValidate`.
+fn chain_moved(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    if w.bes[be].kind != ids.BLOCK_ENTITY_CHAIN_CONVEYOR { return }
+    for c in positions(w.packages.conveyors.at[w.bes[be].data]) {
+        if let other = conveyor_at(w, l, p.plus(c)) { w.packages.conveyors.at[w.bes[other].data].check = true }
+    }
+}
+
+fn looping_packages(w: World, be: Be) -> List<Stack> {
+    if w.bes[be].kind != ids.BLOCK_ENTITY_CHAIN_CONVEYOR { return [] }
+    return w.packages.conveyors.at[w.bes[be].data].looping.map(|h| h.box)
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    let drops = not w.packages.conveyors.at[i].no_drops
+    for c in positions(w.packages.conveyors.at[i]) {
+        chain_gone(mut w, be, c, drops, false)
+        if let other = conveyor_at(w, l, p.plus(c)) { _ = disconnect(mut w, other, p) }
+    }
+    for h in w.packages.conveyors.at[i].looping.copy() { drop_hung(mut w, be, h, none) }
+    for c in carrying(w.packages.conveyors.at[i]) {
+        for h in w.packages.conveyors.at[i].travelling[c].copy() { drop_hung(mut w, be, h, some(c)) }
+    }
+    w.packages.conveyors.at[i].looping.clear()
+    w.packages.conveyors.at[i].travelling.clear()
+}
+
+fn write_safe(w: World, be: Be, n: mut Nbt) { n.put_positions("Connections", positions(w.packages.conveyors.at[w.bes[be].data])) }
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let i = w.bes[be].data
+    if client { if let c = w.packages.conveyors.at[i].gone { n.put_pos("DestroyEffect", c) } }
+    write_safe(w, be, mut n)
+    var keys = List<Tag>()
+    var values = List<Tag>()
+    for (c, all) in w.packages.conveyors.at[i].travelling {
+        keys.push(pos_tag(c))
+        values.push(Tag.List(all.map(|h| hung_tag(w, h, client))))
+    }
+    n.put("TravellingPackages", paired(keys, values))
+    n.put_list("LoopingPackages", w.packages.conveyors.at[i].looping.map(|h| hung_tag(w, h, client)))
+}
+
+fn hung_tag(w: World, h: Hung, client: bool) -> Tag {
+    var n = Nbt.new()
+    n.put_f32("Position", h.at)
+    n.put("Item", save_tag(w, h.box))
+    if client { n.put_i32("NetID", h.id) }
+    return n.tag()
+}
+
+fn read_hung(w: mut World, t: Tag) -> Hung {
+    let n = Nbt.of(t.copy())
+    let box = load_tag(mut w, n.compound("Item").tag())
+    let id = n.i32("NetID")
+    return if id > 0 { Hung { at: n.f32("Position"), box: box, id: id } } else { hang(mut w, n.f32("Position"), box) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let i = w.bes[be].data
+    w.packages.conveyors.at[i].connections.clear()
+    w.packages.conveyors.at[i].travelling.clear()
+    w.packages.conveyors.at[i].looping.clear()
+    for c in n.positions("Connections") { w.packages.conveyors.at[i].connections.insert(c) }
+    let travelling = n.compound("TravellingPackages")
+    let (keys, values) = (travelling.list("Keys"), travelling.list("Values"))
+    if keys.len() == values.len() {
+        for k in 0..keys.len() {
+            let c = pos_of(keys[k]) else continue
+            let Tag.List(all) = values[k] else continue
+            var there = List<Hung>()
+            for t in all { there.push(read_hung(mut w, t)) }
+            w.packages.conveyors.at[i].travelling.insert(c, there)
+        }
+    }
+    for t in n.list("LoopingPackages") {
+        let h = read_hung(mut w, t)
+        w.packages.conveyors.at[i].looping.push(h)
+    }
+    w.packages.conveyors.at[i].stats = none
+}
+
+fn transform(w: mut World, be: Be, t: Transform) {
+    let i = w.bes[be].data
+    if w.packages.conveyors.at[i].connections.is_empty() { return }
+    var connections = LinkedSet<Pos>()
+    for c in w.packages.conveyors.at[i].connections { connections.insert(turned(t, c)) }
+    var travelling = LinkedMap<Pos, List<Hung>>()
+    for (c, all) in w.packages.conveyors.at[i].travelling { travelling.insert(turned(t, c), all.copy()) }
+    w.packages.conveyors.at[i].connections = connections
+    w.packages.conveyors.at[i].travelling = travelling
+    w.packages.conveyors.at[i].stats = none
+    notify(mut w, be)
+}
+
+fn turned(t: Transform, c: Pos) -> Pos { return apply_in_place(t, c.center()).block() }
+
+// Players
+
+// `getChainsFromInventory`: takes chains out of what a player has, what's in their hands last. False where there are too few,
+// and then nothing goes.
+fn take_chains(w: mut World, player: u64, cost: i32) -> bool {
+    let hand = hand_slot(w, player, 0)
+    var order = List<u32>()
+    for slot in 0u32..36 { if slot != hand { order.push(slot) } }
+    order.push(hand)
+    order.push(OFFHAND)
+    var there = 0
+    for slot in order {
+        let s = stack_in(mut w, player, slot)
+        if s.is(vanilla_items.IRON_CHAIN) { there += s.count }
+    }
+    if there < cost { return false }
+    var left = cost
+    for slot in order {
+        if left == 0 { break }
+        let s = stack_in(mut w, player, slot)
+        if not s.is(vanilla_items.IRON_CHAIN) { continue }
+        let n = s.count.min(left)
+        set_stack_in(mut w, player, slot, s.less(n))
+        left -= n
+    }
+    return true
+}
+
+// `onChainConveyorConnection`: a player puts chains between two, or takes them off again. Unlike the port, it takes chains
+// whatever the client says it pays with, and gives them back only where there were some.
+fn connection_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let (p, to) = (r.pos(), r.pos())
+    let paid = unstream(mut w, mut r)
+    let joins = r.bool()
+    if r.short or p == to { return }
+    let longest = w.config.max_chain_conveyor_length
+    let be = configured(mut w, player, p, f64(longest + 16)) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_CHAIN_CONVEYOR { return }
+    let l = w.bes[be].level
+    if not p.closer_than(to, f64(longest + 1)) { return }
+    let other = conveyor_at(w, l, to) else return
+    let c = to.minus(p)
+    if joins {
+        if not creative(w, player) and (not paid.is(vanilla_items.IRON_CHAIN) or not take_chains(mut w, player, chain_cost(c))) { return }
+        if not connect(mut w, other, p) or not alive(w, be) { return }
+        if not connect(mut w, be, to) and alive(w, other) { _ = disconnect(mut w, other, p) }
+        return
+    }
+    if not w.packages.conveyors.at[w.bes[be].data].connections.contains(c) and not w.packages.conveyors.at[w.bes[other].data].connections.contains(c.times(-1)) { return }
+    if not creative(w, player) { give_chains(mut w, player, chain_cost(c)) }
+    chain_gone(mut w, be, c, false, true)
+    sound_named(w, l, feet_of(w, player).block().center(), "minecraft:block.chain.break")
+    _ = disconnect(mut w, other, p)
+    if alive(w, be) { _ = disconnect(mut w, be, to) }
+}
+
+// `onChainPackageInteraction`: a player takes a package off a chain or hangs one on it. Unlike the port, it hangs up only
+// packages, and one of them.
+fn interaction_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let c = if r.bool() { r.pos() } else { return }
+    let at = r.f32()
+    let takes = r.bool()
+    if r.short or at != at { return }
+    let within = f64(w.config.max_chain_conveyor_length + 16)
+    let be = configured(mut w, player, p, within) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_CHAIN_CONVEYOR { return }
+    let i = w.bes[be].data
+    if not takes {
+        let s = held(mut w, player)
+        if not is_box(s) or not has_room_for(w, be, some(c)) { return }
+        if not c.is_zero() and not w.packages.conveyors.at[i].connections.contains(c) { return }
+        if not creative(w, player) { hold(mut w, player, 0, s.less(1)) }
+        let h = hang(mut w, at, s.of_count(1))
+        if c.is_zero() { add_looping(mut w, be, h) } else { _ = add_travelling(mut w, be, h, c) }
+        return
+    }
+    let all = if c.is_zero() { w.packages.conveyors.at[i].looping.copy() } else if let there = w.packages.conveyors.at[i].travelling.find(c) { there.copy() } else { return }
+    var best: usize? = none
+    var nearest = f32.INFINITY
+    for k in 0..all.len() {
+        let far = (all[k].at - at).abs()
+        if far > nearest { continue }
+        nearest = far
+        best = some(k)
+    }
+    let k = best else return
+    let box = all[k].box
+    if held(mut w, player).is_empty() { hold(mut w, player, 0, box) } else { give(mut w, player, box) }
+    if c.is_zero() {
+        _ = w.packages.conveyors.at[i].looping.remove(k)
+    } else if let there = mut w.packages.conveyors.at[i].travelling.find(c) {
+        _ = there.remove(k)
+    }
+    notify(mut w, be)
+}
+
+// `onServerboundChainConveyorRiding`.
+fn riding_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let stops = r.bool()
+    if r.short { return }
+    let within = f64(w.config.max_chain_conveyor_length * 2)
+    let be = configured(mut w, player, p, within) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_CHAIN_CONVEYOR { return }
+    let e = body(w, player)
+    set_field(w, e, LIVE_FIELD_FALL_DISTANCE, 0.0)
+    not_floating(w, e)
+    let who = uuid(w, player)
+    if stops {
+        if w.packages.riders.remove(who) != none { send_riders(w) }
+        return
+    }
+    let is_new = not w.packages.riders.contains(who)
+    w.packages.riders.insert(who, RIDE_TICKS)
+    if is_new { send_riders(w) }
+}
+
+// `ServerChainConveyorHandler.tick`.
+fn tick_riders(w: mut World) {
+    w.packages.ride_ticks = i32.wrap(i64(w.packages.ride_ticks) + 1)
+    let many = w.packages.riders.len()
+    if many != 0 {
+        var on = LinkedMap<Uuid, i32>()
+        for (who, ticks) in w.packages.riders { if ticks > 1 { on.insert(who, ticks - 1) } }
+        w.packages.riders = on
+    }
+    if w.packages.ride_ticks % 10 == 0 or w.packages.riders.len() != many { send_riders(w) }
+}
+
+// `ServerChainConveyorHandler.sync`.
+fn send_riders(w: World) {
+    var out = Writer.new()
+    out.varint(i32.wrap(w.packages.riders.len()))
+    for (who, _) in w.packages.riders { out.uuid(who) }
+    for player in players(w) { send_payload(w, player, "create:clientbound_chain_conveyor", out.bytes) }
+}

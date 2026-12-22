@@ -345,7 +345,8 @@ fn split_up(w: mut World, part: Be, seen: mut Seen, gone: Be?) {
     var each = 0
     if let t = tank(w, be) {
         left = w.tanks.at[t].fluids[0]
-        each = w.tanks.at[t].capacity / (m.width * m.width * m.length)
+        // One that was printed as a part of another has no size yet.
+        each = w.tanks.at[t].capacity / (m.width * m.width * m.length).max(1)
         if some(be) != gone { left = left.of_amount(left.amount - each) }
         resize(mut w, be, 1)
     }

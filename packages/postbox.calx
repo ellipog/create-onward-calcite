@@ -1,0 +1,105 @@
+/// `content/logistics/packagePort/postbox`: postboxes, which trade packages with the trains at a station.
+module packages.postbox
+
+import core.assist.{with_water}
+import core.effects.{sound_named}
+import core.level.{be_of, place_of, send, set_block, state}
+import core.nbt.{Nbt}
+import core.pos.{Pos, opposite}
+import core.stack.{block_of_item}
+import core.state.{block_of, default_state, with, with_flag}
+import core.types.{Be}
+import core.world.{BlockClass, Inv, KindClass, PASS, PostboxClass, TRY_EMPTY, Use, World}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{heading, mirror, turn}
+import packages.ports.{add_data, analog, ask_target, destroyed, free, items_at, lazy_tick, port_inv, read, sending, use_port, write}
+
+pub fn register(w: mut World) {
+    for b in blocks.WHITE_POSTBOX..blocks.BLACK_POSTBOX + 1 {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(place),
+            placed_by: some(placed_by),
+            use_empty: some(use_empty),
+            wrenchable: true,
+            turned: some(turn),
+            mirrored: some(mirror),
+            analog: some(analog),
+        }
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_PACKAGE_POSTBOX)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        before: some(before),
+        lazy_tick: some(lazy_tick),
+        destroyed: some(destroyed),
+        write: some(write_box),
+        read: some(read_box),
+        items: some(items_at),
+    }
+    w.links.postbox = some(PostboxClass { inventory: inventory, taking: taking, sparkle: sparkle })
+}
+
+fn postbox_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_PACKAGE_POSTBOX) }
+
+// The block
+
+fn is_postbox(s: u32) -> bool { return block_of(s) >= blocks.WHITE_POSTBOX and block_of(s) <= blocks.BLACK_POSTBOX }
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, with(default_state(block_of_item(u.stack.item)), props.FACING, opposite(heading(u))))
+}
+
+fn placed_by(w: mut World, u: Use) {
+    w.same()
+    ask_target(w, u)
+}
+
+fn use_empty(w: mut World, u: Use) -> i32 {
+    let be = postbox_at(w, u.level, u.pos) else return PASS
+    let done = use_port(mut w, u.player, be)
+    return if done == TRY_EMPTY { PASS } else { done }
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) { add_data(mut w, be, some(open_changed)) }
+
+// `onOpenChange`.
+fn open_changed(w: mut World, be: Be, open: bool) {
+    let (l, p) = place_of(w, be)
+    let s = state(w, l, p)
+    if not is_postbox(s) { return }
+    _ = set_block(mut w, l, p, with_flag(s, props.OPEN, open))
+    sound_named(w, l, p.center(), if open { "minecraft:block.barrel.open" } else { "minecraft:block.barrel.close" })
+}
+
+// Clients were told of the particles once they got it.
+fn before(w: mut World, be: Be) { if not w.bes[be].stale { w.packages.ports.at[w.bes[be].data].signal = false } }
+
+fn write_box(w: World, be: Be, n: mut Nbt, client: bool) {
+    write(w, be, mut n)
+    if client and w.packages.ports.at[w.bes[be].data].signal { n.put_bool("Particles", true) }
+}
+
+fn read_box(w: mut World, be: Be, n: Nbt, _client: bool) { read(mut w, be, n) }
+
+// Trains
+
+fn inventory(w: mut World, l: usize, p: Pos) -> Inv? {
+    w.same()
+    let be = postbox_at(w, l, p) else return none
+    return some(port_inv(w, be))
+}
+
+fn taking(w: mut World, l: usize, p: Pos, on: bool) { if let be = postbox_at(w, l, p) { sending(mut w, be, on) } }
+
+// `spawnParticles`.
+fn sparkle(w: mut World, l: usize, p: Pos) {
+    let be = postbox_at(w, l, p) else return
+    w.packages.ports.at[w.bes[be].data].signal = true
+    send(mut w, be)
+}

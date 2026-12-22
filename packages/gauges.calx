@@ -117,8 +117,8 @@ fn count_unloaded(w: World, be: Be, slot: usize) -> i32 {
     return unloaded_links(w, w.packages.boards.at[i].panels[slot].network)
 }
 
-// `getLevelInStorage`.
-fn count_stored(w: mut World, be: Be, slot: usize) -> i32 {
+/// `getLevelInStorage`.
+pub fn count_stored(w: mut World, be: Be, slot: usize) -> i32 {
     let i = w.bes[be].data
     let s = w.packages.boards.at[i].panels[slot].filter
     if s.is_empty() { return 0 }
@@ -127,8 +127,8 @@ fn count_stored(w: mut World, be: Be, slot: usize) -> i32 {
     return network_count(mut w, freq, false, s)
 }
 
-// `getPromised`.
-fn count_promised(w: mut World, be: Be, slot: usize) -> i32 {
+/// `getPromised`.
+pub fn count_promised(w: mut World, be: Be, slot: usize) -> i32 {
     let i = w.bes[be].data
     let s = w.packages.boards.at[i].panels[slot].filter
     if s.is_empty() { return 0 }

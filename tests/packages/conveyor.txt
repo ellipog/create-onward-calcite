@@ -1,0 +1,179 @@
+# A player joins two chain conveyors with chains they pay, and one turns the other.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 -61 0 create:creative_motor[facing=up]{ScrollValue:128}
+setblock 0 -60 0 create:chain_conveyor
+setblock 8 -60 0 create:chain_conveyor
+join Bob
+gamemode survival Bob
+tp Bob 4 -60 3
+payload minecraft:register 6372656174653a735f706c6163655f7061636b6167655f706f7274006372656174653a636c69656e74626f756e645f636861696e5f636f6e7665796f72
+item replace entity Bob weapon.mainhand with minecraft:iron_chain 10
+tick 5
+payload create:chain_conveyor_connection 0000000000000fc40000020000000fc401e903000001
+tick 5
+data get entity Bob SelectedItem
+expect count: 7
+data get block 0 -60 0
+expect Connections: [[I; 8, 0, 0]]
+data get block 8 -60 0
+expect Connections: [[I; -8, 0, 0]]
+expect Speed: 128.0f
+# Nothing comes of paying with something else.
+payload create:chain_conveyor_connection 0000000000000fc40000020000000fc40101000001
+tick 1
+data get entity Bob SelectedItem
+expect count: 7
+# A frogport on a barrel takes packages for its address off the second one.
+setblock 8 -60 3 minecraft:barrel
+item replace entity Bob weapon.mainhand with create:package_frogport
+tp Bob 6 -60 3
+tick 2
+sneak on
+got custom_payload
+use 8 -60 3 up
+sneak off
+tick 1
+got custom_payload
+expect 735f706c6163655f7061636b6167655f706f7274
+payload create:place_package_port 000000003fffffdfff42b4000000000000020000003fc5
+tick 1
+data get block 8 -59 3
+expect type: "create:chain_conveyor"
+expect relative_pos: [I; 0, -1, -3]
+expect chain_pos: 90.0f
+expect flipped: 0b
+close
+payload create:package_port_configuration 0000020000003fc50473686f7001
+tick 1
+data get block 8 -59 3
+expect AddressFilter: "shop"
+item replace entity Bob weapon.mainhand with create:goggles
+use 8 -59 3 up
+tick 1
+data get block 8 -59 3
+expect Goggles: 1b
+# One on a chest hangs up what's in it for elsewhere.
+setblock 0 -60 -3 minecraft:chest
+setblock 0 -59 -3 create:package_frogport{AddressFilter:"home",AcceptsPackages:1b,Target:{type:"create:chain_conveyor",relative_pos:[I;0,-1,3],chain_pos:180.0f,flipped:0b}}
+item replace block 0 -60 -3 container.0 with create:cardboard_package_12x12[create:package_address="shop",create:package_contents=[{slot:0,item:{id:"minecraft:apple",count:3}}]]
+item replace block 0 -60 -3 container.1 with create:cardboard_package_12x12[create:package_address="home",create:package_contents=[{slot:0,item:{id:"minecraft:stick",count:1}}]]
+tick 12
+data get block 0 -59 -3
+expect AnimatedPackage
+expect Deposit: 1b
+tick 6
+data get block 0 -60 0
+expect minecraft:apple
+expect NetID
+tick 60
+data get block 8 -60 3 Items
+expect minecraft:apple
+data get block 8 -59 3
+expect-not minecraft:apple
+data get block 0 -60 -3 Items
+expect minecraft:stick
+data get block 0 -60 0
+expect LoopingPackages: []
+# A package nothing takes goes round till a player takes it.
+# (`/data` stops a kinetic block that was placed since it was read, as in Java, so its motor starts again.)
+data merge block 0 -60 0 {LoopingPackages:[{Position:10.0f,Item:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"nowhere","create:package_contents":[{slot:0,item:{id:"minecraft:coal",count:1}}]}}}]}
+setblock 0 -61 0 minecraft:stone
+setblock 0 -61 0 create:creative_motor[facing=up]{ScrollValue:128}
+tick 60
+data get block 0 -60 0 LoopingPackages
+expect minecraft:coal
+expect-not Position: 10.0f
+item replace entity Bob weapon.mainhand with minecraft:air
+payload create:chain_package_interaction 0000000000000fc40100000000000000000000000001
+tick 1
+data get block 0 -60 0 LoopingPackages
+expect []
+data get entity Bob SelectedItem
+expect minecraft:coal
+# They hang it on the way to the other one, and it's on the wheel there next.
+payload create:chain_package_interaction 0000000000000fc40100000200000000003f80000000
+tick 1
+data get entity Bob
+expect-not minecraft:coal
+data get block 0 -60 0 TravellingPackages
+expect minecraft:coal
+tick 30
+data get block 8 -60 0 LoopingPackages
+expect minecraft:coal
+# Only packages go on a chain.
+item replace entity Bob weapon.mainhand with minecraft:diamond 5
+payload create:chain_package_interaction 0000000000000fc40100000200000000003f80000000
+tick 1
+data get entity Bob SelectedItem
+expect count: 5
+# Others are told of who rides along.
+got custom_payload
+payload create:chain_conveyor_riding 0000000000000fc400
+tick 1
+got custom_payload
+expect 636c69656e74626f756e645f636861696e5f636f6e7665796f7201
+tick 40
+got custom_payload
+expect 636c69656e74626f756e645f636861696e5f636f6e7665796f7200
+# A frogport beside the chain to the other one.
+setblock 4 -60 3 create:package_frogport{AddressFilter:"mill",AcceptsPackages:1b,Target:{type:"create:chain_conveyor",relative_pos:[I;-4,0,-3],connection:[I;8,0,0],chain_pos:2.0f,flipped:0b}}
+tick 2
+# Turned the other way, what's on its way comes back on the other chain.
+item replace entity Bob weapon.mainhand with create:cardboard_package_12x12[create:package_address="nowhere",create:package_contents=[{slot:0,item:{id:"minecraft:flint",count:1}}]]
+payload create:chain_package_interaction 0000000000000fc40100000200000000003f80000000
+tick 1
+data get block 0 -60 0 TravellingPackages
+expect minecraft:flint
+setblock 0 -61 0 minecraft:stone
+setblock 0 -61 0 create:creative_motor[facing=up]{ScrollValue:-16}
+tick 3
+data get block 0 -60 0 TravellingPackages
+expect-not minecraft:flint
+data get block 8 -60 0 TravellingPackages
+expect minecraft:flint
+# The frogport goes on to the chain that's beside it now.
+tick 15
+data get block 4 -60 3 Target
+expect relative_pos: [I; 4, 0, -3]
+expect connection: [I; -8, 0, 0]
+expect flipped: 1b
+# Taking the chains off gives them back once, and what's on them falls.
+item replace entity Bob weapon.mainhand with minecraft:air
+clear Bob
+kill @e[type=item]
+payload create:chain_conveyor_connection 0000000000000fc40000020000000fc401e903000000
+tick 1
+data get entity Bob Inventory
+expect count: 3
+payload create:chain_conveyor_connection 0000000000000fc40000020000000fc401e903000000
+tick 1
+data get entity Bob Inventory
+expect count: 3
+data get block 0 -60 0 Connections
+expect []
+execute if entity @e[type=create:package]
+expect Test passed
+# Broken, its chains fall along the way.
+item replace entity Bob weapon.mainhand with minecraft:iron_chain 10
+payload create:chain_conveyor_connection 0000000000000fc40000020000000fc401e903000001
+tick 2
+kill @e[type=item]
+setblock 0 -60 0 minecraft:air destroy
+tick 1
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_chain"}}]
+expect Count: 3
+execute if entity @e[type=item,nbt={Item:{id:"create:chain_conveyor"}}]
+expect Count: 1
+data get block 8 -60 0 Connections
+expect []
+# Two can't be side by side.
+gamemode creative Bob
+tp Bob 9 -60 4
+item replace entity Bob weapon.mainhand with create:chain_conveyor
+tick 1
+use 9 -61 1 up
+tick 1
+execute if block 9 -60 1 minecraft:air
+expect Test passed
+stop

@@ -1,0 +1,72 @@
+/// `TrainRelocator`: putting a train that's off the tracks, or anywhere else, on other tracks.
+module trains.relocate
+
+import core.level.{state}
+import core.pos.{Pos, Vec3}
+import core.world.{World}
+import data.trains.{Loc, TrainH, Travel}
+import trains.cars.{end_stall, refit}
+import trains.engine.{leave_station}
+import trains.graph.{dim_of, edge_along, edge_to, node_at}
+import trains.passing.{find_blocks, wheels_back}
+import trains.shapes.{normal_of, shape_of}
+import trains.status.{back_on_track}
+import trains.stops.{cancel}
+import trains.train.{colliding}
+import trains.travel.{Select, Trip, position_of, travel}
+import trains.walk.{curve_spot, is_track, nearest_axis, spot_at}
+
+// A train can't be put across a portal.
+fn at_portal(w: mut World, trip: mut Trip, _near: Loc, far: Loc) -> bool {
+    w.same()
+    trip.pivot = some(far)
+    return true
+}
+
+/// `relocate`: puts a train's front on the track at a position, or on a stretch of one of its curves,
+/// facing where someone looks. False where it doesn't fit.
+pub fn relocate(w: mut World, t: TrainH, l: usize, p: Pos, curve: (Pos, i32)?, forward: bool, look: Vec3) -> bool {
+    let rail = state(w, l, p)
+    if not is_track(rail) { return false }
+    let (axis, positive) = nearest_axis(rail, look)
+    let spot = (if let at = curve { curve_spot(mut w, l, p, forward, at) } else { spot_at(mut w, l, p, positive, axis) }) else return false
+    let g = spot.graph
+    let a = node_at(w, g, spot.edge.0) else return false
+    let b = node_at(w, g, spot.edge.1) else return false
+    let e = edge_along(w, g, spot.edge) else return false
+    var probe = Travel { a: some(a), b: some(b), edge: some(e), position: spot.position }
+    var trip = Trip.new(Select.Steer(0, normal_of(shape_of(rail))))
+    trip.portal = some(at_portal)
+    var spots = List<Travel>()
+    var places = List<Vec3>()
+    for (_, distance) in wheels_back(w, t) {
+        _ = travel(mut w, g, mut probe, distance, mut trip)
+        if probe.blocked or trip.pivot != none { return false }
+        spots.push(probe)
+        places.push(position_of(w, some(g), probe))
+    }
+    let dim = dim_of(mut w, l)
+    // It looks for trains on the graph it was on, as the port does.
+    let before = w.trains.trains[t].graph
+    for i in 1..places.len() {
+        if colliding(w, some(t), before, places[i - 1], places[i], dim) != none { return false }
+    }
+    leave_station(mut w, t)
+    w.trains.trains[t].derailed = false
+    w.trains.trains[t].nav.signal = none
+    w.trains.trains[t].occupied.clear()
+    w.trains.trains[t].graph = some(g)
+    w.trains.trains[t].speed = 0.0
+    w.trains.trains[t].migrating.clear()
+    end_stall(mut w, t)
+    if w.trains.trains[t].nav.destination != none { cancel(mut w, t) }
+    for i in 0..w.trains.trains[t].points.len() {
+        var point = spots.pop() else break
+        point.edge = edge_to(w, g, point.a, point.b)
+        w.trains.trains[t].points[i] = point
+    }
+    for i in 0..w.trains.trains[t].carriages.len() { refit(mut w, t, i) }
+    back_on_track(mut w.trains.trains[t].status)
+    find_blocks(mut w, t, g)
+    return true
+}

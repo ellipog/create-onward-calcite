@@ -1,0 +1,452 @@
+/// `Navigation`: where a train is going, the way there, and how fast to go for the signals and curves
+/// on it.
+module trains.navigation
+
+import core.nbt.{Uuid}
+import core.pos.{Vec3}
+import core.world.{World}
+import data.trains.{CROSS_SIGNAL, EdgeH, GraphH, NodeH, PointH, Route, SIGNAL, STATION, TrainH, Travel}
+import trains.engine.{PAST_STATION, REDSTONE_RED_SIGNAL, RED_SIGNAL, STATION_WITH_TRAIN, acceleration, approach_speed, burn_fuel, drives_ahead, drives_astern, leave_station, max_speed, max_turn_speed, penalty_of}
+import trains.graph.{edge_to, group_named, leads_to, length_of, links_from, loc_of, place_on, side_of, signal_group}
+import trains.groups.{forced_red, taken_unless_by, taken_unless_train}
+import trains.status.{found_conductor, missing_conductor}
+import trains.stops.{cancel, may_pass, may_stop, present_train, reserve, station_at}
+import trains.travel.{Select, Trip, travel}
+
+/// `getLeadingPoint` of the first carriage, or `getTrailingPoint` of the last.
+pub fn end_of(w: World, t: TrainH, front: bool) -> Travel {
+    return w.trains.trains[t].points[if front { 0 } else { w.trains.trains[t].points.len() - 1 }]
+}
+
+// Whether someone's there to drive it the way it's to go; if not, its owner is told.
+fn has_driver(w: mut World, t: TrainH, behind: bool, both: bool) -> bool {
+    let ahead = drives_ahead(w.trains.trains[t])
+    let astern = drives_astern(w.trains.trains[t])
+    if if behind { astern } else { ahead } {
+        found_conductor(mut w.trains.trains[t].status)
+        return true
+    }
+    missing_conductor(mut w.trains.trains[t].status, if behind { ahead } else { both and astern })
+    return false
+}
+
+/// `tick`.
+pub fn navigate(w: mut World, t: TrainH) {
+    let goal = w.trains.trains[t].nav.destination else return
+    let behind = w.trains.trains[t].nav.behind
+    if not w.trains.trains[t].run.paused and not has_driver(mut w, t, behind, false) {
+        cancel(mut w, t)
+        return
+    }
+    reserve(mut w, goal, t)
+    let gain = f64(acceleration(w, t))
+    let speed = w.trains.trains[t].speed
+    let braking = speed * speed / (2.0 * gain)
+    let way = if behind { -1.0 } else { 1.0 }
+    let ahead = if station_at(w, w.trains.trains[t]) != none { 4.5 } else { 0.0 }
+    let curve_at = if let g = w.trains.trains[t].graph { look_ahead(mut w, t, g, braking, ahead) } else { -1.0 }
+    // It always goes a little too far, so its wheel gets past where it's going.
+    let left = 0.25 + (if w.trains.trains[t].nav.signal != none { w.trains.trains[t].nav.signal_distance } else { w.trains.trains[t].nav.distance })
+    if left > 1.0 / 32.0 and station_at(w, w.trains.trains[t]) != none {
+        if w.trains.trains[t].nav.signal != none and w.trains.trains[t].nav.signal_distance < ahead {
+            w.trains.trains[t].nav.signal_ticks += 1
+            return
+        }
+        leave_station(mut w, t)
+    }
+    w.trains.trains[t].backwards = behind
+    if left < -10.0 {
+        cancel(mut w, t)
+        return
+    }
+    if left - speed.abs() < 1.0 / 32.0 {
+        w.trains.trains[t].speed = left.max(1.0 / 32.0) * way
+        return
+    }
+    burn_fuel(mut w, t)
+    var top = f64(max_speed(w, t))
+    if left < 10.0 {
+        let most = top * (left / 10.0)
+        if speed * way > most {
+            w.trains.trains[t].speed += (most - speed.abs()) * 0.5 * way
+            return
+        }
+    }
+    top *= w.trains.trains[t].throttle
+    let turning = top.min(f64(max_turn_speed(w, t)))
+    var target = if left > braking { top * way } else { 0.0 }
+    if curve_at != -1.0 {
+        let slowing = braking - turning * turning / (2.0 * gain)
+        let through = if curve_at > slowing { top * way } else { turning * way }
+        if through.abs() < target.abs() { target = through }
+    }
+    w.trains.trains[t].target_speed = target
+    approach_speed(mut w, t, 1.0)
+}
+
+// The part of `tick` about signals: which one it waits for, and how far off. Gives how far off the
+// next curve is, or -1.
+fn look_ahead(w: mut World, t: TrainH, g: GraphH, braking: f64, ahead: f64) -> f64 {
+    if let (id, side) = w.trains.trains[t].nav.signal {
+        if signal_clear(mut w, t, g, id, side) {
+            if let p = signal_of(w, g, id) {
+                if w.trains.points[p].sides[side].kind == CROSS_SIGNAL { w.trains.trains[t].nav.chained.clear() }
+            }
+            w.trains.trains[t].nav.signal = none
+        }
+    }
+    if w.trains.trains[t].nav.signal == none {
+        w.trains.trains[t].nav.signal_distance = f64.MAX
+        w.trains.trains[t].nav.signal_ticks = 0
+    }
+    if w.trains.trains[t].nav.signal_distance <= 1.0 / 16.0 {
+        w.trains.trains[t].nav.signal_ticks += 1
+        return -1.0
+    }
+    let behind = w.trains.trains[t].nav.behind
+    let distance = w.trains.trains[t].nav.distance
+    var scout = end_of(w, t, not behind)
+    var trip = Trip.new(Select.Path)
+    trip.train = some(t)
+    trip.path = w.trains.trains[t].nav.path.copy()
+    trip.hears = some(scout_point)
+    trip.turns = some(scout_turn)
+    trip.near = braking + 3.0 - braking % 3.0
+    trip.scan = trip.near.max(ahead).min(distance)
+    w.trains.trains[t].nav.chained.clear()
+    _ = travel(mut w, g, mut scout, (distance + 50.0) * (if behind { -1.0 } else { 1.0 }), mut trip)
+    if trip.chain != none and w.trains.trains[t].nav.signal == none { reserve_chain(mut w, t) }
+    return f64(f32.nearest(trip.curve_at))
+}
+
+fn signal_of(w: World, g: GraphH, id: Uuid?) -> PointH? { return if let i = id { w.trains.graphs[g].points[usize(SIGNAL)].get(i) } else { none } }
+
+// What it does at each point on the way it looks along.
+fn scout_point(w: mut World, trip: mut Trip, distance: f64, p: PointH, _: NodeH, to: NodeH) -> bool {
+    let t = trip.train else return true
+    // Past where it has to look, and not on from a cross signal.
+    if trip.chain == none and distance > trip.scan { return true }
+    if w.trains.trains[t].nav.destination == some(p) and may_stop(w, p, to) { return true }
+    if w.trains.points[p].kind != SIGNAL { return false }
+    let entering = signal_group(w, p, to)
+    let id = entering else return false
+    let group = group_named(w, entering) else return false
+    let side = if entering == w.trains.points[p].sides[0].group { 0usize } else { 1 }
+    let cross = w.trains.points[p].sides[side].kind == CROSS_SIGNAL
+    let red = not w.trains.trains[t].manual and (forced_red(w, p, side_of(w, p, to)) or taken_unless_train(mut w, group, t))
+    if let (first, first_side) = trip.chain {
+        w.trains.trains[t].nav.chained.insert(id, (p, side))
+        if red {
+            // It waits at the cross signal the chain begins with.
+            w.trains.trains[t].nav.signal = some((some(w.trains.points[first].id), first_side))
+            w.trains.trains[t].nav.signal_distance = trip.chain_at
+            if not cross { return true }
+        }
+        if cross { return false }
+        if distance < w.trains.trains[t].nav.signal_distance + 0.25 {
+            // None of the chain is taken.
+            trip.chain = none
+            reserve_chain(mut w, t)
+            return false
+        }
+        return true
+    }
+    if cross {
+        trip.chain = some((p, side))
+        trip.chain_at = distance
+        w.trains.trains[t].nav.chained.insert(id, (p, side))
+    }
+    if red {
+        w.trains.trains[t].nav.signal = some((some(w.trains.points[p].id), side))
+        w.trains.trains[t].nav.signal_distance = distance
+        if not cross { return true }
+    }
+    if not red and not cross and distance < w.trains.trains[t].nav.signal_distance + 0.25 and distance < trip.near { w.trains.groups[group].reserved = some(p) }
+    return false
+}
+
+fn scout_turn(w: mut World, trip: mut Trip, distance: f64, e: EdgeH) {
+    w.same()
+    if let turn = w.trains.edges[e].turn {
+        let rise = (turn.starts.0.y - turn.starts.1.y).abs()
+        if rise > 1.0 / 16.0 {
+            // A straight and gentle slope isn't one to slow down for.
+            let (a, b) = (turn.axes.0, turn.axes.1)
+            let bend = Vec3 { x: a.x, y: 0.0, z: a.z }.distance(Vec3 { x: -b.x, y: 0.0, z: -b.z })
+            if bend < 1.0 / 64.0 and rise / turn.length < f64(0.225f32) { return }
+        }
+    }
+    let now = f32.nearest(trip.curve_at)
+    if now == -1.0 or distance < f64(now) { trip.curve_at = distance }
+}
+
+// `reserveChain`.
+fn reserve_chain(w: mut World, t: TrainH) {
+    for (id, (p, _)) in w.trains.trains[t].nav.chained.copy() {
+        w.trains.trains[t].reserved.insert(id)
+        if let group = group_named(w, some(id)) { w.trains.groups[group].reserved = some(p) }
+    }
+    w.trains.trains[t].nav.chained.clear()
+}
+
+// `currentSignalResolved`.
+fn signal_clear(w: mut World, t: TrainH, g: GraphH, id: Uuid?, side: usize) -> bool {
+    if w.trains.trains[t].manual or w.trains.trains[t].nav.distance < 0.5 { return true }
+    let p = signal_of(w, g, id) else return true
+    if w.trains.points[p].sides[side].kind == CROSS_SIGNAL {
+        for (one, (at, its_side)) in w.trains.trains[t].nav.chained.copy() {
+            let group = group_named(w, some(one)) else {
+                // Its graph changed: it looks at the chain anew.
+                w.trains.trains[t].nav.signal = some((none, side))
+                return true
+            }
+            if w.trains.points.contains(at) and forced_red(w, at, its_side) {
+                w.trains.trains[t].reserved.clear()
+                return false
+            }
+            if taken_unless_train(mut w, group, t) { return false }
+        }
+        return true
+    }
+    let group = group_named(w, w.trains.points[p].sides[side].group) else return true
+    return not taken_unless_train(mut w, group, t)
+}
+
+/// `startNavigation`: sets out along a path. Gives what it costs, or -1 if it can't go.
+pub fn set_out(w: mut World, t: TrainH, route: Route?) -> f64 {
+    let to = route else {
+        w.trains.trains[t].nav.distance = 0.0
+        w.trains.trains[t].nav.started_at = 0.0
+        w.trains.trains[t].nav.path.clear()
+        if w.trains.trains[t].nav.destination != none { cancel(mut w, t) }
+        return -1.0
+    }
+    let distance = to.distance.abs()
+    let behind = to.distance < 0.0
+    w.trains.trains[t].nav.distance = distance
+    if distance > 100.0 { w.trains.trains[t].nav.announce = true }
+    w.trains.trains[t].nav.path = to.path.copy()
+    w.trains.trains[t].nav.behind = behind
+    w.trains.trains[t].reserved.clear()
+    w.trains.trains[t].nav.signal = none
+    let before = w.trains.trains[t].nav.destination
+    if before == none { w.trains.trains[t].nav.started_at = distance }
+    if before == some(to.destination) { return 0.0 }
+    if not w.trains.trains[t].run.paused and not has_driver(mut w, t, behind, true) { return -1.0 }
+    w.trains.trains[t].nav.destination = some(to.destination)
+    return to.cost
+}
+
+// Who looks for stations, `StationTest`, and what it found.
+struct Seek {
+    /// Those it wants, or none for the nearest it can still stop at.
+    wanted: List<PointH>? = none
+    forward: bool
+    start: EdgeH? = none
+    least: f64 = 0.0
+    /// What the next taken signal adds, half as much for each after it.
+    weight: i32 = 0
+    route: Route? = none
+    nearest: PointH? = none
+}
+
+// How each edge was come to: whether there was more than one way to go, and the edge before it.
+type Via = Map<EdgeH, (bool, (NodeH, NodeH))>
+
+// Whether a station that's been come to is the one that's looked for.
+fn found(w: mut World, t: TrainH, g: GraphH, seek: mut Seek, distance: f64, cost: f64, via: Via, ends: (NodeH, NodeH), edge: EdgeH, p: PointH) -> bool {
+    let before_end = length_of(w, edge) - place_on(w, p, edge)
+    let is_wanted = if let wanted = seek.wanted { some(wanted.contains(p)) } else { none }
+    if let yes = is_wanted {
+        if not yes { return false }
+        var path = List<(NodeH, NodeH)>()
+        var back = via.get(edge)
+        var reach = ends
+        var at = some(edge)
+        while let (choice, from) = back {
+            if at == seek.start { break }
+            if choice { path.push(reach) }
+            reach = from
+            at = edge_to(w, g, some(from.0), some(from.1))
+            back = if let e = at { via.get(e) } else { none }
+        }
+        path.reverse()
+        let away = distance - before_end
+        seek.route = some(Route { destination: p, distance: if seek.forward { away } else { 0.0 - away }, cost: cost, path: path })
+        return true
+    }
+    if distance < seek.least or distance - before_end < seek.least { return false }
+    if let other = present_train(w, p) {
+        if other != t { return false }
+    }
+    w.same()
+    seek.nearest = some(p)
+    return true
+}
+
+/// `findPathTo` one of some stations; `most` is what it may cost, -1 for the nearest whatever's in the way.
+pub fn path_to(w: mut World, t: TrainH, wanted: List<PointH>, most: f64) -> Route? {
+    let g = w.trains.trains[t].graph else return none
+    var routes: [Route?; 2] = [none, none]
+    for i in 0usize..2 {
+        let forward = i == 0
+        // On its way already, it doesn't turn round.
+        if w.trains.trains[t].nav.destination != none and w.trains.trains[t].nav.behind == forward { continue }
+        let first = end_of(w, t, forward)
+        let start = if forward { first.edge } else { edge_to(w, g, first.b, first.a) }
+        var seek = Seek { wanted: some(wanted.copy()), forward: forward, start: start }
+        search(mut w, t, f64.MAX, most, mut seek)
+        routes[i] = seek.route.copy()
+    }
+    let paused = w.trains.trains[t].run.paused
+    let can_ahead = paused or drives_ahead(w.trains.trains[t])
+    let can_astern = paused or (w.trains.trains[t].double_ended and drives_astern(w.trains.trains[t]))
+    let ahead = if can_ahead { routes[0].copy() } else { none }
+    let astern = if can_astern { routes[1].copy() } else { none }
+    let a = astern else return ahead
+    let b = ahead else return some(a)
+    let first_better = if most == -1.0 { 0.0 - a.distance > b.distance } else { a.cost > b.cost }
+    return some(if first_better { b } else { a })
+}
+
+/// `findNearestApproachable`: the nearest station it can still stop at.
+pub fn nearest_stop(w: mut World, t: TrainH, forward: bool) -> PointH? {
+    let speed = w.trains.trains[t].speed
+    let gain = f64(acceleration(w, t))
+    let least = 0.75 * (speed * speed) / (2.0 * gain)
+    let most = (1.5 * (speed * speed) / (2.0 * gain)).max(32.0)
+    var seek = Seek { forward: forward, least: least }
+    search(mut w, t, most, -1.0, mut seek)
+    return seek.nearest
+}
+
+// `FrontierEntry`.
+struct Front {
+    distance: f64
+    penalty: i32
+    left: f64
+    station: bool
+    a: NodeH
+    b: NodeH
+    edge: EdgeH
+}
+
+impl Front {
+    fn sum(self) -> f64 { return self.distance + f64(self.penalty) + self.left }
+}
+
+impl Order for Front {
+    fn cmp(self, other: Self) -> Ordering { return self.sum().total_cmp(other.sum()) }
+}
+
+// What other trains on the graph add to the edges their ends are on.
+fn train_penalties(w: World, t: TrainH, g: GraphH) -> Map<EdgeH, i32> {
+    var out = Map<EdgeH, i32>()
+    for o in w.trains.by_id.values() {
+        let other = w.trains.trains.find(o) else continue
+        if other.graph != some(g) or o == t { continue }
+        let half = penalty_of(other) / 2
+        for front in [true, false] {
+            let end = end_of(w, o, front)
+            for e in [edge_to(w, g, end.b, end.a), edge_to(w, g, end.a, end.b)] {
+                if let edge = e { out.insert(edge, (out.get(edge) ?? 0) + half) }
+            }
+        }
+    }
+    return out
+}
+
+// What the points on an edge that are `from` or further along it cost, the way to its second node, and
+// whether one is a station that's looked for: it stops there. None where there's no way through, or
+// where it costs too much.
+fn past_points(w: mut World, t: TrainH, g: GraphH, seek: mut Seek, distance: f64, before: i32, most: f64, from: f64, via: Via, ends: (NodeH, NodeH), edge: EdgeH) -> (i32, bool)? {
+    var penalty = before
+    for p in w.trains.edges[edge].points.copy() {
+        if place_on(w, p, edge) < from { continue }
+        if most >= 0.0 and distance + f64(penalty) > most { return none }
+        if not may_pass(w, p, ends.1) { return none }
+        if w.trains.points[p].kind == SIGNAL {
+            if forced_red(w, p, side_of(w, p, ends.1)) {
+                penalty += REDSTONE_RED_SIGNAL
+                continue
+            }
+            let group = group_named(w, signal_group(w, p, ends.1)) else continue
+            if taken_unless_by(mut w, group, p) {
+                penalty += seek.weight
+                seek.weight /= 2
+            }
+        } else if w.trains.points[p].kind == STATION {
+            let there = present_train(w, p)
+            let its_own = there == some(t)
+            if there != none and not its_own { penalty += STATION_WITH_TRAIN }
+            if may_stop(w, p, ends.1) and found(mut w, t, g, mut seek, distance, distance + f64(penalty), via, ends, edge, p) { return some((penalty, true)) }
+            if not its_own { penalty += PAST_STATION }
+        }
+    }
+    return some((penalty, false))
+}
+
+// How far it's to the nearest of the wanted stations at the least, on tracks that go in eight ways.
+fn left_to(w: World, wanted: List<PointH>, node: NodeH, next: NodeH, edge: EdgeH) -> f64 {
+    var least = f64.MAX
+    let at = loc_of(w, next).vec()
+    for p in wanted {
+        let to = w.trains.points[p].edge.0
+        let v = to.vec()
+        var sides = [(at.x - v.x).abs(), (at.y - v.y).abs(), (at.z - v.z).abs()]
+        for (i, j) in [(0usize, 1usize), (0, 2), (1, 2)] {
+            if sides[i] > sides[j] {
+                let s = sides[i]
+                sides[i] = sides[j]
+                sides[j] = s
+            }
+        }
+        var left = 0.317837245195782 * sides[0] + 0.414213562373095 * sides[1] + sides[2] + w.trains.points[p].position
+        if loc_of(w, node) == to { left -= length_of(w, edge) * 2.0 }
+        least = least.min(left)
+    }
+    return least
+}
+
+// `search`: goes over the graph from the train on, the nearest and cheapest first.
+fn search(w: mut World, t: TrainH, furthest: f64, most: f64, seek: mut Seek) {
+    let g = w.trains.trains[t].graph else return
+    let costs = most >= 0.0
+    let penalties = if costs { train_penalties(w, t, g) } else { Map<EdgeH, i32>() }
+    let first = end_of(w, t, seek.forward)
+    let a = (if seek.forward { first.a } else { first.b }) else return
+    let b = (if seek.forward { first.b } else { first.a }) else return
+    let start = edge_to(w, g, some(a), some(b)) else return
+    let length = length_of(w, start)
+    let rest = if seek.forward { length - first.position } else { first.position }
+    var visited = Set<EdgeH>()
+    var via = Via()
+    var frontier = PriorityQueue<Front>()
+    seek.weight = (w.trains.trains[t].nav.signal_ticks * 2).max(RED_SIGNAL).min(200)
+    let (toll, done) = past_points(mut w, t, g, mut seek, rest, penalties.get(start) ?? 0, most, length - rest, via, (a, b), start) else return
+    if done or (costs and rest + f64(toll) > most) { return }
+    frontier.push(Front { distance: rest, penalty: toll, left: 0.0, station: false, a: a, b: b, edge: start })
+    while let at = frontier.pop() {
+        if visited.contains(at.edge) { continue }
+        visited.insert(at.edge)
+        if at.distance > furthest { continue }
+        if at.station {
+            for p in w.trains.edges[at.edge].points.copy() {
+                if w.trains.points[p].kind != STATION or not may_stop(w, p, at.b) { continue }
+                if found(mut w, t, g, mut seek, at.distance, f64(at.penalty), via, (at.a, at.b), at.edge, p) { return }
+            }
+        }
+        let ways = links_from(w, g, at.b).filter(|o| o.0 != at.a and leads_to(w, at.edge, o.1))
+        for (next, edge) in ways {
+            let along = length_of(w, edge)
+            let distance = at.distance + along
+            let before = at.penalty + (penalties.get(edge) ?? 0)
+            let from = if at.b == a { along - rest } else { -f64.MAX }
+            let (penalty, station) = past_points(mut w, t, g, mut seek, distance, before, most, from, via, (at.b, next), edge) else continue
+            if costs and distance + f64(penalty) > most { continue }
+            let left = if let wanted = seek.wanted { if wanted.is_empty() { 0.0 } else { left_to(w, wanted, at.b, next, edge) } } else { 0.0 }
+            if not via.contains(edge) { via.insert(edge, (ways.len() > 1, (at.a, at.b))) }
+            frontier.push(Front { distance: distance, penalty: penalty, left: left, station: station, a: at.b, b: next, edge: edge })
+        }
+    }
+}

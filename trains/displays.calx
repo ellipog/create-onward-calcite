@@ -1,0 +1,225 @@
+/// What display links have to do with trains: display boards as their target, `DisplayBoardTarget`, and
+/// what they read from stations and observers.
+module trains.displays
+
+import core.awards.{award}
+import core.level.{be_at, send}
+import core.nbt.{Nbt}
+import core.text.{literal, number, text_of, translate}
+import core.types.{Be}
+import core.world.{DisplaySource, DisplayTarget, FlapLayout, FlapSection, World}
+import data.boards.{LETTER, Line, Section}
+import data.trains.{POST_TRANSIT}
+import gen.blocks
+import gen.ids
+import kinetics.network.{fast_enough}
+import redstone.display_link.{config_of, is_reserved, reserve, source_entity, target_place}
+import redstone.lines.{one_line, one_line_flaps, one_line_layout}
+import trains.board.{first_of, ready_lines, write_line}
+import trains.departures.{departures_to}
+import trains.orders.{waiting_status}
+import trains.stops.{present_train}
+import trains.target.{point_of}
+
+pub fn register(w: mut World) {
+    w.display_targets.push(DisplayTarget { id: "create:display_board", is: is_board, stats: board_stats, accept: ignore, accept_flaps: some(write_board) })
+    w.display_sources.extend([
+        DisplaySource { id: "create:station_summary", blocks: [blocks.TRACK_STATION], text: no_text, flaps: some(summary), layout: some(summary_layout) },
+        DisplaySource { id: "create:train_status", blocks: [blocks.TRACK_STATION], text: status_text, flaps: some(status_flaps), layout: some(status_layout), single: true },
+        DisplaySource { id: "create:observed_train_name", blocks: [blocks.TRACK_OBSERVER], text: name_text, flaps: some(name_flaps), layout: some(name_layout), single: true, refresh: 400 },
+    ])
+}
+
+// Boards
+
+fn is_board(w: mut World, b: u32) -> bool {
+    w.same()
+    return b == blocks.DISPLAY_BOARD
+}
+
+// The first block of the board a link writes to.
+fn board_of(w: World, link: Be) -> Be? {
+    let there = be_at(w, w.bes[link].level, target_place(w, link)) else return none
+    return if w.bes[there].kind == ids.BLOCK_ENTITY_FLAP_DISPLAY { first_of(w, there) } else { none }
+}
+
+fn board_stats(w: mut World, link: Be) -> (i32, i32) {
+    w.same()
+    let be = board_of(w, link) else return (1, 1)
+    let board = w.trains.boards.at[w.bes[be].data].copy()
+    return (board.height * 2, board.letters(0))
+}
+
+fn ignore(w: mut World, _link: Be, _line: i32, _text: List<Nbt>) { w.same() }
+
+// `acceptFlapText`.
+fn write_board(w: mut World, link: Be, line: i32, text: List<List<Nbt>>) {
+    let be = board_of(w, link) else return
+    if not fast_enough(w, be) { return }
+    let source = w.redstone.displays.at[w.bes[link].data].source else return
+    let (arrange, single) = (w.display_sources[source].layout, w.display_sources[source].single)
+    let at = w.bes[be].data
+    ready_lines(mut w, at)
+    let count = w.trains.boards.at[at].height * 2
+    let (letters, with_gap) = (w.trains.boards.at[at].letters(0), w.trains.boards.at[at].letters(1))
+    let turns = w.ticks + 1
+    for i in 0..count - line {
+        let n = usize.wrap(i + line)
+        if i == 0 { reserve(mut w, link, line) }
+        if i > 0 and (is_reserved(mut w, link, i + line) or w.trains.boards.at[at].manual[n]) { break }
+        if usize.wrap(i) >= text.len() {
+            if single { break }
+            write_line(mut w, be, n, none)
+            continue
+        }
+        let layout = if let f = arrange { f(mut w, link, i, letters, with_gap) } else { FlapLayout { key: String("Default"), sections: [FlapSection { width: f32.nearest(letters) * LETTER, cycle: "alphabet" }] } }
+        let lines = mut w.trains.boards.at[at].lines else return
+        if lines[n].key != layout.key {
+            lines[n] = Line { key: layout.key.copy(), sections: layout.sections.map(|s| Section { width: s.width, cycle: String(s.cycle), single: s.single, gap: s.gap, right: s.right, wide: s.wide }) }
+        }
+        let shown = text[usize.wrap(i)].copy()
+        for k in 0..lines[n].sections.len().min(shown.len()) {
+            lines[n].sections[k].text = some(shown[k].copy().tag())
+            lines[n].sections[k].turns = turns
+        }
+    }
+    w.trains.boards.at[at].turning = true
+    send(mut w, be)
+}
+
+// Stations
+
+fn no_text(w: mut World, _link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    w.same()
+    return []
+}
+
+fn filter_of(w: World, link: Be) -> String { return config_of(w, link).text("Filter") }
+
+// `StationSummaryDisplaySource.provideFlapDisplayText`: when the next trains come, their names, where
+// they go, and at which platform.
+fn summary(w: mut World, link: Be, rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let filter = filter_of(w, link)
+    let by_platform = filter.contains("*")
+    let space = literal(" ")
+    var out = List<List<Nbt>>()
+    for d in departures_to(mut w, filter, usize.wrap(rows)) {
+        var line = List<Nbt>()
+        if d.ticks == -1 or d.ticks >= 11700 {
+            line.extend([space.copy(), literal(" ~ ")])
+        } else if d.ticks < 200 {
+            line.extend([space.copy(), translate("create.display_source.station_summary.now")])
+        } else {
+            var minutes = d.ticks / 1200
+            var seconds = (d.ticks / 20 % 60 + 14) / 15 * 15
+            if seconds == 60 {
+                minutes += 1
+                seconds = 0
+            }
+            if minutes > 0 {
+                line.extend([literal("{minutes}"), translate("create.display_source.station_summary.minutes")])
+            } else {
+                line.extend([space.copy(), translate("create.display_source.station_summary.seconds", [number(seconds)])])
+            }
+        }
+        line.push(if let t = w.trains.trains.find(d.train) { text_of(t.name) } else { literal("") })
+        line.push(d.title.copy())
+        if by_platform {
+            var platform = d.destination.copy()
+            for part in filter.split("*") {
+                if part != "" { platform = platform.replace(part, "") }
+            }
+            line.push(literal(platform.replace("*", "?").trim()))
+        }
+        out.push(line)
+    }
+    if not out.is_empty() { award(mut w, link, "display_board") }
+    while i32.wrap(out.len()) < rows {
+        var line = [space.copy(), literal(" . "), space.copy(), space.copy()].to_list()
+        if by_platform { line.push(space.copy()) }
+        out.push(line)
+    }
+    return out
+}
+
+fn to_letters(width: f32) -> f32 { return f32.nearest(i32.saturate(width / LETTER)) * LETTER }
+
+// `loadFlapDisplayLayout` of it.
+fn summary_layout(w: mut World, link: Be, _line: i32, columns: i32, _with_gap: i32) -> FlapLayout {
+    w.same()
+    let config = config_of(w, link)
+    let (names, platforms) = (config.i32("NameColumn"), config.i32("PlatformColumn"))
+    let by_platform = config.text("Filter").contains("*")
+    // How many blocks wide the board is.
+    var width = 1
+    while i32.saturate((f32.nearest(width) * 16.0 - 2.0) / 3.5) < columns { width += 1 }
+    let gap = 8.0f32
+    var total = f32.nearest(width) * 32.0 - 4.0 - gap * 2.0 - 20.0 - LETTER
+    let platform = to_letters((f32.nearest(platforms) * LETTER).min(total - gap))
+    if by_platform { total = total - gap - platform }
+    if platform == 0.0 and by_platform { total += gap }
+    let part = f32.nearest(names) / 100.0
+    let name = i32.saturate(part * total / LETTER)
+    let destination = i32.saturate(((1.0 - part) * total / LETTER + 0.5).floor())
+    var sections = [
+        FlapSection { width: LETTER, cycle: "numeric" },
+        FlapSection { width: 20.0, cycle: "arrival_time", single: true, gap: true },
+        FlapSection { width: f32.nearest(name) * LETTER, cycle: "alphabet", gap: name > 0 },
+        FlapSection { width: f32.nearest(destination) * LETTER, cycle: "alphabet", gap: by_platform and destination > 0 and platform > 0.0 },
+    ].to_list()
+    if by_platform { sections.push(FlapSection { width: platform, cycle: "numeric", right: true }) }
+    return FlapLayout { key: "StationSummary{names}{by_platform}{platforms}", sections: sections }
+}
+
+// `TrainStatusDisplaySource`: what the train at a station waits for.
+fn status_of(w: mut World, link: Be) -> Nbt? {
+    let be = source_entity(w, link, ids.BLOCK_ENTITY_TRACK_STATION) else return none
+    let p = point_of(w, be) else return none
+    let t = present_train(w, p) else return none
+    let run = w.trains.trains[t].run.copy()
+    let schedule = run.schedule else return none
+    if run.paused or run.state != POST_TRANSIT { return none }
+    if run.entry == i32.wrap(schedule.entries.len()) - 1 and not schedule.cyclic { return none }
+    return some(waiting_status(mut w, t))
+}
+
+fn status_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    let line = status_of(mut w, link)
+    return one_line(w, link, line, false)
+}
+
+fn status_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let line = status_of(mut w, link)
+    return one_line_flaps(w, link, line, false)
+}
+
+fn status_layout(w: mut World, link: Be, _line: i32, columns: i32, _with_gap: i32) -> FlapLayout {
+    w.same()
+    return one_line_layout(w, link, columns, "Default", "alphabet", false, false)
+}
+
+// Observers
+
+// `ObservedTrainNameSource`: the name of the train over an observer.
+fn name_of(w: World, link: Be) -> Nbt? {
+    let be = source_entity(w, link, ids.BLOCK_ENTITY_TRACK_OBSERVER) else return none
+    let p = point_of(w, be) else return none
+    let id = w.trains.points[p].train else return none
+    let t = w.trains.by_id.get(id) else return none
+    return some(text_of(w.trains.trains[t].name))
+}
+
+fn name_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    w.same()
+    return one_line(w, link, name_of(w, link))
+}
+
+fn name_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    w.same()
+    return one_line_flaps(w, link, name_of(w, link))
+}
+
+fn name_layout(w: mut World, link: Be, _line: i32, columns: i32, _with_gap: i32) -> FlapLayout {
+    w.same()
+    return one_line_layout(w, link, columns, "Default", "alphabet")
+}

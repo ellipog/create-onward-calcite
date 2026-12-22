@@ -240,7 +240,10 @@ fn tick(w: mut World, l: usize, e: u64) {
     let before = bounds(now)
     if now.vehicle == 0 { travel(mut w, l, e, now) }
     let after = entity(w, e) else return
-    touch(mut w, l, e, before.union(bounds(after)), bounds(after))
+    let through = before.union(bounds(after))
+    meet_blocks(mut w, l, e, through)
+    if not w.packages.parcels.contains(e) or is(entity(w, e) ?? after, GONE) { return }
+    touch(mut w, l, e, through, bounds(after))
     if not w.packages.parcels.contains(e) { return }
     push_others(mut w, l, e)
     for r in riders(w, e) {
@@ -292,6 +295,23 @@ fn lava_over(w: World, l: usize, b: Aabb) -> f64 {
         most = most.max(top - b.min.y)
     }
     return most
+}
+
+// `applyEffectsFromBlocks`: what it stands on and what it's in act on it. The server does this for its own entities only,
+// so it's the mod's blocks that hear of it here.
+fn meet_blocks(w: mut World, l: usize, e: u64, through: Aabb) {
+    let now = entity(w, e) else return
+    if is(now, ON_GROUND) {
+        let p = Vec3 { x: now.x, y: now.y - 0.20000000298023224, z: now.z }.block()
+        let s = state(w, l, p)
+        if let f = w.blocks[usize(block_of(s))].step_on { f(mut w, l, p, s, e) }
+    }
+    for p in blocks_in(through.grown(-0.00001)) {
+        let s = state(w, l, p)
+        let f = w.blocks[usize(block_of(s))].inside else continue
+        if not w.packages.parcels.contains(e) or is(entity(w, e) ?? now, GONE) { return }
+        f(mut w, l, p, s, e)
+    }
 }
 
 // `onInsideBlock`, and what lava does: `through` is where it's been since the last tick, `b` where it is.
