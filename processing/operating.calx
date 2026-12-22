@@ -2,17 +2,23 @@
 module processing.operating
 
 import core.awards.{award}
-import core.level.{be_of, place_of, send}
+import core.level.{be_of, place_of, send, state}
+import core.placing.{place_at, place_use}
+import core.pos.{Pos, UP, Vec3}
 import core.recipes.{RECIPE_COMPACTING, RECIPE_MIXING, RECIPE_POTION, RECIPE_SHAPED, RECIPE_SHAPELESS, candidates, recipe_named}
 import core.smart_tanks.{send_tanks_now}
+import core.stack.{block_of_item}
+import core.state.{get, is, replaceable}
 import core.tanks.{fluids_in}
 import core.targets.{add_deferred, defer}
 import core.types.{BEHAVIOUR_INPUT_TANK, Be}
-import core.world.{World}
+import core.world.{FAIL, Use, World}
 import data.processing.{Operator}
+import gen.blocks
 import gen.ids
+import gen.props
 import kinetics.network.{fast_enough, speed}
-import processing.basin.{contents_changed, given, is_bare, ready_for_more}
+import processing.basin.{contents_changed, given, is_bare, is_basin, ready_for_more}
 import processing.craft.{can_make, make, sized, weight}
 
 /// For a kind's `create`.
@@ -152,4 +158,25 @@ pub fn apply_on_basin(w: mut World, be: Be, name: str) {
         send(mut w, be)
     }
     contents_changed(mut w, basin)
+}
+
+/// `AssemblyOperatorBlockItem.place`, for an item's `use_on`: used on top of something that holds
+/// items to work on, it goes two blocks above that.
+pub fn place_operator(w: mut World, u: Use) -> i32 {
+    var v = place_use(w, u)
+    if u.face == UP and operates_on(w, v.level, v.pos.below()) {
+        v.pos = v.pos.above()
+        v.state = state(w, v.level, v.pos)
+        if not replaceable(v.state) { return FAIL }
+        v.replaces = true
+        v.hit = v.pos.center() + Vec3 { x: 0.0, y: 0.5, z: 0.0 }
+        v.assembling = true
+    }
+    return place_at(mut w, v, block_of_item(u.stack.item))
+}
+
+fn operates_on(w: World, l: usize, p: Pos) -> bool {
+    let s = state(w, l, p)
+    if is(s, blocks.BELT) { return get(s, props.SLOPE) == props.SLOPE_HORIZONTAL }
+    return is_basin(w, l, p) or is(s, blocks.DEPOT) or is(s, blocks.WEIGHTED_EJECTOR)
 }

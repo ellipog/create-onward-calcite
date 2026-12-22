@@ -42,6 +42,7 @@ pub struct Processing {
     pub crushers: Slab<Crusher>
     pub basins: Slab<Basin>
     pub operators: Slab<Operator>
+    pub burners: Slab<Burner>
     /// Whether the server tells of entities inside a block and of those that land on one. Till it
     /// does, machines look for them each tick.
     pub hears_inside: bool = false
@@ -49,7 +50,7 @@ pub struct Processing {
 }
 
 impl Processing {
-    pub fn new() -> Processing { return Processing { mills: Slab.new(), crushers: Slab.new(), basins: Slab.new(), operators: Slab.new() } }
+    pub fn new() -> Processing { return Processing { mills: Slab.new(), crushers: Slab.new(), basins: Slab.new(), operators: Slab.new(), burners: Slab.new() } }
 }
 
 /// `BasinBlockEntity`, whose tanks are behaviours.
@@ -89,4 +90,17 @@ pub struct Operator {
     pub scan: i32 = 10
     pub squashed: List<Stack>
     pub tracks: i32 = 0
+}
+
+/// `BlazeBurnerBlockEntity`.
+pub struct Burner {
+    /// `activeFuel`: 0 nothing, 1 normal, 2 special.
+    pub fuel: i32 = 0
+    /// `remainingBurnTime`.
+    pub left: i32 = 0
+    pub creative: bool = false
+    pub goggles: bool = false
+    pub hat: bool = false
+    /// `stockKeeper`: there's a stock ticker beside it.
+    pub keeper: bool = false
 }

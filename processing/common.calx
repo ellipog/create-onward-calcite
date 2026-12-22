@@ -1,13 +1,14 @@
 /// What several of these machines share.
 module processing.common
 
+import calcite.{REGISTRY_ENTITY_TYPE}
 import core.entity.{ITEMS, ON_GROUND, block_pos, entities_in, entity, is, item_of, remove, scatter_all, set_item}
 import core.inventory.{insert, load_slots}
 import core.level.{be_of, place_of}
 import core.nbt.{Nbt}
 import core.pos.{Aabb, Vec3}
 import core.recipes.{recipe_for, recipe_takes}
-import core.stack.{save_tag}
+import core.stack.{save_tag, tagged}
 import core.types.{Be, Stack}
 import core.world.{Inv, World}
 import data.processing.{Work}
@@ -85,3 +86,13 @@ pub fn take_landed(w: mut World, e: u64, inv: Inv) {
 
 /// Whether an entity's an item.
 pub fn is_item(w: World, e: u64) -> bool { return if let now = entity(w, e) { now.flags & 512 != 0 } else { false } }
+
+/// Whether an entity type, by its ID, is in a tag.
+pub fn type_in_tag(w: mut World, id: String, tag: str) -> bool {
+    if id.is_empty() { return false }
+    let e = match w.ctx.id_resolve(REGISTRY_ENTITY_TYPE, id) {
+        ok(e) => e,
+        err(_) => return false,
+    }
+    return tagged(mut w, "minecraft:entity_type", tag, u32.wrap(e.raw))
+}

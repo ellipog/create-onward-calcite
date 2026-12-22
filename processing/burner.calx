@@ -1,0 +1,428 @@
+/// The blaze burner with and without its blaze, the fire in an empty one, and catching a blaze.
+module processing.burner
+
+import calcite.{LIVE_SLOT_ITEM, SOUND_SOURCE_BLOCKS, SOUND_SOURCE_HOSTILE}
+import core.effects.{sound_at, sound_named}
+import core.entity.{entity, feet, kind, level_in, remove, set_motion, slot}
+import core.level.{be_of, host, notify, set_block, state}
+import core.nbt.{Nbt}
+import core.player.{creative, give, held, hold, is_stand_in, wear}
+import core.pos.{HORIZONTALS, Pos, Vec3}
+import core.sounds
+import core.stack.{component, in_tag, remainder, save, tagged}
+import core.state.{default_state, get, is, with}
+import core.types.{Be, Stack}
+import core.world.{BlockClass, CONSUME, ItemClass, KindClass, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import data.processing.{Burner}
+import gen.blocks
+import gen.entity_types
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_items
+import kinetics.blocks.{heading_state, mirror, turn}
+import processing.basin.{contents_changed}
+import processing.common.{type_in_tag}
+import std.nbt.{Tag}
+
+const MOST: i32 = 10000
+const ROOM: i32 = 500
+
+/// `FuelType`.
+const NO_FUEL: i32 = 0
+const NORMAL: i32 = 1
+const SPECIAL: i32 = 2
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.BLAZE_BURNER)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        bare: some(|s| get(s, props.BLAZE) == props.BLAZE_NONE),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+        use_item: some(use_item),
+        analog: some(heat_signal),
+        needs: some(needs),
+    }
+    w.blocks[usize(blocks.LIT_BLAZE_BURNER)] = BlockClass {
+        wrenchable: true,
+        use_item: some(use_lit),
+        analog: some(flame_signal),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_BLAZE_HEATER)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        lazy_tick: some(lazy_tick),
+        write: some(write),
+        read: some(read),
+    }
+    w.items[usize(items.EMPTY_BLAZE_BURNER)] = ItemClass { use_on: some(use_on_spawner), use_entity: some(catch) }
+    w.hooks.projectile_hit.push(hit_by)
+}
+
+// BlazeBurnerBlock
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = default_state(blocks.BLAZE_BURNER)
+    if u.stack.item != items.BLAZE_BURNER and u.stack.item != items.EMPTY_BLAZE_BURNER { return s }
+    return heading_state(u, with(s, props.BLAZE, if u.stack.item == items.BLAZE_BURNER { props.BLAZE_SMOULDERING } else { props.BLAZE_NONE }))
+}
+
+fn placed(w: mut World, l: usize, p: Pos, _s: u32, _was: u32) {
+    if let basin = be_of(w, l, p.above(), ids.BLOCK_ENTITY_BASIN) { contents_changed(mut w, basin) }
+}
+
+fn heat_signal(w: mut World, _l: usize, _p: Pos, s: u32) -> i32 {
+    w.same()
+    return (get(s, props.BLAZE) - props.BLAZE_SMOULDERING).max(0)
+}
+
+fn needs(w: mut World, s: u32, _: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(if get(s, props.BLAZE) == props.BLAZE_NONE { items.EMPTY_BLAZE_BURNER } else { items.BLAZE_BURNER }) }])
+}
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    let hot = get(u.state, props.BLAZE) != props.BLAZE_NONE
+    let found = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_BLAZE_HEATER)
+    if not hot {
+        if u.stack.is_empty() or u.stack.item != vanilla_items.FLINT_AND_STEEL { return TRY_EMPTY }
+        let pitch = w.random_f32() * 0.4 + 0.8
+        sound_named(w, u.level, u.pos.center(), "minecraft:item.flintandsteel.use", SOUND_SOURCE_BLOCKS, 1.0, pitch, u.player)
+        wear(mut w, u.player, u.hand)
+        _ = set_block(mut w, u.level, u.pos, default_state(blocks.LIT_BLAZE_BURNER))
+        return SUCCESS
+    }
+    let wears = not u.stack.is_empty() and u.stack.item == items.GOGGLES
+    if wears { return dress(mut w, found, true) }
+    if let be = found {
+        if w.processing.burners.at[w.bes[be].data].keeper {
+            if let ticker = stock_ticker(w, u.level, u.pos) {
+                let at = w.bes[ticker].pos
+                if let f = w.links.open_stock_ticker { f(mut w, u.player, u.level, at) }
+            }
+            return SUCCESS
+        }
+    }
+    if u.stack.is_empty() { return dress(mut w, found, false) }
+    let keeps = creative(w, u.player)
+    let fed = feed(mut w, u.level, u.pos, u.stack, not is_stand_in(u.player), false)
+    if fed == FED_NOT { return TRY_EMPTY }
+    if fed == FED_ONE and not keeps {
+        let left = u.stack.less(1)
+        let rest = remainder(u.stack)
+        if left.is_empty() { hold(mut w, u.player, u.hand, rest) } else {
+            hold(mut w, u.player, u.hand, left)
+            give(mut w, u.player, rest)
+        }
+    }
+    return SUCCESS
+}
+
+// Puts goggles on the blaze, or takes them off.
+fn dress(w: mut World, found: Be?, on: bool) -> i32 {
+    let be = found else return PASS
+    let at = w.bes[be].data
+    if w.processing.burners.at[at].goggles == on { return TRY_EMPTY }
+    w.processing.burners.at[at].goggles = on
+    notify(mut w, be)
+    return SUCCESS
+}
+
+/// What `feed` did: nothing, something that uses one of the stack up, or something that doesn't.
+pub const FED_NOT: i32 = 0
+pub const FED_ONE: i32 = 1
+pub const FED_FREE: i32 = 2
+
+/// `BlazeBurnerBlock.tryInsert`: gives the burner at a position one of a stack to burn, or only says
+/// whether it would take it. With `FED_ONE`, one of the stack is used up and leaves its `remainder`.
+pub fn feed(w: mut World, l: usize, p: Pos, s: Stack, overflow: bool, simulate: bool) -> i32 {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_BLAZE_HEATER) else return FED_NOT
+    if s.is_empty() { return FED_NOT }
+    if s.item == items.CREATIVE_BLAZE_CAKE {
+        if not simulate { feed_creative(mut w, be) }
+        return FED_FREE
+    }
+    return if burn(mut w, be, s, overflow, simulate) { FED_ONE } else { FED_NOT }
+}
+
+/// `tryUpdateFuel`.
+fn burn(w: mut World, be: Be, s: Stack, overflow: bool, simulate: bool) -> bool {
+    let at = w.bes[be].data
+    let b = w.processing.burners.at[at]
+    if b.creative { return false }
+    var fuel = NORMAL
+    var time = 0
+    if in_tag(mut w, s.item, "create:blaze_burner_fuel/special") {
+        time = 3200
+        fuel = SPECIAL
+    } else if in_tag(mut w, s.item, "create:blaze_burner_fuel/regular") { time = 1600 } else {
+        time = burn_time(mut w, s)
+        if time <= 0 { return false }
+    }
+    if fuel < b.fuel { return false }
+    if fuel == b.fuel {
+        if b.left <= ROOM { time += b.left } else if overflow and fuel == NORMAL {
+            time = if b.left < MOST { (b.left + time).min(MOST) } else { b.left }
+        } else { return false }
+    }
+    if simulate { return true }
+    w.processing.burners.at[at].fuel = fuel
+    w.processing.burners.at[at].left = time
+    puff(mut w, be)
+    let heat = heat_now(w, at)
+    if get(w.bes[be].state, props.BLAZE) != heat {
+        let (l, p) = (w.bes[be].level, w.bes[be].pos)
+        let hotter = with(w.bes[be].state, props.BLAZE, heat)
+        _ = set_block(mut w, l, p, hotter)
+        let volume = 0.125 + w.random_f32() * 0.125
+        let pitch = 1.15 - w.random_f32() * 0.25
+        sound_named(w, l, p.center(), "minecraft:entity.blaze.ambient", SOUND_SOURCE_BLOCKS, volume, pitch)
+    }
+    notify(mut w, be)
+    return true
+}
+
+/// How long a stack burns in a furnace, `CookingFuel.burnTime`.
+pub fn burn_time(w: mut World, s: Stack) -> i32 {
+    if s.patch == 0 { if let known = w.burn_times.find(s.item) { return known } }
+    let time = match w.ctx.live_burn_time(save(w, s).bytes()) {
+        ok(n) => n,
+        err(e) => {
+            w.failed("live_burn_time", e)
+            0
+        },
+    }
+    if s.patch == 0 { w.burn_times.insert(s.item, time) }
+    return time
+}
+
+/// `applyCreativeFuel`.
+fn feed_creative(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    w.processing.burners.at[at].fuel = NO_FUEL
+    w.processing.burners.at[at].left = 0
+    w.processing.burners.at[at].creative = true
+    puff(mut w, be)
+    let next = next_heat(get(w.bes[be].state, props.BLAZE))
+    set_heat(mut w, be, if next == props.BLAZE_FADING { next_heat(next) } else { next })
+}
+
+// `nextActiveLevel`.
+fn next_heat(heat: i32) -> i32 { return if heat == props.BLAZE_SEETHING { props.BLAZE_SMOULDERING } else { heat + 1 } }
+
+fn puff(w: mut World, be: Be) {
+    let volume = 0.125 + w.random_f32() * 0.125
+    let pitch = 0.75 - w.random_f32() * 0.25
+    sound_named(w, w.bes[be].level, w.bes[be].pos.center(), "minecraft:entity.blaze.shoot", SOUND_SOURCE_BLOCKS, volume, pitch)
+}
+
+/// `getHeatLevel`.
+fn heat_now(w: World, at: usize) -> i32 {
+    let b = w.processing.burners.at[at]
+    if b.fuel == SPECIAL { return props.BLAZE_SEETHING }
+    if b.fuel == NORMAL { return if f64(b.left) / f64(MOST) < 0.0125 { props.BLAZE_FADING } else { props.BLAZE_KINDLED } }
+    return props.BLAZE_SMOULDERING
+}
+
+/// `setBlockHeat`.
+fn set_heat(w: mut World, be: Be, heat: i32) {
+    if get(w.bes[be].state, props.BLAZE) == heat { return }
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    let hotter = with(w.bes[be].state, props.BLAZE, heat)
+    _ = set_block(mut w, l, p, hotter)
+    notify(mut w, be)
+}
+
+/// `updateBlockState`.
+fn settle_heat(w: mut World, be: Be) {
+    let heat = heat_now(w, w.bes[be].data)
+    set_heat(mut w, be, heat)
+}
+
+/// Whether a block entity is a burner that keeps a stock, `stockKeeper`.
+pub fn is_keeper(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_BLAZE_HEATER and w.processing.burners.at[w.bes[be].data].keeper }
+
+/// Puts a conductor's hat on its blaze, or takes it off.
+pub fn set_hat(w: mut World, be: Be, on: bool) {
+    let at = w.bes[be].data
+    if w.processing.burners.at[at].hat == on { return }
+    w.processing.burners.at[at].hat = on
+    notify(mut w, be)
+}
+
+/// `getStockTicker`.
+pub fn stock_ticker(w: World, l: usize, p: Pos) -> Be? {
+    for d in HORIZONTALS {
+        if not is(state(w, l, p.to(d)), blocks.STOCK_TICKER) { continue }
+        if let be = be_of(w, l, p.to(d), ids.BLOCK_ENTITY_STOCK_TICKER) { return some(be) }
+    }
+    return none
+}
+
+// BlazeBurnerBlockEntity
+
+fn create(w: mut World, be: Be) { w.bes[be].data = w.processing.burners.add(Burner {}) }
+
+fn free(w: mut World, at: usize) { w.processing.burners.give_back(at) }
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if w.processing.burners.at[at].creative { return }
+    if w.processing.burners.at[at].left > 0 { w.processing.burners.at[at].left -= 1 }
+    if w.processing.burners.at[at].fuel == NORMAL { settle_heat(mut w, be) }
+    if w.processing.burners.at[at].left > 0 { return }
+    if w.processing.burners.at[at].fuel == SPECIAL {
+        w.processing.burners.at[at].fuel = NORMAL
+        w.processing.burners.at[at].left = MOST / 2
+    } else { w.processing.burners.at[at].fuel = NO_FUEL }
+    settle_heat(mut w, be)
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    let keeps = stock_ticker(w, w.bes[be].level, w.bes[be].pos) != none
+    w.processing.burners.at[w.bes[be].data].keeper = keeps
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let b = w.processing.burners.at[w.bes[be].data]
+    if b.creative { n.put_bool("isCreative", true) } else {
+        n.put_i32("fuelLevel", b.fuel)
+        n.put_i32("burnTimeRemaining", b.left)
+    }
+    if b.goggles { n.put_bool("Goggles", true) }
+    if b.hat { n.put_bool("TrainHat", true) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    w.processing.burners.at[at].fuel = n.i32("fuelLevel")
+    w.processing.burners.at[at].left = n.i32("burnTimeRemaining")
+    w.processing.burners.at[at].creative = n.bool("isCreative")
+    w.processing.burners.at[at].goggles = n.bool("Goggles")
+    w.processing.burners.at[at].hat = n.bool("TrainHat")
+}
+
+// LitBlazeBurnerBlock
+
+fn flame_signal(w: mut World, _l: usize, _p: Pos, s: u32) -> i32 {
+    w.same()
+    return if get(s, props.FLAME_TYPE) == props.FLAME_TYPE_REGULAR { 1 } else { 2 }
+}
+
+fn use_lit(w: mut World, u: Use) -> i32 {
+    if u.stack.is_empty() { return TRY_EMPTY }
+    if in_tag(mut w, u.stack.item, "minecraft:shovels") {
+        sound_named(w, u.level, u.pos.center(), "minecraft:entity.generic.extinguish_fire", SOUND_SOURCE_BLOCKS, 0.5, 2.0, u.player)
+        wear(mut w, u.player, 0)
+        _ = set_block(mut w, u.level, u.pos, default_state(blocks.BLAZE_BURNER))
+        return SUCCESS
+    }
+    if get(u.state, props.FLAME_TYPE) == props.FLAME_TYPE_REGULAR and in_tag(mut w, u.stack.item, "minecraft:soul_fire_base_blocks") {
+        let pitch = w.random_f32() * 0.4 + 0.8
+        sound_named(w, u.level, u.pos.center(), "minecraft:block.soul_sand.place", SOUND_SOURCE_BLOCKS, 1.0, pitch, u.player)
+        _ = set_block(mut w, u.level, u.pos, with(default_state(blocks.LIT_BLAZE_BURNER), props.FLAME_TYPE, props.FLAME_TYPE_SOUL))
+        return SUCCESS
+    }
+    return TRY_EMPTY
+}
+
+// BlazeBurnerBlockItem
+
+fn use_on_spawner(w: mut World, u: Use) -> i32 {
+    let bytes = match w.ctx.live_block_entity_read(host(w, u.level), u.pos.x, u.pos.y, u.pos.z) {
+        ok(b) => b,
+        err(_) => return PASS,
+    }
+    let n = Nbt.read(bytes)
+    if n.text("id") != "minecraft:mob_spawner" { return PASS }
+    var all = n.compounds("SpawnPotentials").map(|one| one.compound("data"))
+    if all.is_empty() { all.push(n.compound("SpawnData")) }
+    for one in all {
+        let id = one.compound("entity").text("id")
+        if not type_in_tag(mut w, id, "create:blaze_burner_capturable") { continue }
+        catch_sounds(w, u.level, u.pos.center())
+        if u.player != 0 { give_burner(mut w, u.player, u.hand, u.stack) }
+        return SUCCESS
+    }
+    return PASS
+}
+
+fn catch(w: mut World, p: u64, hand: i32, e: u64) -> i32 {
+    let now = entity(w, e) else return PASS
+    if not tagged(mut w, "minecraft:entity_type", "create:blaze_burner_capturable", kind(now)) { return PASS }
+    let l = level_in(mut w, now)
+    catch_sounds(w, l, feet(now))
+    let s = held(mut w, p, hand)
+    give_burner(mut w, p, hand, s)
+    remove(w, e)
+    // The port gives `FAIL`, which ends it as well, only with no swing of the hand.
+    return CONSUME
+}
+
+fn give_burner(w: mut World, p: u64, hand: i32, s: Stack) {
+    let full = Stack.new(items.BLAZE_BURNER)
+    let left = if creative(w, p) { s } else { s.less(1) }
+    if left.is_empty() {
+        hold(mut w, p, hand, full)
+        return
+    }
+    hold(mut w, p, hand, left)
+    give(mut w, p, full)
+}
+
+fn catch_sounds(w: World, l: usize, at: Vec3) {
+    let there = at.block().center()
+    sound_named(w, l, there, "minecraft:entity.blaze.hurt", SOUND_SOURCE_HOSTILE, 0.25, 0.75)
+    sound_named(w, l, there, "minecraft:block.fire.extinguish", SOUND_SOURCE_HOSTILE, 0.5, 0.75)
+}
+
+// BlazeBurnerHandler
+
+/// `onProjectileHit`: an egg feeds a burner, and a bottle of water puts the fire in empty ones out.
+fn hit_by(w: mut World, l: usize, e: u64, at: Vec3, p: Pos, side: i32) -> bool {
+    let now = entity(w, e) else return false
+    let type_number = kind(now)
+    if type_number == entity_types.EGG {
+        let be = be_of(w, l, at.block(), ids.BLOCK_ENTITY_BLAZE_HEATER) else return false
+        set_motion(w, e, Vec3.zero())
+        remove(w, e)
+        let row = w.bes[be].data
+        if not w.processing.burners.at[row].creative and w.processing.burners.at[row].fuel != SPECIAL {
+            w.processing.burners.at[row].fuel = NORMAL
+            w.processing.burners.at[row].left = (w.processing.burners.at[row].left + 80).max(0).min(MOST)
+            settle_heat(mut w, be)
+            notify(mut w, be)
+        }
+        sound_at(w, l, w.bes[be].pos, sounds.BLAZE_MUNCH)
+        return true
+    }
+    if type_number == entity_types.SPLASH_POTION or type_number == entity_types.LINGERING_POTION {
+        let s = slot(mut w, e, LIVE_SLOT_ITEM)
+        if s.is_empty() or not is_water(w, s) { return false }
+        let beside = p.to(side)
+        put_out(mut w, l, beside)
+        put_out(mut w, l, p)
+        for d in [2, 5, 3, 4] { put_out(mut w, l, beside.to(d)) }
+    }
+    return false
+}
+
+// Whether a bottle holds plain water.
+fn is_water(w: World, s: Stack) -> bool {
+    let t = component(w, s, "minecraft:potion_contents") else return false
+    if let Tag.String(id) = t { return id == "minecraft:water" }
+    let n = Nbt.of(t.copy())
+    return n.text("potion") == "minecraft:water" and n.compounds("custom_effects").is_empty()
+}
+
+fn put_out(w: mut World, l: usize, p: Pos) {
+    if not is(state(w, l, p), blocks.LIT_BLAZE_BURNER) { return }
+    let pitch = 2.6 + (w.random_f32() - w.random_f32()) * 0.8
+    sound_named(w, l, p.center(), "minecraft:block.fire.extinguish", SOUND_SOURCE_BLOCKS, 0.5, pitch)
+    _ = set_block(mut w, l, p, default_state(blocks.BLAZE_BURNER))
+}

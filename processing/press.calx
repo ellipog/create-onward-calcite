@@ -18,11 +18,12 @@ import core.types.{Be, EMPTY, Stack, Transported}
 import core.world.{BeltWorkClass, BlockClass, KindClass, Use, World}
 import gen.blocks
 import gen.ids
+import gen.items
 import gen.props
 import kinetics.blocks.{axis_faced, heading_state, mirror, shaft_faced, shaft_heading, turn}
 import kinetics.network.{speed}
 import processing.basin.{ingredients, is_basin, ready_for_more}
-import processing.operating.{CYCLE, IN_WORLD, ON_BASIN, ON_BELT, add_operator, apply_on_basin, basin_gone, basin_of, free_operator, operator_speed, start_on_basin, start_press, still_matches}
+import processing.operating.{CYCLE, IN_WORLD, ON_BASIN, ON_BELT, add_operator, apply_on_basin, basin_gone, basin_of, free_operator, operator_speed, place_operator, start_on_basin, start_press, still_matches}
 
 const SCAN: i32 = 10
 
@@ -37,6 +38,7 @@ pub fn register(w: mut World) {
         mirrored: some(mirror),
         impact: 8.0,
     }
+    w.items[usize(items.MECHANICAL_PRESS)].use_on = some(place_operator)
     w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_PRESS)] = KindClass {
         known: true,
         kinetic: true,

@@ -2,12 +2,13 @@
 /// being a player, such as a deployer. A stand-in's handle is `STAND_IN` and its number.
 module core.player
 
-import calcite.{Connection, LivePlayer, Player, Uuid as HostUuid}
+import calcite.{Connection, LivePlayer, Player, SOUND_SOURCE_PLAYERS, Uuid as HostUuid}
+import core.effects.{sound_named}
 import core.entity.{IS_PLAYER, entity, handles, spawn_item}
 import core.level.{host, level_of}
 import core.nbt.{NIL, Nbt, Uuid}
 import core.pos.{Pos, Vec3}
-import core.stack.{pack, unpack}
+import core.stack.{damaged, enchantment, has_component, item_name, max_damage, pack, unpack}
 import core.types.{EMPTY, Stack}
 import core.world.{MAIN_HAND, StandIn, World}
 import std.math.{cos, sin}
@@ -301,3 +302,23 @@ pub fn take_from(w: mut World, p: u64, slot: u32, count: i32) {
 
 /// Whether something they hold lets them reach further, as an extendo grip does.
 pub fn reach_grown(w: World, p: u64) -> bool { return if let now = player(w, p) { now.block_reach > 5.0 } else { false } }
+
+/// Wears what's in a hand as `hurtAndBreak` does: not in creative, less with Unbreaking, and with
+/// what comes of its breaking.
+pub fn wear(w: mut World, p: u64, hand: i32, by: i32 = 1) {
+    if p == 0 or creative(w, p) { return }
+    let s = held(mut w, p, hand)
+    let most = max_damage(mut w, s)
+    if s.is_empty() or most <= 0 or has_component(w, s, "minecraft:unbreakable") { return }
+    let unbreaking = enchantment(w, s, "minecraft:unbreaking")
+    var worn = 0
+    for _ in 0..by { if unbreaking <= 0 or w.random(unbreaking + 1) == 0 { worn += 1 } }
+    if worn == 0 { return }
+    let left = damaged(mut w, s, worn)
+    hold(mut w, p, hand, left)
+    if left.count == s.count or is_stand_in(p) { return }
+    count_stat(w, p, "minecraft:broken", item_name(s.item))
+    let l = level_with(mut w, p)
+    let pitch = 0.8 + w.random_f32() * 0.4
+    sound_named(w, l, feet_of(w, p), "minecraft:entity.item.break", SOUND_SOURCE_PLAYERS, 0.8, pitch)
+}

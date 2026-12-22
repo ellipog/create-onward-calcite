@@ -13,10 +13,11 @@ import core.types.{Be}
 import core.world.{BlockClass, KindClass, World}
 import gen.blocks
 import gen.ids
+import gen.items
 import kinetics.network.{fast_enough, speed}
 import processing.basin.{given}
 import processing.millstone.{upright}
-import processing.operating.{add_operator, apply_on_basin, basin_gone, basin_of, free_operator, operator_speed}
+import processing.operating.{add_operator, apply_on_basin, basin_gone, basin_of, free_operator, operator_speed, place_operator}
 
 pub fn register(w: mut World) {
     w.blocks[usize(blocks.MECHANICAL_MIXER)] = BlockClass {
@@ -28,6 +29,7 @@ pub fn register(w: mut World) {
         least_speed: w.config.medium_speed,
         impact: 4.0,
     }
+    w.items[usize(items.MECHANICAL_MIXER)].use_on = some(place_operator)
     w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_MIXER)] = KindClass {
         known: true,
         kinetic: true,
