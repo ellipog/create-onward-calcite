@@ -67,7 +67,7 @@
       {name: "stalled", codec: "bool", default: false},
       {name: "controlled_by", codec: "$optional_uuid", default: {}}
     ]},
-    carriage_contraption: {no_physics: true, saved: false, solo_rider: false, held: [0.0d, 0.19d, 0.0d], callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+    carriage_contraption: {no_physics: true, saved: false, ignore_rider_moves: true, solo_rider: false, held: [0.0d, 0.19d, 0.0d], callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "stalled", codec: "bool", default: false},
       {name: "controlled_by", codec: "$optional_uuid", default: {}},
       {name: "coupling", codec: "$optional_uuid", default: {}},
