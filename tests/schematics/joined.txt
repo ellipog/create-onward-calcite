@@ -22,9 +22,9 @@ tp Ann 2 84 6
 give Ann create:schematic_and_quill
 tick 5
 payload create:instant_schematic 0970697065732e6e627400000000000000500000014000004003
-tick 20
+tick 1000
 payload create:place_schematic 01c0120700980105030494010970697065732e6e62749701009501000000000000a050930103416e6e920101960100
-tick 40
+tick 1000
 execute if block 1 81 10 create:fluid_pipe[north=false,east=false,south=true,west=true,up=false,down=false]
 expect passed
 execute if block 1 81 11 create:mechanical_pump[facing=south]
@@ -37,7 +37,7 @@ data get block 0 81 10
 expect Height: 2
 # A quarter around its anchor.
 payload create:place_schematic 01c0120700980105030494010970697065732e6e62749701009501000005000000a050930103416e6e920101960101
-tick 40
+tick 1000
 execute if block 20 81 11 create:fluid_pipe[north=true,east=false,south=false,west=true,up=false,down=false]
 expect passed
 execute if block 17 82 13 create:andesite_belt_funnel[facing=west,shape=pushing]

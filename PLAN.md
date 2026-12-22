@@ -35,8 +35,8 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | contraptions | assembly, collision, actors, pistons, bearings, pulleys, gantries, elevators, carts, glue | |
 | trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | all of it; loading saved trains not run yet; stations on maps wait for the server |
 | packages | packager, links, factory gauges, stock, requesters, table cloths, ports, chain conveyors | all of it; postboxes at stations and conveyors on contraptions not run yet; packages from `/summon` wait for the server |
-| equipment | wrench, armor, potato cannon, clipboard, symmetry wand, bells, zappers | all of it |
-| schematics | table, cannon, uploads, quill, printing | all of it; vanilla blocks that were renamed since an old schematic was saved wait for the server's data fixers |
+| equipment | wrench, armor, potato cannon, clipboard, symmetry wand, bells, zappers | all of it; reviewed against the Java, but for the toolbox and the blueprint |
+| schematics | table, cannon, uploads, quill, printing | all of it; vanilla blocks that were renamed since an old schematic was saved wait for the server's data fixers; reviewed against the Java |
 | decoration | copycats, doors, girders, placards, ladders, slabs, encasing | all of it |
 | worlds | world generation; the port has no commands of its own | zinc, from the pack alone, the same as in a Fabric world of the same seed; the layered ores (striated overworld and nether ores) are written and right by that world, and wait for feature types of plugins in the server |
 

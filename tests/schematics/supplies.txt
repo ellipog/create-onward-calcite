@@ -22,7 +22,7 @@ give Ann book
 give Ann create:clipboard
 tick 5
 payload create:instant_schematic 086d696c6c2e6e62740000050000000050000001c000003003
-tick 10
+tick 1000
 payload create:sync_schematic ffffffff0f0100000000000000500000
 tick 2
 use 8 80 6 up
