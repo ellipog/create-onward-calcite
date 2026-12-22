@@ -1,0 +1,43 @@
+# Crafters, depots, arms and deployers whose saved data no world of the mod's own would have.
+forceload add -16 -16 16 16
+tick 20
+gamerule spawn_mobs false
+# What a crafter handed on, in cells far apart.
+setblock 0 81 0 create:creative_motor[facing=up]
+setblock 0 82 0 create:cogwheel[axis=y]
+setblock 1 82 0 create:mechanical_crafter[facing=north,pointing=down]{Phase:"crafting",CountDown:40,GroupedItems:{Grid:{Keys:[{first:-2147483648,second:-2147483648},{first:2147483647,second:2147483647},{first:0,second:0}],Values:[{id:"minecraft:stick",count:1},{id:"minecraft:stick",count:1},{id:"minecraft:stick",count:1}]}}}
+setblock 3 82 0 create:mechanical_crafter[facing=north,pointing=down]{Phase:"crafting",CountDown:-2147483648,GroupedItems:{Grid:{Keys:[{first:0,second:0},{first:50000,second:50000}],Values:[{id:"minecraft:stick",count:1},{id:"minecraft:stick",count:1}]}}}
+setblock 5 82 0 create:mechanical_crafter[facing=north,pointing=down]{Phase:"exporting",CountDown:5,GroupedItems:{Grid:{Keys:[{first:1}],Values:[]}},ConnectedInput:{Controller:0b,Data:[[I;2147483647,2147483647,0],[I;-2147483648,0,0]]}}
+tick 100
+# What lies on a depot came from a side there isn't.
+setblock 0 80 5 create:depot{HeldItem:{Item:{id:"minecraft:iron_ingot",count:3},InDirection:17,Pos:0.5f,PrevPos:0.5f}}
+setblock 2 80 5 create:depot{HeldItem:{Item:{id:"minecraft:iron_ingot",count:3},InDirection:-2147483648,Pos:1000000.0f,PrevPos:-5.0f,Angle:-2147483648,FanProcessingType:"create:none"}}
+setblock 4 80 5 create:depot{HeldItem:{Item:{id:"minecraft:iron_ingot",count:200},InDirection:2},Inventory:[{id:"minecraft:iron_ingot",count:0},{id:"minecraft:iron_ingot",count:-7},{id:"minecraft:iron_ingot",count:9}]}
+setblock 0 82 5 create:mechanical_press[facing=north]
+setblock 2 82 5 create:mechanical_press[facing=north]
+setblock 0 82 6 create:creative_motor[facing=north]
+setblock 2 82 6 create:creative_motor[facing=north]
+tick 100
+data get block 0 80 5
+expect create:iron_sheet
+expect Inventory: [{count: 1
+data get block 2 80 5
+expect create:iron_sheet
+# More of an item than there can be is nothing, as in the game's own data.
+data get block 4 80 5
+expect-not count: 200
+expect-not count: 0
+expect-not count: -7
+expect count: 9
+# An arm and a deployer in states there aren't.
+setblock 8 80 5 create:mechanical_arm{Phase:"dancing",TargetPointIndex:-9,MovementProgress:4.0f,InteractionPoints:[{Type:"create:none"},{},{Type:"create:depot",Pos:[I;2147483647,2147483647,2147483647],Mode:"sideways"}],HeldItem:{id:"minecraft:iron_ingot",count:1000}}
+setblock 8 79 5 create:creative_motor[facing=up]
+setblock 10 80 5 create:deployer[facing=down,axis_along_first=true]{State:"asleep",Mode:"none",Timer:-2147483648,Inventory:{Inventory:[{Slot:-1b,id:"minecraft:stone",count:4},{id:"nothing"},{Slot:-56b}]},Overflow:[{},{id:"minecraft:dirt",count:-1}]}
+setblock 10 80 6 create:creative_motor[facing=north]
+tick 200
+save-all
+tick 5
+execute if block 8 80 5 create:mechanical_arm
+expect passed
+data get block 10 80 5
+expect Mode: "punch"
