@@ -250,6 +250,7 @@ fn found(w: mut World, i: usize, e: Spread, check: bool) {
 
 // `playEffect`.
 fn splash(w: mut World, l: usize, p: Pos, id: u32, fills: bool) {
+    if id == fluids.EMPTY { return }
     let hot = fluid_in_tag(mut w, id, "minecraft:lava")
     let name = if fills { if hot { "minecraft:item.bucket.fill_lava" } else { "minecraft:item.bucket.fill" } } else { if hot { "minecraft:item.bucket.empty_lava" } else { "minecraft:item.bucket.empty" } }
     sound_named(w, l, p.center(), name, volume: 0.3)
