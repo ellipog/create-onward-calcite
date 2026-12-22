@@ -6,6 +6,7 @@ import packages.board
 import packages.cloths
 import packages.conveyor
 import packages.frogport
+import packages.gauge_source
 import packages.links
 import packages.network
 import packages.packager
@@ -26,6 +27,7 @@ pub fn register(w: mut World) {
     shopping.register(mut w)
     cloths.register(mut w)
     board.register(mut w)
+    gauge_source.register(mut w)
     ports.register(mut w)
     frogport.register(mut w)
     postbox.register(mut w)

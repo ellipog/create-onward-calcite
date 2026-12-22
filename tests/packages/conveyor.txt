@@ -48,6 +48,11 @@ payload create:package_port_configuration 0000020000003fc50473686f7001
 tick 1
 data get block 8 -59 3
 expect AddressFilter: "shop"
+item replace entity Bob weapon.mainhand with create:goggles
+use 8 -59 3 up
+tick 1
+data get block 8 -59 3
+expect Goggles: 1b
 # One on a chest hangs up what's in it for elsewhere.
 setblock 0 -60 -3 minecraft:chest
 setblock 0 -59 -3 create:package_frogport{AddressFilter:"home",AcceptsPackages:1b,Target:{type:"create:chain_conveyor",relative_pos:[I;0,-1,3],chain_pos:180.0f,flipped:0b}}
@@ -111,6 +116,9 @@ expect 636c69656e74626f756e645f636861696e5f636f6e7665796f7201
 tick 40
 got custom_payload
 expect 636c69656e74626f756e645f636861696e5f636f6e7665796f7200
+# A frogport beside the chain to the other one.
+setblock 4 -60 3 create:package_frogport{AddressFilter:"mill",AcceptsPackages:1b,Target:{type:"create:chain_conveyor",relative_pos:[I;-4,0,-3],connection:[I;8,0,0],chain_pos:2.0f,flipped:0b}}
+tick 2
 # Turned the other way, what's on its way comes back on the other chain.
 item replace entity Bob weapon.mainhand with create:cardboard_package_12x12[create:package_address="nowhere",create:package_contents=[{slot:0,item:{id:"minecraft:flint",count:1}}]]
 payload create:chain_package_interaction 0000000000000fc40100000200000000003f80000000
@@ -124,6 +132,12 @@ data get block 0 -60 0 TravellingPackages
 expect-not minecraft:flint
 data get block 8 -60 0 TravellingPackages
 expect minecraft:flint
+# The frogport goes on to the chain that's beside it now.
+tick 15
+data get block 4 -60 3 Target
+expect relative_pos: [I; 4, 0, -3]
+expect connection: [I; -8, 0, 0]
+expect flipped: 1b
 # Taking the chains off gives them back once, and what's on them falls.
 item replace entity Bob weapon.mainhand with minecraft:air
 clear Bob
