@@ -4,7 +4,7 @@ module core.settings
 
 import calcite.{AbiError, ConfigTask, Connection, GlobalCtx, LOG_LEVEL_ERROR, NetCtx, PROTOCOL_STATE_CONFIGURATION}
 import calcite.abi
-import core.channels.{greet}
+import core.channels.{greet, has_mod}
 import core.config.{Config, DEFAULTS, put}
 import core.ranges.{whole_of}
 import core.world.{World}
@@ -18,6 +18,9 @@ const CHANNEL: str = "create:server_config"
 // The connection a call of the network's is for.
 const CURRENT: u64 = 0x0900000000000000
 const STRESS: str = "kinetics.stressValues.v2."
+// The mod's only registry of its own that's made of data packs' files, and their folder.
+const POTATO_TYPES: str = "create:potato_projectile/type"
+const POTATO_FOLDER: str = "potato_projectile/type"
 
 /// Has the server write the file where there's none, and tells it of the task and its channel.
 pub fn register(ctx: GlobalCtx) ! AbiError {
@@ -74,13 +77,19 @@ fn each(t: Toml, path: String, c: mut Config, wrong: mut List<String>, stress: m
     for (key, value) in m { each(value, if path.is_empty() { key.copy() } else { "{path}.{key}" }, mut c, mut wrong, mut stress) }
 }
 
-/// `SyncConfigTask`: sends what the file says, and lets the client go on.
+/// `SyncConfigTask`: sends what the file says and what potato cannons shoot, and lets the client go on.
 pub fn sync(token: u64, target: u64) -> i32 {
     let ctx = NetCtx { token: token }
     let (current, task) = (Connection { raw: CURRENT }, ConfigTask { raw: target })
     var said = List<u8>()
     if abi.invocation_input(token, mut said) < 0 { said.clear() }
+    let modded = has_mod(said)
     if let err(e) = greet(ctx, current, said) { if let err(_) = ctx.log(LOG_LEVEL_ERROR, "registry_remap: {e}") {} }
+    if modded {
+        if let err(e) = ctx.pack_registry_send(current, String(POTATO_TYPES), String(POTATO_FOLDER)) {
+            if let err(_) = ctx.log(LOG_LEVEL_ERROR, "pack_registry_send: {e}") {}
+        }
+    }
     if let ok(bytes) = packet(ctx) {
         // One without the mod doesn't know the channel, and is let in all the same.
         if let err(_) = ctx.custom_payload_send(current, String(CHANNEL), bytes) {}

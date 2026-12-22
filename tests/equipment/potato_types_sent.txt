@@ -1,0 +1,7 @@
+# A client with the mod is sent the types of potato projectiles as it joins. Without `create:fallback` the first projectile it's shown disconnects it.
+join Ann
+tick 2
+registries
+expect 6372656174653a706f7461746f5f70726f6a656374696c652f74797065
+expect 6372656174653a66616c6c6261636b
+expect 6372656174653a656e6368616e7465645f676f6c64656e5f6170706c65
