@@ -51,8 +51,8 @@ pub fn register(w: mut World) {
             impact: 4.0,
         }
     }
-    w.blocks[usize(blocks.MECHANICAL_PISTON_HEAD)] = BlockClass { placement: some(place_head), wrenchable: true, rotated: some(rotated), turned: some(turn), mirrored: some(mirror), before_break: some(break_head) }
-    w.blocks[usize(blocks.PISTON_EXTENSION_POLE)] = BlockClass { placement: some(place_pole), use_item: some(extend), wrenchable: true, rotated: some(rotated), turned: some(turn), mirrored: some(mirror), before_break: some(break_pole) }
+    w.blocks[usize(blocks.MECHANICAL_PISTON_HEAD)] = BlockClass { placement: some(place_head), wrenchable: true, rotated: some(rotated_facing), turned: some(turn), mirrored: some(mirror), before_break: some(break_head) }
+    w.blocks[usize(blocks.PISTON_EXTENSION_POLE)] = BlockClass { placement: some(place_pole), use_item: some(extend), wrenchable: true, rotated: some(rotated_facing), turned: some(turn), mirrored: some(mirror), before_break: some(break_pole) }
     w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_PISTON)] = linear_kind()
     w.controllers.insert(ids.BLOCK_ENTITY_MECHANICAL_PISTON, linear_controller())
     w.linears.insert(ids.BLOCK_ENTITY_MECHANICAL_PISTON, LinearClass {
@@ -386,8 +386,8 @@ fn place_head(w: mut World, u: Use) -> u32 {
     return with_water(w, u.level, u.pos, with(default_of(u), props.FACING, looking(u)))
 }
 
-// `WrenchableDirectionalBlock.getRotatedBlockState`.
-fn rotated(s: u32, side: i32) -> u32 {
+/// `WrenchableDirectionalBlock.getRotatedBlockState`.
+pub fn rotated_facing(s: u32, side: i32) -> u32 {
     let d = get(s, props.FACING)
     return if axis_of(d) == axis_of(side) { s } else { with(s, props.FACING, clockwise_about(d, axis_of(side))) }
 }

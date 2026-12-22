@@ -1,0 +1,84 @@
+# A rope pulley lowers a block to the floor and pulls it up again.
+forceload add -16 -16 32 32
+tick 20
+setblock 0 70 0 minecraft:stone
+setblock 0 80 0 create:rope_pulley[axis=x]
+setblock 0 79 0 minecraft:gold_block
+setblock -1 80 0 create:creative_motor[facing=east]
+tick 3
+data get block 0 80 0
+expect Running: 1b
+execute if block 0 79 0 minecraft:air
+expect passed
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect Type: "create:pulley"
+expect InitialOffset: 0
+tick 300
+data get block 0 80 0
+expect Running: 0b
+expect Offset: 8.0f
+execute if block 0 71 0 minecraft:gold_block
+expect passed
+execute if block 0 72 0 create:pulley_magnet
+expect passed
+execute if block 0 73 0 create:rope
+expect passed
+execute if block 0 79 0 create:rope
+expect passed
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+setblock -1 80 0 minecraft:air
+tick 2
+setblock 1 80 0 create:creative_motor[facing=west]
+tick 300
+data get block 0 80 0
+expect Running: 0b
+expect Offset: 0.0f
+execute if block 0 79 0 minecraft:gold_block
+expect passed
+execute if block 0 78 0 minecraft:air
+expect passed
+# Without a block it lets its rope down till it finds one, which it then moves.
+setblock 1 80 0 minecraft:air
+setblock 0 79 0 minecraft:air
+setblock 0 71 0 minecraft:iron_block
+tick 2
+setblock -1 80 0 create:creative_motor[facing=east]
+tick 300
+execute if block 0 72 0 create:pulley_magnet
+expect passed
+execute if block 0 71 0 minecraft:iron_block
+expect passed
+# Breaking the rope takes all of it, and the pulley starts over.
+setblock -1 80 0 minecraft:air
+tick 2
+setblock 0 75 0 minecraft:air
+tick 5
+execute if block 0 79 0 minecraft:air
+expect passed
+execute if block 0 72 0 minecraft:air
+expect passed
+data get block 0 80 0
+expect Offset: 0.0f
+# Two pulleys on what they move together: the one that isn't driven follows.
+setblock 10 80 0 create:rope_pulley[axis=x]
+setblock 13 80 0 create:rope_pulley[axis=z]
+fill 10 79 0 13 79 0 minecraft:slime_block
+setblock 10 70 0 minecraft:stone
+setblock 9 80 0 create:creative_motor[facing=east]
+tick 3
+data get block 13 80 0
+expect MirrorParent: [I; 10, 80, 0]
+expect Running: 1b
+data get block 10 80 0
+expect MirrorChildren: [[I; 13, 80, 0]]
+tick 300
+execute if block 13 71 0 minecraft:slime_block
+expect passed
+execute if block 13 72 0 create:pulley_magnet
+expect passed
+execute if block 13 75 0 create:rope
+expect passed
+data get block 13 80 0
+expect-not MirrorParent
+expect Running: 0b

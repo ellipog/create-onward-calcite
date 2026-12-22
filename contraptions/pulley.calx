@@ -1,0 +1,345 @@
+/// `content/contraptions/pulley`: the rope pulley, its rope and its magnet, and what elevator pulleys
+/// take over from it.
+module contraptions.pulley
+
+import contraptions.assembly.{search, take_blocks}
+import contraptions.checks.{is_brittle, movement_needed}
+import contraptions.collision.{hits_world}
+import contraptions.contraption.{block_count, breaks_blocks, free_contraption, front_of, new_contraption, start_moving}
+import contraptions.entity.{add_to_level, disassemble, new_mover}
+import contraptions.linear.{ask, grid_offset, length_broken, linear_controller, linear_kind, movement_speed, reset, tick, whole}
+import contraptions.mover.{con_of}
+import core.assist.{default_of, with_water}
+import core.awards.{award}
+import core.effects.{conditions}
+import core.level.{be_at, block, break_block, notify, place_of, send, set_block, state}
+import core.nbt.{Nbt}
+import core.player.{may_build}
+import core.pos.{DOWN, Pos, UP, Vec3}
+import core.state.{block_of, default_state, fluid, get, hardness, has, no_collision, with_flag}
+import core.types.{Be, Stack}
+import core.world.{BlockClass, ContraptionClass, LinearClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.contraptions.{CONTROLLED, Con, PULLEY, Tried}
+import gen.blocks
+import gen.fluids.{WATER}
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import kinetics.blocks.{horizontal_axis_state, shaft_along}
+import kinetics.network.{speed}
+
+// `Block.UPDATE_CLIENTS` and `Block.UPDATE_MOVE_BY_PISTON`.
+const MOVED: u32 = 66
+const MOVE_BY_PISTON: u32 = 64
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.ROPE_PULLEY)] = BlockClass {
+        placement: some(place),
+        use_item: some(use_pulley),
+        removed: some(removed),
+        wrenchable: true,
+        shaft: some(shaft_along),
+        axis: some(axis),
+        impact: 4.0,
+    }
+    for b in [blocks.ROPE, blocks.PULLEY_MAGNET] { w.blocks[usize(b)] = BlockClass { placement: some(place_rope), removed: some(rope_removed), picked: some(picked) } }
+    var kind = linear_kind()
+    kind.tick = some(tick_pulley)
+    kind.threshold = some(hangs_at)
+    w.kinds[usize(ids.BLOCK_ENTITY_ROPE_PULLEY)] = kind
+    w.controllers.insert(ids.BLOCK_ENTITY_ROPE_PULLEY, linear_controller())
+    w.linears.insert(ids.BLOCK_ENTITY_ROPE_PULLEY, LinearClass {
+        assemble: assemble,
+        disassemble: take_apart,
+        speed: movement_speed,
+        range: range,
+        start: start,
+        toward: toward,
+        place: place_at,
+        visits: some(visits),
+        write: some(write),
+        read: some(read),
+    })
+    w.contraption_kinds[usize(PULLEY)] = ContraptionClass { stabilizes: some(stabilizes), anchors: some(anchors), write: some(write_con), read: some(read_con) }
+}
+
+// `PulleyContraption`
+
+/// `canBeStabilized` of a `TranslatingContraption`.
+pub fn stabilizes(w: World, _c: Con, _d: i32, _p: Pos) -> bool { return w.config.stabilise_stable_contraptions }
+
+/// `isAnchoringBlockAt`: the rope, and the pulley.
+pub fn anchors(w: World, c: Con, p: Pos) -> bool {
+    let at = w.contraptions.all[c].anchor
+    return p.x == at.x and p.z == at.z and p.y > at.y and p.y <= at.y + w.contraptions.all[c].start + 1
+}
+
+pub fn write_con(w: World, c: Con, n: mut Nbt, _client: bool) { n.put_i32("InitialOffset", w.contraptions.all[c].start) }
+
+pub fn read_con(w: mut World, c: Con, n: Nbt, _client: bool) { w.contraptions.all[c].start = n.i32("InitialOffset") }
+
+// `PulleyBlockEntity`
+
+fn tick_pulley(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let was = w.contraptions.linears.at[i].offset
+    tick(mut w, be)
+    if was < 200.0 and w.contraptions.linears.at[i].offset >= 200.0 { award(mut w, be, "pulley_maxed") }
+}
+
+fn assemble(w: mut World, be: Be) -> Tried {
+    let (l, p) = place_of(w, be)
+    let i = w.bes[be].data
+    if block(w, l, p) != blocks.ROPE_PULLEY { return Tried.No }
+    let mirrors = w.contraptions.linears.at[i].parent != none
+    let turning = speed(w, be)
+    if turning == 0.0 and not mirrors { return Tried.No }
+    var length = 0
+    while length < w.config.max_rope_length and is_rope(state(w, l, p.toward(DOWN, length + 1))) { length += 1 }
+    w.contraptions.linears.at[i].offset = f32.nearest(length)
+    if (length >= range(w, be) and turning > 0.0) or (length <= 0 and turning < 0.0) { return Tried.No }
+    if mirrors {
+        take_ropes(mut w, be)
+    } else {
+        w.contraptions.linears.at[i].needs = false
+        w.contraptions.linears.at[i].start = length
+        let at = p.toward(DOWN, length + 1)
+        let c = new_contraption(mut w, PULLEY, l)
+        w.contraptions.all[c].start = length
+        var able = false
+        match search(mut w, c, l, at, -1) {
+            Tried.Yes => {
+                start_moving(mut w, c)
+                able = true
+            },
+            Tried.No => {},
+            Tried.Refused(why) => {
+                free_contraption(mut w, c)
+                return Tried.Refused(why)
+            },
+        }
+        let way = if turning > 0.0 { DOWN } else { UP }
+        if able and hits_world(mut w, c, l, at.to(way), way) { able = false }
+        if not able and turning > 0.0 {
+            free_contraption(mut w, c)
+            return Tried.No
+        }
+        take_ropes(mut w, be)
+        if block_count(w, c) == 0 { free_contraption(mut w, c) } else if not hang(mut w, be, c, at) { return Tried.No }
+    }
+    w.contraptions.linears.at[i].running = true
+    send(mut w, be)
+    return Tried.Yes
+}
+
+/// Puts a contraption under a pulley, and has those of its kind above it follow it. False where the
+/// server has no such entities.
+pub fn hang(w: mut World, be: Be, c: Con, at: Pos) -> bool {
+    let (l, p) = place_of(w, be)
+    let i = w.bes[be].data
+    take_blocks(mut w, c, l, Pos.zero())
+    let m = new_mover(mut w, CONTROLLED, l, c, at.corner())
+    w.contraptions.movers[m].controller = some(p)
+    w.contraptions.linears.at[i].mover = some(m)
+    if not add_to_level(mut w, m) {
+        w.contraptions.linears.at[i].mover = none
+        return false
+    }
+    w.contraptions.linears.at[i].force = true
+    w.contraptions.linears.at[i].needs = true
+    if breaks_blocks(w, c) { award(mut w, be, "contraption_actors") }
+    for q in front_of(mut w, c, UP) {
+        if q.y != 0 { continue }
+        if let other = be_at(w, l, Pos.new(q.x + at.x, p.y, q.z + at.z)) { mirror(mut w, other, be) }
+    }
+    return true
+}
+
+// `startMirroringOther`.
+fn mirror(w: mut World, be: Be, parent: Be) {
+    if be == parent or w.bes[be].kind != w.bes[parent].kind { return }
+    let (p, i, over) = (w.bes[be].pos, w.bes[be].data, w.bes[parent].data)
+    var all = w.contraptions.linears.at[over].children.copy() ?? List<Pos>()
+    all.push(p)
+    w.contraptions.linears.at[over].children = some(all)
+    notify(mut w, parent)
+    w.contraptions.linears.at[i].parent = some(w.bes[parent].pos)
+    _ = (w.linears[w.bes[be].kind].assemble)(mut w, be)
+    notify(mut w, be)
+}
+
+// `notifyMirrorsOfDisassembly`.
+fn leave_mirrors(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let all = w.contraptions.linears.at[i].children.copy() else return
+    let (l, offset) = (w.bes[be].level, w.contraptions.linears.at[i].offset)
+    for p in all {
+        let other = be_at(w, l, p) else continue
+        if not is_pulley(w, other) { continue }
+        let k = w.bes[other].data
+        w.contraptions.linears.at[k].offset = offset
+        (w.linears[w.bes[other].kind].disassemble)(mut w, other)
+        w.contraptions.linears.at[k].parent = none
+        notify(mut w, other)
+    }
+    w.contraptions.linears.at[i].children = some(List<Pos>())
+    notify(mut w, be)
+}
+
+fn is_pulley(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_ROPE_PULLEY or w.bes[be].kind == ids.BLOCK_ENTITY_ELEVATOR_PULLEY }
+
+fn is_rope(s: u32) -> bool { return block_of(s) == blocks.ROPE or block_of(s) == blocks.PULLEY_MAGNET }
+
+// `removeRopes`: leaves the water they stood in.
+fn take_ropes(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let length = whole(w.contraptions.linears.at[w.bes[be].data].offset)
+    for k in 0..length {
+        let q = p.toward(DOWN, length - k)
+        let wet = fluid(state(w, l, q)) == WATER
+        _ = set_block(mut w, l, q, if wet { default_state(vanilla_blocks.WATER) } else { default_state(vanilla_blocks.AIR) }, MOVED)
+    }
+}
+
+fn take_apart(w: mut World, be: Be) { let_down(mut w, be, true) }
+
+/// `disassemble`. `ropes`: whether it leaves a rope and a magnet, unless it's being broken.
+pub fn let_down(w: mut World, be: Be, ropes: bool) {
+    let i = w.bes[be].data
+    let mover = w.contraptions.linears.at[i].mover
+    if not w.contraptions.linears.at[i].running and mover == none and w.contraptions.linears.at[i].parent == none { return }
+    let length = grid_offset(w, be, w.contraptions.linears.at[i].offset)
+    w.contraptions.linears.at[i].offset = f32.nearest(length)
+    reset(mut w, be)
+    if ropes and not w.contraptions.linears.at[i].gone and length > 0 { put_ropes(mut w, be, length) }
+    if let m = mover { disassemble(mut w, m) }
+    leave_mirrors(mut w, be)
+    w.contraptions.linears.at[i].mover = none
+    w.contraptions.linears.at[i].start = 0
+    w.contraptions.linears.at[i].running = false
+    send(mut w, be)
+}
+
+fn put_ropes(w: mut World, be: Be, length: i32) {
+    let (l, p) = place_of(w, be)
+    let end = p.toward(DOWN, length)
+    if let wet = clear_for_rope(mut w, l, end) { _ = set_block(mut w, l, end, with_flag(default_state(blocks.PULLEY_MAGNET), props.WATERLOGGED, wet), MOVED) }
+    var wets = List<bool?>()
+    for k in 1..length {
+        let wet = clear_for_rope(mut w, l, p.toward(DOWN, k))
+        wets.push(wet)
+    }
+    for k in 1..length {
+        if let wet = wets[usize.wrap(k - 1)] { _ = set_block(mut w, l, p.toward(DOWN, k), with_flag(default_state(blocks.ROPE), props.WATERLOGGED, wet), MOVED) }
+    }
+}
+
+// Breaks what's in the way of a rope, and says whether there was water. None where it can't be broken.
+fn clear_for_rope(w: mut World, l: usize, p: Pos) -> bool? {
+    let s = state(w, l, p)
+    if hardness(s) == -1.0 { return none }
+    _ = break_block(mut w, l, p, no_collision(s))
+    return some(fluid(s) == WATER)
+}
+
+/// `toPosition`.
+pub fn place_at(w: World, be: Be, offset: f32) -> Vec3 {
+    let m = w.contraptions.linears.at[w.bes[be].data].mover else return Vec3.zero()
+    let c = con_of(w, m) else return Vec3.zero()
+    return w.contraptions.all[c].anchor.corner() + Vec3 { x: 0.0, y: f64(f32.nearest(w.contraptions.all[c].start) - offset), z: 0.0 }
+}
+
+// `visitNewPosition`: it picks up what its magnet gets to.
+fn visits(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.contraptions.linears.at[i].mover != none or speed(w, be) <= 0.0 { return }
+    let (l, p) = place_of(w, be)
+    let by = movement_speed(mut w, be)
+    let s = state(w, l, p.toward(DOWN, whole(w.contraptions.linears.at[i].offset + by) + 1))
+    if not movement_needed(mut w, s) or is_brittle(mut w, s) { return }
+    take_apart(mut w, be)
+    ask(mut w, be)
+}
+
+/// `getExtensionRange`.
+pub fn range(w: World, be: Be) -> i32 {
+    let (l, p) = place_of(w, be)
+    return w.config.max_rope_length.min(p.y - 1 - conditions(w, l).min_y).max(0)
+}
+
+/// `getInitialOffset`.
+pub fn start(w: World, be: Be) -> i32 { return w.contraptions.linears.at[w.bes[be].data].start }
+
+/// `toMotionVector`.
+pub fn toward(_w: World, _be: Be, by: f32) -> Vec3 { return Vec3 { x: 0.0, y: f64(-by), z: 0.0 } }
+
+pub fn write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    let i = w.bes[be].data
+    n.put_i32("InitialOffset", w.contraptions.linears.at[i].start)
+    if let p = w.contraptions.linears.at[i].parent { n.put_pos("MirrorParent", p) }
+    if let all = w.contraptions.linears.at[i].children { n.put_positions("MirrorChildren", all) }
+}
+
+pub fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let i = w.bes[be].data
+    w.contraptions.linears.at[i].start = n.i32("InitialOffset")
+    w.contraptions.linears.at[i].needs = n.bool("NeedsContraption")
+    w.contraptions.linears.at[i].parent = n.find_pos("MirrorParent")
+    w.contraptions.linears.at[i].children = if n.has("MirrorChildren") { some(n.positions("MirrorChildren")) } else { none }
+    if w.contraptions.linears.at[i].parent != none { w.contraptions.linears.at[i].offset = 0.0 }
+}
+
+// `getMinValue`, `getCurrentValue` and `getMaxValue`: how high its magnet is.
+fn hangs_at(w: World, be: Be) -> (i32, i32, i32) {
+    let (l, p) = place_of(w, be)
+    let length = whole(w.contraptions.linears.at[w.bes[be].data].offset).min(range(w, be)).max(0)
+    return (conditions(w, l).min_y, p.y - length, p.y)
+}
+
+// `PulleyBlock`
+
+fn axis(s: u32) -> i32 { return get(s, props.AXIS) }
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return horizontal_axis_state(w, u, default_of(u))
+}
+
+fn use_pulley(w: mut World, u: Use) -> i32 {
+    if not may_build(w, u.player) or u.sneaking or not u.stack.is_empty() { return TRY_EMPTY }
+    if let be = be_at(w, u.level, u.pos) { ask(mut w, be) }
+    return SUCCESS
+}
+
+fn removed(w: mut World, l: usize, p: Pos, _s: u32, _now: u32) {
+    if is_rope(state(w, l, p.below())) { _ = break_block(mut w, l, p.below()) }
+}
+
+// `RopeBlockBase`
+
+fn place_rope(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, default_of(u))
+}
+
+// The rest of the rope goes with a part of it, unless that only took in or lost water.
+fn rope_removed(w: mut World, l: usize, p: Pos, s: u32, _now: u32) {
+    if w.flags & MOVE_BY_PISTON != 0 { return }
+    let there = state(w, l, p)
+    if has(there, props.WATERLOGGED) and get(there, props.WATERLOGGED) != get(s, props.WATERLOGGED) { return }
+    if let be = be_at(w, l, p.above()) {
+        if is_pulley(w, be) {
+            w.contraptions.linears.at[w.bes[be].data].start = 0
+            length_broken(mut w, be)
+        }
+    }
+    for q in [p.above(), p.below()] {
+        if is_rope(state(w, l, q)) { _ = break_block(mut w, l, q) }
+    }
+}
+
+fn picked(w: mut World, _l: usize, _p: Pos, _s: u32, _data: bool) -> Stack {
+    w.same()
+    return Stack.new(items.ROPE_PULLEY)
+}

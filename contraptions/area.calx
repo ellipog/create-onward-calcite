@@ -3,11 +3,14 @@ module contraptions.area
 
 import contraptions.bearing
 import contraptions.chassis
+import contraptions.column
+import contraptions.elevator
 import contraptions.entity
 import contraptions.glue
 import contraptions.mover
 import contraptions.passengers
 import contraptions.piston
+import contraptions.pulley
 import contraptions.sails
 import contraptions.seats
 import contraptions.storage
@@ -26,4 +29,7 @@ pub fn register(w: mut World) {
     piston.register(mut w)
     bearing.register(mut w)
     sails.register(mut w)
+    pulley.register(mut w)
+    elevator.register(mut w)
+    column.register(mut w)
 }

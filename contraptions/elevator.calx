@@ -1,0 +1,328 @@
+/// `content/contraptions/elevator`: the elevator pulley, and what it moves.
+module contraptions.elevator
+
+import contraptions.assembly.{refuse, search}
+import contraptions.column.{activate, column_of, contact_at, floor_list, gather_all, has_column, make_column, mark_dirty, names_in, set_active, set_target, unreachable}
+import contraptions.contraption.{block_count, free_contraption, new_contraption, start_moving, to_local}
+import contraptions.linear.{ask, attach, holds, linear_kind, reset, stalled, tick, whole}
+import contraptions.mover.{con_of, move_to, send_seen}
+import contraptions.pulley.{anchors, hang, let_down, place_at, range, read, read_con, stabilizes, start, toward, write, write_con}
+import core.assist.{default_of}
+import core.effects.{sound_at}
+import core.level.{be_at, block, changed, loaded, place_of, send, state}
+import core.nbt.{Nbt}
+import core.player.{may_build}
+import core.pos.{DOWN, Pos, Vec3, axis_of, clockwise, is_horizontal, opposite}
+import core.sounds.{CONTRAPTION_DISASSEMBLE}
+import core.state.{block_of, get, no_collision, replaceable}
+import core.types.{Be}
+import core.world.{BlockClass, ContraptionClass, ControllerClass, FAIL, LinearClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.contraptions.{Con, ELEVATOR, Mover, Tried}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{heading_state}
+import kinetics.network.{linear, speed}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.ELEVATOR_PULLEY)] = BlockClass {
+        placement: some(place),
+        use_item: some(use_pulley),
+        wrenchable: true,
+        shaft: some(shaft),
+        axis: some(axis),
+        impact: 4.0,
+    }
+    let kind_id = ids.BLOCK_ENTITY_ELEVATOR_PULLEY
+    var kind = linear_kind()
+    kind.tick = some(tick_elevator)
+    kind.lazy_tick = some(lazy_tick)
+    kind.speed_changed = some(speed_changed)
+    kind.threshold = w.kinds[usize(ids.BLOCK_ENTITY_ROPE_PULLEY)].threshold
+    w.kinds[usize(kind_id)] = kind
+    w.controllers.insert(kind_id, ControllerClass { holds: holds, attach: attach_elevator, stalled: stalled })
+    w.linears.insert(kind_id, LinearClass {
+        assemble: assemble,
+        disassemble: take_apart,
+        speed: movement_speed,
+        range: range,
+        start: start,
+        toward: toward,
+        place: place_at,
+        stands: some(|v, be| v.contraptions.linears.at[v.bes[be].data].arrived),
+        never_places: true,
+        write: some(write_pulley),
+        read: some(read),
+    })
+    w.contraption_kinds[usize(ELEVATOR)] = ContraptionClass {
+        stabilizes: some(stabilizes),
+        anchors: some(anchors),
+        adding: some(find_contact),
+        start_disabled: some(start_enabled),
+        tick: some(tick_names),
+        write: some(write_elevator),
+        read: some(read_elevator),
+    }
+}
+
+// `ElevatorContraption`
+
+// `capture`: the contact on it that faces its column.
+fn find_contact(w: mut World, c: Con, p: Pos, s: u32) {
+    if block_of(s) != blocks.REDSTONE_CONTACT or not is_horizontal(get(s, props.FACING)) { return }
+    let d = get(s, props.FACING)
+    let at = to_local(w, c, p.to(d))
+    w.contraptions.all[c].contacts += 1
+    w.contraptions.all[c].column = (at.x, at.z, opposite(d))
+    w.contraptions.all[c].contact_y = at.y
+}
+
+// `disableActorOnStart`: none of them.
+fn start_enabled(w: mut World, _c: Con, _i: usize) { w.same() }
+
+// `assemble`.
+fn build(w: mut World, c: Con, l: usize, p: Pos) -> Tried {
+    match search(mut w, c, l, p, -1) {
+        Tried.Yes => {},
+        other => return other,
+    }
+    if block_count(w, c) == 0 { return Tried.No }
+    if w.contraptions.all[c].contacts == 0 { return refuse("no_contacts") }
+    if w.contraptions.all[c].contacts > 1 { return refuse("too_many_contacts") }
+    let at = column_of(w, c)
+    if has_column(w, at) and w.contraptions.columns[at].active { return refuse("column_conflict") }
+    start_moving(mut w, c)
+    return Tried.Yes
+}
+
+// `getCurrentTargetY`.
+fn target_of(w: World, c: Con) -> i32? {
+    let column = w.contraptions.columns.find(column_of(w, c)) else return none
+    let y = column.target else return none
+    return if unreachable(w, c, y) { none } else { some(y) }
+}
+
+// `tickStorage`: tells clients of the floors as they change.
+fn tick_names(w: mut World, c: Con) {
+    let m = w.contraptions.all[c].mover else return
+    if w.contraptions.movers[m].age % 10 != 0 { return }
+    let at = column_of(w, c)
+    if not has_column(w, at) { return }
+    let version = w.contraptions.columns[at].version
+    if version == w.contraptions.all[c].names_version { return }
+    let names = names_in(w, at)
+    let body = floor_list(names)
+    w.contraptions.all[c].names = names
+    w.contraptions.all[c].names_version = version
+    send_seen(w, m, "create:update_elevator_floors", body)
+}
+
+fn write_elevator(w: World, c: Con, n: mut Nbt, client: bool) {
+    write_con(w, c, mut n, client)
+    n.put_bool("Arrived", w.contraptions.all[c].arrived)
+    let (x, z, side) = w.contraptions.all[c].column
+    var column = Nbt.new()
+    column.put_i32("x", x)
+    column.put_i32("z", z)
+    column.put_direction("side", side)
+    n.put_compound("Column", column)
+    n.put_i32("ContactY", w.contraptions.all[c].contact_y)
+    n.put_i32("MaxContactY", w.contraptions.all[c].most_y)
+    n.put_i32("MinContactY", w.contraptions.all[c].least_y)
+}
+
+fn read_elevator(w: mut World, c: Con, n: Nbt, client: bool) {
+    let column = n.compound("Column")
+    w.contraptions.all[c].arrived = n.bool("Arrived")
+    w.contraptions.all[c].column = (column.i32("x"), column.i32("z"), column.find_direction("side") ?? 2)
+    w.contraptions.all[c].contact_y = n.i32("ContactY")
+    w.contraptions.all[c].most_y = n.i32("MaxContactY")
+    w.contraptions.all[c].least_y = n.i32("MinContactY")
+    read_con(mut w, c, n, client)
+}
+
+// `ElevatorPulleyBlockEntity`
+
+// What it moves, if that's an elevator.
+fn cabin(w: World, be: Be) -> (Mover, Con)? {
+    let m = w.contraptions.linears.at[w.bes[be].data].mover else return none
+    let c = con_of(w, m) else return none
+    return if w.contraptions.all[c].kind == ELEVATOR { some((m, c)) } else { none }
+}
+
+// `getTargetOffset`.
+fn target_offset(w: World, be: Be) -> i32 {
+    let offset = whole(w.contraptions.linears.at[w.bes[be].data].offset)
+    let (_, c) = cabin(w, be) else return offset
+    return if let y = target_of(w, c) { w.bes[be].pos.y - y + w.contraptions.all[c].contact_y - 1 } else { offset }
+}
+
+fn speed_changed(w: mut World, be: Be, _was: f32) { changed(mut w, be) }
+
+fn attach_elevator(w: mut World, be: Be, m: Mover) {
+    attach(mut w, be, m)
+    if w.contraptions.linears.at[w.bes[be].data].offset >= 0.0 { reset(mut w, be) }
+    let (_, c) = cabin(w, be) else return
+    let at = column_of(w, c)
+    make_column(mut w, at)
+    set_active(mut w, at, true)
+}
+
+fn tick_elevator(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let was = w.contraptions.linears.at[i].arrived
+    tick(mut w, be)
+    let (m, c) = cabin(w, be) else return
+    w.contraptions.linears.at[i].waiting = false
+    w.contraptions.all[c].arrived = was
+    if not w.contraptions.linears.at[i].arrived { return }
+    let y = w.contraptions.movers[m].at.y
+    let up = w.contraptions.all[c].contact_y
+    let level = target_of(w, c) ?? (i32.saturate((0.5 + y).floor()) + up)
+    if not was {
+        reach(mut w, c, level)
+        let (l, p) = place_of(w, be)
+        sound_at(w, l, p.toward(DOWN, whole(w.contraptions.linears.at[i].offset)), CONTRAPTION_DISASSEMBLE, 0.75, 0.8)
+    }
+    var left = f64(level) - y - f64(up)
+    if left.abs() > 0.0078125 { left *= 0.25 }
+    let at = w.contraptions.movers[m].at + Vec3 { x: 0.0, y: left, z: 0.0 }
+    move_to(mut w, m, at)
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.contraptions.linears.at[i].mover != none { send(mut w, be) }
+    if not w.contraptions.linears.at[i].arrived { return }
+    let (m, c) = cabin(w, be) else return
+    if target_offset(w, be) != whole(w.contraptions.linears.at[i].offset) { return }
+    let level = i32.saturate((0.5 + w.contraptions.movers[m].at.y).floor()) + w.contraptions.all[c].contact_y
+    reach(mut w, c, level)
+}
+
+// `triggerContact`: the contact of the floor it stands at.
+fn reach(w: mut World, c: Con, level: i32) {
+    let at = column_of(w, c)
+    let p = contact_at(at, level)
+    if has_column(w, at) and loaded(w, at.level, p) { activate(mut w, at.level, p) }
+}
+
+fn write_pulley(w: World, be: Be, n: mut Nbt, client: bool) {
+    write(w, be, mut n, client)
+    if client { n.put_i32("ClientTarget", w.contraptions.linears.at[w.bes[be].data].target) }
+}
+
+// `getMovementSpeed`: it speeds up and slows down on its way to the floor it's called to.
+fn movement_speed(w: mut World, be: Be) -> f32 {
+    let i = w.bes[be].data
+    let target = target_offset(w, be)
+    if target != w.contraptions.linears.at[i].target {
+        w.contraptions.linears.at[i].target = target
+        send(mut w, be)
+    }
+    let left = f32.nearest(target) - w.contraptions.linears.at[i].offset
+    let most = linear(speed(w, be) * 2.0).max(-1.99).min(1.99).abs()
+    let gain = 0.0075f32 + most * (0.0175f32 - 0.0075f32)
+    let brake = f32.nearest(f64(2.0 * left.abs() * gain).sqrt())
+    let was = w.contraptions.linears.at[i].was_speed
+    let by = left.max(-most).min(most).max(was - gain).min(was + gain).max(-brake).min(brake)
+    w.contraptions.linears.at[i].arrived = left.abs() < 0.5
+    if by > 0.0009765625 { changed(mut w, be) }
+    w.contraptions.linears.at[i].was_speed = by
+    return by
+}
+
+fn take_apart(w: mut World, be: Be) {
+    if let (_, c) = cabin(w, be) {
+        let at = column_of(w, c)
+        set_active(mut w, at, false)
+    }
+    let_down(mut w, be, false)
+    w.contraptions.linears.at[w.bes[be].data].offset = -1.0
+    send(mut w, be)
+}
+
+fn assemble(w: mut World, be: Be) -> Tried {
+    let (l, p) = place_of(w, be)
+    let i = w.bes[be].data
+    let turning = speed(w, be)
+    if block(w, l, p) != blocks.ELEVATOR_PULLEY or turning == 0.0 { return Tried.No }
+    var length = 0
+    while length < w.config.max_rope_length {
+        let s = state(w, l, p.toward(DOWN, length + 1))
+        if not no_collision(s) and not replaceable(s) { break }
+        length += 1
+    }
+    w.contraptions.linears.at[i].offset = f32.nearest(length)
+    w.contraptions.linears.at[i].force = true
+    if w.contraptions.linears.at[i].parent == none {
+        w.contraptions.linears.at[i].needs = false
+        w.contraptions.linears.at[i].offset = 0.0
+        let at = p.toward(DOWN, length + 1)
+        let c = new_contraption(mut w, ELEVATOR, l)
+        w.contraptions.all[c].start = length
+        var built = false
+        match build(mut w, c, l, at) {
+            Tried.Yes => built = true,
+            Tried.No => {
+                free_contraption(mut w, c)
+                if turning > 0.0 { return Tried.No }
+            },
+            Tried.Refused(why) => {
+                free_contraption(mut w, c)
+                return Tried.Refused(why)
+            },
+        }
+        if built {
+            w.contraptions.linears.at[i].offset = f32.nearest(length)
+            let most = p.y + w.contraptions.all[c].contact_y - 1
+            w.contraptions.all[c].most_y = most
+            w.contraptions.all[c].least_y = most - w.config.max_rope_length
+            if not hang(mut w, be, c, at) { return Tried.No }
+            let column = column_of(w, c)
+            let target = most - length
+            make_column(mut w, column)
+            set_target(mut w, column, target)
+            gather_all(mut w, column)
+            set_active(mut w, column, true)
+            mark_dirty(mut w, column)
+            if let f = w.links.floor_passed { f(mut w, c, l, contact_at(column, target)) }
+            w.contraptions.linears.at[i].target = target
+            w.contraptions.linears.at[i].arrived = true
+        }
+    }
+    w.contraptions.linears.at[i].running = true
+    send(mut w, be)
+    return Tried.Yes
+}
+
+// `ElevatorPulleyBlock`
+
+fn axis(s: u32) -> i32 { return axis_of(clockwise(get(s, props.FACING))) }
+
+fn shaft(_w: World, _l: usize, _p: Pos, s: u32, d: i32) -> bool { return axis_of(d) == axis(s) }
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return heading_state(u, default_of(u))
+}
+
+fn use_pulley(w: mut World, u: Use) -> i32 {
+    if not may_build(w, u.player) or u.sneaking { return FAIL }
+    if not u.stack.is_empty() { return TRY_EMPTY }
+    if let be = be_at(w, u.level, u.pos) { clicked(mut w, be) }
+    return SUCCESS
+}
+
+// `clicked`.
+fn clicked(w: mut World, be: Be) {
+    if let p = w.contraptions.linears.at[w.bes[be].data].parent {
+        if let first = be_at(w, w.bes[be].level, p) {
+            if w.bes[first].kind == ids.BLOCK_ENTITY_ELEVATOR_PULLEY {
+                clicked(mut w, first)
+                return
+            }
+        }
+    }
+    if w.contraptions.linears.at[w.bes[be].data].running { take_apart(mut w, be) } else { ask(mut w, be) }
+}

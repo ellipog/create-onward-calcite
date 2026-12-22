@@ -1,11 +1,12 @@
 /// `SailBlock`: windmill sails and their frame.
 module contraptions.sails
 
+import contraptions.piston.{rotated_facing}
 import core.assist.{by_distance, default_of, place_offer, sides_off}
 import core.effects.{sound_named}
 import core.level.{set_block, state}
 import core.player.{may_build}
-import core.pos.{Pos, Vec3, axis_of, clockwise_about, opposite}
+import core.pos.{Pos, Vec3, axis_of, opposite}
 import core.stack.{dye_color}
 import core.state.{block_of, copied, get, replaceable, with}
 import core.world.{BlockClass, SUCCESS, TRY_EMPTY, Use, World}
@@ -17,7 +18,7 @@ import kinetics.blocks.{looking, mirror, turn}
 
 pub fn register(w: mut World) {
     for b in blocks.SAIL_FRAME..=blocks.BLACK_SAIL {
-        w.blocks[usize(b)] = BlockClass { placement: some(place), use_item: some(use_sail), wrenchable: true, rotated: some(rotated), turned: some(turn), mirrored: some(mirror) }
+        w.blocks[usize(b)] = BlockClass { placement: some(place), use_item: some(use_sail), wrenchable: true, rotated: some(rotated_facing), turned: some(turn), mirrored: some(mirror) }
         if b != blocks.SAIL_FRAME { w.blocks[usize(b)].fall_on = some(soften) }
     }
 }
@@ -27,12 +28,6 @@ fn is_sail(s: u32) -> bool { return block_of(s) >= blocks.SAIL_FRAME and block_o
 fn place(w: mut World, u: Use) -> u32 {
     w.same()
     return with(default_of(u), props.FACING, opposite(looking(u)))
-}
-
-// `WrenchableDirectionalBlock.getRotatedBlockState`.
-fn rotated(s: u32, side: i32) -> u32 {
-    let d = get(s, props.FACING)
-    return if axis_of(d) == axis_of(side) { s } else { with(s, props.FACING, clockwise_about(d, axis_of(side))) }
 }
 
 fn soften(w: mut World, _l: usize, _p: Pos, _s: u32, _e: u64, _far: f64) -> bool {

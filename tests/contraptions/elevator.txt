@@ -1,0 +1,57 @@
+# An elevator pulley takes a cabin with a contact to the contacts beside its shaft.
+forceload add -16 -16 32 32
+tick 20
+setblock 0 90 0 create:elevator_pulley[facing=north]
+setblock 0 70 0 minecraft:gold_block
+fill 0 71 0 1 71 0 minecraft:slime_block
+setblock 1 70 0 create:redstone_contact[facing=east]
+# The column faces the cabin.
+setblock 2 70 0 create:redstone_contact[facing=west]
+setblock 2 80 0 create:redstone_contact[facing=west]
+setblock 1 90 0 create:creative_motor[facing=west]
+setblock 3 89 0 minecraft:stone
+setworldspawn 3 90 0
+join Lift
+tick 5
+as Lift
+use 0 90 0 up
+tick 5
+data get block 0 90 0
+expect Running: 1b
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect Type: "create:elevator"
+expect Column: {side: "west", x: 2, z: 0}
+execute if block 2 70 0 create:elevator_contact[facing=west]
+expect passed
+execute if block 2 80 0 create:elevator_contact[facing=west]
+expect passed
+data get block 2 70 0
+expect ShortName: "0"
+expect LastReportedCurrentFloor
+data get block 2 80 0
+expect ShortName: "1"
+got create:update_elevator_floors
+tick 20
+execute if block 2 70 0 create:elevator_contact[powering=true]
+expect passed
+# A signal calls it up.
+setblock 2 80 1 minecraft:redstone_block
+tick 3
+execute if block 2 80 0 create:elevator_contact[calling=true]
+expect passed
+tick 300
+execute if block 2 80 0 create:elevator_contact[powering=true]
+expect passed
+execute if block 2 70 0 create:elevator_contact[powering=false]
+expect passed
+data get entity @e[type=create:stationary_contraption,limit=1] Pos
+expect 81.0d
+# Used again, the pulley leaves the cabin where it is.
+use 0 90 0 up
+tick 5
+data get block 0 90 0
+expect Running: 0b
+execute if block 0 80 0 minecraft:gold_block
+expect passed
+execute if block 1 80 0 create:redstone_contact[facing=east]
+expect passed

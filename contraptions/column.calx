@@ -1,0 +1,484 @@
+/// `ElevatorColumn` and the elevator contact: the floors of an elevator, and calling it to one.
+module contraptions.column
+
+import contraptions.mover.{mover_of}
+import contraptions.piston.{rotated_facing}
+import core.bytes.{Reader, Writer}
+import core.doors.{DOORS_NONE, add_doors, set_doors}
+import core.effects.{conditions}
+import core.entity.{entity, feet, numbered}
+import core.level.{UPDATE_CLIENTS, be_of, changed, loaded, notify, place_of, powered, schedule, set_block, state, update_neighbors}
+import core.nbt.{Nbt}
+import core.player.{level_with, body, send_payload}
+import core.pos.{Pos, is_horizontal, opposite}
+import core.state.{block_of, copied, cycled, default_state, get, on, with, with_flag}
+import core.text.{literal}
+import core.types.{Be, Stack}
+import core.values.{configured}
+import core.world.{BlockClass, DisplaySource, FlapLayout, KindClass, Need, SUCCESS, TRY_EMPTY, Use, World}
+import data.contraptions.{Column, ColumnAt, Con, Contact, ELEVATOR, Floor, Mover}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{looking, mirror, turn, turn_block}
+import redstone.contact.{touches}
+import redstone.display_link.{source_place}
+import redstone.lines.{one_line, one_line_flaps, one_line_layout}
+
+const NEAR: f64 = 50.0
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.ELEVATOR_CONTACT)] = BlockClass {
+        placement: some(place),
+        neighbor: some(neighbor),
+        shape: some(shape),
+        tick: some(tick_contact),
+        use_item: some(use_contact),
+        wrenchable: true,
+        wrench: some(wrench),
+        rotated: some(rotated_facing),
+        turned: some(turn),
+        mirrored: some(mirror),
+        signals: some(signals),
+        needs: some(needs),
+        picked: some(picked),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_ELEVATOR_CONTACT)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        ready: some(ready),
+        tick: some(tick),
+        closed: some(closed),
+        write: some(write),
+        read: some(read),
+    }
+    w.links.elevator_column = some(|v, l, p, d| has_column(v, ColumnAt { level: l, x: p.x, z: p.z, side: d }))
+    w.links.floor_passed = some(floor_passed)
+    w.packets.insert("create:request_floor_list", floors_asked)
+    w.packets.insert("create:elevator_set_floor", floor_chosen)
+    w.packets.insert("create:configure_elevator_contact", contact_named)
+    w.display_sources.push(DisplaySource { id: "create:current_floor", blocks: [blocks.ELEVATOR_CONTACT], text: floor_text, flaps: some(floor_flaps), layout: some(floor_layout), single: true })
+}
+
+// `ElevatorColumn`
+
+pub fn has_column(w: World, at: ColumnAt) -> bool { return w.contraptions.columns.contains(at) }
+
+/// `getOrCreate`.
+pub fn make_column(w: mut World, at: ColumnAt) {
+    if not has_column(w, at) { w.contraptions.columns.insert(at, Column { contacts: [] }) }
+}
+
+/// `contactAt`.
+pub fn contact_at(at: ColumnAt, y: i32) -> Pos { return Pos.new(at.x, y, at.z) }
+
+/// `getContacts`.
+pub fn contacts_of(w: World, at: ColumnAt) -> List<Pos> { return if let c = w.contraptions.columns.find(at) { c.contacts.map(|y| contact_at(at, y)) } else { [] } }
+
+fn contact_be(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_ELEVATOR_CONTACT) }
+
+/// `markDirty`.
+pub fn mark_dirty(w: mut World, at: ColumnAt) {
+    for p in contacts_of(w, at) {
+        if let be = contact_be(w, at.level, p) { changed(mut w, be) }
+    }
+}
+
+/// `setActive`.
+pub fn set_active(w: mut World, at: ColumnAt, active: bool) {
+    if not has_column(w, at) { return }
+    w.contraptions.columns[at].active = active
+    mark_dirty(mut w, at)
+    drop_empty(mut w, at)
+}
+
+// `checkEmpty`.
+fn drop_empty(w: mut World, at: ColumnAt) {
+    if w.contraptions.columns[at].contacts.is_empty() and not w.contraptions.columns[at].active { _ = w.contraptions.columns.remove(at) }
+}
+
+/// `target`.
+pub fn set_target(w: mut World, at: ColumnAt, y: i32) { if has_column(w, at) { w.contraptions.columns[at].target = some(y) } }
+
+/// `gatherAll`: every redstone contact of the column becomes an elevator contact.
+pub fn gather_all(w: mut World, at: ColumnAt) {
+    let now = conditions(w, at.level)
+    for y in now.min_y..now.min_y + now.height {
+        let p = contact_at(at, y)
+        if column_at(w, at.level, p) != some(at) { continue }
+        let s = copied(state(w, at.level, p), blocks.ELEVATOR_CONTACT)
+        _ = set_block(mut w, at.level, p, s)
+    }
+}
+
+/// `floorReached`.
+pub fn floor_reached(w: mut World, at: ColumnAt, name: String) {
+    for p in contacts_of(w, at) {
+        let be = contact_be(w, at.level, p) else continue
+        let i = w.bes[be].data
+        if w.contraptions.contacts.at[i].reported == name { continue }
+        w.contraptions.contacts.at[i].reported = name.copy()
+        changed(mut w, be)
+        if let f = w.links.displays_changed { f(mut w, at.level, p) }
+    }
+}
+
+/// `compileNamesList`.
+pub fn names_in(w: World, at: ColumnAt) -> List<Floor> {
+    var out = List<Floor>()
+    for p in contacts_of(w, at) {
+        let be = contact_be(w, at.level, p) else continue
+        let i = w.bes[be].data
+        out.push(Floor { y: p.y, short: w.contraptions.contacts.at[i].short.copy(), long: w.contraptions.contacts.at[i].long.copy() })
+    }
+    return out
+}
+
+// `namesChanged`.
+fn names_changed(w: mut World, at: ColumnAt) { if has_column(w, at) { w.contraptions.columns[at].version += 1 } }
+
+// `add`.
+fn add_contact(w: mut World, at: ColumnAt, y: i32) {
+    make_column(mut w, at)
+    let all = w.contraptions.columns[at].contacts.copy()
+    if all.contains(y) { return }
+    w.contraptions.columns[at].contacts.insert(all.position(|o| o > y) ?? all.len(), y)
+    names_changed(mut w, at)
+}
+
+// `tryValueOf`: a name that's a number.
+fn floor_number(name: String) -> i32? { return i32.parse(name) }
+
+// `initNames`: contacts without a name are numbered on from the one below, or down from the one above.
+fn init_names(w: mut World, at: ColumnAt) {
+    let all = contacts_of(w, at)
+    var before: i32? = none
+    for k in 0..all.len() {
+        let be = contact_be(w, at.level, all[k]) else continue
+        let i = w.bes[be].data
+        var now: i32? = none
+        if not is_blank(w.contraptions.contacts.at[i].short) {
+            now = floor_number(w.contraptions.contacts.at[i].short)
+            if now == none { continue }
+        }
+        if let n = before { now = some(n + 1) }
+        var next: i32? = none
+        for other in all[k + 1..] {
+            let above = contact_be(w, at.level, other) else continue
+            let o = w.bes[above].data
+            let n = floor_number(w.contraptions.contacts.at[o].short) else continue
+            if let mine = now {
+                if mine >= n {
+                    w.contraptions.contacts.at[o].short = String()
+                    break
+                }
+            }
+            next = some(n)
+            break
+        }
+        let level = now ?? (if let n = next { n - 1 } else { 0 })
+        let long = w.contraptions.contacts.at[i].long.copy()
+        set_names(mut w, be, "{level}", long)
+        before = some(level)
+    }
+}
+
+fn is_blank(s: String) -> bool { return s.trim().is_empty() }
+
+/// `getColumnCoords`: the column a contact is in.
+pub fn column_at(w: World, l: usize, p: Pos) -> ColumnAt? {
+    let s = state(w, l, p)
+    if block_of(s) != blocks.ELEVATOR_CONTACT and block_of(s) != blocks.REDSTONE_CONTACT { return none }
+    return some(ColumnAt { level: l, x: p.x, z: p.z, side: get(s, props.FACING) })
+}
+
+/// `ElevatorContraption.getGlobalColumn`.
+pub fn column_of(w: World, c: Con) -> ColumnAt {
+    let (x, z, side) = w.contraptions.all[c].column
+    let at = w.contraptions.all[c].anchor
+    return ColumnAt { level: w.contraptions.all[c].world, x: x + at.x, z: z + at.z, side: side }
+}
+
+/// `isTargetUnreachable`.
+pub fn unreachable(w: World, c: Con, y: i32) -> bool { return y < w.contraptions.all[c].least_y or y > w.contraptions.all[c].most_y }
+
+// `broadcastFloorData`.
+fn floor_passed(w: mut World, c: Con, l: usize, p: Pos) {
+    if w.contraptions.all[c].kind != ELEVATOR { return }
+    let be = contact_be(w, l, p) else return
+    let name = w.contraptions.contacts.at[w.bes[be].data].short.copy()
+    let at = column_of(w, c)
+    floor_reached(mut w, at, name)
+}
+
+// `ElevatorContactBlock`
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with(default_state(blocks.ELEVATOR_CONTACT), props.FACING, looking(u))
+}
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    let done = turn_block(mut w, u)
+    if done != SUCCESS { return done }
+    let s = state(w, u.level, u.pos)
+    let d = get(s, props.FACING)
+    if is_horizontal(d) and has_column(w, ColumnAt { level: u.level, x: u.pos.x, z: u.pos.z, side: d }) { return done }
+    _ = set_block(mut w, u.level, u.pos, copied(s, blocks.REDSTONE_CONTACT))
+    return done
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, _from: Pos) {
+    let was = on(s, props.POWERED)
+    if was == powered(w, l, p) { return }
+    _ = set_block(mut w, l, p, cycled(s, props.POWERED), UPDATE_CLIENTS)
+    if was or on(s, props.CALLING) { return }
+    let at = column_at(w, l, p) else return
+    make_column(mut w, at)
+    call_to(mut w, at, p, s, true)
+}
+
+/// `callToContactAndUpdate`.
+fn call_to(w: mut World, at: ColumnAt, p: Pos, s: u32, is_powered: bool) {
+    let l = at.level
+    _ = set_block(mut w, l, p, cycled(s, props.CALLING), UPDATE_CLIENTS)
+    for q in contacts_of(w, at) {
+        if q == p { continue }
+        let there = state(w, l, q)
+        if block_of(there) != blocks.ELEVATOR_CONTACT { continue }
+        _ = set_block(mut w, l, q, with_flag(there, props.CALLING, false), UPDATE_CLIENTS | 16)
+        schedule(w, l, q, 1)
+    }
+    let now = if is_powered { with_flag(s, props.POWERED, true) } else { s }
+    _ = set_block(mut w, l, p, with_flag(now, props.CALLING, true), UPDATE_CLIENTS)
+    update_neighbors(mut w, l, p)
+    set_target(mut w, at, p.y)
+    mark_dirty(mut w, at)
+}
+
+/// Has a contact give its signal, once an elevator stands at it: `activateBlock` and `scheduleActivation`.
+pub fn activate(w: mut World, l: usize, p: Pos) {
+    let s = state(w, l, p)
+    if block_of(s) != blocks.ELEVATOR_CONTACT or on(s, props.POWERING) { return }
+    if let be = contact_be(w, l, p) { w.contraptions.contacts.at[w.bes[be].data].activate = true }
+    schedule(w, l, p, 1)
+}
+
+fn tick_contact(w: mut World, l: usize, p: Pos, s: u32) {
+    var gives = touches(w, l, p, get(s, props.FACING))
+    if let be = contact_be(w, l, p) {
+        let i = w.bes[be].data
+        if w.contraptions.contacts.at[i].activate { gives = true }
+        w.contraptions.contacts.at[i].activate = false
+        changed(mut w, be)
+    }
+    if gives or on(s, props.POWERING) { _ = set_block(mut w, l, p, with_flag(s, props.POWERING, gives), UPDATE_CLIENTS | 16) }
+    update_neighbors(mut w, l, p)
+}
+
+fn shape(w: mut World, l: usize, p: Pos, s: u32, side: i32, _there: u32) -> u32 {
+    w.same()
+    if side == get(s, props.FACING) and on(s, props.POWERING) != touches(w, l, p, side) { schedule(w, l, p, 1) }
+    return s
+}
+
+// `getSignal`: to every side but toward another elevator contact.
+fn signals(w: mut World, l: usize, p: Pos, s: u32) -> (u32, u32) {
+    w.same()
+    if not on(s, props.POWERING) { return (0, 0) }
+    var out = 0u32
+    for d in 0..6i32 {
+        if block_of(state(w, l, p.to(opposite(d)))) != blocks.ELEVATOR_CONTACT { out |= 15u32 << u32.wrap(4 * d) }
+    }
+    return (out, 0)
+}
+
+fn use_contact(w: mut World, u: Use) -> i32 {
+    w.same()
+    return if u.stack.is(items.WRENCH) { TRY_EMPTY } else { SUCCESS }
+}
+
+fn needs(w: mut World, _s: u32, _be: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(items.REDSTONE_CONTACT) }])
+}
+
+fn picked(w: mut World, _l: usize, _p: Pos, _s: u32, _data: bool) -> Stack {
+    w.same()
+    return Stack.new(items.REDSTONE_CONTACT)
+}
+
+// `ElevatorContactBlockEntity`
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.contraptions.contacts.add(Contact { short: String(), long: String(), reported: String() })
+    add_doors(mut w, be)
+}
+
+fn free(w: mut World, i: usize) { w.contraptions.contacts.give_back(i) }
+
+fn ready(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let i = w.bes[be].data
+    let at = column_at(w, l, p) else return
+    w.contraptions.contacts.at[i].column = some(at)
+    add_contact(mut w, at, p.y)
+    if is_blank(w.contraptions.contacts.at[i].short) { w.contraptions.contacts.at[i].name_soon = true }
+    let y = w.contraptions.contacts.at[i].saved_target else return
+    set_target(mut w, at, y)
+    w.contraptions.contacts.at[i].saved_target = none
+}
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if not w.contraptions.contacts.at[i].name_soon { return }
+    if let at = w.contraptions.contacts.at[i].column {
+        make_column(mut w, at)
+        init_names(mut w, at)
+    }
+    w.contraptions.contacts.at[i].name_soon = false
+}
+
+fn closed(w: mut World, be: Be) {
+    let at = w.contraptions.contacts.at[w.bes[be].data].column else return
+    if not has_column(w, at) { return }
+    let y = w.bes[be].pos.y
+    w.contraptions.columns[at].contacts = w.contraptions.columns[at].contacts.filter(|o| o != y)
+    names_changed(mut w, at)
+    drop_empty(mut w, at)
+}
+
+/// `updateName`.
+fn set_names(w: mut World, be: Be, short: own String, long: own String) {
+    let i = w.bes[be].data
+    w.contraptions.contacts.at[i].short = short
+    w.contraptions.contacts.at[i].long = long
+    w.contraptions.contacts.at[i].name_soon = false
+    notify(mut w, be)
+    if let at = w.contraptions.contacts.at[i].column { names_changed(mut w, at) }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let i = w.bes[be].data
+    n.put_text("ShortName", w.contraptions.contacts.at[i].short.copy())
+    n.put_text("LongName", w.contraptions.contacts.at[i].long.copy())
+    n.put_text("LastReportedCurrentFloor", w.contraptions.contacts.at[i].reported.copy())
+    if client { return }
+    n.put_bool("Activate", w.contraptions.contacts.at[i].activate)
+    let at = w.contraptions.contacts.at[i].column else return
+    if let c = w.contraptions.columns.find(at) {
+        n.put_i32("ColumnTarget", c.target ?? 0)
+        if c.active { n.put_bool("ColumnActive", true) }
+    }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, client: bool) {
+    let i = w.bes[be].data
+    w.contraptions.contacts.at[i].short = n.text("ShortName")
+    w.contraptions.contacts.at[i].long = n.text("LongName")
+    if let floor = n.find_text("LastReportedCurrentFloor") { w.contraptions.contacts.at[i].reported = floor }
+    if client { return }
+    w.contraptions.contacts.at[i].activate = n.bool("Activate")
+    if not n.has("ColumnTarget") { return }
+    let y = n.i32("ColumnTarget")
+    let at = w.contraptions.contacts.at[i].column else {
+        w.contraptions.contacts.at[i].saved_target = some(y)
+        return
+    }
+    make_column(mut w, at)
+    set_target(mut w, at, y)
+    set_active(mut w, at, n.bool("ColumnActive"))
+}
+
+// Packets
+
+/// The mover with a network ID in a player's level, if it's an elevator's, and its contraption.
+fn elevator_with(w: mut World, player: u64, id: i32) -> (Mover, Con)? {
+    let l = level_with(mut w, player)
+    let m = mover_of(w, numbered(w, l, id)) else return none
+    let c = w.contraptions.movers[m].con else return none
+    return if w.contraptions.all[c].kind == ELEVATOR { some((m, c)) } else { none }
+}
+
+/// `ElevatorFloorListPacket`, after the entity's number.
+pub fn floor_list(floors: List<Floor>) -> List<u8> {
+    var out = Writer.new()
+    out.varint(i32.wrap(floors.len()))
+    for f in floors {
+        out.i32(f.y)
+        out.text(f.short)
+        out.text(f.long)
+    }
+    return out.bytes
+}
+
+// `RequestFloorListPacket`.
+fn floors_asked(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let id = r.i32()
+    if r.short { return }
+    let (_, c) = elevator_with(mut w, player, id) else return
+    var out = Writer.new()
+    out.i32(id)
+    out.append(floor_list(w.contraptions.all[c].names))
+    send_payload(w, player, "create:update_elevator_floors", out.bytes)
+}
+
+// `ElevatorTargetFloorPacket`.
+fn floor_chosen(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let (id, y) = (r.i32(), r.i32())
+    if r.short { return }
+    let (m, c) = elevator_with(mut w, player, id) else return
+    let who = entity(w, body(w, player)) else return
+    if feet(who).distance_squared(w.contraptions.movers[m].at) > NEAR * NEAR { return }
+    let at = column_of(w, c)
+    let p = contact_at(at, y)
+    if not contacts_of(w, at).contains(p) or unreachable(w, c, y) { return }
+    let s = state(w, at.level, p)
+    if loaded(w, at.level, p) and block_of(s) == blocks.ELEVATOR_CONTACT { call_to(mut w, at, p, s, false) }
+}
+
+// `ElevatorContactEditPacket`.
+fn contact_named(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let (short, long) = (r.text(), r.text())
+    let doors = r.varint()
+    if r.short or doors < 0 or doors > i32(DOORS_NONE) or java_length(short) > 4 or java_length(long) > 90 { return }
+    let be = configured(mut w, player, p) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_ELEVATOR_CONTACT { return }
+    set_names(mut w, be, short, long)
+    set_doors(mut w, be, u8.wrap(doors))
+}
+
+// How long a text is to Java.
+fn java_length(s: String) -> i32 {
+    var n = 0
+    for c in s.chars() { n += if u32(c) > 0xFFFF { 2 } else { 1 } }
+    return n
+}
+
+// `CurrentFloorDisplaySource`
+
+fn floor_line(w: World, link: Be) -> Nbt? {
+    let be = contact_be(w, w.bes[link].level, source_place(w, link)) else return none
+    return some(literal(w.contraptions.contacts.at[w.bes[be].data].reported.copy()))
+}
+
+fn floor_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    w.same()
+    return one_line(w, link, floor_line(w, link), labels: false)
+}
+
+fn floor_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    w.same()
+    return one_line_flaps(w, link, floor_line(w, link), labels: false)
+}
+
+fn floor_layout(w: mut World, link: Be, _line: i32, columns: i32, _with_gap: i32) -> FlapLayout {
+    w.same()
+    return one_line_layout(w, link, columns, "Default", "alphabet", labels: false)
+}
