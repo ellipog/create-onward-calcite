@@ -30,8 +30,8 @@ pub fn collide_all(w: mut World, l: usize) {
 
 // Which entities
 
-const HANGING_AND_FLYING: [u32; 26] = [
-    entity_types.ITEM_FRAME, entity_types.GLOW_ITEM_FRAME, entity_types.PAINTING, entity_types.LEASH_KNOT, entity_types.ARROW, entity_types.SPECTRAL_ARROW, entity_types.TRIDENT,
+const HANGING_AND_FLYING: [u32; 27] = [
+    entity_types.ITEM_FRAME, entity_types.GLOW_ITEM_FRAME, entity_types.PAINTING, entity_types.LEASH_KNOT, entity_types.CRAFTING_BLUEPRINT, entity_types.ARROW, entity_types.SPECTRAL_ARROW, entity_types.TRIDENT,
     entity_types.SNOWBALL, entity_types.EGG, entity_types.ENDER_PEARL, entity_types.EXPERIENCE_BOTTLE, entity_types.SPLASH_POTION, entity_types.LINGERING_POTION, entity_types.FIREBALL,
     entity_types.SMALL_FIREBALL, entity_types.DRAGON_FIREBALL, entity_types.WITHER_SKULL, entity_types.SHULKER_BULLET, entity_types.LLAMA_SPIT, entity_types.FIREWORK_ROCKET,
     entity_types.FISHING_BOBBER, entity_types.WIND_CHARGE, entity_types.BREEZE_WIND_CHARGE, entity_types.POTATO_PROJECTILE, entity_types.VEX, entity_types.ENDER_DRAGON,

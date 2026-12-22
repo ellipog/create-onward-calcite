@@ -3,7 +3,7 @@ module contraptions.transform
 
 import contraptions.traits.{ANY_AXIS, ANY_FACING, BELL, FACED, STAIRS, has_trait}
 import core.bytes.{Writer}
-import core.pos.{Pos, SOUTH, Vec3, WEST, X, Y, Z, axis_of, clockwise_about, direction_on, is_positive, opposite}
+import core.pos.{DOWN, Pos, SOUTH, Vec3, WEST, X, Y, Z, axis_of, clockwise_about, direction_on, is_positive, opposite}
 import core.state.{block_of, cycled, get, has, with}
 import core.turning.{mirrored, rotated}
 import core.types.{Be}
@@ -101,7 +101,8 @@ pub fn apply_state(w: World, t: Transform, state: u32) -> u32 {
     if has_trait(w, s, ANY_FACING) { return with(s, props.FACING, turn_side(t, get(s, props.FACING))) }
     if has_trait(w, s, ANY_AXIS) { return with(s, props.AXIS, turn_axis(t, get(s, props.AXIS))) }
     if half {
-        if has(s, props.FACING) and axis_of(get(s, props.FACING)) == t.axis { return s }
+        // `HORIZONTAL_FACING`, which a hopper's, down too, isn't.
+        if has(s, props.FACING) and with(s, props.FACING, DOWN) == s and axis_of(get(s, props.FACING)) == t.axis { return s }
         s = rotated(w, s, t.quarters)
         let part = get(s, props.TYPE)
         if part == props.TYPE_BOTTOM { return with(s, props.TYPE, props.TYPE_TOP) }
