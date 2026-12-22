@@ -30,6 +30,13 @@ In the server's `plugins/` folder:
 
 The server writes `create/config.toml` on its first start, with the settings the mod has in `config/create/server.json`.
 
+## Play
+
+Join with a Fabric 26.4.1 client that has the mod, or start one with `./gradlew runClient` in `../gearwright`. That one has
+no Minecraft account, so the server needs `online-mode=false` in `server.properties` for it.
+
+Players without the mod can join too. They see vanilla's blocks and items in place of the mod's.
+
 ## Test
 
 Each file in `tests/` is a script of commands, clicks and what's expected of them, which runs on a server of its own.
