@@ -1,0 +1,53 @@
+# Clients that have the mod only ever get entities of its types with the mod's own packet: with vanilla's they lose the connection.
+# Packages put down, dropped from a block and by a player, and summoned entities.
+gamerule spawn_mobs false
+forceload add 0 0
+tick 20
+join Ann
+gamemode creative Ann
+tp Ann 5.5 -60 5.5
+tick 20
+give Ann create:cardboard_package_12x12
+tick 2
+look 0 60
+use 5 -61 7 1
+tick 3
+got create:package_spawn
+expect ab0140
+got add_entity
+expect-not ab0140
+kill @e[type=create:package]
+# A block that's broken drops what's in it as item entities, which packages don't stay.
+setblock 8 -60 8 minecraft:barrel{Items:[{Slot:0b,id:"create:cardboard_package_12x12",count:1}]}
+setblock 8 -60 8 minecraft:air destroy
+tick 5
+got create:package_spawn
+expect ab0140
+got add_entity
+expect-not ab0140
+execute if entity @e[type=create:package]
+expect passed
+execute if entity @e[type=item,nbt={Item:{id:"create:cardboard_package_12x12"}}]
+expect failed
+kill @e[type=create:package]
+summon minecraft:item 5.5 -60 8.5 {Item:{id:"create:cardboard_package_12x12",count:1}}
+tick 3
+got create:package_spawn
+expect ab0140
+kill @e[type=create:package]
+summon create:package 5.5 -60 8.5 {Box:{id:"create:cardboard_package_12x12",count:1}}
+tick 3
+got create:package_spawn
+expect ab0140
+summon create:potato_projectile 5.5 -58 8.5
+tick 2
+got create:nbt_spawn
+expect 40
+summon create:crafting_blueprint 5.5 -60 8.5
+tick 2
+summon create:super_glue 5.5 -60 8.5 {Box:[-0.5d,0.0d,-0.5d,0.5d,1.0d,0.5d]}
+tick 2
+got create:super_glue_spawn
+expect 40
+got add_entity
+expect-not ab0140

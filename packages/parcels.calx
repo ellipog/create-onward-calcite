@@ -35,7 +35,7 @@ pub fn register(w: mut World) {
         loaded: some(loaded), unloaded: some(unloaded), rewritten: some(rewritten), tick: some(tick), interact: some(interact), hurt: some(hurt), shown: some(shown),
         channel: "create:package_spawn",
     }
-    w.entities[usize(entity_types.ITEM)].loaded = some(item_loaded)
+    w.hooks.item_come.push(item_came)
     for i in items.CARDBOARD_PACKAGE_12X12..items.RARE_VECTOR_PACKAGE + 1 { w.items[usize(i)] = ItemClass { use_on: some(put_down), use: some(use_package), release: some(throw) } }
     w.links.package_box = some(box_in)
     w.links.package_thrower = some(thrower)
@@ -139,7 +139,7 @@ fn drop(w: World, l: usize, at: Vec3, box: Stack, going: Vec3) -> u64 {
 // `(int) yaw / 90 * 90`.
 fn quarter(yaw: f32) -> f32 { return f32.nearest(i32.saturate(yaw) / 90 * 90) }
 
-fn item_loaded(w: mut World, l: usize, e: u64) {
+fn item_came(w: mut World, l: usize, e: u64) {
     let box = item_of(mut w, e)
     if not is_box(box) { return }
     let now = entity(w, e) else return
