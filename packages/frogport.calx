@@ -18,7 +18,7 @@ import gen.ids
 import packages.boxes.{default_box, is_box}
 import packages.chains.{DEGREES}
 import packages.packager.{is_packager_inv}
-import packages.ports.{add_data, analog, ask_target, attach, destroyed, free, hand_over, is_for, is_full, items_at, port_inv, read, sending, use_port, write}
+import packages.ports.{add_data, analog, ask_target, attach, destroyed as scatter, free, hand_over, is_for, is_full, items_at, port_inv, read, sending, use_port, write}
 import std.math
 
 pub fn register(w: mut World) {
@@ -67,8 +67,24 @@ fn use_item(w: mut World, u: Use) -> i32 {
 
 fn create(w: mut World, be: Be) { add_data(mut w, be) }
 
-/// `isAnimationInProgress`.
-pub fn is_busy(w: World, be: Be) -> bool { return w.packages.ports.at[w.bes[be].data].progress.target == 1.0 }
+/// `isAnimationInProgress`. Unlike in the port one that was just read is busy too, or it'd be handed another package over the
+/// one it still has to begin with.
+pub fn is_busy(w: World, be: Be) -> bool {
+    let i = w.bes[be].data
+    return w.packages.ports.at[i].progress.target == 1.0 or not w.packages.ports.at[i].waiting.is_empty()
+}
+
+// Unlike in the port, what's in its mouth falls too.
+fn destroyed(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let at_once = hands_over_at_once(w, be)
+    let (box, waiting) = (w.packages.ports.at[i].box, w.packages.ports.at[i].waiting)
+    w.packages.ports.at[i].box = EMPTY
+    w.packages.ports.at[i].waiting = EMPTY
+    if not (at_once and w.packages.ports.at[i].depositing) { drop(mut w, be, box) }
+    if not (at_once and w.packages.ports.at[i].waiting_deposit) { drop(mut w, be, waiting) }
+    scatter(mut w, be)
+}
 
 /// `sendAnticipate`: clients see it open its mouth for a package that's near.
 pub fn await_package(w: mut World, be: Be) {
@@ -201,7 +217,7 @@ fn write_frog(w: World, be: Be, n: mut Nbt, client: bool) {
     n.put_f32("PlacedYaw", w.packages.ports.at[i].yaw)
     // One that was read and hasn't begun again yet is still on its way.
     let (box, deposit) = if w.packages.ports.at[i].waiting.is_empty() { (w.packages.ports.at[i].box, w.packages.ports.at[i].depositing) } else { (w.packages.ports.at[i].waiting, w.packages.ports.at[i].waiting_deposit) }
-    if not box.is_empty() and (is_busy(w, be) or not w.packages.ports.at[i].waiting.is_empty()) {
+    if not box.is_empty() and is_busy(w, be) {
         n.put("AnimatedPackage", save_tag(w, box))
         n.put_bool("Deposit", deposit)
     }
