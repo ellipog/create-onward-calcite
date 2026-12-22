@@ -1,4 +1,5 @@
 # A depot that turns on a bearing takes what's in hand, and gives what lay on it, without losing any.
+gamerule spawn_mobs false
 forceload add -16 -16 16 16
 tick 20
 setworldspawn 0 81 2

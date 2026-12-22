@@ -1,4 +1,5 @@
 # A blaze burner takes coal, one piece on top of another, and a blaze cake, and an empty one catches a blaze.
+gamerule spawn_mobs false
 forceload add -16 -16 16 16
 tick 20
 setblock 0 80 0 create:blaze_burner[blaze=smouldering]
