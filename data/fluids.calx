@@ -101,10 +101,11 @@ pub struct Valve {
 pub struct Vessel {
     /// `tankInventory`, a place in `w.tanks`.
     pub tanks: usize
-    pub creative: bool = false
     pub luminosity: i32 = 0
-    pub level: Lerped = Lerped {}
+    /// `forceFluidLevelUpdate`, and whether it was sent since that was set.
     pub force_level: bool = true
+    pub told: bool = false
+    /// `syncCooldown` and `queuedSync`.
     pub cooldown: i32 = 0
     pub queued: bool = false
     pub boiler: Boiler = Boiler {}
@@ -112,18 +113,18 @@ pub struct Vessel {
 
 /// `BoilerData`.
 pub struct Boiler {
+    /// `gatheredSupply`, `supplyOverTime`, `currentIndex` and `ticksUntilNextSample`.
     pub gathered: i32 = 0
     pub samples: [f32; 10] = [0.0; 10]
-    pub sample: i32 = 0
+    pub sample: usize = 0
     pub next_sample: i32 = 0
     pub needs_heat: bool = false
+    /// `passiveHeat` and `activeHeat`.
     pub passive: bool = false
     pub heat: i32 = 0
     pub supply: f32 = 0.0
     pub engines: i32 = 0
     pub whistles: i32 = 0
-    /// Clients are to work out how they show it.
-    pub update: bool = false
 }
 
 /// `SpoutBlockEntity`.
@@ -142,14 +143,13 @@ pub struct Whistle {
     pub pitch: i32 = 0
 }
 
-/// `SteamEngineBlockEntity` and `PoweredShaftBlockEntity`.
-pub struct Engine {
-    pub target: Pos? = none
-}
-
+/// `PoweredShaftBlockEntity`.
 pub struct PoweredShaft {
+    /// `movementDirection` and `initialTicks`.
     pub direction: i32 = 1
     pub warmup: i32 = 3
+    /// Where it is from the engine that turns it, that engine's `engineEfficiency`, and its block,
+    /// 0 for none.
     pub engine: Pos? = none
     pub power: f32 = 0.0
     pub block: u32 = 0
@@ -168,6 +168,9 @@ pub struct Fluids {
     pub networks: Slab<FluidNetwork>
     pub pumps: Slab<Pump>
     pub valves: Slab<Valve>
+    pub vessels: Slab<Vessel>
+    pub whistles: Slab<Whistle>
+    pub shafts: Slab<PoweredShaft>
 }
 
 impl Fluids {
@@ -177,6 +180,9 @@ impl Fluids {
             networks: Slab<FluidNetwork>.new(),
             pumps: Slab<Pump>.new(),
             valves: Slab<Valve>.new(),
+            vessels: Slab<Vessel>.new(),
+            whistles: Slab<Whistle>.new(),
+            shafts: Slab<PoweredShaft>.new(),
         }
     }
 }

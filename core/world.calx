@@ -186,6 +186,8 @@ pub struct ItemClass {
     pub attack: (fn(mut World, u64, u64) -> bool)? = none
     /// `BlockItem.updateCustomBlockEntityTag` and what's set as its block is placed.
     pub placed: fn(mut World, Use)? = none
+    /// What its block's entity gets of the data the stack has for it: the stack, the data.
+    pub data: (fn(mut World, Stack, own Nbt) -> Nbt)? = none
 }
 
 /// What an entity type of the mod's does. Each is given the level, unless it's a player's hand, and

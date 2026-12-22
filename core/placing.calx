@@ -4,7 +4,7 @@ module core.placing
 import calcite.{SOUND_SOURCE_BLOCKS}
 import core.effects.{game_event, sound_named, survives}
 import core.entity.{COLLIDES, IS_LIVING, LIVING, OTHERS, PLAYERS, PUSHABLE, SPECTATOR, entities_in, is}
-import core.level.{be_at, changed, load_into, set_block, state}
+import core.level.{be_at, changed, load_into, set_block, state, write}
 import core.nbt.{Nbt}
 import core.player.{count_stat, creative, hold, is_stand_in, uuid}
 import core.pos.{Aabb, Pos}
@@ -97,18 +97,19 @@ pub fn place_item(w: mut World, u: Use) -> i32 {
     return place_at(mut w, v, block)
 }
 
-/// Places a block at `v.pos`, which has to be replaceable, with all that comes of it.
-pub fn place_at(w: mut World, v: Use, block: u32) -> i32 {
+/// Places a block at `v.pos`, which has to be replaceable, with all that comes of it. `sound` is
+/// played in place of the block's own, with its volume and pitch: `ItemPlacementSoundContext`.
+pub fn place_at(w: mut World, v: Use, block: u32, sound: (str, f32, f32)? = none) -> i32 {
     if not replaceable(v.state) { return FAIL }
     let s = placement(mut w, block, v)
     if is_air(s) or not set_block(mut w, v.level, v.pos, s, 11) { return FAIL }
     // It may place another block than its own, a funnel on a belt.
-    placed(mut w, v, block_of(s))
+    placed(mut w, v, block_of(s), sound)
     return SUCCESS
 }
 
 /// What comes after the block is there: its stack's data, `setPlacedBy`, sound and using it up.
-pub fn placed(w: mut World, v: Use, block: u32) {
+pub fn placed(w: mut World, v: Use, block: u32, sound: (str, f32, f32)? = none) {
     let (l, p) = (v.level, v.pos)
     var now = state(w, l, p)
     if block_of(now) == block {
@@ -123,9 +124,15 @@ pub fn placed(w: mut World, v: Use, block: u32) {
                 now = other
             }
         }
-        let data = component_nbt(w, v.stack, "minecraft:block_entity_data")
+        var data = component_nbt(w, v.stack, "minecraft:block_entity_data")
         if let be = be_at(w, l, p) {
-            if not data.is_empty() { load_into(mut w, be, data) }
+            if not data.is_empty() {
+                if let f = w.items[usize(v.stack.item)].data { data = f(mut w, v.stack, data) }
+                // `TypedEntityData.loadInto`: over what it has already.
+                var all = write(w, be, false)
+                all.merge(data)
+                load_into(mut w, be, all)
+            }
         }
         var u = v
         u.state = now
@@ -134,7 +141,10 @@ pub fn placed(w: mut World, v: Use, block: u32) {
         for f in w.hooks.item_placed.copy() { f(mut w, u) }
     }
     // The client plays it for them.
-    place_sound(mut w, l, p, block, if is_stand_in(v.player) { 0 } else { v.player })
+    let except = if is_stand_in(v.player) { 0u64 } else { v.player }
+    if let (name, volume, pitch) = sound {
+        sound_named(w, l, p.center(), name, SOUND_SOURCE_BLOCKS, volume, pitch, except)
+    } else { place_sound(mut w, l, p, block, except) }
     game_event(w, l, p.center(), "minecraft:block_place")
     if v.player != 0 {
         count_stat(w, v.player, "minecraft:used", item_name(v.stack.item))

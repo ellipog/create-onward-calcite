@@ -6,7 +6,10 @@ import fluids.items
 import fluids.pipe_blocks
 import fluids.pipes
 import fluids.pump
+import fluids.steam
+import fluids.tank
 import fluids.valve
+import fluids.whistle
 
 pub fn register(w: mut World) {
     items.register(mut w)
@@ -14,4 +17,7 @@ pub fn register(w: mut World) {
     pipe_blocks.register(mut w)
     pump.register(mut w)
     valve.register(mut w)
+    tank.register(mut w)
+    steam.register(mut w)
+    whistle.register(mut w)
 }

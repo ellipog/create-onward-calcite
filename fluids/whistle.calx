@@ -1,0 +1,220 @@
+/// The steam whistle and what makes its pitch lower: `content/decoration/steamWhistle`.
+module fluids.whistle
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.awards.{award}
+import core.effects.{sound_named}
+import core.level.{UPDATE_ALL, UPDATE_CLIENTS, be_at, notify, powered, schedule, set_block, state}
+import core.multi.{controller}
+import core.nbt.{Nbt}
+import core.placing.{sounds_of}
+import core.pos.{DOWN, Pos, UP, Y, axis_of, opposite}
+import core.state.{block_of, cycled, default_state, get, has, on, replaceable, with, with_flag}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.fluids.{Whistle}
+import fluids.boiler.{check_organ, is_tank, whistle_side}
+import fluids.tank.{boiler_at, is_vessel}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import std.math
+import kinetics.blocks.{heading, mirror, pick_up, remove_sound, turn, turn_block, with_power}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.STEAM_WHISTLE)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        removed: some(removed),
+        neighbor: some(neighbor),
+        shape: some(shape),
+        tick: some(update_pitch),
+        survives: some(on_tank),
+        use_item: some(use_whistle),
+        rotated: some(resized),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_STEAM_WHISTLE)] = KindClass { known: true, create: some(create), free: some(free), tick: some(tick), write: some(write), read: some(read) }
+    w.blocks[usize(blocks.STEAM_WHISTLE_EXTENSION)] = BlockClass {
+        placed: some(pipe_placed),
+        removed: some(pipe_removed),
+        shape: some(pipe_shape),
+        survives: some(pipe_stays),
+        use_item: some(use_pipe),
+        wrench: some(wrench_pipe),
+        sneak_wrench: some(shorten),
+        wrenchable: true,
+    }
+}
+
+// WhistleBlock
+
+fn on_tank(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    return is_tank(state(w, l, p.to(whistle_side(s))))
+}
+
+fn resized(s: u32, _: i32) -> u32 { return cycled(s, props.SIZE) }
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let wall = axis_of(u.face) != Y
+    let s = with(default_state(blocks.STEAM_WHISTLE), props.FACING, if wall { opposite(u.face) } else { heading(u) })
+    return with_power(w, u, with_flag(s, props.WALL, wall))
+}
+
+fn use_whistle(w: mut World, u: Use) -> i32 {
+    if u.stack.item != items.STEAM_WHISTLE { return TRY_EMPTY }
+    grow(mut w, u.level, u.pos)
+    return SUCCESS
+}
+
+// `incrementSize`: half a block more on top, up to six blocks.
+fn grow(w: mut World, l: usize, p: Pos) {
+    let base = state(w, l, p)
+    if not has(base, props.SIZE) { return }
+    var top = p.above()
+    for i in 1..7 {
+        let s = state(w, l, top)
+        if block_of(s) == blocks.STEAM_WHISTLE_EXTENSION {
+            if get(s, props.SHAPE) != props.SHAPE_SINGLE {
+                top = top.above()
+                continue
+            }
+            _ = set_block(mut w, l, top, with(s, props.SHAPE, props.SHAPE_DOUBLE), UPDATE_ALL)
+            grow_sound(mut w, l, top, base, i * 2)
+            return
+        }
+        if not replaceable(s) { return }
+        _ = set_block(mut w, l, top, with(default_state(blocks.STEAM_WHISTLE_EXTENSION), props.SIZE, get(base, props.SIZE)), UPDATE_ALL)
+        grow_sound(mut w, l, top, base, i * 2 - 1)
+        return
+    }
+}
+
+fn grow_sound(w: mut World, l: usize, p: Pos, base: u32, down: i32) {
+    let i = sounds_of(mut w, block_of(base))
+    let volume = (w.sound_sets[i].volume + 1.0) / 2.0
+    let pitch = f32.nearest(math.pow(2.0, -f64(down) / 12.0))
+    let hits = w.sound_sets[i].hits.copy()
+    sound_named(w, l, p.center(), "minecraft:block.note_block.xylophone", SOUND_SOURCE_BLOCKS, volume / 4.0, pitch)
+    if not hits.is_empty() { sound_named(w, l, p.center(), hits, SOUND_SOURCE_BLOCKS, volume, pitch) }
+}
+
+// `queuePitchUpdate`.
+fn pitch_soon(w: World, l: usize, p: Pos) { if block_of(state(w, l, p)) == blocks.STEAM_WHISTLE { schedule(w, l, p, 1) } }
+
+fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
+    boiler_at(mut w, l, p.to(whistle_side(s)))
+    if block_of(old) != block_of(s) or get(old, props.SIZE) != get(s, props.SIZE) { pitch_soon(w, l, p) }
+}
+
+fn removed(w: mut World, l: usize, p: Pos, s: u32, _now: u32) { boiler_at(mut w, l, p.to(whistle_side(s))) }
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _block: u32, _from: Pos) {
+    if on(s, props.POWERED) != powered(w, l, p) { _ = set_block(mut w, l, p, cycled(s, props.POWERED), UPDATE_CLIENTS) }
+}
+
+fn shape(w: mut World, l: usize, p: Pos, s: u32, side: i32, _there: u32) -> u32 { return if side == whistle_side(s) and not on_tank(mut w, l, p, s) { 0 } else { s } }
+
+// WhistleBlockEntity
+
+fn create(w: mut World, be: Be) {
+    let i = w.fluids.whistles.add(Whistle {})
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.fluids.whistles.give_back(i) }
+
+fn tick(w: mut World, be: Be) { if on(w.bes[be].state, props.POWERED) { award(mut w, be, "steam_whistle") } }
+
+fn update_pitch(w: mut World, l: usize, p: Pos, s: u32) {
+    let be = be_at(w, l, p) else return
+    var top = p.above()
+    var pitch = 0
+    while pitch <= 24 {
+        let there = state(w, l, top)
+        if block_of(there) != blocks.STEAM_WHISTLE_EXTENSION { break }
+        if get(there, props.SHAPE) == props.SHAPE_SINGLE {
+            pitch += 1
+            break
+        }
+        top = top.above()
+        pitch += 2
+    }
+    let i = w.bes[be].data
+    if w.fluids.whistles.at[i].pitch == pitch { return }
+    w.fluids.whistles.at[i].pitch = pitch
+    notify(mut w, be)
+    let tank = be_at(w, l, p.to(whistle_side(s))) else return
+    if not is_vessel(w, tank) { return }
+    if let c = controller(w, tank) { check_organ(mut w, c) }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) { n.put_i32("Pitch", w.fluids.whistles.at[w.bes[be].data].pitch) }
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) { w.fluids.whistles.at[w.bes[be].data].pitch = n.i32("Pitch") }
+
+// WhistleExtenderBlock
+
+// `findRoot`.
+fn root(w: World, l: usize, p: Pos) -> Pos {
+    var out = p.below()
+    while block_of(state(w, l, out)) == blocks.STEAM_WHISTLE_EXTENSION { out = out.below() }
+    return out
+}
+
+// The same use of the whistle below it, or none where that's gone.
+fn at_root(w: World, u: Use) -> Use? {
+    var v = u
+    v.pos = root(w, u.level, u.pos)
+    v.state = state(w, u.level, v.pos)
+    return if block_of(v.state) == blocks.STEAM_WHISTLE { some(v) } else { none }
+}
+
+fn use_pipe(w: mut World, u: Use) -> i32 {
+    let v = at_root(w, u) else return TRY_EMPTY
+    return use_whistle(mut w, v)
+}
+
+fn wrench_pipe(w: mut World, u: Use) -> i32 {
+    let v = at_root(w, u) ?? u
+    return turn_block(mut w, v)
+}
+
+// `onSneakWrenched`: takes off its upper half where that's clicked.
+fn shorten(w: mut World, u: Use) -> i32 {
+    if u.hit.y < f64(u.pos.y) + 0.5 or get(u.state, props.SHAPE) == props.SHAPE_SINGLE { return pick_up(mut w, u) }
+    _ = set_block(mut w, u.level, u.pos, with(u.state, props.SHAPE, props.SHAPE_SINGLE), UPDATE_ALL)
+    remove_sound(mut w, u.level, u.pos)
+    return SUCCESS
+}
+
+fn pipe_stays(w: mut World, l: usize, p: Pos, _s: u32) -> bool {
+    w.same()
+    let below = state(w, l, p.below())
+    return (block_of(below) == blocks.STEAM_WHISTLE_EXTENSION and get(below, props.SHAPE) != props.SHAPE_SINGLE) or block_of(below) == blocks.STEAM_WHISTLE
+}
+
+fn pipe_shape(w: mut World, l: usize, p: Pos, s: u32, side: i32, _there: u32) -> u32 {
+    if side == UP {
+        let joined = get(s, props.SHAPE) == props.SHAPE_DOUBLE_CONNECTED
+        let more = block_of(state(w, l, p.above())) == blocks.STEAM_WHISTLE_EXTENSION
+        return if joined == more { s } else { with(s, props.SHAPE, if more { props.SHAPE_DOUBLE_CONNECTED } else { props.SHAPE_DOUBLE }) }
+    }
+    if side != DOWN { return s }
+    return if pipe_stays(mut w, l, p, s) { with(s, props.SIZE, get(state(w, l, p.below()), props.SIZE)) } else { 0 }
+}
+
+fn pipe_placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
+    w.same()
+    if block_of(old) != block_of(s) or get(old, props.SHAPE) != get(s, props.SHAPE) { pitch_soon(w, l, root(w, l, p)) }
+}
+
+fn pipe_removed(w: mut World, l: usize, p: Pos, _s: u32, _now: u32) {
+    w.same()
+    pitch_soon(w, l, root(w, l, p))
+}

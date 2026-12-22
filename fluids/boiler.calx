@@ -1,0 +1,187 @@
+/// A tank as a boiler: `BoilerData` and `BoilerHeaters`. It works out how much power its engines get
+/// from the water that comes in, the heat below and its size.
+module fluids.boiler
+
+import core.awards.{award}
+import core.level.{be_at, state}
+import core.multi.{cells, multi}
+import core.nbt.{Nbt}
+import core.pos.{DOWN, Pos, UP, opposite}
+import core.stack.{block_in_tag}
+import core.state.{block_of, get, has}
+import core.types.{Be}
+import core.world.{World}
+import data.fluids.{Boiler}
+import gen.blocks
+import gen.ids
+import gen.props
+
+const SAMPLE_RATE: i32 = 5
+/// `waterSupplyPerLevel`, in droplets a tick.
+const WATER_PER_LEVEL: i32 = 810
+const MOST_HEAT: i32 = 18
+
+/// `FluidTankBlock.isTank`.
+pub fn is_tank(s: u32) -> bool {
+    let b = block_of(s)
+    return b == blocks.FLUID_TANK or b == blocks.CREATIVE_FLUID_TANK
+}
+
+/// The side a steam engine faces, away from its tank: `SteamEngineBlock.getFacing`.
+pub fn engine_side(s: u32) -> i32 {
+    let face = get(s, props.FACE)
+    return if face == props.FACE_CEILING { DOWN } else if face == props.FACE_FLOOR { UP } else { get(s, props.FACING) }
+}
+
+/// The side a whistle's tank is on: `WhistleBlock.getAttachedDirection`.
+pub fn whistle_side(s: u32) -> i32 { return if get(s, props.WALL) == 1 { get(s, props.FACING) } else { DOWN } }
+
+/// `isActive`.
+pub fn is_boiler(b: Boiler) -> bool { return b.engines > 0 or b.whistles > 0 }
+
+// `clear`, which leaves the whistles.
+pub fn clear_boiler(b: mut Boiler) {
+    b.supply = 0.0
+    b.heat = 0
+    b.passive = false
+    b.engines = 0
+    b.samples = [0.0; 10]
+}
+
+/// `getTotalTankSize`.
+pub fn tank_size(w: World, be: Be) -> i32 {
+    let m = multi(w, be)
+    return m.width * m.width * m.length
+}
+
+fn heat_for_size(size: i32) -> i32 { return (size / 4).min(MOST_HEAT) }
+
+fn heat_for_water(b: Boiler) -> i32 { return (i32.saturate(b.supply.ceil()) / WATER_PER_LEVEL).min(MOST_HEAT) }
+
+fn actual_heat(b: Boiler, size: i32) -> i32 { return b.heat.min(heat_for_water(b).min(heat_for_size(size))) }
+
+/// `getEngineEfficiency`: the part of its full power each engine gets.
+pub fn efficiency(b: Boiler, size: i32) -> f32 {
+    if b.passive and heat_for_size(size) > 0 and heat_for_water(b) > 0 { return 0.125 / f32.nearest(b.engines) }
+    if b.heat == 0 { return 0.0 }
+    let now = actual_heat(b, size)
+    return if b.engines <= now { 1.0 } else { f32.nearest(now) / f32.nearest(b.engines) }
+}
+
+// What's attached to the tank `be` controls: each one's position and state.
+fn attached(w: World, be: Be, block: u32) -> List<Pos> {
+    let l = w.bes[be].level
+    let m = multi(w, be)
+    var out = List<Pos>()
+    for p in cells(w.bes[be].pos, 1, m.width, m.length) {
+        if not is_tank(state(w, l, p)) { continue }
+        for d in 0..6 {
+            let there = p.to(d)
+            let s = state(w, l, there)
+            if block_of(s) != block { continue }
+            if (if block == blocks.STEAM_ENGINE { engine_side(s) } else { opposite(whistle_side(s)) }) == d { out.push(there) }
+        }
+    }
+    return out
+}
+
+/// `evaluate`: counts the engines and whistles on it. True where that changed.
+pub fn count_attached(w: mut World, be: Be) -> bool {
+    let engines = i32.wrap(attached(w, be, blocks.STEAM_ENGINE).len())
+    let whistles = i32.wrap(attached(w, be, blocks.STEAM_WHISTLE).len())
+    let i = w.bes[be].data
+    let was = w.fluids.vessels.at[i].boiler
+    w.fluids.vessels.at[i].boiler.engines = engines
+    w.fluids.vessels.at[i].boiler.whistles = whistles
+    w.fluids.vessels.at[i].boiler.needs_heat = true
+    return was.engines != engines or was.whistles != whistles
+}
+
+/// `checkPipeOrganAdvancement`: whistles of twelve pitches.
+pub fn check_organ(w: mut World, be: Be) {
+    let l = w.bes[be].level
+    var pitches = Set<i32>()
+    for p in attached(w, be, blocks.STEAM_WHISTLE) {
+        let there = be_at(w, l, p) else continue
+        if w.bes[there].kind != ids.BLOCK_ENTITY_STEAM_WHISTLE { continue }
+        pitches.insert(w.fluids.whistles.at[w.bes[there].data].pitch + 100 * (get(w.bes[there].state, props.SIZE) - props.SIZE_SMALL))
+    }
+    if pitches.len() >= 12 { award(mut w, be, "pipe_organ") }
+}
+
+// `BoilerHeater.findHeat`: -1 none, 0 passive, else how much.
+fn heat_of(w: mut World, s: u32) -> i32 {
+    let b = block_of(s)
+    if b == blocks.BLAZE_BURNER {
+        let blaze = get(s, props.BLAZE)
+        return if blaze == props.BLAZE_NONE { -1 } else if blaze == props.BLAZE_SEETHING { 2 } else if blaze >= props.BLAZE_FADING { 1 } else { 0 }
+    }
+    if not block_in_tag(mut w, b, "create:passive_boiler_heaters") { return -1 }
+    // `isNotUnheated`.
+    if has(s, props.LIT) and block_in_tag(mut w, b, "minecraft:campfires") { return if get(s, props.LIT) == 1 { 0 } else { -1 } }
+    return if get(s, props.BLAZE) == props.BLAZE_NONE { -1 } else { 0 }
+}
+
+// `updateTemperature`: true where that changed.
+fn feel_heat(w: mut World, be: Be) -> bool {
+    let i = w.bes[be].data
+    let was = w.fluids.vessels.at[i].boiler
+    let l = w.bes[be].level
+    let m = multi(w, be)
+    var (heat, passive) = (0, false)
+    for p in cells(w.bes[be].pos.below(), 1, m.width, 1) {
+        let s = state(w, l, p)
+        let n = heat_of(mut w, s)
+        if n == 0 { passive = true } else if n > 0 { heat += n }
+    }
+    if heat != 0 { passive = false }
+    w.fluids.vessels.at[i].boiler.needs_heat = false
+    w.fluids.vessels.at[i].boiler.heat = heat
+    w.fluids.vessels.at[i].boiler.passive = passive
+    return was.heat != heat or was.passive != passive
+}
+
+/// Its tick, for the tank that controls it. True where clients are to be told.
+pub fn tick_boiler(w: mut World, be: Be) -> bool {
+    let i = w.bes[be].data
+    if not is_boiler(w.fluids.vessels.at[i].boiler) { return false }
+    var tell = false
+    if w.fluids.vessels.at[i].boiler.needs_heat and feel_heat(mut w, be) { tell = true }
+    w.fluids.vessels.at[i].boiler.next_sample -= 1
+    if w.fluids.vessels.at[i].boiler.next_sample > 0 or w.tanks.at[w.fluids.vessels.at[i].tanks].capacity == 0 { return tell }
+    var b = w.fluids.vessels.at[i].boiler
+    b.next_sample = SAMPLE_RATE
+    b.samples[b.sample] = f32.nearest(b.gathered) / f32.nearest(SAMPLE_RATE)
+    b.supply = b.supply.max(b.samples[b.sample])
+    b.sample = (b.sample + 1) % 10
+    b.gathered = 0
+    if b.sample == 0 {
+        b.supply = 0.0
+        for n in b.samples { b.supply = n.max(b.supply) }
+    }
+    if w.bes[be].kind == ids.BLOCK_ENTITY_CREATIVE_FLUID_TANK { b.supply = f32.nearest(WATER_PER_LEVEL * 20) }
+    w.fluids.vessels.at[i].boiler = b
+    if actual_heat(b, tank_size(w, be)) == MOST_HEAT { award(mut w, be, "steam_engine_maxed") }
+    return true
+}
+
+pub fn write_boiler(b: Boiler) -> Nbt {
+    var n = Nbt.new()
+    n.put_f32("Supply", b.supply)
+    n.put_i32("ActiveHeat", b.heat)
+    n.put_bool("PassiveHeat", b.passive)
+    n.put_i32("Engines", b.engines)
+    n.put_i32("Whistles", b.whistles)
+    n.put_bool("Update", b.needs_heat)
+    return n
+}
+
+pub fn read_boiler(b: mut Boiler, n: Nbt) {
+    b.supply = n.f32("Supply")
+    b.heat = n.i32("ActiveHeat")
+    b.passive = n.bool("PassiveHeat")
+    b.engines = n.i32("Engines")
+    b.whistles = n.i32("Whistles")
+    b.needs_heat = n.bool("Update")
+    b.samples = [f32.nearest(i32.saturate(b.supply)); 10]
+}

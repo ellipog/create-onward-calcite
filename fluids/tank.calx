@@ -1,0 +1,538 @@
+/// Fluid tanks, and creative ones: `FluidTankBlock`, its block entity and its item.
+module fluids.tank
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.effects.{sound_named}
+import core.level.{be_at, changed, refresh_signals, send, set_block, state}
+import core.multi.{add_multi, cells, controller, controller_pos, form, is_controller, main_axis, multi, set_window, split}
+import core.nbt.{Nbt}
+import core.placing.{place_at, place_item}
+import core.player.{creative, held, stack_in}
+import core.pos.{DOWN, Pos, UP, Vec3, Y, axis_of, opposite}
+import core.stack.{block_of_item, fluid_in_tag}
+import core.state.{block_of, default_state, get, light, replaceable, with, with_flag}
+import core.tanks.{fluid_in, load_fluid, mark_tanks, new_tanks, save_fluid, set_fluid}
+import core.types.{BUCKET, Be, Fluid, NO_FLUID, Stack}
+import core.world.{BlockClass, FAIL, KindClass, MultiClass, SUCCESS, TRY_EMPTY, TankKind, Tanks, Use, World}
+import data.fluids.{Vessel}
+import fluids.boiler.{check_organ, clear_boiler, count_attached, is_boiler, is_tank, read_boiler, tank_size, tick_boiler, write_boiler}
+import fluids.items.{can_empty, can_fill, emptied, pour_in, scoop_out}
+import fluids.liquids.{has_block, liquid}
+import gen.blocks
+import gen.fluids
+import gen.ids
+import gen.items
+import gen.props
+
+/// Rows of `w.tank_kinds`: a tank, a creative one, what a boiler takes, and nothing at all.
+const TANKS_VESSEL: u32 = 200
+const TANKS_CREATIVE: u32 = 201
+const TANKS_BOILER: u32 = 202
+pub const TANKS_NONE: u32 = 203
+
+const SYNC_RATE: i32 = 8
+// Clients, unseen, known shape: how its windows are changed.
+const QUIET: u32 = 22
+
+pub fn register(w: mut World) {
+    for b in [blocks.FLUID_TANK, blocks.CREATIVE_FLUID_TANK] {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(place),
+            placed: some(placed),
+            shape: some(shape),
+            use_item: some(use_tank),
+            wrench: some(wrench),
+            wrenchable: true,
+            turned: some(turn),
+            mirrored: some(mirror),
+            analog: some(fullness),
+        }
+    }
+    w.items[usize(items.FLUID_TANK)].use_on = some(place_tanks)
+    w.items[usize(items.CREATIVE_FLUID_TANK)].use_on = some(place_tanks)
+    w.items[usize(items.FLUID_TANK)].data = some(own_data)
+    w.items[usize(items.CREATIVE_FLUID_TANK)].data = some(own_data)
+    for kind in [ids.BLOCK_ENTITY_FLUID_TANK, ids.BLOCK_ENTITY_CREATIVE_FLUID_TANK] {
+        w.kinds[usize(kind)] = KindClass {
+            known: true,
+            create: some(create),
+            free: some(free),
+            ready: some(send_tank),
+            tick: some(tick),
+            destroyed: some(destroyed),
+            write: some(write),
+            read: some(read),
+            safe: some(write_safe),
+            fluids: some(tanks_of),
+            multi: some(MultiClass {
+                axis: main_axis,
+                longest: longest,
+                length_key: "Height",
+                window: true,
+                alone: alone,
+                joined: joined,
+                updated: updated,
+                tank: some(inside),
+                resize: some(resize),
+            }),
+        }
+    }
+    w.tank_kinds[usize(TANKS_VESSEL)] = TankKind { changed: some(tank_changed) }
+    w.tank_kinds[usize(TANKS_CREATIVE)] = TankKind { changed: some(filled_up), endless: true }
+    w.tank_kinds[usize(TANKS_BOILER)] = TankKind {
+        size: some(one_tank),
+        may_fill: some(takes_water),
+        capacity: some(boiler_space),
+        set: some(gather),
+    }
+}
+
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return default_state(block_of_item(u.stack.item))
+}
+
+fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
+    if block_of(old) == block_of(s) { return }
+    let be = be_at(w, l, p) else return
+    if is_controller(w, be) { form(mut w, be) }
+}
+
+fn shape(w: mut World, l: usize, p: Pos, s: u32, side: i32, there: u32) -> u32 {
+    if side != DOWN or block_of(there) == block_of(s) { return s }
+    // `updateBoilerTemperature`.
+    let be = be_at(w, l, p) else return s
+    let c = controller(w, be) else return s
+    let i = w.bes[c].data
+    if is_boiler(w.fluids.vessels.at[i].boiler) { w.fluids.vessels.at[i].boiler.needs_heat = true }
+    return s
+}
+
+fn fullness(w: mut World, l: usize, p: Pos, _s: u32) -> i32 {
+    w.same()
+    let be = be_at(w, l, p) else return 0
+    let c = controller(w, be) else return 0
+    return signal_for(f64(fill_state(w, c)))
+}
+
+/// `ComparatorUtil.fractionToRedstoneLevel`.
+pub fn signal_for(part: f64) -> i32 { return i32.saturate((part * 14.0 + (if part > 0.0 { 1.0 } else { 0.0 })).max(0.0).min(15.0).floor()) }
+
+// `toggleWindows`.
+fn wrench(w: mut World, u: Use) -> i32 {
+    let be = be_at(w, u.level, u.pos) else return SUCCESS
+    let c = controller(w, be) else return SUCCESS
+    if is_boiler(w.fluids.vessels.at[w.bes[c].data].boiler) { return SUCCESS }
+    let now = multi(w, c).window
+    set_windows(mut w, c, not now)
+    return SUCCESS
+}
+
+fn turn(s: u32, quarters: i32) -> u32 {
+    var out = s
+    for _ in 0..quarters & 3 {
+        let now = get(out, props.SHAPE)
+        out = with(out, props.SHAPE, if now == props.SHAPE_WINDOW_NE {
+            props.SHAPE_WINDOW_SE
+        } else if now == props.SHAPE_WINDOW_NW {
+            props.SHAPE_WINDOW_NE
+        } else if now == props.SHAPE_WINDOW_SE {
+            props.SHAPE_WINDOW_SW
+        } else if now == props.SHAPE_WINDOW_SW {
+            props.SHAPE_WINDOW_NW
+        } else {
+            now
+        })
+    }
+    return out
+}
+
+fn mirror(s: u32, how: i32) -> u32 {
+    let now = get(s, props.SHAPE)
+    let pairs = if how == 2 {
+        [(props.SHAPE_WINDOW_NE, props.SHAPE_WINDOW_NW), (props.SHAPE_WINDOW_SE, props.SHAPE_WINDOW_SW)]
+    } else {
+        [(props.SHAPE_WINDOW_NE, props.SHAPE_WINDOW_SE), (props.SHAPE_WINDOW_NW, props.SHAPE_WINDOW_SW)]
+    }
+    for (a, b) in pairs {
+        if now == a { return with(s, props.SHAPE, b) }
+        if now == b { return with(s, props.SHAPE, a) }
+    }
+    return s
+}
+
+// Players in creative mode pour into it and fill what they hold from it, everyone does with a
+// creative one.
+fn use_tank(w: mut World, u: Use) -> i32 {
+    let endless = block_of(u.state) == blocks.CREATIVE_FLUID_TANK
+    if u.stack.is_empty() or (not creative(w, u.player) and not endless) { return TRY_EMPTY }
+    let be = be_at(w, u.level, u.pos) else return FAIL
+    let tanks = tanks_of(mut w, be, -1)
+    let before = fluid_in(mut w, tanks)
+    var sound = ""
+    if pour_in(mut w, u.player, u.hand, u.stack, be) {
+        if is_endless(w, tanks) {
+            let (fluid, _) = emptied(mut w, u.stack)
+            if not fluid.is_empty() {
+                set_fluid(mut w, tanks, 0, fluid)
+                mark_tanks(mut w, tanks)
+            }
+        }
+        let now = fluid_in(mut w, tanks)
+        sound = if fluid_in_tag(mut w, now.id, "minecraft:lava") { "minecraft:item.bucket.empty_lava" } else { "minecraft:item.bucket.empty" }
+    } else if scoop_out(mut w, u.player, u.hand, u.stack, be) {
+        if is_endless(w, tanks) { set_fluid(mut w, tanks, 0, NO_FLUID) }
+        sound = if fluid_in_tag(mut w, before.id, "minecraft:lava") { "minecraft:item.bucket.fill_lava" } else { "minecraft:item.bucket.fill" }
+    } else {
+        return if can_empty(mut w, u.stack) or can_fill(u.stack) { SUCCESS } else { TRY_EMPTY }
+    }
+    let now = fluid_in(mut w, tanks)
+    let full = f32.nearest(now.amount) / (f32.nearest(w.config.fluid_tank_capacity * BUCKET) * 16.0)
+    let pitch = (1.0f32 - full).max(0.0).min(1.0) / 1.5 + 0.5 + (w.random_f32() - 0.5) / 4.0
+    sound_named(w, u.level, u.pos.center(), sound, SOUND_SOURCE_BLOCKS, 0.5, pitch)
+    if now != before {
+        if let c = controller(w, be) {
+            send_tank_now(mut w, c)
+            changed(mut w, c)
+        }
+    }
+    return SUCCESS
+}
+
+fn is_endless(w: World, t: Tanks) -> bool { return if let Tanks.Own(i) = t { w.tanks.at[i].kind == TANKS_CREATIVE } else { false } }
+
+// The item
+
+// `FluidTankItem.placeBlock`: a tank from an item that has the data of one is one by itself.
+fn own_data(w: mut World, _s: Stack, n: own Nbt) -> Nbt {
+    w.same()
+    var out = n
+    for key in ["Luminosity", "Size", "Height", "Controller", "LastKnownPos"] { out.remove(key) }
+    return out
+}
+
+// `FluidTankItem.place`: onto or below a wide tank it places a whole layer.
+fn place_tanks(w: mut World, u: Use) -> i32 {
+    let block = block_of_item(u.stack.item)
+    let target = if replaceable(u.state) { u.pos } else { u.pos.to(u.face) }
+    let result = place_item(mut w, u)
+    if result != SUCCESS or u.player == 0 or u.sneaking or axis_of(u.face) != Y { return result }
+    let be = be_at(w, u.level, target.to(opposite(u.face))) else return result
+    if w.bes[be].kind != (if block == blocks.CREATIVE_FLUID_TANK { ids.BLOCK_ENTITY_CREATIVE_FLUID_TANK } else { ids.BLOCK_ENTITY_FLUID_TANK }) { return result }
+    // `SymmetryWandItem.presentInHotbar`.
+    for slot in 0u32..9 { if stack_in(mut w, u.player, slot).is(items.WAND_OF_SYMMETRY) { return result } }
+    let c = controller(w, be) else return result
+    let m = multi(w, c)
+    let start = if u.face == DOWN { w.bes[c].pos.below() } else { w.bes[c].pos.toward(UP, m.length) }
+    if m.width == 1 or start.y != target.y { return result }
+    var count = 0
+    for p in cells(start, 1, m.width, 1) {
+        let s = state(w, u.level, p)
+        if is_tank(s) { continue }
+        if not replaceable(s) { return result }
+        count += 1
+    }
+    if not creative(w, u.player) and held(mut w, u.player, u.hand).count < count { return result }
+    for p in cells(start, 1, m.width, 1) {
+        let s = state(w, u.level, p)
+        if is_tank(s) { continue }
+        var v = u
+        v.pos = p
+        v.state = s
+        v.hit = p.center() + Vec3.unit(u.face) * 0.5
+        v.inside = false
+        v.replaces = true
+        v.stack = held(mut w, u.player, u.hand)
+        if v.stack.is_empty() { break }
+        _ = place_at(mut w, v, block, some(("minecraft:block.metal.place", 0.1, 1.5)))
+    }
+    return result
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let endless = w.bes[be].kind == ids.BLOCK_ENTITY_CREATIVE_FLUID_TANK
+    let most = w.config.fluid_tank_capacity * BUCKET
+    let tanks = new_tanks(mut w, 1, most, if endless { TANKS_CREATIVE } else { TANKS_VESSEL }, some(be))
+    let i = w.fluids.vessels.add(Vessel { tanks: tanks })
+    w.bes[be].data = i
+    add_multi(mut w, be)
+}
+
+fn free(w: mut World, i: usize) {
+    let tanks = w.fluids.vessels.at[i].tanks
+    w.tanks.at[tanks].owner = none
+    w.tanks.give_back(tanks)
+    w.fluids.vessels.give_back(i)
+}
+
+fn destroyed(w: mut World, be: Be) { split(mut w, be, true) }
+
+fn longest(w: World, _width: i32) -> i32 { return w.config.fluid_tank_max_height }
+
+fn joined(w: mut World, _: Be) { w.same() }
+
+fn inside(w: World, be: Be) -> usize { return w.fluids.vessels.at[w.bes[be].data].tanks }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    // Clients were told to start from how full it is.
+    if w.fluids.vessels.at[i].force_level and w.fluids.vessels.at[i].told and not w.bes[be].stale { w.fluids.vessels.at[i].force_level = false }
+    if w.fluids.vessels.at[i].cooldown > 0 {
+        w.fluids.vessels.at[i].cooldown -= 1
+        if w.fluids.vessels.at[i].cooldown == 0 and w.fluids.vessels.at[i].queued { send_tank(mut w, be) }
+    }
+    if is_controller(w, be) and tick_boiler(mut w, be) { notify_tank(mut w, be) }
+}
+
+/// Its `sendData`, once in eight ticks.
+pub fn send_tank(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.fluids.vessels.at[i].cooldown > 0 {
+        w.fluids.vessels.at[i].queued = true
+        return
+    }
+    send(mut w, be)
+    w.fluids.vessels.at[i].told = true
+    w.fluids.vessels.at[i].queued = false
+    w.fluids.vessels.at[i].cooldown = SYNC_RATE
+}
+
+// `sendDataImmediately`.
+fn send_tank_now(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    w.fluids.vessels.at[i].cooldown = 0
+    w.fluids.vessels.at[i].queued = false
+    send_tank(mut w, be)
+}
+
+fn notify_tank(w: mut World, be: Be) {
+    changed(mut w, be)
+    send_tank(mut w, be)
+}
+
+/// `getFillState`.
+pub fn fill_state(w: World, be: Be) -> f32 {
+    let t = w.fluids.vessels.at[w.bes[be].data].tanks
+    return f32.nearest(w.tanks.at[t].fluids[0].amount) / f32.nearest(w.tanks.at[t].capacity)
+}
+
+fn tank_changed(w: mut World, t: Tanks) {
+    let Tanks.Own(i) = t else return
+    if let be = w.tanks.at[i].owner { fluid_changed(mut w, be) }
+}
+
+// `CreativeFluidTankInventory.markDirty`: it's always full.
+fn filled_up(w: mut World, t: Tanks) {
+    let Tanks.Own(i) = t else return
+    let f = w.tanks.at[i].fluids[0]
+    if not f.is_empty() { w.tanks.at[i].fluids[0] = f.of_amount(w.tanks.at[i].capacity) }
+    tank_changed(mut w, t)
+}
+
+// `onFluidStackChanged`: comparators hear of it, and it shines as far up as it's full.
+fn fluid_changed(w: mut World, be: Be) {
+    let t = w.fluids.vessels.at[w.bes[be].data].tanks
+    let id = w.tanks.at[t].fluids[0].id
+    let glow = if has_block(id) { i32.saturate(f32.nearest(light(liquid(id))) / 1.2) } else { 0 }
+    let m = multi(w, be)
+    let top = i32.saturate(fill_state(w, be) * f32.nearest(m.length) + 1.0)
+    let (l, start, kind) = (w.bes[be].level, w.bes[be].pos, w.bes[be].kind)
+    for p in cells(start, 1, m.width, m.length) {
+        let part = be_at(w, l, p) else continue
+        if w.bes[part].kind != kind { continue }
+        refresh_signals(mut w, l, p)
+        let now = if p.y - start.y < top { glow } else if glow > 0 { 1 } else { 0 }
+        let i = w.bes[part].data
+        if w.fluids.vessels.at[i].luminosity == now { continue }
+        w.fluids.vessels.at[i].luminosity = now
+        shine(mut w, part)
+        send_tank(mut w, part)
+    }
+    notify_tank(mut w, be)
+}
+
+// `updateStateLuminosity`: without windows no light comes out.
+fn shine(w: mut World, be: Be) {
+    var now = w.fluids.vessels.at[w.bes[be].data].luminosity
+    let open = if let c = controller(w, be) { multi(w, c).window } else { false }
+    if not open { now = 0 }
+    let (l, p, s) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    if get(s, props.LEVEL) != now { _ = set_block(mut w, l, p, with(s, props.LEVEL, now), 23) }
+}
+
+// `applyFluidTankSize`.
+fn resize(w: mut World, be: Be, count: i32) {
+    let i = w.bes[be].data
+    let t = w.fluids.vessels.at[i].tanks
+    let most = count * w.config.fluid_tank_capacity * BUCKET
+    w.tanks.at[t].capacity = most
+    let f = w.tanks.at[t].fluids[0]
+    if w.tanks.at[t].kind == TANKS_CREATIVE {
+        filled_up(mut w, Tanks.Own(t))
+    } else if f.amount > most {
+        w.tanks.at[t].fluids[0] = f.of_amount(most)
+        fluid_changed(mut w, be)
+    }
+    force_level(mut w, be)
+}
+
+fn force_level(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    w.fluids.vessels.at[i].force_level = true
+    w.fluids.vessels.at[i].told = w.bes[be].stale
+}
+
+// `removeController`.
+fn alone(w: mut World, be: Be, keep: bool) {
+    if not keep { resize(mut w, be, 1) }
+    clear_boiler(mut w.fluids.vessels.at[w.bes[be].data].boiler)
+    fluid_changed(mut w, be)
+    let (l, p, s) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    if not is_tank(s) { return }
+    let look = if multi(w, be).window { props.SHAPE_WINDOW } else { props.SHAPE_PLAIN }
+    let next = with(with_flag(with_flag(s, props.BOTTOM, true), props.TOP, true), props.SHAPE, look)
+    _ = set_block(mut w, l, p, next, QUIET)
+}
+
+// `notifyMultiUpdated`.
+fn updated(w: mut World, be: Be) {
+    let (l, p, s) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    if is_tank(s) {
+        let low = controller_pos(w, be).y
+        let top = low + multi(w, be).length - 1 == p.y
+        _ = set_block(mut w, l, p, with_flag(with_flag(s, props.BOTTOM, low == p.y), props.TOP, top), 6)
+    }
+    if is_controller(w, be) {
+        let now = multi(w, be).window
+        set_windows(mut w, be, now)
+    }
+    fluid_changed(mut w, be)
+    update_boiler(mut w, be)
+    changed(mut w, be)
+}
+
+// `setWindows`: which of its blocks have one goes by how wide it is.
+fn set_windows(w: mut World, be: Be, window: bool) {
+    set_window(mut w, be, window)
+    let m = multi(w, be)
+    let (l, start) = (w.bes[be].level, w.bes[be].pos)
+    for p in cells(start, 1, m.width, m.length) {
+        let s = state(w, l, p)
+        if not is_tank(s) { continue }
+        let (x, z) = (p.x - start.x, p.z - start.z)
+        let look = if not window {
+            props.SHAPE_PLAIN
+        } else if m.width == 1 {
+            props.SHAPE_WINDOW
+        } else if m.width == 2 {
+            if x == 0 {
+                if z == 0 { props.SHAPE_WINDOW_NW } else { props.SHAPE_WINDOW_SW }
+            } else if z == 0 {
+                props.SHAPE_WINDOW_NE
+            } else {
+                props.SHAPE_WINDOW_SE
+            }
+        } else if (x - z).abs() == 1 {
+            props.SHAPE_WINDOW
+        } else {
+            props.SHAPE_PLAIN
+        }
+        _ = set_block(mut w, l, p, with(s, props.SHAPE, look), QUIET)
+        if let part = be_at(w, l, p) { if is_vessel(w, part) { shine(mut w, part) } }
+    }
+}
+
+/// Whether a block entity is a tank's, of either kind.
+pub fn is_vessel(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_FLUID_TANK or w.bes[be].kind == ids.BLOCK_ENTITY_CREATIVE_FLUID_TANK }
+
+// Boilers
+
+/// `FluidTankBlock.updateBoilerState`: something on the tank at a position came or went.
+pub fn boiler_at(w: mut World, l: usize, p: Pos) {
+    if not is_tank(state(w, l, p)) { return }
+    let be = be_at(w, l, p) else return
+    if let c = controller(w, be) { update_boiler(mut w, c) }
+}
+
+fn update_boiler(w: mut World, be: Be) {
+    if not is_controller(w, be) { return }
+    let i = w.bes[be].data
+    let was = is_boiler(w.fluids.vessels.at[i].boiler)
+    let differs = count_attached(mut w, be)
+    let now = is_boiler(w.fluids.vessels.at[i].boiler)
+    if now and not was { set_windows(mut w, be, false) }
+    if differs {
+        notify_tank(mut w, be)
+        check_organ(mut w, be)
+    }
+}
+
+// `handlerForCapability`: as a boiler it only takes water.
+fn tanks_of(w: mut World, be: Be, _side: i32) -> Tanks {
+    w.same()
+    let c = controller(w, be) else return Tanks.Made(TANKS_NONE, be, 0)
+    if not is_vessel(w, c) { return Tanks.Made(TANKS_NONE, be, 0) }
+    let i = w.bes[c].data
+    return if is_boiler(w.fluids.vessels.at[i].boiler) { Tanks.Made(TANKS_BOILER, c, 0) } else { Tanks.Own(w.fluids.vessels.at[i].tanks) }
+}
+
+fn one_tank(w: mut World, _: Tanks) -> usize {
+    w.same()
+    return 1
+}
+
+fn boiler_space(w: mut World, _t: Tanks, _tank: usize) -> i32 {
+    w.same()
+    return 10 * BUCKET
+}
+
+fn takes_water(w: mut World, _t: Tanks, _tank: usize, f: Fluid) -> bool {
+    w.same()
+    return f.id == fluids.WATER
+}
+
+fn gather(w: mut World, t: Tanks, _tank: usize, f: Fluid) {
+    let Tanks.Made(_, be, _) = t else return
+    let i = w.bes[be].data
+    w.fluids.vessels.at[i].boiler.gathered += f.amount
+}
+
+// What's saved
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let v = w.fluids.vessels.at[w.bes[be].data]
+    n.put_compound("Boiler", write_boiler(v.boiler))
+    let f = w.tanks.at[v.tanks].fluids[0]
+    if is_controller(w, be) and not f.is_empty() { n.put("Fluid", save_fluid(w, f)) }
+    n.put_i32("Luminosity", v.luminosity)
+    if not client { return }
+    if v.force_level { n.put_bool("ForceFluidLevel", true) }
+    if v.queued { n.put_bool("LazySync", true) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let i = w.bes[be].data
+    let size = tank_size(w, be)
+    w.fluids.vessels.at[i].luminosity = n.i32("Luminosity")
+    if is_controller(w, be) {
+        let t = w.fluids.vessels.at[i].tanks
+        let most = size * w.config.fluid_tank_capacity * BUCKET
+        w.tanks.at[t].capacity = most
+        let f = load_fluid(mut w, n.get("Fluid"))
+        w.tanks.at[t].fluids[0] = if f.amount > most { f.of_amount(most) } else { f }
+    }
+    read_boiler(mut w.fluids.vessels.at[i].boiler, n.compound("Boiler"))
+}
+
+fn write_safe(w: World, be: Be, n: mut Nbt) {
+    if not is_controller(w, be) { return }
+    let m = multi(w, be)
+    n.put_bool("Window", m.window)
+    n.put_i32("Size", m.width)
+    n.put_i32("Height", m.length)
+}

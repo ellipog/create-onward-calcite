@@ -1,0 +1,57 @@
+# A tank on blaze burners with water pumped in drives a steam engine, which turns a shaft; without the engine it's a plain shaft again.
+forceload add -16 -16 16 16
+tick 20
+fill -4 78 -4 12 78 4 minecraft:stone
+fill 0 79 0 1 79 1 create:blaze_burner[blaze=kindled]
+fill 0 80 0 1 81 1 create:fluid_tank
+setblock 0 84 0 create:shaft[axis=x]
+setblock 0 82 0 create:steam_engine[face=floor,facing=north]
+tick 12
+execute if block 0 84 0 create:powered_shaft[axis=x]
+expect Test passed
+data get block 0 80 0
+expect Engines: 1
+expect ActiveHeat: 4
+expect Height: 2
+expect Window: 0b
+# Water without end, and a pump at 32 RPM, which gives 1296 a tick, enough for one level.
+fill 4 79 -1 7 80 2 minecraft:glass
+fill 5 80 0 6 80 1 minecraft:water
+setblock 4 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 3 80 0 create:mechanical_pump[facing=west]
+setblock 2 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 3 81 1 create:large_cogwheel[axis=x]
+setblock 4 81 1 create:creative_motor[facing=west]
+tick 200
+data get block 3 80 0
+expect Speed: 32.0f
+data get block 0 80 0
+expect Supply: 1296.0f
+expect-not Fluid
+data get block 0 84 0
+expect EnginePower: 1.0f
+expect EngineType: "create:steam_engine"
+expect Speed: -64.0f
+expect EnginePos: [I; 0, 2, 0]
+expect Capacity: 16384.0f
+execute if block 5 80 0 minecraft:water[level=0]
+expect Test passed
+# Without heat it stops.
+fill 0 79 0 1 79 1 minecraft:air
+tick 60
+data get block 0 84 0
+expect-not EnginePower: 1.0f
+expect Speed: 0.0f
+# On magma it's passive: an eighth.
+fill 0 79 0 1 79 1 minecraft:magma_block
+tick 60
+data get block 0 84 0
+expect EnginePower: 0.125f
+expect Speed: -16.0f
+expect Capacity: 2048.0f
+setblock 0 82 0 minecraft:air
+tick 5
+execute if block 0 84 0 create:shaft[axis=x]
+expect Test passed
+data get block 0 84 0
+expect Speed: 0.0f

@@ -1,0 +1,266 @@
+/// Steam engines on a boiler and the shafts they turn: `content/kinetics/steamEngine`.
+module fluids.steam
+
+import core.assist.{place_offer, with_water}
+import core.awards.{award}
+import core.level.{UPDATE_ALL, be_at, loaded, place_of, schedule, set_block, state}
+import core.multi.{controller}
+import core.nbt.{Nbt}
+import core.player.{looking_order, may_build}
+import core.pos.{Pos, UP, Y, Z, axis_of, opposite}
+import core.state.{block_name, block_named, block_of, default_state, get, on, replaceable, with, with_flag}
+import core.types.{Be}
+import core.values.{add_scroll, scroll, set_scroll}
+import core.world.{BlockClass, KindClass, TRY_EMPTY, Use, World}
+import data.fluids.{PoweredShaft}
+import fluids.boiler.{efficiency, engine_side, is_tank, tank_size}
+import fluids.tank.{boiler_at, is_vessel}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{axis_prop, heading, mirror, shaft_along, turn}
+import kinetics.network.{full_speed, has_source, regenerate, toward}
+import kinetics.relays.{extend_shaft}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.STEAM_ENGINE)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        removed: some(removed),
+        survives: some(on_tank),
+        use_item: some(use_engine),
+        wrenchable: true,
+        capacity: 1024.0,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_STEAM_ENGINE)] = KindClass { known: true, create: some(create), tick: some(tick), removed: some(let_go) }
+    w.blocks[usize(blocks.POWERED_SHAFT)] = BlockClass {
+        axis: some(axis_prop),
+        shaft: some(shaft_along),
+        turned: some(turn),
+        mirrored: some(mirror),
+        survives: some(still_driven),
+        use_item: some(use_shaft),
+        tick: some(shaft_tick),
+        wrenchable: true,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_POWERED_SHAFT)] = KindClass {
+        known: true,
+        kinetic: true,
+        generator: true,
+        create: some(shaft_create),
+        free: some(shaft_free),
+        tick: some(warm_up),
+        write: some(shaft_write),
+        read: some(shaft_read),
+        generated: some(shaft_speed),
+        capacity: some(shaft_capacity),
+    }
+    w.links.powered_shaft = some(right_type)
+}
+
+// SteamEngineBlock
+
+fn on_tank(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    return is_tank(state(w, l, p.to(opposite(engine_side(s)))))
+}
+
+// `FaceAttachedHorizontalDirectionalBlock.getStateForPlacement`.
+fn place(w: mut World, u: Use) -> u32 {
+    let first = default_state(blocks.STEAM_ENGINE)
+    for d in looking_order(u.yaw, u.pitch) {
+        let s = if axis_of(d) == Y {
+            with(with(first, props.FACE, if d == UP { props.FACE_CEILING } else { props.FACE_FLOOR }), props.FACING, heading(u))
+        } else {
+            with(with(first, props.FACE, props.FACE_WALL), props.FACING, opposite(d))
+        }
+        if on_tank(mut w, u.level, u.pos, s) { return with_water(w, u.level, u.pos, s) }
+    }
+    return 0
+}
+
+fn shaft_place(s: u32, p: Pos) -> Pos { return p.toward(engine_side(s), 2) }
+
+// `isShaftValid`.
+fn turns(s: u32, shaft: u32) -> bool {
+    let b = block_of(shaft)
+    return (b == blocks.SHAFT or b == blocks.POWERED_SHAFT) and get(shaft, props.AXIS) != axis_of(engine_side(s))
+}
+
+// `PoweredShaftBlock.getEquivalent`.
+fn driven(shaft: u32) -> u32 {
+    let s = with(default_state(blocks.POWERED_SHAFT), props.AXIS, get(shaft, props.AXIS))
+    return with_flag(s, props.WATERLOGGED, on(shaft, props.WATERLOGGED))
+}
+
+fn placed(w: mut World, l: usize, p: Pos, s: u32, _old: u32) {
+    boiler_at(mut w, l, p.to(opposite(engine_side(s))))
+    let there = shaft_place(s, p)
+    let shaft = state(w, l, there)
+    if turns(s, shaft) { _ = set_block(mut w, l, there, driven(shaft), UPDATE_ALL) }
+}
+
+fn removed(w: mut World, l: usize, p: Pos, s: u32, _now: u32) {
+    boiler_at(mut w, l, p.to(opposite(engine_side(s))))
+    let there = shaft_place(s, p)
+    if block_of(state(w, l, there)) == blocks.POWERED_SHAFT { schedule(w, l, there, 1) }
+}
+
+// A shaft in hand goes where the engine turns it, across the way it faces.
+fn use_engine(w: mut World, u: Use) -> i32 {
+    if u.stack.item != items.SHAFT { return TRY_EMPTY }
+    let p = shaft_place(u.state, u.pos)
+    if not replaceable(state(w, u.level, p)) { return TRY_EMPTY }
+    var s = default_state(blocks.POWERED_SHAFT)
+    for d in looking_order(u.yaw, u.pitch) {
+        s = with(s, props.AXIS, axis_of(d))
+        if turns(u.state, s) { break }
+    }
+    return place_offer(mut w, u, some((p, s)))
+}
+
+// SteamEngineBlockEntity
+
+fn create(w: mut World, be: Be) { add_scroll(mut w, be, 0, 1, 0, 0, "RotationDirection") }
+
+// `getShaft`: the shaft it turns, if no other engine does.
+fn shaft_of(w: World, be: Be) -> Be? {
+    let (l, p) = place_of(w, be)
+    let there = be_at(w, l, shaft_place(w.bes[be].state, p)) else return none
+    if w.bes[there].kind != ids.BLOCK_ENTITY_POWERED_SHAFT { return none }
+    let v = w.fluids.shafts.at[w.bes[there].data]
+    // `canBePoweredBy`.
+    return if v.warmup == 0 and (v.engine == none or v.engine == some(w.bes[there].pos - p)) { some(there) } else { none }
+}
+
+fn tick(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    let shaft = shaft_of(w, be) else return
+    let side = engine_side(s)
+    let behind = p.to(opposite(side))
+    var tank: Be? = none
+    if let there = be_at(w, l, behind) { if is_vessel(w, there) { tank = controller(w, there) } }
+    let c = if block_of(state(w, l, behind)) == blocks.FLUID_TANK { tank } else { none }
+    let boiler = c else {
+        let v = w.fluids.shafts.at[w.bes[shaft].data]
+        if v.engine != some(w.bes[shaft].pos - p) or v.power == 0.0 { return }
+        if loaded(w, l, behind) { drive(mut w, shaft, p, 0, 0.0) }
+        return
+    }
+    let along = get(w.bes[shaft].state, props.AXIS)
+    let facing = if axis_of(side) == Y { get(s, props.FACING) } else { side }
+    let power = efficiency(w.fluids.vessels.at[w.bes[boiler].data].boiler, tank_size(w, boiler)).max(0.0).min(1.0)
+    if power > 0.0 { award(mut w, be, "steam_engine") }
+    var way = if power == 0.0 or along == Y { 1 } else if toward(1.0, facing) > 0.0 { 1 } else { -1 }
+    if along == Z { way = -way }
+    if scroll(w, be) == 1 { way = -way }
+    let now = full_speed(w, shaft)
+    if has_source(w, shaft) and now != 0.0 and (now > 0.0) != (way > 0) {
+        // Something else turns it the other way already.
+        let other = 1 - scroll(w, be)
+        set_scroll(mut w, be, other)
+        way = -way
+    }
+    drive(mut w, shaft, p, way, power)
+}
+
+fn let_go(w: mut World, be: Be) {
+    let shaft = shaft_of(w, be) else return
+    let i = w.bes[shaft].data
+    if w.fluids.shafts.at[i].engine != some(w.bes[shaft].pos - w.bes[be].pos) { return }
+    w.fluids.shafts.at[i].engine = none
+    w.fluids.shafts.at[i].power = 0.0
+    w.fluids.shafts.at[i].direction = 0
+    w.fluids.shafts.at[i].block = 0
+    regenerate(mut w, shaft)
+}
+
+// PoweredShaftBlock
+
+// `stillValid`: whether an engine two blocks off turns a shaft with that state.
+fn still_driven(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    for d in 0..6 {
+        if axis_of(d) == get(s, props.AXIS) { continue }
+        let there = p.toward(d, 2)
+        let engine = state(w, l, there)
+        if block_of(engine) == blocks.STEAM_ENGINE and shaft_place(engine, there) == p and turns(engine, s) { return true }
+    }
+    return false
+}
+
+// `ShaftBlock.pickCorrectShaftType`.
+fn right_type(w: mut World, l: usize, p: Pos, s: u32) -> u32 { return if still_driven(mut w, l, p, s) { driven(s) } else { s } }
+
+fn use_shaft(w: mut World, u: Use) -> i32 { return if u.sneaking or not may_build(w, u.player) { TRY_EMPTY } else { extend_shaft(mut w, u) } }
+
+fn shaft_tick(w: mut World, l: usize, p: Pos, s: u32) {
+    if still_driven(mut w, l, p, s) { return }
+    let plain = with(default_state(blocks.SHAFT), props.AXIS, get(s, props.AXIS))
+    _ = set_block(mut w, l, p, with_flag(plain, props.WATERLOGGED, on(s, props.WATERLOGGED)), UPDATE_ALL)
+}
+
+// PoweredShaftBlockEntity
+
+fn shaft_create(w: mut World, be: Be) {
+    let i = w.fluids.shafts.add(PoweredShaft {})
+    w.bes[be].data = i
+}
+
+fn shaft_free(w: mut World, i: usize) { w.fluids.shafts.give_back(i) }
+
+fn warm_up(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.fluids.shafts.at[i].warmup > 0 { w.fluids.shafts.at[i].warmup -= 1 }
+}
+
+// `update`: what the engine at a position gives it.
+fn drive(w: mut World, be: Be, engine: Pos, way: i32, power: f32) {
+    let i = w.bes[be].data
+    let was = w.fluids.shafts.at[i]
+    w.fluids.shafts.at[i].engine = some(w.bes[be].pos - engine)
+    w.fluids.shafts.at[i].power = power
+    if (power - was.power).abs() < 0.00001 and was.direction == way { return }
+    w.fluids.shafts.at[i].block = block_of(state(w, w.bes[be].level, engine))
+    w.fluids.shafts.at[i].direction = way
+    regenerate(mut w, be)
+}
+
+// `getCombinedCapacity`.
+fn capacity_in_all(w: World, v: PoweredShaft) -> f32 { return if v.block == 0 { 0.0 } else { v.power * w.blocks[usize(v.block)].capacity } }
+
+// `getSpeedModifier`.
+fn times(v: PoweredShaft) -> f32 { return 1.0 + (if v.power >= 1.0 { 3.0 } else { (v.power * 4.0).floor().min(2.0) }) }
+
+fn shaft_speed(w: World, be: Be) -> f32 {
+    let v = w.fluids.shafts.at[w.bes[be].data]
+    return if capacity_in_all(w, v) > 0.0 { f32.nearest(v.direction) * 16.0 * times(v) } else { 0.0 }
+}
+
+fn shaft_capacity(w: World, be: Be) -> f32 {
+    let v = w.fluids.shafts.at[w.bes[be].data]
+    return capacity_in_all(w, v) / times(v)
+}
+
+fn shaft_write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    let v = w.fluids.shafts.at[w.bes[be].data]
+    n.put_i32("Direction", v.direction)
+    if v.warmup > 0 { n.put_i32("Warmup", v.warmup) }
+    let p = v.engine else return
+    if v.block == 0 { return }
+    n.put_pos("EnginePos", p)
+    n.put_f32("EnginePower", v.power)
+    n.put_text("EngineType", block_name(v.block))
+}
+
+fn shaft_read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let i = w.bes[be].data
+    let engine = n.find_pos("EnginePos")
+    w.fluids.shafts.at[i].direction = n.i32("Direction")
+    w.fluids.shafts.at[i].warmup = n.i32("Warmup")
+    w.fluids.shafts.at[i].engine = engine
+    w.fluids.shafts.at[i].power = if engine != none { n.f32("EnginePower") } else { 0.0 }
+    if engine != none { w.fluids.shafts.at[i].block = block_named(n.text("EngineType")) ?? 0 }
+}

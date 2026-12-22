@@ -1,0 +1,68 @@
+# Tanks side by side and on top of each other become one, share what's in them, light up with lava and tell comparators how full they are.
+forceload add -16 -16 16 16
+tick 20
+fill -8 79 -8 8 79 8 minecraft:stone
+fill -4 80 -1 -2 80 1 minecraft:glass
+setblock -3 80 0 minecraft:lava
+setblock -2 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock -1 80 0 create:mechanical_pump[facing=east]
+setblock -1 81 0 create:cogwheel[axis=x]
+setblock -2 81 0 create:creative_motor[facing=east]
+setblock 0 80 0 create:fluid_tank
+setblock 1 80 0 create:fluid_tank
+setblock 0 80 1 create:fluid_tank
+tick 200
+data get block 0 80 0
+expect Size: 1
+expect Fluid: {amount: 81000, id: "minecraft:lava"}
+execute if block 0 80 0 create:fluid_tank[shape=window,top=true,bottom=true,level=12]
+expect Test passed
+execute if block 1 80 0 create:fluid_tank[level=0]
+expect Test passed
+setblock 2 80 0 minecraft:comparator[facing=west]
+setblock 1 80 1 create:fluid_tank
+tick 12
+data get block 0 80 0
+expect Size: 2
+expect Height: 1
+expect Fluid: {amount: 81000, id: "minecraft:lava"}
+expect Luminosity: 12
+data get block 1 80 1
+expect Controller: [I; 0, 80, 0]
+execute if block 0 80 0 create:fluid_tank[shape=window_nw,top=true,bottom=true,level=12]
+expect Test passed
+execute if block 1 80 1 create:fluid_tank[shape=window_se,level=12]
+expect Test passed
+fill 0 81 0 1 81 1 create:fluid_tank
+tick 12
+data get block 0 80 0
+expect Size: 2
+expect Height: 2
+execute if block 0 80 0 create:fluid_tank[top=false,bottom=true]
+expect Test passed
+execute if block 0 81 0 create:fluid_tank[top=true,bottom=false]
+expect Test passed
+execute if block 0 81 0 create:fluid_tank[level=1]
+expect Test passed
+# 81000 of 5184000: one bit above empty.
+data get block 2 80 0
+expect OutputSignal: 1
+# The controller goes: what it had goes to the others in turn, and the four on top are one by themselves.
+setblock 0 80 0 minecraft:air
+tick 12
+data get block 0 80 1
+expect Fluid: {amount: 81000, id: "minecraft:lava"}
+data get block 0 81 0
+expect Size: 2
+expect Height: 1
+data get block 1 80 0
+expect Height: 1
+# Three by three: windows in the middle of its sides.
+fill -7 80 -7 -5 80 -5 create:fluid_tank
+tick 12
+data get block -7 80 -7
+expect Size: 3
+execute if block -6 80 -6 create:fluid_tank[shape=plain]
+expect Test passed
+execute if block -6 80 -7 create:fluid_tank[shape=window]
+expect Test passed

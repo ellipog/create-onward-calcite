@@ -1,0 +1,32 @@
+# A steam whistle on a tank: a signal sets it off, pipes on top lower its pitch, and it goes with its tank.
+forceload add -16 -16 16 16
+tick 20
+fill -4 78 -4 12 78 4 minecraft:stone
+setblock 0 79 0 minecraft:magma_block
+setblock 0 80 0 create:fluid_tank
+setblock 0 81 0 create:steam_whistle[facing=north,wall=false,size=large]
+tick 12
+data get block 0 80 0
+expect Whistles: 1
+expect PassiveHeat: 1b
+data get block 0 81 0
+expect Pitch: 0
+setblock 0 82 0 create:steam_whistle_extension[shape=double,size=large]
+setblock 0 83 0 create:steam_whistle_extension[shape=single,size=small]
+tick 4
+data get block 0 81 0
+expect Pitch: 3
+execute if block 0 82 0 create:steam_whistle_extension[shape=double_connected]
+expect Test passed
+setblock 1 81 0 minecraft:redstone_block
+tick 4
+execute if block 0 81 0 create:steam_whistle[powered=true]
+expect Test passed
+setblock 0 80 0 minecraft:air
+tick 4
+execute if block 0 81 0 minecraft:air
+expect Test passed
+execute if block 0 82 0 minecraft:air
+expect Test passed
+execute if block 0 83 0 minecraft:air
+expect Test passed
