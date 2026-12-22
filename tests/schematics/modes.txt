@@ -1,0 +1,80 @@
+# What the schematicannon may put its blocks in place of, by how it's set, and the checklist on a clipboard.
+forceload add -16 -16 47 47
+tick 20
+setblock 20 80 0 oak_planks
+setblock 21 80 0 oak_leaves[persistent=true]
+setblock 22 80 0 gold_block
+setblock 24 80 0 iron_block
+setblock 8 80 6 create:schematicannon
+setblock 9 80 6 create:creative_crate
+setblock 0 80 0 stone
+setblock 1 80 0 stone
+setblock 3 80 0 stone
+setblock 4 80 0 chest
+join Ann
+tp Ann 8 82 8
+give Ann create:schematic_and_quill
+tick 5
+payload create:instant_schematic 07726f772e6e627400000500000000500000014000001001
+tick 10
+item replace entity Ann hotbar.0 with create:clipboard
+tick 2
+use 8 80 6 east
+click 32 0 1
+# Nothing solid.
+payload create:configure_schematicannon 0001
+item replace entity Ann hotbar.0 with create:schematic[create:schematic_file="row.nbt",create:schematic_owner="Ann",create:schematic_deployed=true,create:schematic_anchor=[I;0,80,0],create:schematic_rotation="none",create:schematic_mirror="none",create:schematic_bounds=[I;5,1,1]]
+tick 2
+click 32 0 1
+tick 90
+data get block 8 80 6
+expect finished
+execute if block 0 80 0 stone
+expect passed
+execute if block 2 80 0 gold_block
+expect passed
+# Solid with solid.
+payload create:configure_schematicannon 0101
+item replace entity Ann hotbar.0 with create:schematic[create:schematic_file="row.nbt",create:schematic_owner="Ann",create:schematic_deployed=true,create:schematic_anchor=[I;0,80,0],create:schematic_rotation="none",create:schematic_mirror="none",create:schematic_bounds=[I;5,1,1]]
+tick 2
+click 32 0 1
+tick 90
+execute if block 0 80 0 oak_planks
+expect passed
+execute if block 1 80 0 stone
+expect passed
+# With anything, but for block entities.
+payload create:configure_schematicannon 0201
+item replace entity Ann hotbar.0 with create:schematic[create:schematic_file="row.nbt",create:schematic_owner="Ann",create:schematic_deployed=true,create:schematic_anchor=[I;0,80,0],create:schematic_rotation="none",create:schematic_mirror="none",create:schematic_bounds=[I;5,1,1]]
+tick 2
+click 32 0 1
+tick 90
+execute if block 1 80 0 oak_leaves
+expect passed
+execute if block 3 80 0 stone
+expect passed
+execute if block 4 80 0 chest
+expect passed
+# With nothing too, and block entities.
+payload create:configure_schematicannon 0301
+payload create:configure_schematicannon 0501
+item replace entity Ann hotbar.0 with create:schematic[create:schematic_file="row.nbt",create:schematic_owner="Ann",create:schematic_deployed=true,create:schematic_anchor=[I;0,80,0],create:schematic_rotation="none",create:schematic_mirror="none",create:schematic_bounds=[I;5,1,1]]
+tick 2
+click 32 0 1
+tick 90
+execute if block 3 80 0 air
+expect passed
+execute if block 4 80 0 iron_block
+expect passed
+data get block 8 80 6
+expect count: 4, id: "create:empty_schematic"
+expect clipboard_content
+expect id: "minecraft:oak_planks"
+# It's all saved.
+clone 8 80 6 8 80 6 12 80 6
+tick 2
+data get block 12 80 6
+expect replace_mode: 3
+expect replace_block_entities: 1b
+expect count: 4, id: "create:empty_schematic"
+expect id: "minecraft:oak_planks"
