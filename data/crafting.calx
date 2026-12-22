@@ -2,7 +2,8 @@
 module data.crafting
 
 import core.pos.{Pos}
-import core.types.{Slab, Stack}
+import core.types.{EMPTY, Slab, Stack}
+import std.nbt.{Tag}
 
 /// `GroupedItems`: stacks by their place in a grid, X and Y.
 pub struct Grid {
@@ -58,13 +59,47 @@ pub struct Deployer {
     pub count: i32 = 0
 }
 
+/// `ArmInteractionPoint`.
+pub struct ArmPoint {
+    /// An `ids.ARM_INTERACTION_POINT_...`.
+    pub kind: u32
+    pub pos: Pos
+    /// `Mode.TAKE`, where it isn't `DEPOSIT`.
+    pub takes: bool
+    /// `cachedState`.
+    pub state: u32
+    /// `dropItem`: what was left of the last thing put in, which isn't forgotten as it's dropped.
+    pub rest: Stack = EMPTY
+}
+
+/// `ArmBlockEntity`.
+pub struct Arm {
+    pub inputs: List<ArmPoint>
+    pub outputs: List<ArmPoint>
+    /// `interactionPointTag`: what it was given, none until then.
+    pub given: List<Tag>? = none
+    /// `updateInteractionPoints`.
+    pub unread: bool = true
+    /// `chasedPointProgress` and `chasedPointIndex`.
+    pub progress: f32 = 0.0
+    pub index: i32 = 0
+    pub held: Stack = EMPTY
+    /// A `PHASE_...` of `crafting.arm`.
+    pub phase: usize = 0
+    pub goggles: bool = false
+    pub last_input: i32 = -1
+    pub last_output: i32 = -1
+    pub locked: bool = false
+}
+
 pub struct Crafting {
     pub crafters: Slab<Crafter>
     pub deployers: Slab<Deployer>
+    pub arms: Slab<Arm>
     /// Who each deployer is striking at this moment, by the entity's handle, and its stand-in.
     pub struck: Map<u64, u64>
 }
 
 impl Crafting {
-    pub fn new() -> Crafting { return Crafting { crafters: Slab.new(), deployers: Slab.new(), struck: Map<u64, u64>() } }
+    pub fn new() -> Crafting { return Crafting { crafters: Slab.new(), deployers: Slab.new(), arms: Slab.new(), struck: Map<u64, u64>() } }
 }

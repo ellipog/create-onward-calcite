@@ -8,9 +8,9 @@ import core.calls.{use_item_on, use_own_block}
 import core.effects.{break_effects, clip, destroy_progress, drops, game_event, level_event, loot, sound_at, sound_named, survives}
 import core.entity.{ITEMS, IS_PLAYER, OTHERS, SPECTATOR, bounds, entities_in, feet, is, item_of, kind, remove, set_item}
 import core.level.{UPDATE_ALL, be_at, host, remove_block, set_block, state}
-import core.nbt.{Nbt}
+import core.nbt.{NIL, Nbt}
 import core.placing.{sounds_of}
-import core.player.{give, give_in_hand, hold, is_stand_in, level_with, stand_in, wear}
+import core.player.{drop_stand_in, give, give_in_hand, hold, is_stand_in, level_with, new_stand_in, stand_in, wear}
 import core.pos.{Aabb, Pos, UP, Vec3, nearest_direction, opposite}
 import core.recipes.{RECIPE_POLISHING, assemble, recipe_for}
 import core.sounds
@@ -108,6 +108,16 @@ fn act(w: mut World, p: u64, d: Deed) -> bool {
     if not all.is_empty() { w.stand_ins.at[i].main = all[0] }
     for k in 1..all.len() { give(mut w, p, all[k]) }
     return u32_le(bytes, 0) != 0
+}
+
+/// Has nobody use a stack on a block of the server's, from above. True where that did something.
+pub fn use_by_nobody(w: mut World, l: usize, at: Pos, s: Stack) -> bool {
+    let above = at.above().center()
+    let p = new_stand_in(mut w, NIL, l, above, 0.0, 90.0)
+    w.stand_ins.at[stand_in(p)].main = s
+    let did = act(mut w, p, Deed { kind: LIVE_ACT_KIND_USE_ITEM_ON, pos: at, side: UP, hit: above - Vec3 { x: 0.0, y: 0.5, z: 0.0 } })
+    drop_stand_in(mut w, p)
+    return did
 }
 
 // What lies in a box, to tell what's dropped there: `CAPTURED_BLOCK_DROPS` and `CAPTURE_DROPS`.

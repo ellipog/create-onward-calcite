@@ -1,0 +1,114 @@
+# An arm takes from one depot and puts on others, by what its option says, held up by a signal, and gives what it holds to a hand.
+forceload add -16 -16 16 16
+tick 20
+difficulty peaceful
+setblock 2 -61 2 create:creative_motor[facing=up]
+setblock 2 -60 2 create:cogwheel[axis=y]
+setblock 1 -60 3 create:depot
+setblock -1 -60 2 create:depot
+setblock -1 -60 1 create:depot
+join Steve
+gamemode survival Steve
+payload minecraft:register 6372656174653a735f706c6163655f61726d
+item replace entity Steve hotbar.0 with create:mechanical_arm
+item replace entity Steve hotbar.1 with minecraft:cobblestone 40
+item replace entity Steve hotbar.2 with create:goggles
+tick 5
+# On something it could work on, the item does nothing but pick it.
+use -1 -60 2 up
+tick 2
+execute if block -1 -59 2 minecraft:air
+expect passed
+use 1 -61 2 up
+tick 5
+execute if block 1 -60 2 create:mechanical_arm[ceiling=false]
+expect passed
+# The client is asked what was picked, with the arm's place.
+got custom_payload
+expect 0000004000002fc4
+data get block 1 -60 2
+expect Speed: -16
+expect Phase: "search_inputs"
+expect InteractionPoints: []
+# What it works on: from the first depot to two others. The fourth is no depot, and is left out.
+payload create:place_arm 040a08000454797065000c6372656174653a6465706f740b0003506f73000000030000000000000000000000010800044d6f6465000474616b65000a08000454797065000c6372656174653a6465706f740b0003506f7300000003fffffffe00000000000000000800044d6f646500076465706f736974000a08000454797065000c6372656174653a6465706f740b0003506f7300000003fffffffe00000000ffffffff0800044d6f646500076465706f736974000a08000454797065000c6372656174653a6465706f740b0003506f73000000030000000100000000000000010800044d6f646500076465706f736974000000004000002fc4
+tick 70
+data get block 1 -60 2
+expect Type: "create:depot"
+expect Mode: "take"
+expect Mode: "deposit"
+expect-not Pos: [I; 1, 0, 1]
+# 64 ticks to the first depot, half of that and a bit until it looks for where to put it, 64 there.
+slot 1
+use 1 -60 3 up
+tick 5
+data get block 1 -60 2
+expect Phase: "move_to_input"
+expect TargetPointIndex: 0
+tick 66
+data get block 1 -60 2
+expect Phase: "search_outputs"
+expect count: 40
+data get block 1 -60 3
+expect-not minecraft:cobblestone
+tick 44
+data get block 1 -60 2
+expect Phase: "move_to_output"
+tick 70
+data get block -1 -60 2
+expect count: 40
+execute if entity @a[name=Steve,advancements={create:mechanical_arm=true}]
+expect passed
+# The next goes to the depot after, since it goes round.
+tick 70
+item replace entity Steve hotbar.1 with minecraft:stone 3
+use 1 -60 3 up
+tick 190
+data get block -1 -60 1
+expect minecraft:stone
+expect count: 3
+# With a signal it looks for nothing.
+tick 70
+setblock 1 -60 1 minecraft:redstone_block
+tick 2
+data get block 1 -60 2
+expect Powered: 1b
+setblock -1 -60 1 minecraft:air
+setblock -1 -60 1 create:depot
+item replace entity Steve hotbar.1 with minecraft:dirt 5
+use 1 -60 3 up
+tick 30
+data get block 1 -60 2
+expect Phase: "search_inputs"
+data get block 1 -60 3
+expect minecraft:dirt
+setblock 1 -60 1 minecraft:air
+tick 80
+data get block 1 -60 2
+expect HeldItem: {count: 5, id: "minecraft:dirt"}
+# What it holds goes to an empty hand.
+slot 5
+use 1 -60 2 up
+tick 2
+data get entity Steve Inventory
+expect minecraft:dirt
+data get block 1 -60 2
+expect-not HeldItem
+expect Phase: "search_inputs"
+# Goggles go on once.
+slot 2
+use 1 -60 2 up
+tick 2
+data get block 1 -60 2
+expect Goggles: 1b
+# What it holds drops as it's broken.
+slot 1
+item replace entity Steve hotbar.1 with minecraft:gravel 7
+use 1 -60 3 up
+tick 150
+data get block 1 -60 2
+expect HeldItem: {count: 7, id: "minecraft:gravel"}
+setblock 1 -60 2 minecraft:air
+tick 2
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:gravel",count:7}}]
+expect passed

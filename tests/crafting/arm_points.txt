@@ -1,0 +1,187 @@
+# What an arm takes from and puts into: each kind has an arm of its own, which takes from the south and puts to the north.
+forceload add -8 -8 72 40
+tick 20
+difficulty peaceful
+setblock 0 -60 -1 minecraft:campfire
+setblock 0 -60 1 create:depot{HeldItem:{Item:{id:"minecraft:porkchop",count:5},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock -1 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock -1 -60 0 create:cogwheel[axis=y]
+setblock 0 -60 0 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:campfire",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 8 -60 -1 minecraft:respawn_anchor
+setblock 8 -60 1 create:depot{HeldItem:{Item:{id:"minecraft:glowstone",count:5},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 7 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 7 -60 0 create:cogwheel[axis=y]
+setblock 8 -60 0 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:respawn_anchor",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 16 -60 -1 minecraft:jukebox
+setblock 16 -60 1 create:depot{HeldItem:{Item:{id:"minecraft:music_disc_cat",count:1},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 15 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 15 -60 0 create:cogwheel[axis=y]
+setblock 16 -60 0 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:jukebox",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 24 -60 -1 minecraft:composter[level=5]
+setblock 24 -60 1 create:depot{HeldItem:{Item:{id:"minecraft:pumpkin_pie",count:5},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 23 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 23 -60 0 create:cogwheel[axis=y]
+setblock 24 -60 0 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:composter",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 32 -60 1 minecraft:composter[level=8]
+setblock 32 -60 -1 create:depot
+setblock 31 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 31 -60 0 create:cogwheel[axis=y]
+setblock 32 -60 0 create:mechanical_arm{InteractionPoints:[{Type:"create:composter",Pos:[I;0,0,1],Mode:"take"},{Type:"create:depot",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 40 -60 -1 create:blaze_burner[blaze=smouldering]
+setblock 40 -60 1 create:depot{HeldItem:{Item:{id:"minecraft:lava_bucket",count:1},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 39 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 39 -60 0 create:cogwheel[axis=y]
+setblock 40 -60 0 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:blaze_burner",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 48 -60 -1 create:basin
+setblock 48 -60 1 create:depot{HeldItem:{Item:{id:"minecraft:iron_ingot",count:10},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 47 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 47 -60 0 create:cogwheel[axis=y]
+setblock 48 -60 0 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:basin",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 56 -61 -1 minecraft:chest
+setblock 56 -60 -1 create:chute
+setblock 56 -60 1 create:depot{HeldItem:{Item:{id:"minecraft:gold_ingot",count:11},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 55 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 55 -60 0 create:cogwheel[axis=y]
+setblock 56 -60 0 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:chute",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 64 -61 -1 minecraft:chest
+setblock 64 -60 -1 create:andesite_funnel[facing=up,extracting=false]
+setblock 64 -60 1 create:depot{HeldItem:{Item:{id:"minecraft:diamond",count:12},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 63 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 63 -60 0 create:cogwheel[axis=y]
+setblock 64 -60 0 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:funnel",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 0 -60 15 create:mechanical_crafter[facing=north]
+setblock 0 -60 17 create:depot{HeldItem:{Item:{id:"minecraft:cobblestone",count:5},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock -1 -61 16 create:creative_motor[facing=up]{ScrollValue:256}
+setblock -1 -60 16 create:cogwheel[axis=y]
+setblock 0 -60 16 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:crafter",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 8 -60 17 create:mechanical_crafter[facing=north]{Stack:{id:"minecraft:emerald",count:1}}
+setblock 8 -60 15 create:depot
+setblock 7 -61 16 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 7 -60 16 create:cogwheel[axis=y]
+setblock 8 -60 16 create:mechanical_arm{InteractionPoints:[{Type:"create:crafter",Pos:[I;0,0,1],Mode:"take"},{Type:"create:depot",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 16 -60 15 create:deployer[facing=down]
+setblock 16 -60 17 create:depot{HeldItem:{Item:{id:"minecraft:apple",count:3},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 15 -61 16 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 15 -60 16 create:cogwheel[axis=y]
+setblock 16 -60 16 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:deployer",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 24 -60 15 create:millstone
+setblock 24 -60 17 create:depot{HeldItem:{Item:{id:"minecraft:wheat",count:6},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 23 -61 16 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 23 -60 16 create:cogwheel[axis=y]
+setblock 24 -60 16 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:millstone",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 33 -60 15 create:creative_motor[facing=west]
+setblock 32 -60 15 create:weighted_ejector
+setblock 32 -60 17 create:depot{HeldItem:{Item:{id:"minecraft:bread",count:4},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 31 -61 16 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 31 -60 16 create:cogwheel[axis=y]
+setblock 32 -60 16 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:depot",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 40 -60 17 minecraft:jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_cat",count:1}}
+setblock 40 -60 15 create:depot
+setblock 39 -61 16 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 39 -60 16 create:cogwheel[axis=y]
+setblock 40 -60 16 create:mechanical_arm{InteractionPoints:[{Type:"create:jukebox",Pos:[I;0,0,1],Mode:"take"},{Type:"create:depot",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 48 -60 14 create:creative_motor[facing=south]
+setblock 48 -60 15 create:mechanical_saw[facing=up,axis_along_first=false]
+setblock 48 -60 17 create:depot{HeldItem:{Item:{id:"minecraft:oak_log",count:2},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 47 -61 16 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 47 -60 16 create:cogwheel[axis=y]
+setblock 48 -60 16 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:saw",Pos:[I;0,0,-1],Mode:"deposit"}]}
+# On a belt, and off another one, where what it comes for waits: it passes in 30 ticks, and the arm takes 32.
+setblock 55 -60 14 create:creative_motor[facing=south]
+setblock 55 -60 15 create:belt[facing=east,part=start,slope=horizontal]
+setblock 56 -60 15 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 57 -60 15 create:belt[facing=east,part=end,slope=horizontal]
+setblock 56 -60 17 create:depot{HeldItem:{Item:{id:"minecraft:coal",count:7},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 55 -61 16 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 55 -60 16 create:cogwheel[axis=y]
+setblock 56 -60 16 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:belt",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 62 -60 18 create:creative_motor[facing=north]
+setblock 62 -60 17 create:belt[facing=east,part=start,slope=horizontal]
+setblock 63 -60 17 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 64 -60 17 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 65 -60 17 create:belt[facing=east,part=end,slope=horizontal]
+setblock 64 -60 15 create:depot
+setblock 63 -61 16 create:creative_motor[facing=up]{ScrollValue:32}
+setblock 63 -60 16 create:cogwheel[axis=y]
+setblock 64 -60 16 create:mechanical_arm{InteractionPoints:[{Type:"create:belt",Pos:[I;0,0,1],Mode:"take"},{Type:"create:depot",Pos:[I;0,0,-1],Mode:"deposit"}]}
+# Between crushing wheels.
+setblock -1 -60 29 create:creative_motor[facing=south]
+setblock -1 -60 30 create:crushing_wheel[axis=z]
+setblock 1 -60 29 create:creative_motor[facing=south]{ScrollValue:-16}
+setblock 1 -60 30 create:crushing_wheel[axis=z]
+tick 25
+setblock 0 -60 32 create:depot{HeldItem:{Item:{id:"minecraft:cobblestone",count:2},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock -1 -61 31 create:creative_motor[facing=up]{ScrollValue:256}
+setblock -1 -60 31 create:cogwheel[axis=y]
+setblock 0 -60 31 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:crushing_wheels",Pos:[I;0,0,-1],Mode:"deposit"}]}
+setblock 8 -60 30 create:packager
+setblock 8 -60 32 create:track_station
+setblock 7 -61 31 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 7 -60 31 create:cogwheel[axis=y]
+setblock 8 -60 31 create:mechanical_arm{InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:packager",Pos:[I;0,0,-1],Mode:"deposit"}]}
+tick 60
+summon item 62.5 -59 17.5 {Item:{id:"minecraft:flint",count:3}}
+tick 140
+data get block 0 -60 -1 Items
+expect Slot: 3
+data get block 0 -60 1
+expect count: 1
+execute if block 8 -60 -1 minecraft:respawn_anchor[charges=4]
+expect passed
+data get block 8 -60 1
+expect count: 1
+execute if block 16 -60 -1 minecraft:jukebox[has_record=true]
+expect passed
+data get block 16 -60 0
+expect Phase: "dancing"
+execute if block 24 -60 -1 minecraft:composter[level=8]
+expect passed
+data get block 24 -60 1
+expect count: 3
+execute if block 32 -60 1 minecraft:composter[level=0]
+expect passed
+data get block 32 -60 -1
+expect minecraft:bone_meal
+execute if block 40 -60 -1 create:blaze_burner[blaze=kindled]
+expect passed
+data get block 40 -60 0
+expect HeldItem: {count: 1, id: "minecraft:bucket"}
+data get block 48 -60 -1
+expect count: 10
+data get block 56 -61 -1 Items
+expect count: 11
+data get block 64 -61 -1 Items
+expect count: 12
+data get block 0 -60 15
+expect minecraft:cobblestone
+data get block 0 -60 17
+expect count: 4
+data get block 8 -60 15
+expect minecraft:emerald
+data get block 16 -60 15
+expect minecraft:apple
+data get block 24 -60 15
+expect minecraft:wheat
+data get block 32 -60 17
+expect-not minecraft:bread
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:bread"}}]
+expect passed
+data get block 40 -60 15
+expect minecraft:music_disc_cat
+execute if block 40 -60 17 minecraft:jukebox[has_record=false]
+expect passed
+data get block 48 -60 17
+expect-not minecraft:oak_log
+data get block 56 -60 17
+expect-not minecraft:coal
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:coal",count:7}}]
+expect passed
+data get block 64 -60 15
+expect minecraft:flint
+data get block 0 -60 32
+expect-not minecraft:cobblestone
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:gravel"}}]
+expect passed
+data get block 8 -60 31
+expect create:packager
+expect create:depot
