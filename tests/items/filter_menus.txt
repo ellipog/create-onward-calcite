@@ -1,0 +1,59 @@
+# The menus of the three filters: what a player sets in one is in the item once it's closed.
+forceload add -16 -16 16 16
+tick 20
+join Pat
+tp Pat 0.5 80 0.5
+item replace entity Pat weapon.mainhand with create:filter
+use-item
+tick 1
+got create:open_screen
+expect create:open_screen
+# Keep out, with components, and an apple in the fourth place.
+payload create:configure_filter 0200
+payload create:configure_filter 0300
+payload create:configure_filter 05010a030004536c6f74000000030a00044974656d0800026964000f6d696e6563726166743a6170706c65030005636f756e74000000010000
+tick 1
+close
+tick 1
+data get entity Pat SelectedItem
+expect create:filter_items_blacklist": 1b
+expect create:filter_items_respect_nbt": 1b
+expect slot: 3
+expect minecraft:apple
+# Put away as it's opened again, and allowing.
+use-item
+tick 1
+payload create:configure_filter 0000
+close
+tick 1
+data get entity Pat SelectedItem
+expect create:filter_items_blacklist": 0b
+expect minecraft:apple
+# An attribute filter: all of them, and in the tag of logs, turned round.
+item replace entity Pat weapon.mainhand with create:attribute_filter
+use-item
+tick 1
+payload create:configure_filter 0100
+payload create:configure_filter 07010a0a000961747472696275746508000474797065000d6372656174653a696e5f74616708000576616c7565000f236d696e6563726166743a6c6f67730000
+close
+tick 1
+data get entity Pat SelectedItem
+expect whitelist_conj
+expect #minecraft:logs
+expect inverted: 1b
+# A package filter's address.
+item replace entity Pat weapon.mainhand with create:package_filter
+use-item
+tick 1
+payload create:configure_filter 08010a080007416464726573730007546f204f736c6f00
+close
+tick 1
+data get entity Pat SelectedItem
+expect To Oslo
+# Sneaking doesn't open one.
+got create:open_screen
+sneak on
+use-item
+tick 1
+got create:open_screen
+expect-not create:open_screen

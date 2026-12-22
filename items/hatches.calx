@@ -8,6 +8,7 @@ import core.level.{be_of, schedule, set_block}
 import core.player.{hand_slot, hint, is_stand_in, set_stack_in, stack_in}
 import core.pos.{Pos, is_horizontal, opposite}
 import core.sounds
+import core.stack.{fits_in_boxes}
 import core.state.{default_state, get, on, with, with_flag}
 import core.text.{translate}
 import core.transported.{is_package}
@@ -18,7 +19,6 @@ import gen.blocks
 import gen.ids
 import gen.items
 import gen.props
-import gen.vanilla_items
 import kinetics.blocks.{mirror, turn}
 
 pub fn register(w: mut World) {
@@ -42,13 +42,6 @@ fn place(w: mut World, u: Use) -> u32 {
     return with_water(w, u.level, u.pos, with(default_state(blocks.ITEM_HATCH), props.FACING, opposite(u.face)))
 }
 
-/// `Item.canFitInsideContainerItems`: not shulker boxes, toolboxes, packages and minecarts that hold a
-/// contraption.
-pub fn fits_in_boxes(item: u32) -> bool {
-    if item >= vanilla_items.SHULKER_BOX and item <= vanilla_items.BLACK_SHULKER_BOX { return false }
-    if item >= items.WHITE_TOOLBOX and item <= items.BLACK_TOOLBOX { return false }
-    return not is_package(item) and item != items.MINECART_CONTRAPTION and item != items.FURNACE_MINECART_CONTRAPTION and item != items.CHEST_MINECART_CONTRAPTION
-}
 
 // What's in hand goes in, or while they sneak all of the inventory but the hotbar.
 fn use_hatch(w: mut World, u: Use) -> i32 {

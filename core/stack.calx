@@ -7,11 +7,13 @@ import core.nbt.{Nbt, text_tag}
 import core.types.{EMPTY, Stack}
 import core.world.{Patch, World}
 import gen.item_names
-import gen.tables.{BLOCK_ITEM, ITEM_BLOCK, ITEM_REMAINDER, ITEM_STACK}
+import gen.tables.{BLOCK_ITEM, ITEM_BLOCK, ITEM_FITS, ITEM_REMAINDER, ITEM_STACK}
 import std.bytes.{put_i32_le, put_u32_le, u32_le}
 import std.nbt.{Tag, encode_any}
 
 const ITEMS: usize = 2379
+/// In `ITEM_BLOCK`, an item that places none.
+const NO_BLOCK: u16 = 65535
 
 /// The number of the patch with `tags`, 0 for none. Two patches with the same components have the
 /// same number, whatever order they're in.
@@ -147,8 +149,14 @@ pub fn item_named(id: String) -> u32? {
     return none
 }
 
+/// `Item.canFitInsideContainerItems`: not shulker boxes, toolboxes, packages and the like.
+pub fn fits_in_boxes(item: u32) -> bool { return ITEM_FITS[usize(item)] != 0 }
+
 /// The block an item places, 0 for none.
-pub fn block_of_item(item: u32) -> u32 { return if usize(item) < ITEMS { u32(ITEM_BLOCK[usize(item)]) } else { 0 } }
+pub fn block_of_item(item: u32) -> u32 {
+    let block = if usize(item) < ITEMS { ITEM_BLOCK[usize(item)] } else { NO_BLOCK }
+    return if block == NO_BLOCK { 0 } else { u32(block) }
+}
 
 /// The item a block is picked as.
 pub fn item_of_block(block: u32) -> u32 { return u32(BLOCK_ITEM[usize(block)]) }
