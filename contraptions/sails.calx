@@ -91,7 +91,7 @@ fn dye(w: mut World, l: usize, p: Pos, s: u32, hit: Vec3, color: i32) {
     var frontier = LinkedSet<Pos>()
     var visited = Set<Pos>()
     frontier.insert(p)
-    for _ in 0..100 {
+    for _ in 0..=100 {
         let at = frontier.pop_first() else return
         visited.insert(at)
         for d in 0..6 {
