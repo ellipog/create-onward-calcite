@@ -1,0 +1,60 @@
+/// What a train is told to do: `Schedule` and its parts.
+module data.schedules
+
+import core.nbt.{Nbt}
+import core.types.{EMPTY, Stack}
+
+/// `AllSchedules.INSTRUCTION_TYPES`, by number.
+pub const GO_TO: u32 = 0
+pub const DELIVER: u32 = 1
+pub const FETCH: u32 = 2
+pub const RENAME: u32 = 3
+pub const THROTTLE: u32 = 4
+pub const ORDERS: [str; 5] = ["create:destination", "create:package_delivery", "create:package_retrieval", "create:rename", "create:throttle"]
+
+/// `AllSchedules.CONDITION_TYPES`, by number.
+pub const DELAY: u32 = 0
+pub const TIME_OF_DAY: u32 = 1
+pub const FLUID_THRESHOLD: u32 = 2
+pub const ITEM_THRESHOLD: u32 = 3
+pub const REDSTONE_LINK: u32 = 4
+pub const PLAYER_COUNT: u32 = 5
+pub const IDLE: u32 = 6
+pub const UNLOADED: u32 = 7
+pub const POWERED: u32 = 8
+pub const WAITS: [str; 9] = [
+    "create:delay", "create:time_of_day", "create:fluid_threshold", "create:item_threshold", "create:redstone_link", "create:player_count", "create:idle",
+    "create:unloaded", "create:powered",
+]
+
+/// `ScheduleWaitCondition`.
+pub struct Wait {
+    pub kind: u32
+    pub data: Nbt
+    /// `compareStack` or `stack` of a threshold, and `freq` of a redstone link.
+    pub item: Stack = EMPTY
+    pub frequency: (Stack, Stack) = (EMPTY, EMPTY)
+}
+
+/// `ScheduleEntry`: an instruction, and what to wait for after it, all of one of the columns.
+pub struct Entry {
+    pub order: u32
+    pub data: Nbt
+    pub waits: List<List<Wait>>
+}
+
+impl Entry {
+    /// `supportsConditions` of its instruction.
+    pub fn waits_for(self) -> bool { return self.order == GO_TO or self.order == DELIVER or self.order == FETCH }
+
+    /// `getLabelText`.
+    pub fn label(self) -> String { return self.data.text("Text") }
+}
+
+/// `Schedule`.
+pub struct Schedule {
+    pub entries: List<Entry>
+    pub cyclic: bool = true
+    /// `savedProgress`.
+    pub progress: i32 = 0
+}

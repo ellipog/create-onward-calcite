@@ -1,0 +1,185 @@
+/// `Schedule`, `ScheduleItem` and `ScheduleMenu`: what a train is told to do, as it's written, read and
+/// changed by a player.
+module trains.schedule
+
+import core.bytes.{Reader}
+import core.menu.{MENU_SCHEDULE, about_item, add_ghosts, new_menu, open_menu}
+import core.nbt.{Nbt, text_tag}
+import core.player.{cooldown, held, hold, is_stand_in, sneaking}
+import core.stack.{component, full_component, load_tag, save_tag, stream, with_component, without_component}
+import core.text.{literal}
+import core.types.{Stack}
+import core.world.{Inv, ItemClass, MAIN_HAND, MenuKind, MenuSlot, PASS, SUCCESS, Use, World}
+import data.schedules.{Entry, FLUID_THRESHOLD, GO_TO, ITEM_THRESHOLD, ORDERS, REDSTONE_LINK, Schedule, WAITS, Wait}
+import gen.items
+
+const SCHEDULE: str = "create:train_schedule"
+
+pub fn register(w: mut World) {
+    w.items[usize(items.SCHEDULE)] = ItemClass { use_on: some(use_on), use: some(use_schedule) }
+    w.menu_kinds[usize(MENU_SCHEDULE)] = MenuKind { repeats: true }
+    w.packets.insert("create:configure_schedule", edit_packet)
+}
+
+// Reading and writing
+
+/// `Schedule.write`.
+pub fn schedule_nbt(w: World, s: Schedule) -> Nbt {
+    var n = Nbt.new()
+    var all = List<Nbt>()
+    for e in s.entries { all.push(entry_nbt(w, e)) }
+    n.put_compounds("Entries", all)
+    n.put_bool("Cyclic", s.cyclic)
+    if s.progress > 0 { n.put_i32("Progress", s.progress) }
+    return n
+}
+
+fn typed(id: str, data: own Nbt) -> Nbt {
+    var n = Nbt.new()
+    n.put_text("Id", String(id))
+    n.put_compound("Data", data)
+    return n
+}
+
+fn entry_nbt(w: World, e: Entry) -> Nbt {
+    var n = Nbt.new()
+    n.put_compound("Instruction", typed(ORDERS[usize(e.order)], e.data.copy()))
+    if not e.waits_for() { return n }
+    var columns = List<Nbt>()
+    for column in e.waits {
+        var all = List<Nbt>()
+        for wait in column { all.push(wait_nbt(w, wait)) }
+        var c = Nbt.new()
+        c.put_compounds("Column", all)
+        columns.push(c)
+    }
+    n.put_compounds("Conditions", columns)
+    return n
+}
+
+// `ScheduleWaitCondition.write`, with `writeAdditional`.
+fn wait_nbt(w: World, wait: Wait) -> Nbt {
+    var data = wait.data.copy()
+    if wait.kind == FLUID_THRESHOLD { data.put("Bucket", save_tag(w, wait.item)) }
+    if wait.kind == ITEM_THRESHOLD { data.put("Item", save_tag(w, wait.item)) }
+    if wait.kind == REDSTONE_LINK { data.put_list("Frequency", [save_tag(w, wait.frequency.0), save_tag(w, wait.frequency.1)]) }
+    return typed(WAITS[usize(wait.kind)], data)
+}
+
+/// `Schedule.read`.
+pub fn read_schedule(w: mut World, n: Nbt) -> Schedule {
+    var entries = List<Entry>()
+    for one in n.compounds("Entries") { entries.push(read_entry(mut w, one)) }
+    return Schedule { entries: entries, cyclic: n.bool("Cyclic"), progress: n.i32("Progress") }
+}
+
+// `ScheduleInstruction.read`: one it doesn't know goes nowhere.
+fn read_order(n: Nbt) -> Entry {
+    let id = n.text("Id")
+    for i in 0..ORDERS.len() {
+        if ORDERS[i] == id { return Entry { order: u32.wrap(i), data: n.compound("Data"), waits: [] } }
+    }
+    return Entry { order: GO_TO, data: Nbt.new(), waits: [] }
+}
+
+fn read_entry(w: mut World, n: Nbt) -> Entry {
+    var e = read_order(n.compound("Instruction"))
+    if not e.waits_for() { return e }
+    for c in n.compounds("Conditions") {
+        var column = List<Wait>()
+        for one in c.compounds("Column") {
+            if let wait = read_wait(mut w, one) { column.push(wait) }
+        }
+        e.waits.push(column)
+    }
+    return e
+}
+
+// `ScheduleWaitCondition.read`, with `readAdditional`.
+fn read_wait(w: mut World, n: Nbt) -> Wait? {
+    let id = n.text("Id")
+    let kind = WAITS.position(|s| s == id) else return none
+    var wait = Wait { kind: u32.wrap(kind), data: n.compound("Data") }
+    let data = n.compound("Data")
+    if wait.kind == FLUID_THRESHOLD or wait.kind == ITEM_THRESHOLD {
+        if let t = data.get(if wait.kind == FLUID_THRESHOLD { "Bucket" } else { "Item" }) { wait.item = load_tag(mut w, t) }
+    }
+    if wait.kind == REDSTONE_LINK {
+        let both = data.list("Frequency")
+        if both.len() >= 2 {
+            let first = load_tag(mut w, both[0])
+            let second = load_tag(mut w, both[1])
+            wait.frequency = (first, second)
+        }
+    }
+    return some(wait)
+}
+
+// `Schedule.STREAM_CODEC`.
+fn receive(w: mut World, r: mut Reader) -> Schedule? {
+    var entries = List<Entry>()
+    for _ in 0..r.varint() {
+        if r.short { return none }
+        let n = r.nbt()
+        var e = read_order(n)
+        for _ in 0..r.varint() {
+            if r.short { return none }
+            var column = List<Wait>()
+            for _ in 0..r.varint() {
+                if r.short { return none }
+                let one = r.nbt()
+                if let wait = read_wait(mut w, one) { column.push(wait) }
+            }
+            e.waits.push(column)
+        }
+        entries.push(e)
+    }
+    let cyclic = r.bool()
+    let progress = r.varint()
+    return if r.short { none } else { some(Schedule { entries: entries, cyclic: cyclic, progress: progress }) }
+}
+
+/// `ScheduleItem.getSchedule`.
+pub fn schedule_in(w: mut World, s: Stack) -> Schedule? {
+    let t = component(w, s, SCHEDULE) else return none
+    return some(read_schedule(mut w, Nbt.of(t)))
+}
+
+/// A stack with a schedule.
+pub fn with_schedule(w: mut World, s: Stack, schedule: Schedule) -> Stack {
+    let n = schedule_nbt(w, schedule)
+    return with_component(mut w, s, SCHEDULE, n.tag())
+}
+
+// The item
+
+fn use_on(w: mut World, u: Use) -> i32 { return if u.player == 0 { PASS } else { use_schedule(mut w, u.player, u.hand) } }
+
+fn use_schedule(w: mut World, player: u64, hand: i32) -> i32 {
+    if sneaking(w, player) or hand != MAIN_HAND { return PASS }
+    if is_stand_in(player) { return SUCCESS }
+    let s = held(mut w, player)
+    var m = new_menu(player, MENU_SCHEDULE)
+    about_item(mut w, mut m)
+    // The hotbar comes first here.
+    for i in 0usize..36 { m.slots.push(MenuSlot { inv: Inv.Nothing, slot: i, mine: true }) }
+    add_ghosts(mut w, mut m, 2)
+    let title = match full_component(mut w, s, "minecraft:item_name") ?? text_tag("") {
+        String(text) => literal(text),
+        other => Nbt.of(other.copy()),
+    }
+    let data = stream(w, s)
+    _ = open_menu(mut w, m, title, data)
+    return SUCCESS
+}
+
+// `AllHandle.onScheduleEdit`.
+fn edit_packet(w: mut World, player: u64, bytes: List<u8>) {
+    let s = held(mut w, player)
+    if not s.is(items.SCHEDULE) { return }
+    var r = Reader.new(bytes.copy())
+    let made = receive(mut w, mut r) else return
+    let now = if made.entries.is_empty() { without_component(mut w, s, SCHEDULE) } else { with_schedule(mut w, s, made) }
+    hold(mut w, player, MAIN_HAND, now)
+    cooldown(w, player, items.SCHEDULE, 5)
+}

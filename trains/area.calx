@@ -6,6 +6,7 @@ import trains.bogey
 import trains.observer
 import trains.placing
 import trains.railway
+import trains.schedule
 import trains.signal
 import trains.station
 import trains.target
@@ -18,6 +19,7 @@ pub fn register(w: mut World) {
     placing.register(mut w)
     target.register(mut w)
     signal.register(mut w)
+    schedule.register(mut w)
     station.register(mut w)
     observer.register(mut w)
     bogey.register(mut w)
