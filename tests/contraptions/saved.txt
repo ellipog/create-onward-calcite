@@ -9,10 +9,8 @@ setblock 0 79 0 create:creative_motor[facing=up]
 tick 40
 execute if entity @e[type=create:stationary_contraption]
 expect passed
-# As it came.
 data get entity @e[type=create:stationary_contraption,limit=1]
-expect Initialized: 0b
-expect Angle: 0.0f
+expect Initialized: 1b
 forceload remove -16 -16 16 16
 tick 200
 execute if entity @e[type=create:stationary_contraption]

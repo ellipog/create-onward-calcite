@@ -8,7 +8,7 @@ import contraptions.transform.{apply_state}
 import core.assist.{by_distance, default_of, place_offer, pole_offer, sides_off, with_water}
 import core.effects.{break_effects, sound_named}
 import core.entity.{pop}
-import core.level.{be_at, be_of, changed, notify, place_of, set_block, state}
+import core.level.{be_at, be_of, changed, notify, place_of, save, set_block, state}
 import core.nbt.{Nbt}
 import core.placing.{sounds_of}
 import core.player.{creative, give, held, hold, looking_order, may_build, sneaking}
@@ -247,7 +247,13 @@ fn set_material(w: mut World, be: Be, material: u32) {
     w.decoration.copycats.at[at].material = s
     let glows = block_of(s) == vanilla_blocks.MAGMA_BLOCK
     if glows != on(mine, props.EMISSIVE) { _ = set_block(mut w, l, p, with_flag(mine, props.EMISSIVE, glows)) }
+    told(mut w, be)
+}
+
+// The server goes by the material in what's saved, so that's written at once.
+fn told(w: mut World, be: Be) {
     notify(mut w, be)
+    save(mut w, be)
 }
 
 // `cycleMaterial`.
@@ -295,7 +301,7 @@ fn transform(w: mut World, be: Be, t: Transform) {
     let at = w.bes[be].data
     let turned = apply_state(w, t, w.decoration.copycats.at[at].material)
     w.decoration.copycats.at[at].material = turned
-    notify(mut w, be)
+    told(mut w, be)
 }
 
 fn write(w: World, be: Be, n: mut Nbt, _: bool) {
