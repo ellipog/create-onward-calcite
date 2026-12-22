@@ -1,0 +1,336 @@
+/// `BlockBreakingMovementBehaviour` and what comes of it: drills, saws and ploughs on contraptions,
+/// which break what's in their way, hold the contraption still for as long as that takes, and hurt
+/// or throw who stands there.
+module contraptions.breakers
+
+import calcite.{LIVE_CLIP_OUTLINE, SOUND_SOURCE_NEUTRAL}
+import contraptions.actors.{cancel_stall, collect}
+import contraptions.collision.{is_cart}
+import contraptions.mover.{mover_of, turn}
+import contraptions.storage.{all_items, store_of}
+import contraptions.traits.{FALLING, has_trait}
+import core.awards.{award_player}
+import core.breaking.{destroy_as, is_breakable, is_liquid}
+import core.effects.{clip, destroy_progress, drops, sound_named}
+import core.entity.{IS_ITEM, entities_in, entity, feet, hurt, is, kind, motion, read as read_entity, riders, root_vehicle, set_motion, spawn_item}
+import core.inventory.{insert}
+import core.level.{loaded, state}
+import core.placing.{sounds_of}
+import core.player.{feet_of, level_with, players}
+import core.pos.{Aabb, Pos, UP, Vec3, Y, axis_of, nearest_direction, opposite}
+import core.stack.{block_in_tag}
+import core.state.{block_named, block_of, conductor, get, hardness, is_air, no_collision}
+import core.types.{Stack}
+import core.world.{MovementClass, World}
+import crafting.handler.{use_by_nobody}
+import data.contraptions.{CARRIAGE, Con, MOUNTED, ORIENTED}
+import gen.blocks
+import gen.entity_types
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+import processing.breaking.{new_breaker_id}
+import processing.trees.{fell, find_tree, is_sawable}
+import calcite.{LiveEntity}
+import std.math.{pow}
+
+/// What each kind of breaker does its own way.
+pub struct Works {
+    /// `getDamageSource`, empty for one that only throws.
+    pub damage: String
+    /// How many times faster it breaks: `getBlockBreakingSpeed`.
+    pub pace: f32 = 1.0
+    /// `destroyBlock`.
+    pub destroy: fn(mut World, Con, usize, Pos)
+    /// `onBlockBroken`: where, and what was there.
+    pub broken: fn(mut World, Con, usize, Pos, u32)
+}
+
+pub fn register(w: mut World) {
+    w.movements[usize(blocks.MECHANICAL_DRILL)] = MovementClass {
+        known: true, active: some(goes_forward), reach: some(drill_reach), start: some(start), stop: some(cancel_stall), unstall: some(unstall),
+        visit: some(visit_drill), tick: some(tick_drill), breaks: some(drill_breaks),
+    }
+    w.movements[usize(blocks.MECHANICAL_SAW)] = MovementClass {
+        known: true, active: some(goes_forward), reach: some(drill_reach), start: some(start), stop: some(cancel_stall), unstall: some(unstall),
+        visit: some(visit_saw), tick: some(tick_saw), breaks: some(saw_breaks),
+    }
+    w.movements[usize(blocks.MECHANICAL_PLOUGH)] = MovementClass {
+        known: true, active: some(goes_forward), reach: some(plough_reach), start: some(start), stop: some(cancel_stall), unstall: some(unstall),
+        visit: some(visit_plough), tick: some(tick_plough), breaks: some(plough_breaks),
+    }
+}
+
+/// `VecHelper.isVecPointingTowards`: more or less toward a side, or along it.
+pub fn points_to(v: Vec3, d: i32) -> bool { return Vec3.unit(d).dot(v.normalized()) > 0.125 }
+
+fn facing(w: World, c: Con, i: usize) -> i32 { return get(w.contraptions.all[c].actors[i].state, props.FACING) }
+
+/// `isActive` of what works as long as it isn't pulled backwards.
+pub fn goes_forward(w: mut World, c: Con, i: usize) -> bool {
+    w.same()
+    return not w.contraptions.all[c].actors[i].disabled and not points_to(w.contraptions.all[c].actors[i].relative, opposite(facing(w, c, i)))
+}
+
+fn drill_reach(w: mut World, c: Con, i: usize) -> Vec3 {
+    w.same()
+    return Vec3.unit(facing(w, c, i)) * f64(0.65f32)
+}
+
+/// `getActiveAreaOffset` of a plough and a harvester.
+pub fn plough_reach(w: mut World, c: Con, i: usize) -> Vec3 {
+    w.same()
+    return Vec3.unit(facing(w, c, i)) * 0.45
+}
+
+/// `context.rotation`: a direction on the contraption as it is in the level.
+pub fn turned_with(w: World, c: Con, v: Vec3) -> Vec3 { return if let m = w.contraptions.all[c].mover { turn(w, m, v) } else { v } }
+
+/// `getAnimationSpeed`.
+pub fn animation_speed(w: World, c: Con, i: usize) -> f32 {
+    if w.contraptions.all[c].actors[i].disabled { return 0.0 }
+    let length = -w.contraptions.all[c].actors[i].motion.length()
+    if length.abs() < 1.0 / 512.0 { return 0.0 }
+    return f32.nearest(i32.saturate(length * 1000.0 - 100.0) / 100 * 100)
+}
+
+// `getBlockBreakingSpeed`.
+fn breaking_speed(w: World, c: Con, i: usize) -> f32 {
+    let kind_of = w.contraptions.all[c].kind
+    let least: f32 = if kind_of == CARRIAGE { 2.0 } else if kind_of == MOUNTED { 1.0 } else { 1.0 / 128.0 }
+    return (animation_speed(w, c, i).abs() / 500.0).max(least).min(16.0)
+}
+
+/// `startMoving`.
+pub fn start(w: mut World, c: Con, i: usize) {
+    let id = new_breaker_id(mut w)
+    w.contraptions.all[c].actors[i].data.put_i32("BreakerId", id)
+}
+
+/// `cancelStall`.
+pub fn unstall(w: mut World, c: Con, i: usize) {
+    let p = w.contraptions.all[c].actors[i].data.find_pos("BreakingPos") else return
+    forget(mut w, c, i)
+    w.contraptions.all[c].actors[i].stall = false
+    show_progress(w, c, i, p, -1)
+}
+
+fn forget(w: mut World, c: Con, i: usize) { for key in ["Progress", "TicksUntilNextProgress", "BreakingPos"] { w.contraptions.all[c].actors[i].data.remove(key) } }
+
+fn show_progress(w: World, c: Con, i: usize, p: Pos, progress: i32) {
+    destroy_progress(w, w.contraptions.all[c].world, w.contraptions.all[c].actors[i].data.i32("BreakerId"), p, progress)
+}
+
+fn can_break(w: mut World, c: Con, i: usize, p: Pos, s: u32) -> bool {
+    let f = w.movements[usize(block_of(w.contraptions.all[c].actors[i].state))].breaks else return false
+    let l = w.contraptions.all[c].world
+    return f(mut w, l, p, s)
+}
+
+/// `visitNewPosition`.
+pub fn visit(w: mut World, c: Con, i: usize, p: Pos, how: Works) {
+    let l = w.contraptions.all[c].world
+    let s = state(w, l, p)
+    if not conductor(s) { strike(mut w, c, i, p, how.damage) }
+    if not can_break(mut w, c, i, p, s) { return }
+    w.contraptions.all[c].actors[i].data.put_pos("BreakingPos", p)
+    w.contraptions.all[c].actors[i].stall = true
+}
+
+/// `damageEntities`: hurts and throws who's there, but not who rides along.
+pub fn strike(w: mut World, c: Con, i: usize, p: Pos, damage: String) {
+    let m = w.contraptions.all[c].mover else return
+    if w.contraptions.movers[m].class == ORIENTED and w.contraptions.movers[m].harmless > 0 { return }
+    let l = w.contraptions.all[c].world
+    let vehicle = root_vehicle(w, w.contraptions.movers[m].entity)
+    for e in entities_in(w, l, Aabb.block(p)) {
+        if is(e, IS_ITEM) or mover_of(w, e.entity) != none or root_vehicle(w, e.entity) == vehicle { continue }
+        if is_cart(kind(e)) and carries(w, e.entity, c) { continue }
+        if not damage.is_empty() {
+            let much = 6.0 * pow(w.contraptions.all[c].actors[i].relative.length(), 0.4) + 1.0
+            _ = hurt(w, e.entity, damage.copy(), f32.nearest(much.max(2.0).min(10.0)))
+        }
+        if kind(e) != entity_types.PLAYER { throw(mut w, c, i, e, damage.is_empty()) }
+    }
+}
+
+// Whether the contraption stands on a cart, or on what stands on it.
+fn carries(w: World, cart: u64, c: Con) -> bool {
+    for e in riders(w, cart) {
+        if let m = mover_of(w, e) { if w.contraptions.movers[m].con == some(c) { return true } }
+        if carries(w, e, c) { return true }
+    }
+    return false
+}
+
+// `throwEntity`. Players' own clients throw them.
+fn throw(w: mut World, c: Con, i: usize, e: LiveEntity, by_plough: bool) {
+    let going = w.contraptions.all[c].actors[i].motion
+    var boost = going + Vec3 { x: 0.0, y: going.length() / 4.0, z: 0.0 }
+    if boost.length() > 4.0 { boost = boost.normalized() * 4.0 }
+    let before = if let now = entity(w, e.entity) { motion(now) } else { return }
+    set_motion(w, e.entity, before + boost, true)
+    if not by_plough or kind(e) != entity_types.FALLING_BLOCK or (before + boost).length() < 0.25 { return }
+    let falling = block_named(read_entity(w, e.entity).compound("BlockState").text("id")) else return
+    if not [vanilla_blocks.ANVIL, vanilla_blocks.CHIPPED_ANVIL, vanilla_blocks.DAMAGED_ANVIL].contains(falling) { return }
+    let near = Aabb.block(feet(e).block()).grown(32.0)
+    for player in players(w) {
+        if level_with(mut w, player) == w.contraptions.all[c].world and near.contains(feet_of(w, player)) { award_player(w, player, "anvil_plough") }
+    }
+}
+
+/// `tick`.
+pub fn tick(w: mut World, c: Con, i: usize, how: Works) {
+    work_on(mut w, c, i, how)
+    if w.contraptions.all[c].actors[i].data.get("WaitingTicks") == none { return }
+    let left = w.contraptions.all[c].actors[i].data.i32("WaitingTicks")
+    if left > 0 {
+        w.contraptions.all[c].actors[i].data.put_i32("WaitingTicks", left - 1)
+        w.contraptions.all[c].actors[i].stall = true
+        return
+    }
+    let p = w.contraptions.all[c].actors[i].data.find_pos("LastPos") ?? Pos.zero()
+    w.contraptions.all[c].actors[i].data.remove("WaitingTicks")
+    w.contraptions.all[c].actors[i].data.remove("LastPos")
+    w.contraptions.all[c].actors[i].stall = false
+    if let f = w.movements[usize(block_of(w.contraptions.all[c].actors[i].state))].visit { f(mut w, c, i, p) }
+}
+
+// `tickBreaker`.
+fn work_on(w: mut World, c: Con, i: usize, how: Works) {
+    let start_at = w.contraptions.all[c].actors[i].data.find_pos("BreakingPos")
+    if start_at == none or w.contraptions.all[c].actors[i].relative == Vec3.zero() {
+        w.contraptions.all[c].actors[i].stall = false
+        return
+    }
+    let left = w.contraptions.all[c].actors[i].data.i32("TicksUntilNextProgress")
+    if left > 0 {
+        w.contraptions.all[c].actors[i].data.put_i32("TicksUntilNextProgress", left - 1)
+        return
+    }
+    let l = w.contraptions.all[c].world
+    let first = start_at ?? Pos.zero()
+    let s = state(w, l, first)
+    var progress = w.contraptions.all[c].actors[i].data.i32("Progress")
+    if not can_break(mut w, c, i, first, s) {
+        if progress != 0 {
+            forget(mut w, c, i)
+            show_progress(w, c, i, first, -1)
+        }
+        w.contraptions.all[c].actors[i].stall = false
+        return
+    }
+    let (hard, pace) = (hardness(s), (breaking_speed(w, c, i) * how.pace).max(1.0 / 128.0).min(16.0))
+    progress += i32.saturate(pace / hard).max(1).min(10 - progress)
+    let set = sounds_of(mut w, block_of(s))
+    sound_named(w, l, first.center(), w.sound_sets[set].hits, SOUND_SOURCE_NEUTRAL, 0.25, 1.0)
+    if progress < 10 {
+        show_progress(w, c, i, first, progress)
+        w.contraptions.all[c].actors[i].data.put_i32("TicksUntilNextProgress", i32.saturate(hard / pace))
+        w.contraptions.all[c].actors[i].data.put_i32("Progress", progress)
+        return
+    }
+    show_progress(w, c, i, first, -1)
+    // What would fall into its place goes first, from the top.
+    var at = first
+    while has_trait(w, state(w, l, at.above()), FALLING) { at = at.above() }
+    let broken = state(w, l, at)
+    w.contraptions.all[c].actors[i].stall = false
+    (how.destroy)(mut w, c, i, at)
+    (how.broken)(mut w, c, i, first, broken)
+    forget(mut w, c, i)
+}
+
+/// `destroyBlock`: what the block drops goes into the contraption.
+pub fn destroy(w: mut World, c: Con, i: usize, p: Pos) {
+    let l = w.contraptions.all[c].world
+    for s in destroy_as(mut w, l, p) { collect(mut w, c, i, s) }
+}
+
+/// `onBlockBroken`: waits for more of what falls.
+pub fn wait_for_more(w: mut World, c: Con, i: usize, p: Pos, s: u32) {
+    if not has_trait(w, s, FALLING) { return }
+    w.contraptions.all[c].actors[i].data.put_i32("WaitingTicks", 10)
+    w.contraptions.all[c].actors[i].data.put_pos("LastPos", p)
+    w.contraptions.all[c].actors[i].stall = true
+}
+
+// Drills
+
+fn drill_works() -> Works { return Works { damage: String("create:mechanical_drill"), destroy: destroy, broken: wait_for_more } }
+
+fn visit_drill(w: mut World, c: Con, i: usize, p: Pos) { visit(mut w, c, i, p, drill_works()) }
+
+fn tick_drill(w: mut World, c: Con, i: usize) { tick(mut w, c, i, drill_works()) }
+
+fn drill_breaks(w: mut World, _l: usize, _p: Pos, s: u32) -> bool { return is_breakable(mut w, s) and not no_collision(s) and not block_in_tag(mut w, block_of(s), "create:tracks") }
+
+// Saws
+
+fn saw_works() -> Works { return Works { damage: String("create:mechanical_saw"), destroy: destroy, broken: cut_tree } }
+
+fn visit_saw(w: mut World, c: Con, i: usize, p: Pos) {
+    visit(mut w, c, i, p, saw_works())
+    let ahead = turned_with(w, c, Vec3.unit(facing(w, c, i)))
+    if axis_of(nearest_direction(ahead)) != Y or w.contraptions.all[c].actors[i].data.get("BreakingPos") == none { return }
+    w.contraptions.all[c].actors[i].data.remove("BreakingPos")
+    w.contraptions.all[c].actors[i].stall = false
+}
+
+fn tick_saw(w: mut World, c: Con, i: usize) { tick(mut w, c, i, saw_works()) }
+
+fn saw_breaks(w: mut World, _l: usize, _p: Pos, s: u32) -> bool { return is_breakable(mut w, s) and is_sawable(mut w, s) }
+
+fn cut_tree(w: mut World, c: Con, i: usize, p: Pos, s: u32) {
+    if block_in_tag(mut w, block_of(s), "minecraft:leaves") { return }
+    let l = w.contraptions.all[c].world
+    let tree = find_tree(mut w, l, p, s)
+    for (at, one) in fell(mut w, l, tree) {
+        // `dropItemFromCutTree`.
+        let store = store_of(w, c)
+        let into = all_items(mut w, store)
+        let left = one.less(insert(mut w, into, one))
+        if left.is_empty() { continue }
+        let far = if let here = w.contraptions.all[c].actors[i].position { at.center().distance(here) } else { 1.0 }
+        _ = spawn_item(w, l, at.center(), left, w.contraptions.all[c].actors[i].relative * f64(f32.nearest(far) / 20.0f32))
+    }
+}
+
+// Ploughs
+
+fn plough_works() -> Works { return Works { damage: String(), destroy: destroy, broken: ploughed } }
+
+fn visit_plough(w: mut World, c: Con, i: usize, p: Pos) {
+    visit(mut w, c, i, p, plough_works())
+    let l = w.contraptions.all[c].world
+    if not loaded(w, l, p.below()) { return }
+    let mid = p.center()
+    let hit = clip(w, l, mid, mid - Vec3 { x: 0.0, y: 1.0, z: 0.0 }, LIVE_CLIP_OUTLINE)
+    if hit.hit != 1 { return }
+    till(mut w, l, Pos.new(hit.block_x, hit.block_y, hit.block_z), i32.wrap(hit.side))
+}
+
+// `Items.DIAMOND_HOE.useOn`, by nobody.
+fn till(w: mut World, l: usize, p: Pos, side: i32) {
+    let b = block_of(state(w, l, p))
+    let open = side >= UP and is_air(state(w, l, p.above()))
+    let tills = open and (b == vanilla_blocks.COARSE_DIRT or block_in_tag(mut w, b, "minecraft:turns_into_farmland"))
+    if tills or b == vanilla_blocks.ROOTED_DIRT { _ = use_by_nobody(mut w, l, p, Stack.new(vanilla_items.DIAMOND_HOE)) }
+}
+
+fn tick_plough(w: mut World, c: Con, i: usize) { tick(mut w, c, i, plough_works()) }
+
+fn plough_breaks(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    let b = block_of(s)
+    if is_air(s) or block_of(state(w, l, p.below())) == vanilla_blocks.FARMLAND or is_liquid(s) { return false }
+    if b == blocks.TRACK { return true }
+    if b == blocks.FAKE_TRACK or block_in_tag(mut w, b, "create:plough_blacklist") { return false }
+    return block_in_tag(mut w, b, "create:plough_whitelist") or no_collision(s)
+}
+
+fn ploughed(w: mut World, c: Con, i: usize, p: Pos, s: u32) {
+    wait_for_more(mut w, c, i, p, s)
+    if block_of(s) != vanilla_blocks.SNOW { return }
+    let l = w.contraptions.all[c].world
+    for one in drops(mut w, l, p, s, Stack.new(vanilla_items.IRON_SHOVEL)) { collect(mut w, c, i, one) }
+}
