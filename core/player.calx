@@ -124,16 +124,16 @@ pub fn may_change(w: World, p: u64, at: Pos) -> bool {
     if is_stand_in(p) {
         let one = w.stand_ins.at[stand_in(p)].copy()
         if is_virtual(one.level) { return true }
-        return if let ok(may) = w.ctx.live_may_build_as(host(w, one.level), HostUuid { most: one.uuid.most, least: one.uuid.least }, at.x, at.y, at.z) { may != 0 } else { false }
+        return if let ok(may) = w.ctx.live_may_build_as(host(w, one.level), HostUuid { most: one.uuid.most, least: one.uuid.least }, at.x, at.y, at.z) { may } else { false }
     }
-    return if let ok(may) = w.ctx.live_may_build(Player { raw: p }, at.x, at.y, at.z) { may != 0 } else { false }
+    return if let ok(may) = w.ctx.live_may_build(Player { raw: p }, at.x, at.y, at.z) { may } else { false }
 }
 
 /// `mayUseItemAt` with the block it's used on: anyone who may build may, and in adventure mode where the
 /// stack's `can_place_on` has the block.
 pub fn may_use(w: World, p: u64, on: Pos, s: Stack) -> bool {
     if is_stand_in(p) { return true }
-    return if let ok(may) = w.ctx.live_may_use(Player { raw: p }, on.x, on.y, on.z, pack(w, s), false) { may != 0 } else { false }
+    return if let ok(may) = w.ctx.live_may_use(Player { raw: p }, on.x, on.y, on.z, pack(w, s), false) { may } else { false }
 }
 
 pub fn spectator(w: World, p: u64) -> bool { return if let now = player(w, p) { now.game_mode == 3 } else { false } }
@@ -402,7 +402,7 @@ pub fn grant(w: World, p: u64, advancement: String, criterion: String = "") {
 /// `awardStat`: `minecraft:custom` with the statistic's ID, `minecraft:used` with an item's.
 pub fn count_stat(w: World, p: u64, kind: String, id: String, by: i32 = 1) {
     if p == 0 or is_stand_in(p) { return }
-    if let err(e) = w.ctx.live_player_stat(Player { raw: p }, kind.copy(), id.copy(), by) { w.failed("live_player_stat", e) }
+    if let err(e) = w.ctx.live_player_stat_add(Player { raw: p }, kind.copy(), id.copy(), by) { w.failed("live_player_stat_add", e) }
 }
 
 /// Whether they're within reach of a block: `isWithinBlockInteractionRange` with `more` blocks to spare.

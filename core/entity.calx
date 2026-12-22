@@ -95,7 +95,7 @@ pub fn entities_in(w: World, l: usize, box: Aabb, what: u32 = EVERY) -> List<Liv
 /// The entity with a UUID, 0 where there's none.
 pub fn by_uuid(w: World, u: Uuid) -> u64 {
     if u.is_nil() { return 0 }
-    return match w.ctx.live_entity_named(HostUuid { most: u.most, least: u.least }) {
+    return match w.ctx.live_entity_by_uuid(HostUuid { most: u.most, least: u.least }) {
         ok(e) => e.raw,
         err(_) => 0u64,
     }

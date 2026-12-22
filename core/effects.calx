@@ -85,7 +85,7 @@ pub fn break_effects(w: World, l: usize, p: Pos, s: u32) { level_event(w, l, p, 
 /// `destroyBlockProgress`. `breaker` is an entity's network ID, or a number below 0.
 pub fn destroy_progress(w: World, l: usize, breaker: i32, p: Pos, progress: i32) {
     if l >= VIRTUAL { return }
-    if let err(e) = w.ctx.live_destroy_progress(breaker, host(w, l), p.x, p.y, p.z, progress) { w.failed("live_destroy_progress", e) }
+    if let err(e) = w.ctx.live_destroy_progress(host(w, l), breaker, p.x, p.y, p.z, progress) { w.failed("live_destroy_progress", e) }
 }
 
 pub fn game_event(w: World, l: usize, at: Vec3, event: String, who: u64 = 0) {

@@ -184,7 +184,7 @@ fn living_drops(w: mut World, input: List<u8>) {
         }
     }
     if not differs { return }
-    w.answer = [1, 0, 0, 0]
+    w.answer = [1]
     let packed = pack_all(w, all)
     w.answer.extend(packed)
 }

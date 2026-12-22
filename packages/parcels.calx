@@ -301,10 +301,10 @@ fn lava_over(w: World, l: usize, b: Aabb) -> f64 {
 
 // `applyEffectsFromBlocks`: what it stands on and what it's in act on it. The server says what of that hurts it.
 fn meet_blocks(w: mut World, l: usize, e: u64) {
-    let hurts = match w.ctx.live_entity_effects(Entity { raw: e }, true) {
+    let hurts = match w.ctx.live_entity_block_effects(Entity { raw: e }, true) {
         ok(bytes) => bytes,
         err(x) => {
-            w.failed("live_entity_effects", x)
+            w.failed("live_entity_block_effects", x)
             return
         },
     }
