@@ -33,3 +33,14 @@ save-all
 tick 1
 data get block 8 80 0
 expect ChangeTimer: -5
+# A line above the first of a display board.
+fill 0 80 -8 3 81 -8 create:display_board[facing=south]
+setblock -1 81 -9 create:creative_motor[facing=south]{ScrollValue:64}
+setblock -1 81 -8 create:cogwheel[axis=z]
+setblock 0 78 -4 minecraft:redstone_torch
+setblock 0 79 -4 minecraft:target
+setblock 0 80 -4 create:display_link[facing=up]{TargetOffset:[I;0,1,-4],TargetLine:-1,Source:{Id:"create:redstone_power"}}
+tick 125
+data get block 0 80 -4
+expect TargetLine: -1
+expect TargetType: "create:display_board"

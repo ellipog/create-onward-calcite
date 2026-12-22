@@ -54,6 +54,8 @@ fn ignore(w: mut World, _link: Be, _line: i32, _text: List<Nbt>) { w.same() }
 
 // `acceptFlapText`.
 fn write_board(w: mut World, link: Be, line: i32, text: List<List<Nbt>>) {
+    // The client says which line. The Java fails on one below 0.
+    if line < 0 { return }
     let be = board_of(w, link) else return
     if not fast_enough(w, be) { return }
     let source = w.redstone.displays.at[w.bes[link].data].source else return
