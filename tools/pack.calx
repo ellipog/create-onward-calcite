@@ -53,6 +53,18 @@ fn main() ! Error {
     var p = Pack { from: args[0].copy(), files: Map<String, Json>() }
     for folder in FOLDERS { try p.add("create/{folder}", "create/{folder}") }
     for folder in MORE_TAGS { try p.add("create/{folder}", "create/{folder}") }
+    try p.add(String("create/dispense_behavior"), String("create/dispense_behavior"))
+    var known = List<(String, Json)>()
+    for (name, file) in p.files {
+        if not name.starts_with("create/dispense_behavior/") { continue }
+        let Json.Array(steps) = file else panic("{name} isn't a list")
+        var kept = List<Json>()
+        for s in steps {
+            if not (s.get("type")!.as_str()!).starts_with("create:") { kept.push(s.copy()) }
+        }
+        known.push((name.copy(), Json.Array(kept)))
+    }
+    for (name, file) in known { p.files.insert(name.copy(), file.copy()) }
     try p.add(String("minecraft/tags"), String("minecraft/tags"))
     try p.add(String("fabric/c/tags"), String("c/tags"))
     try p.add(String("c/tags"), String("c/tags"))
