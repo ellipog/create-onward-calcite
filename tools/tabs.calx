@@ -29,10 +29,11 @@ fn main() ! Error {
         names.push_str("\"{key}\", ")
         let json.Json.Array(all) = tabs.get(key)! else continue
         for one in all {
-            let text = one.as_str()!
+            // Only in the search, which is what `CreativeModeTab.contains` looks at.
+            let text = one.as_str()!.trim_prefix("search ")
             if let at = items.get(text) {
                 bits[at] |= 1 << u32.wrap(i)
-            } else if text.starts_with("search ") or not text.starts_with("\{") {
+            } else if not text.starts_with("\{") {
                 panic("{key} {text}")
             } else {
                 stacks.push_str("    ({i}, #\"{text}\"#),\n")

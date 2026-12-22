@@ -98,7 +98,8 @@ pub fn place_at(w: mut World, v: Use, block: u32) -> i32 {
     if not replaceable(v.state) { return FAIL }
     let s = placement(mut w, block, v)
     if is_air(s) or not set_block(mut w, v.level, v.pos, s, 11) { return FAIL }
-    placed(mut w, v, block)
+    // It may place another block than its own, a funnel on a belt.
+    placed(mut w, v, block_of(s))
     return SUCCESS
 }
 

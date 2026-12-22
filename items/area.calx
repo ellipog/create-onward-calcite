@@ -5,9 +5,11 @@ import core.world.{World}
 import items.attributes
 import items.depot
 import items.filters
+import items.funnels
 
 pub fn register(w: mut World) {
     attributes.register(mut w)
     filters.register(mut w)
     depot.register(mut w)
+    funnels.register(mut w)
 }

@@ -27,6 +27,14 @@ pub struct ParsedFilter {
     pub address: String
 }
 
+/// `FunnelBlockEntity`.
+pub struct Funnel {
+    /// `extractionCooldown`.
+    pub wait: i32 = 0
+    /// `lastObserved`: the item or package in its way, 0 for none.
+    pub seen: u64 = 0
+}
+
 /// What an open filter menu keeps besides its slots.
 pub struct FilterMenu {
     pub respect: bool = false
@@ -43,6 +51,9 @@ pub struct Items {
     pub filter_at: Map<u64, usize>
     pub attributes: List<Attribute>
     pub menus: Slab<FilterMenu>
+    pub funnels: Slab<Funnel>
+    /// `deniedByInsertion`, of the funnel that's looking for something to take.
+    pub denied: bool
     /// `GlobCache`.
     pub globs: Map<String, Regex>
     /// The highest level of each enchantment asked for.
@@ -58,6 +69,8 @@ impl Items {
             filter_at: Map<u64, usize>(),
             attributes: [],
             menus: Slab.new(),
+            funnels: Slab.new(),
+            denied: false,
             globs: Map<String, Regex>(),
             most_levels: Map<String, i32>(),
             tab_stacks: Map<i32, List<Stack>>(),

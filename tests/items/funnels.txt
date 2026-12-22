@@ -1,0 +1,65 @@
+# Funnels take from chests, put into them, stop with redstone, and turn into belt funnels on a depot.
+forceload add -16 -16 16 16
+tick 20
+# An andesite funnel takes one at a time out of a chest and lets it fall.
+setblock 0 80 0 minecraft:chest[facing=north]{Items:[{Slot:0b,id:"minecraft:iron_ingot",count:5}]}
+setblock 1 80 0 create:andesite_funnel[facing=east,extracting=true]
+setblock 1 79 0 minecraft:stone
+tick 12
+execute as @e[type=item] run data get entity @s Item
+expect iron_ingot
+expect count: 1
+data get block 0 80 0 Items
+expect count: 4
+# The one that lies there is in its way.
+tick 40
+data get block 0 80 0 Items
+expect count: 4
+# Powered, it stops.
+setblock 1 81 0 minecraft:redstone_block
+kill @e[type=item]
+tick 40
+data get block 0 80 0 Items
+expect count: 4
+setblock 1 81 0 minecraft:air
+tick 12
+data get block 0 80 0 Items
+expect count: 3
+kill @e[type=item]
+setblock 1 80 0 minecraft:air
+setblock 1 79 0 minecraft:air
+# What falls into a funnel goes into the chest under it.
+setblock 8 80 0 minecraft:chest[facing=north]
+setblock 8 81 0 create:andesite_funnel[facing=up,extracting=false]
+summon minecraft:item 8.5 82.5 0.5 {Item:{id:"minecraft:gold_ingot",count:7}}
+tick 30
+data get block 8 80 0 Items
+expect gold_ingot
+expect count: 7
+# A brass funnel keeps to its filter.
+setblock 0 80 8 minecraft:chest[facing=north]{Items:[{Slot:0b,id:"minecraft:dirt",count:5},{Slot:1b,id:"minecraft:diamond",count:5}]}
+setblock 1 80 8 create:brass_funnel[facing=east,extracting=true]
+data merge block 1 80 8 {Filter:{id:"minecraft:diamond",count:1},FilterAmount:3,UpTo:0b}
+setblock 1 79 8 minecraft:stone
+tick 12
+execute as @e[type=item,x=1,y=80,z=8,distance=..3] run data get entity @s Item
+expect diamond
+expect count: 3
+# Above a depot it turns into a belt funnel, and fills it.
+setblock -8 80 0 create:depot
+setblock -8 81 1 minecraft:chest[facing=north]{Items:[{Slot:0b,id:"minecraft:copper_ingot",count:5}]}
+setblock -8 81 0 create:andesite_funnel[facing=north,extracting=true]
+setblock -8 80 0 minecraft:air
+setblock -8 80 0 create:depot
+tick 20
+execute if block -8 81 0 create:andesite_belt_funnel[facing=north,shape=pushing]
+expect Test passed
+data get block -8 80 0
+expect copper_ingot
+data get block -8 81 1 Items
+expect count: 4
+# Without the depot it turns back.
+setblock -8 80 0 minecraft:air
+tick 2
+execute if block -8 81 0 create:andesite_funnel[facing=north,extracting=true]
+expect Test passed

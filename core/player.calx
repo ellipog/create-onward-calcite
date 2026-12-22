@@ -3,8 +3,8 @@
 module core.player
 
 import calcite.{Connection, LivePlayer, Player, Uuid as HostUuid}
-import core.entity.{IS_PLAYER, entity, spawn_item}
-import core.level.{level_of}
+import core.entity.{IS_PLAYER, entity, handles, spawn_item}
+import core.level.{host, level_of}
 import core.nbt.{NIL, Nbt, Uuid}
 import core.pos.{Pos, Vec3}
 import core.stack.{pack, unpack}
@@ -230,6 +230,18 @@ pub fn tell(w: World, p: u64, text: Nbt, overlay: bool = false) {
 
 /// `sendOverlayMessage`.
 pub fn hint(w: World, p: u64, text: Nbt) { tell(w, p, text, true) }
+
+/// Sends a payload to every player who sees the chunk a position is in.
+pub fn send_watching(w: World, l: usize, p: Pos, channel: str, payload: List<u8>) {
+    let there = match w.ctx.live_chunk_watchers(host(w, l), p.x >> 4, p.z >> 4) {
+        ok(bytes) => handles(bytes),
+        err(e) => {
+            w.failed("live_chunk_watchers", e)
+            return
+        },
+    }
+    for who in there { send_payload(w, who, String(channel), payload) }
+}
 
 /// Sends a payload of the mod's, by its channel.
 pub fn send_payload(w: World, p: u64, channel: String, payload: List<u8>) {

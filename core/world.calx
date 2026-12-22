@@ -829,6 +829,8 @@ pub struct Links {
     pub value_settings: (fn(mut World, Be, u64, i32?, i32, i32, i32, bool, i32) -> bool)? = none
     /// `GantryCarriageBlockEntity.queueAssembly` of a carriage.
     pub assemble_carriage: fn(mut World, Be)? = none
+    /// `SmartObserverBlock.onFunnelTransfer`: level, the funnel's position, what went through it.
+    pub funnel_moved: fn(mut World, usize, Pos, Stack)? = none
     /// What belts do with the tunnels and the funnels on top of them. The items area fills them in.
     pub tunnel: TunnelClass? = none
     pub funnel: FunnelClass? = none

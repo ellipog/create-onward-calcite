@@ -1,0 +1,453 @@
+/// `content/logistics/funnel`: the andesite and the brass funnel, on their own and on a belt or a depot.
+module items.funnels
+
+
+import belts.segments.{belt_at, moving_to}
+import belts.shape.{carries, is_belt}
+import core.assist.{with_water}
+import core.awards.{award, award_player}
+import core.bytes.{Writer}
+import core.entity.{GONE, IS_ITEM, bounds, entities_in, entity, feet, is, item_in, kind, remove, set_item, spawn_item}
+import core.level.{UPDATE_CLIENTS, be_at, be_of, place_of, powered, schedule, set_block, state}
+import core.nbt.{Nbt}
+import core.placing.{can_stay, unobstructed}
+import core.player.{hold, looking_order, send_watching}
+import core.pos.{Aabb, DOWN, Pos, UP, Vec3, X, Y, axis_of, from_y_rot, is_horizontal, is_positive, opposite, step_x, step_y, step_z}
+import core.state.{block_of, cycled, default_state, get, is as is_block, on, with, with_flag}
+import core.targets.{add_target, add_version_tracker, await_version, filter_asks, forget_version, still_waiting, target_changed, target_extract, target_insert, target_inv}
+import core.transported.{belt_insert_stack, occupied, takes_belt_funnels, takes_from}
+import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_OBSERVE, Be, Stack}
+import core.values.{add_filter, passes}
+import core.world.{BeltInputClass, BlockClass, Filter, FunnelClass, KindClass, Need, Pick, SUCCESS, TRY_EMPTY, Transported, Use, World}
+import data.items.{Funnel}
+import gen.blocks
+import gen.entity_types
+import gen.ids
+import gen.items
+import gen.props
+import items.funnel_states.{funnel_facing, is_belt_funnel, is_funnel, is_plain_funnel}
+import kinetics.blocks.{mirror, turn}
+
+
+// `FunnelBlockEntity.Mode`
+const INVALID: i32 = 0
+const PAUSED: i32 = 1
+const COLLECT: i32 = 2
+const PUSHING_TO_BELT: i32 = 3
+const TAKING_FROM_BELT: i32 = 4
+const EXTRACT: i32 = 5
+
+pub fn register(w: mut World) {
+    let plain = BlockClass {
+        placement: some(place),
+        shape: some(plain_shape),
+        neighbor: some(neighbor),
+        tick: some(tick_block),
+        keeps_entity: true,
+        survives: some(survives),
+        use_item: some(use_funnel),
+        wrenchable: true,
+        wrench: some(wrench_plain),
+        turned: some(turn),
+        mirrored: some(mirror),
+        inside: some(inside),
+    }
+    w.blocks[usize(blocks.ANDESITE_FUNNEL)] = plain
+    w.blocks[usize(blocks.BRASS_FUNNEL)] = plain
+    let belt = BlockClass {
+        placement: some(place_belt),
+        shape: some(belt_shape),
+        neighbor: some(neighbor),
+        tick: some(tick_block),
+        keeps_entity: true,
+        survives: some(survives),
+        wrenchable: true,
+        wrench: some(wrench_belt),
+        turned: some(turn),
+        mirrored: some(mirror),
+        needs: some(needs),
+    }
+    w.blocks[usize(blocks.ANDESITE_BELT_FUNNEL)] = belt
+    w.blocks[usize(blocks.BRASS_BELT_FUNNEL)] = belt
+    w.kinds[usize(ids.BLOCK_ENTITY_FUNNEL)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        write: some(write),
+        read: some(read),
+        value_changed: some(filter_changed),
+        belt_input: some(BeltInputClass { insert: some(from_belt), from: some(takes_belt) }),
+    }
+    w.links.is_funnel = some(is_funnel)
+    w.links.belt_funnel = some(export_to_belt_funnel)
+    w.links.funnel = some(FunnelClass { asks: asks, flap: flap, moved: moved })
+}
+
+// The blocks
+
+/// `ProperWaterloggedBlock.withWater` of the block's own state, powered where it has a signal.
+fn powered_state(w: World, l: usize, p: Pos, b: u32) -> u32 {
+    return with_water(w, l, p, with_flag(default_state(b), props.POWERED, powered(w, l, p)))
+}
+
+fn belt_block(plain: u32) -> u32 { return if plain == blocks.BRASS_FUNNEL { blocks.BRASS_BELT_FUNNEL } else { blocks.ANDESITE_BELT_FUNNEL } }
+
+fn plain_block(belt: u32) -> u32 { return if belt == blocks.BRASS_BELT_FUNNEL { blocks.BRASS_FUNNEL } else { blocks.ANDESITE_FUNNEL } }
+
+// `FunnelBlock.getStateForPlacement`, then `FunnelItem.getPlacementState`.
+fn place(w: mut World, u: Use) -> u32 {
+    let b = block_of_use(u)
+    var s = with_flag(powered_state(w, u.level, u.pos, b), props.EXTRACTING, not u.sneaking)
+    for d in nearest_sides(u) {
+        let there = with(s, props.FACING, opposite(d))
+        if survives(mut w, u.level, u.pos, there) {
+            s = there
+            break
+        }
+    }
+    let side = get(s, props.FACING)
+    if not is_horizontal(side) { return s }
+    if not can_stay(mut w, u.level, u.pos, s) or not unobstructed(w, u.level, u.pos, s) { return 0 }
+    let on_belt = with(belt_state(w, u, belt_block(b)), props.FACING, side)
+    return if on_valid_belt(w, u.level, u.pos) { on_belt } else { s }
+}
+
+fn block_of_use(u: Use) -> u32 { return if u.stack.item == items.BRASS_FUNNEL { blocks.BRASS_FUNNEL } else { blocks.ANDESITE_FUNNEL } }
+
+/// `BlockPlaceContext.getNearestLookingDirections`.
+pub fn nearest_sides(u: Use) -> List<i32> {
+    var order = looking_order(u.yaw, u.pitch)
+    if u.replaces { return order }
+    let first = opposite(u.face)
+    order = order.filter(|d| d != first)
+    order.insert(0, first)
+    return order
+}
+
+fn place_belt(w: mut World, u: Use) -> u32 {
+    w.same()
+    let b = if u.stack.item == items.BRASS_FUNNEL { blocks.BRASS_BELT_FUNNEL } else { blocks.ANDESITE_BELT_FUNNEL }
+    return belt_state(w, u, b)
+}
+
+// `BeltFunnelBlock.getStateForPlacement`.
+fn belt_state(w: World, u: Use, b: u32) -> u32 {
+    let side = if is_horizontal(u.face) { u.face } else { from_y_rot(f64(u.yaw)) }
+    let s = with(powered_state(w, u.level, u.pos, b), props.FACING, side)
+    return with(s, props.SHAPE, shape_for(w, u.level, u.pos, side, not u.sneaking))
+}
+
+// `getShapeForPosition`.
+fn shape_for(w: World, l: usize, p: Pos, side: i32, extracting: bool) -> i32 {
+    let across = if extracting { props.SHAPE_PUSHING } else { props.SHAPE_PULLING }
+    let below = state(w, l, p.below())
+    if not is_belt(below) { return across }
+    return if axis_of(get(below, props.FACING)) != axis_of(side) { across } else { props.SHAPE_RETRACTED }
+}
+
+/// `BeltFunnelBlock.isOnValidBelt`.
+pub fn on_valid_belt(w: World, l: usize, p: Pos) -> bool {
+    let below = state(w, l, p.below())
+    if is_belt(below) { return carries(below) }
+    return if let be = be_at(w, l, p.below()) { takes_belt_funnels(w, be) } else { false }
+}
+
+// `canSurvive`: not against another funnel.
+fn survives(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    return not is_funnel(state(w, l, p.to(opposite(funnel_facing(s)))))
+}
+
+fn plain_shape(w: mut World, l: usize, p: Pos, s: u32, side: i32, _there: u32) -> u32 {
+    let faces = get(s, props.FACING)
+    if side != DOWN or not is_horizontal(faces) or not on_valid_belt(w, l, p) { return s }
+    w.same()
+    let b = with_flag(with(default_state(belt_block(block_of(s))), props.FACING, faces), props.POWERED, on(s, props.POWERED))
+    return with(with_water(w, l, p, b), props.SHAPE, shape_for(w, l, p, faces, on(s, props.EXTRACTING)))
+}
+
+fn belt_shape(w: mut World, l: usize, p: Pos, s: u32, _side: i32, _there: u32) -> u32 {
+    w.same()
+    let (now, faces) = (get(s, props.SHAPE), get(s, props.FACING))
+    if not on_valid_belt(w, l, p) {
+        var plain = with_water(w, l, p, default_state(plain_block(block_of(s))))
+        if on(s, props.POWERED) { plain = with_flag(plain, props.POWERED, true) }
+        if now == props.SHAPE_PUSHING { plain = with_flag(plain, props.EXTRACTING, true) }
+        return with(plain, props.FACING, faces)
+    }
+    let next = shape_for(w, l, p, faces, now == props.SHAPE_PUSHING)
+    // What a wrench set stays.
+    if next == now or (next == props.SHAPE_PUSHING and now == props.SHAPE_PULLING) or (next == props.SHAPE_RETRACTED and now == props.SHAPE_EXTENDED) { return s }
+    return with(s, props.SHAPE, next)
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _source: u32, from: Pos) {
+    target_changed(mut w, l, p, from)
+    schedule(w, l, p, 1)
+}
+
+fn tick_block(w: mut World, l: usize, p: Pos, s: u32) {
+    if on(s, props.POWERED) != powered(w, l, p) { _ = set_block(mut w, l, p, cycled(s, props.POWERED), UPDATE_CLIENTS) }
+}
+
+fn can_insert(s: u32) -> bool { return not on(s, props.POWERED) and not on(s, props.EXTRACTING) }
+
+fn use_funnel(w: mut World, u: Use) -> i32 {
+    if u.stack.is(items.WRENCH) or u.stack.is(items.MECHANICAL_ARM) or not can_insert(u.state) or u.face != funnel_facing(u.state) { return TRY_EMPTY }
+    if be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_FUNNEL) != none {
+        let left = insert_at(mut w, u.level, u.pos, u.stack, false)
+        if left.count != u.stack.count { hold(mut w, u.player, u.hand, left) }
+    }
+    return SUCCESS
+}
+
+fn wrench_plain(w: mut World, u: Use) -> i32 {
+    _ = set_block(mut w, u.level, u.pos, cycled(u.state, props.EXTRACTING))
+    return SUCCESS
+}
+
+fn wrench_belt(w: mut World, u: Use) -> i32 {
+    let now = get(u.state, props.SHAPE)
+    var next = now
+    if now == props.SHAPE_PULLING { next = props.SHAPE_PUSHING }
+    if now == props.SHAPE_PUSHING { next = props.SHAPE_PULLING }
+    if now == props.SHAPE_EXTENDED { next = props.SHAPE_RETRACTED }
+    if now == props.SHAPE_RETRACTED {
+        let below = state(w, u.level, u.pos.below())
+        if not is_belt(below) or get(below, props.SLOPE) == props.SLOPE_HORIZONTAL { next = props.SHAPE_EXTENDED }
+    }
+    if next == now { return SUCCESS }
+    _ = set_block(mut w, u.level, u.pos, with(u.state, props.SHAPE, next))
+    if next == props.SHAPE_EXTENDED {
+        let faces = get(u.state, props.FACING)
+        let other = state(w, u.level, u.pos.to(faces))
+        if is_belt_funnel(other) and get(other, props.SHAPE) == props.SHAPE_EXTENDED and get(other, props.FACING) == opposite(faces) { award_player(w, u.player, "belt_funnel_kiss") }
+    }
+    return SUCCESS
+}
+
+// `BeltFunnelBlock.getRequiredItems`.
+fn needs(w: mut World, s: u32, _be: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(if is_block(s, blocks.BRASS_BELT_FUNNEL) { items.BRASS_FUNNEL } else { items.ANDESITE_FUNNEL }) }])
+}
+
+// `FunnelBlock.entityInside`.
+fn inside(w: mut World, l: usize, p: Pos, s: u32, e: u64) {
+    let now = entity(w, e) else return
+    let stack = item_in(mut w, now)
+    if stack.is_empty() or not can_insert(s) { return }
+    let side = funnel_facing(s)
+    let away = if is(now, IS_ITEM) { -0.25 } else { -0.125 }
+    let mouth = p.center() + toward(side, away)
+    let from = feet(now) - mouth
+    let along = if axis_of(side) == X { from.x } else if axis_of(side) == Y { from.y } else { from.z }
+    if (along < 0.0) == is_positive(side) { return }
+    let be = be_at(w, l, p) else return
+    if passes(mut w, be, stack) {
+        let up = if side == UP { 0.25 } else { -0.5 }
+        if let f = w.links.center_package { if not f(mut w, e, mouth + Vec3 { x: 0.0, y: up, z: 0.0 }) { return } }
+    }
+    let left = insert_at(mut w, l, p, stack, false)
+    if left.is_empty() { remove(w, e) } else if left.count < stack.count and is(now, IS_ITEM) { set_item(w, e, left) }
+}
+
+fn toward(side: i32, by: f64) -> Vec3 { return Vec3 { x: f64(step_x(side)) * by, y: f64(step_y(side)) * by, z: f64(step_z(side)) * by } }
+
+/// `AbstractFunnelBlock.tryInsert`: puts a stack through the funnel at a position, or only tells what
+/// would be left.
+pub fn insert_at(w: mut World, l: usize, p: Pos, s: Stack, simulate: bool) -> Stack {
+    let be = be_at(w, l, p) else return s
+    if not passes(mut w, be, s) { return s }
+    let left = target_insert(mut w, be, BEHAVIOUR_OBSERVE, s, simulate)
+    if not simulate and left.count != s.count and w.bes[be].kind == ids.BLOCK_ENTITY_FUNNEL {
+        moved(mut w, be, s)
+        if is_horizontal(funnel_facing(w.bes[be].state)) { flap(mut w, be, true) }
+    }
+    return left
+}
+
+// `DirectBeltInputBehaviour.tryExportingToBeltFunnel`, of the funnel above a block entity.
+fn export_to_belt_funnel(w: mut World, be: Be, s: Stack, side: i32, simulate: bool) -> Stack? {
+    let (l, p) = place_of(w, be)
+    let above = state(w, l, p.above())
+    if not is_belt_funnel(above) or get(above, props.SHAPE) != props.SHAPE_PULLING { return none }
+    if side >= 0 and funnel_facing(above) != side { return none }
+    if be_of(w, l, p.above(), ids.BLOCK_ENTITY_FUNNEL) == none { return none }
+    if on(above, props.POWERED) { return some(s) }
+    return some(insert_at(mut w, l, p.above(), s, simulate))
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.goods.funnels.add(Funnel {})
+    add_target(mut w, be, BEHAVIOUR_OBSERVE, behind)
+    add_version_tracker(mut w, be)
+    add_filter(mut w, be, Filter { active: some(filters), show_count: true })
+}
+
+fn behind(s: u32) -> i32 { return opposite(get(s, props.FACING)) }
+
+fn free(w: mut World, at: usize) { w.goods.funnels.give_back(at) }
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) { n.put_i32("TransferCooldown", w.goods.funnels.at[w.bes[be].data].wait) }
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) { w.goods.funnels.at[w.bes[be].data].wait = n.i32("TransferCooldown") }
+
+fn filter_changed(w: mut World, be: Be, what: u32) { if what == BEHAVIOUR_FILTER { forget_version(mut w, be) } }
+
+// `supportsFiltering`.
+fn filters(w: World, be: Be) -> bool {
+    let b = block_of(w.bes[be].state)
+    return b == blocks.BRASS_FUNNEL or b == blocks.BRASS_BELT_FUNNEL
+}
+
+fn belt_below(w: World, be: Be) -> Be? { return belt_at(w, w.bes[be].level, w.bes[be].pos.below()) }
+
+// `supportsAmountOnFilter`.
+fn counts(w: World, be: Be) -> bool {
+    let s = w.bes[be].state
+    if is_plain_funnel(s) { return on(s, props.EXTRACTING) }
+    return is_belt_funnel(s) and (get(s, props.SHAPE) == props.SHAPE_PUSHING or belt_below(w, be) != none)
+}
+
+// `getAmountToExtract` and `getModeToExtract`.
+fn asks(w: World, be: Be) -> (i32, bool) {
+    if not counts(w, be) { return (64, false) }
+    return if filters(w, be) { filter_asks(w, be) } else { (1, false) }
+}
+
+
+// `determineCurrentMode`.
+fn mode(w: World, be: Be) -> i32 {
+    let s = w.bes[be].state
+    if not is_funnel(s) { return INVALID }
+    if on(s, props.POWERED) { return PAUSED }
+    if is_plain_funnel(s) { return if on(s, props.EXTRACTING) { EXTRACT } else { COLLECT } }
+    let shape = get(s, props.SHAPE)
+    if shape == props.SHAPE_PULLING { return TAKING_FROM_BELT }
+    if shape == props.SHAPE_PUSHING { return PUSHING_TO_BELT }
+    let belt = belt_below(w, be) else return INVALID
+    return if moving_to(w, belt) == get(s, props.FACING) { PUSHING_TO_BELT } else { TAKING_FROM_BELT }
+}
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let now = mode(w, be)
+    if now == PAUSED { w.goods.funnels.at[at].wait = 0 }
+    if now == TAKING_FROM_BELT { return }
+    if w.goods.funnels.at[at].wait > 0 {
+        w.goods.funnels.at[at].wait -= 1
+        return
+    }
+    if now == PUSHING_TO_BELT { put_on_belt(mut w, be) }
+    if now == EXTRACT { drop_out(mut w, be) }
+}
+
+// `getEntityOverflowScanningArea`.
+fn overflow(w: World, be: Be) -> Aabb {
+    let p = w.bes[be].pos
+    let side = funnel_facing(w.bes[be].state)
+    let low = if side < 0 or side == UP { 0.0 } else { 1.0 }
+    let min = p.corner()
+    return Aabb { min: min - Vec3 { x: 0.0, y: low, z: 0.0 }, max: min + Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
+}
+
+// `activateExtractor`.
+fn drop_out(w: mut World, be: Be) {
+    let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+    if still_waiting(mut w, be, inv) { return }
+    let at = w.bes[be].data
+    let side = funnel_facing(w.bes[be].state)
+    if side < 0 { return }
+    let (l, p) = place_of(w, be)
+    let area = overflow(w, be)
+    let last = w.goods.funnels.at[at].seen
+    if last != 0 {
+        if let e = entity(w, last) { if not is(e, GONE) and bounds(e).intersects(area) { return } }
+        w.goods.funnels.at[at].seen = 0
+    }
+    let (most, exact) = asks(w, be)
+    if target_extract(mut w, be, BEHAVIOUR_OBSERVE, most, exact, Pick.Any, true).is_empty() {
+        await_version(mut w, be, inv)
+        return
+    }
+    for e in entities_in(w, l, area) {
+        if is(e, IS_ITEM) or kind(e) == entity_types.PACKAGE {
+            w.goods.funnels.at[at].seen = e.entity
+            return
+        }
+    }
+    let s = target_extract(mut w, be, BEHAVIOUR_OBSERVE, most, exact, Pick.Any)
+    if s.is_empty() { return }
+    flap(mut w, be, false)
+    moved(mut w, be, s)
+    let upright = axis_of(side) == Y
+    let out = if not upright { 0.25 } else if side == UP { 0.15000000596046448 } else { 0.5 }
+    var from = p.center() + toward(side, out)
+    if not upright { from.y -= 0.44999998807907104 }
+    let going = Vec3 { x: 0.0, y: if side == UP { 0.25 } else { 0.0 }, z: 0.0 }
+    let e = spawn_item(w, l, from, s, going)
+    w.goods.funnels.at[at].seen = e
+    w.goods.funnels.at[at].wait = w.config.default_extraction_timer
+}
+
+// `activateExtractingBeltFunnel`.
+fn put_on_belt(w: mut World, be: Be) {
+    let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+    if still_waiting(mut w, be, inv) { return }
+    let side = get(w.bes[be].state, props.FACING)
+    let (l, p) = place_of(w, be)
+    let below = be_at(w, l, p.below()) else return
+    if not takes_from(w, below, side) or occupied(w, below, side) { return }
+    let (most, exact) = asks(w, be)
+    w.goods.denied = false
+    let s = target_extract(mut w, be, BEHAVIOUR_OBSERVE, most, exact, Pick.Test(fits_below, some(below), i64(side)))
+    if s.is_empty() {
+        if not w.goods.denied { await_version(mut w, be, inv) }
+        return
+    }
+    flap(mut w, be, false)
+    moved(mut w, be, s)
+    _ = belt_insert_stack(mut w, below, s, side, false)
+    w.goods.funnels.at[w.bes[be].data].wait = w.config.default_extraction_timer
+}
+
+fn fits_below(w: mut World, s: Stack, below: Be?, side: i64) -> bool {
+    let be = below else return false
+    if belt_insert_stack(mut w, be, s, i32.wrap(side), true).is_empty() { return true }
+    w.goods.denied = true
+    return false
+}
+
+// `supportsDirectBeltInput`.
+fn takes_belt(w: World, be: Be, _side: i32) -> bool {
+    let s = w.bes[be].state
+    return is_plain_funnel(s) and not on(s, props.EXTRACTING) and get(s, props.FACING) == UP
+}
+
+// `handleDirectBeltInput`.
+fn from_belt(w: mut World, be: Be, t: Transported, _side: i32, simulate: bool) -> Stack {
+    if not passes(mut w, be, t.stack) or mode(w, be) == PAUSED { return t.stack }
+    if not simulate { moved(mut w, be, t.stack) }
+    return target_insert(mut w, be, BEHAVIOUR_OBSERVE, t.stack, simulate)
+}
+
+/// `flap`.
+pub fn flap(w: mut World, be: Be, inward: bool) {
+    let (l, p) = place_of(w, be)
+    var out = Writer.new()
+    out.pos(p)
+    out.bool(inward)
+    w.same()
+    send_watching(w, l, p, "create:funnel_flap", out.bytes)
+}
+
+/// `onTransfer`.
+pub fn moved(w: mut World, be: Be, s: Stack) {
+    let (l, p) = place_of(w, be)
+    if let f = w.links.funnel_moved { f(mut w, l, p, s) }
+    if w.bes.contains(be) { award(mut w, be, "funnel") }
+}
