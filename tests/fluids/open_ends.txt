@@ -1,0 +1,69 @@
+# What runs out of an open pipe: lava sets fire to who stands there, water puts it out, and both turn to stone where they meet.
+forceload add -16 -16 16 16
+time set midnight
+gamerule spawn_mobs false
+tick 20
+fill -8 78 -8 12 79 8 minecraft:stone
+# Lava out of a block of it, to where a husk stands.
+fill -2 80 -1 -1 80 1 minecraft:glass
+setblock -1 80 0 minecraft:lava
+setblock 0 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 1 80 0 create:mechanical_pump[facing=east]
+setblock 2 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 1 81 0 create:cogwheel[axis=x]
+setblock 0 81 0 create:creative_motor[facing=east]
+summon minecraft:husk 3.5 80 0.5 {NoAI:1b,Tags:["lava"]}
+tick 60
+scoreboard objectives add fire dummy
+execute store result score lava fire run data get entity @e[tag=lava,limit=1] Fire
+execute if score lava fire matches 20..60
+expect Test passed
+execute if block 3 80 0 minecraft:air
+expect Test passed
+kill @e[tag=lava]
+tick 120
+execute if block 3 80 0 minecraft:lava[level=0]
+expect Test passed
+execute if block -1 80 0 minecraft:lava[level=0]
+expect Test failed
+# Water, to one that's on fire, over a campfire that's lit.
+fill -2 80 4 1 80 7 minecraft:glass
+fill -1 80 5 0 80 6 minecraft:water
+setblock 1 80 5 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 2 80 5 create:mechanical_pump[facing=east]
+setblock 3 80 5 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 2 81 5 create:cogwheel[axis=x]
+setblock 1 81 5 create:creative_motor[facing=east]
+setblock 4 79 5 minecraft:campfire[lit=true]
+summon minecraft:husk 4.5 80 5.5 {NoAI:1b,Fire:2000s,Tags:["water"]}
+tick 60
+execute store result score water fire run data get entity @e[tag=water,limit=1] Fire
+execute if score water fire matches ..0
+expect Test passed
+execute if block 4 79 5 minecraft:campfire[lit=false]
+expect Test passed
+kill @e[tag=water]
+# Water that comes out onto a block of lava makes obsidian of it.
+setblock 4 80 5 minecraft:lava
+tick 60
+execute if block 4 80 5 minecraft:obsidian
+expect Test passed
+# Lava and water that meet in a pipe on their way to a tank make cobblestone.
+
+fill 5 80 -6 5 80 -4 minecraft:glass
+fill 11 80 -6 11 80 -4 minecraft:glass
+setblock 5 80 -5 minecraft:water
+setblock 6 80 -5 create:mechanical_pump[facing=east]
+setblock 7 80 -5 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 8 80 -5 create:fluid_pipe[north=false,south=false,up=true,down=false]
+setblock 8 81 -5 create:fluid_tank
+setblock 9 80 -5 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 10 80 -5 create:mechanical_pump[facing=west]
+setblock 11 80 -5 minecraft:lava
+setblock 6 81 -5 create:cogwheel[axis=x]
+setblock 7 81 -5 create:creative_motor[facing=west]
+setblock 10 81 -5 create:cogwheel[axis=x]
+setblock 9 81 -5 create:creative_motor[facing=east]
+tick 80
+execute if block 8 80 -5 minecraft:cobblestone
+expect Test passed

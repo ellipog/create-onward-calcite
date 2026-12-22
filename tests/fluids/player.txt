@@ -1,0 +1,170 @@
+# A player places tanks and pipes, pours buckets and bottles in and out, uses the wrench and copper casings on pipes, and sets a smart pipe's filter.
+forceload add -16 -16 31 16
+time set noon
+tick 20
+fill -8 78 -8 30 79 8 minecraft:stone
+join Bob
+tp Bob 0.5 80 3.5
+gamemode survival Bob
+item replace entity Bob hotbar.0 with create:fluid_tank 32
+item replace entity Bob hotbar.1 with minecraft:water_bucket
+item replace entity Bob hotbar.2 with minecraft:glass_bottle 3
+item replace entity Bob hotbar.3 with create:fluid_pipe 16
+item replace entity Bob hotbar.4 with create:wrench
+item replace entity Bob hotbar.5 with create:copper_casing 4
+tick 5
+slot 0
+use 0 79 0 up
+execute if block 0 80 0 create:fluid_tank
+expect Test passed
+slot 1
+use 0 80 0 south
+data get block 0 80 0
+expect Fluid: {amount: 81000, id: "minecraft:water"}
+data get entity Bob SelectedItem
+expect id: "minecraft:bucket"
+# An empty one takes it out again.
+use 0 80 0 south
+data get block 0 80 0
+expect-not Fluid:
+data get entity Bob SelectedItem
+expect id: "minecraft:water_bucket"
+use 0 80 0 south
+slot 2
+use 0 80 0 south
+data get block 0 80 0
+expect Fluid: {amount: 54000, id: "minecraft:water"}
+data get entity Bob SelectedItem
+expect count: 2
+data get entity Bob Inventory
+expect id: "minecraft:potion"
+expect potion: "minecraft:water"
+# Pipes join to the tank and to each other.
+slot 3
+use 0 80 0 east
+execute if block 1 80 0 create:fluid_pipe[east=true,west=true,up=false,north=false]
+expect Test passed
+use 1 80 0 east
+use 1 80 0 up
+execute if block 1 80 0 create:fluid_pipe[east=true,west=true,up=true,north=false]
+expect Test passed
+execute if block 2 80 0 create:fluid_pipe[east=true,west=true]
+expect Test passed
+# The wrench makes a window in the straight one and takes it out again; a casing goes around it.
+slot 4
+use 2 80 0 up
+execute if block 2 80 0 create:glass_fluid_pipe[axis=x]
+expect Test passed
+use 2 80 0 up
+execute if block 2 80 0 create:fluid_pipe[east=true,west=true]
+expect Test passed
+slot 5
+use 2 80 0 up
+execute if block 2 80 0 create:encased_fluid_pipe[east=true,west=true,up=false]
+expect Test passed
+slot 4
+use 2 80 0 up
+execute if block 2 80 0 create:fluid_pipe[east=true,west=true]
+expect Test passed
+# A tank on one that's two wide places four, and the wrench takes the windows out.
+fill -6 80 0 -5 80 1 create:fluid_tank
+tick 5
+tp Bob -5 80 4
+slot 0
+use -6 80 0 up
+execute if block -5 81 1 create:fluid_tank
+expect Test passed
+data get entity Bob SelectedItem
+expect count: 27
+tick 5
+data get block -6 80 0
+expect Size: 2
+expect Height: 2
+expect Window: 1b
+slot 4
+use -6 80 1 south
+data get block -6 80 0
+expect Window: 0b
+# A creative tank has no end of what's put in it.
+gamemode creative Bob
+item replace entity Bob hotbar.0 with create:creative_fluid_tank
+item replace entity Bob hotbar.6 with minecraft:lava_bucket
+item replace entity Bob hotbar.7 with minecraft:bucket
+tp Bob -5 80 -2
+slot 0
+use -5 79 -5 up
+slot 6
+use -5 80 -5 south
+data get block -5 80 -5
+expect id: "minecraft:lava"
+slot 7
+use -5 80 -5 south
+data get block -5 80 -5
+expect id: "minecraft:lava"
+# A drain takes a bucket's water, and gives back what lies on it.
+gamemode survival Bob
+item replace entity Bob hotbar.6 with minecraft:water_bucket
+item replace entity Bob hotbar.7 with minecraft:air
+setblock -2 80 -5 create:item_drain
+slot 6
+use -2 80 -5 up
+data get block -2 80 -5
+expect TankContent: {amount: 81000, id: "minecraft:water"}
+data get entity Bob SelectedItem
+expect id: "minecraft:bucket"
+# A smart pipe set to lava lets no water through, and one set to water does.
+fill 20 80 -1 23 80 2 minecraft:glass
+fill 21 80 0 22 80 1 minecraft:water
+setblock 20 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 19 80 0 create:mechanical_pump[facing=west]
+setblock 18 80 0 create:smart_fluid_pipe[face=floor,facing=east]
+setblock 17 80 0 create:fluid_tank
+setblock 19 81 0 create:cogwheel[axis=x]
+tp Bob 18.5 80 2.5
+item replace entity Bob hotbar.6 with minecraft:lava_bucket
+item replace entity Bob hotbar.7 with minecraft:water_bucket
+slot 6
+payload create:value_settings 00000480000000500000010100010001
+data get block 18 80 0
+expect id: "minecraft:lava_bucket"
+setblock 20 81 0 create:creative_motor[facing=west]
+tick 60
+data get block 17 80 0
+expect-not Fluid:
+slot 7
+payload create:value_settings 00000480000000500000010100010001
+data get block 18 80 0
+expect id: "minecraft:water_bucket"
+tick 60
+data get block 17 80 0
+expect Fluid:
+# A potion that runs out over a husk makes it quick, and milk takes that off again.
+time set midnight
+tp Bob 4.5 80 -2.5
+item replace entity Bob hotbar.6 with minecraft:potion[minecraft:potion_contents={potion:"minecraft:swiftness"}]
+item replace entity Bob hotbar.7 with minecraft:milk_bucket
+setblock 4 80 -5 create:fluid_tank
+setblock 5 80 -5 create:mechanical_pump[facing=east]
+setblock 6 80 -5 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 5 81 -5 create:cogwheel[axis=x]
+summon minecraft:husk 7.5 80 -4.5 {NoAI:1b,Tags:["quick"]}
+slot 6
+use 4 80 -5 south
+data get entity Bob SelectedItem
+expect id: "minecraft:glass_bottle"
+data get block 4 80 -5
+expect id: "create:potion"
+expect amount: 27000
+setblock 6 81 -5 create:creative_motor[facing=west]
+tick 60
+data get entity @e[tag=quick,limit=1] active_effects
+expect id: "minecraft:speed"
+data get block 4 80 -5
+expect-not Fluid:
+slot 7
+use 4 80 -5 south
+data get block 4 80 -5
+expect id: "create:milk"
+tick 60
+execute if data entity @e[tag=quick,limit=1] active_effects[0]
+expect Test failed

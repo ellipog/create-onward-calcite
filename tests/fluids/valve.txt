@@ -1,0 +1,47 @@
+# A valve lets water through once its shaft has turned it open, and shuts as it's turned the other way.
+forceload add -16 -16 16 16
+tick 20
+fill -2 78 -4 12 79 4 minecraft:stone
+fill 5 80 -1 8 80 2 minecraft:glass
+fill 6 80 0 7 80 1 minecraft:water
+setblock 5 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 4 80 0 create:mechanical_pump[facing=west]
+setblock 4 81 0 create:cogwheel[axis=x]
+setblock 5 81 0 create:creative_motor[facing=west]
+setblock 3 80 0 create:fluid_valve[facing=up,axis_along_first=false]
+setblock 2 80 0 create:fluid_tank
+tick 60
+data get block 2 80 0
+expect-not Fluid:
+data get block 3 80 0
+expect Pointer
+# At 16 RPM it takes a second.
+setblock 3 80 -1 create:creative_motor[facing=south]
+tick 15
+execute if block 3 80 0 create:fluid_valve[enabled=false]
+expect Test passed
+tick 10
+execute if block 3 80 0 create:fluid_valve[enabled=true]
+expect Test passed
+data get block 3 80 0
+expect Speed: 16.0f
+tick 60
+data get block 2 80 0
+expect Fluid:
+# The other way round.
+setblock 3 80 -1 minecraft:air
+tick 5
+execute if block 3 80 0 create:fluid_valve[enabled=true]
+expect Test passed
+setblock 3 80 1 create:creative_motor[facing=north]
+tick 25
+execute if block 3 80 0 create:fluid_valve[enabled=false]
+expect Test passed
+data get block 3 80 0
+expect Speed: -16.0f
+# An empty tank in its place stays empty.
+setblock 2 80 0 minecraft:air
+setblock 2 80 0 create:fluid_tank
+tick 100
+data get block 2 80 0
+expect-not Fluid:

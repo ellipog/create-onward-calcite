@@ -1,0 +1,50 @@
+# One block of water goes through a glass and an encased pipe, in equal parts to three tanks, and back.
+forceload add -16 -16 16 16
+tick 20
+fill -2 78 -2 12 79 2 minecraft:stone
+fill -2 80 -1 -1 80 1 minecraft:glass
+setblock -1 80 0 minecraft:water
+setblock 0 80 0 create:glass_fluid_pipe[axis=x]
+setblock 1 80 0 create:encased_fluid_pipe[east=true,west=true]
+setblock 3 80 0 create:fluid_pipe[east=true,west=true,north=true,south=true,up=true,down=false]
+setblock 3 81 0 create:fluid_tank
+setblock 3 80 -1 create:fluid_tank
+setblock 3 80 1 create:fluid_tank
+# Nothing goes on past it.
+setblock 4 80 0 minecraft:stone
+setblock 2 80 0 create:mechanical_pump[facing=east]
+setblock 2 81 0 create:cogwheel[axis=x]
+setblock 1 81 0 create:creative_motor[facing=east]
+tick 200
+execute if block -1 80 0 minecraft:air
+expect Test passed
+data get block 3 81 0
+expect Fluid: {amount: 27000, id: "minecraft:water"}
+data get block 3 80 -1
+expect Fluid: {amount: 27000, id: "minecraft:water"}
+data get block 3 80 1
+expect Fluid: {amount: 27000, id: "minecraft:water"}
+# All of it comes back out of the three.
+setblock 2 80 0 create:mechanical_pump[facing=west]
+tick 250
+execute if block -1 80 0 minecraft:water[level=0]
+expect Test passed
+data get block 3 81 0
+expect-not Fluid:
+data get block 3 80 -1
+expect-not Fluid:
+data get block 3 80 1
+expect-not Fluid:
+# A pipe that's broken off lets nothing more through.
+setblock 1 80 0 minecraft:air
+setblock 2 80 0 create:mechanical_pump[facing=east]
+tick 100
+execute if block -1 80 0 minecraft:water[level=0]
+expect Test passed
+data get block 3 81 0
+expect-not Fluid:
+# A smart pipe without a filter lets everything through.
+setblock 1 80 0 create:smart_fluid_pipe[face=floor,facing=east]
+tick 200
+data get block 3 81 0
+expect Fluid: {amount: 27000, id: "minecraft:water"}
