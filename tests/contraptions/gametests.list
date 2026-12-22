@@ -45,6 +45,8 @@ tick 100
 execute if block [5 10 1] minecraft:diamond_block
 expect passed
 == elevator 1 11 2
+summon minecraft:cow [4 4 2]
+tick 15
 use [5 12 3] north
 tick 20
 execute if entity @e[type=create:stationary_contraption]
@@ -65,6 +67,9 @@ use [5 12 3] north
 tick 5
 execute if block [4 12 2] create:white_seat
 expect passed
+execute positioned [4 13 2] if entity @e[type=cow,distance=..1.5]
+expect passed
+kill @e[type=cow]
 == roller_filling 7 6 1
 pull
 tick 85

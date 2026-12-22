@@ -1,0 +1,56 @@
+# Who sits on a contraption's seats, and who stands on it.
+forceload add -16 -16 48 48
+tick 20
+gamerule spawn_mobs false
+setblock 0 79 -3 minecraft:stone
+setworldspawn 0 80 -3
+join Ann
+
+# A pig that sat on the seat rides along, and sits again where it's put down.
+fill -5 80 0 -1 80 0 create:piston_extension_pole[facing=east]
+setblock 0 80 0 create:mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 0 minecraft:slime_block
+setblock 1 81 0 create:red_seat
+summon minecraft:pig 1.5 82 0.5
+tick 10
+execute as @e[type=pig] on vehicle run data get entity @s Pos
+expect 1.5d, 81.0
+setblock 0 80 1 create:creative_motor[facing=north]
+tick 40
+execute as @e[type=pig] on vehicle if entity @s[type=create:stationary_contraption]
+expect passed
+execute if entity @e[type=pig,x=2,y=81,z=0,dx=1,dy=1,dz=0]
+expect passed
+tick 160
+execute if block 6 81 0 create:red_seat
+expect passed
+execute as @e[type=pig] on vehicle if entity @s[type=create:seat]
+expect passed
+execute if entity @e[type=pig,x=6,y=81,z=0,dx=0,dy=1,dz=0]
+expect passed
+
+# One that stands on it goes along too, and one in its way is pushed.
+fill -5 80 8 -1 80 8 create:piston_extension_pole[facing=east]
+setblock 0 80 8 create:mechanical_piston[facing=east,axis_along_first=false]
+fill 1 80 8 2 80 8 minecraft:slime_block
+fill 3 79 8 9 79 8 minecraft:stone
+fill 3 80 7 9 80 7 minecraft:glass
+fill 3 80 9 9 80 9 minecraft:glass
+summon minecraft:cow 1.9 81 8.5 {NoAI:1b,Tags:["on"]}
+summon minecraft:pig 3.6 80 8.5 {NoAI:1b,Tags:["before"]}
+setblock 0 80 9 create:creative_motor[facing=north]
+tick 200
+execute if block 6 80 8 minecraft:slime_block
+expect passed
+execute as @e[tag=on] run data get entity @s Pos
+execute as @e[tag=before] run data get entity @s Pos
+execute if entity @e[tag=before,x=8,y=80,z=8,dx=1,dy=0,dz=0]
+expect passed
+
+# A pulley takes one up with it.
+setblock 0 90 16 create:rope_pulley[axis=x]
+setblock 0 89 16 minecraft:slime_block
+summon minecraft:cow 0.5 90 16.5
+kill @e[type=cow]
+setblock 1 90 16 create:creative_motor[facing=west]
+tick 100

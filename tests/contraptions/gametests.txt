@@ -793,6 +793,8 @@ setblock 145 89 -2 minecraft:stone
 setworldspawn 145 90 -2
 join P6
 tick 20
+summon minecraft:cow 148 83 2
+tick 15
 use 149 91 3 north
 tick 20
 execute if entity @e[type=create:stationary_contraption]
@@ -813,6 +815,9 @@ use 149 91 3 north
 tick 5
 execute if block 148 91 2 create:white_seat
 expect passed
+execute positioned 148 92 2 if entity @e[type=cow,distance=..1.5]
+expect passed
+kill @e[type=cow]
 
 # roller_filling
 setblock 175 84 -2 minecraft:stone
