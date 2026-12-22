@@ -1,0 +1,47 @@
+# A gauge is only moved to where it could be put, and stays where it is otherwise.
+forceload add -16 -16 32 32
+join Bob
+gamemode survival Bob
+tp Bob 4 -60 2
+tick 20
+setblock 4 -60 0 create:factory_gauge[face=floor,facing=south]{bottom_left:{Filter:{id:"minecraft:iron_ingot",count:1},UpTo:1b,Freq:[I;1,2,3,4]}}
+tick 5
+# Into the air above it.
+payload create:connect_factory_panel 0000010000000fc5010000010000000fc40201
+tick 1
+execute if block 4 -59 0 minecraft:air
+expect Test passed
+# On something, but higher than where it was.
+setblock 6 -60 0 minecraft:stone
+payload create:connect_factory_panel 0000018000000fc5010000010000000fc40201
+tick 1
+execute if block 6 -59 0 minecraft:air
+expect Test passed
+# On a packager.
+setblock 7 -61 0 create:packager[facing=up]
+payload create:connect_factory_panel 000001c000000fc4010000010000000fc40201
+tick 1
+execute if block 7 -60 0 minecraft:air
+expect Test passed
+# Further than they reach.
+payload create:connect_factory_panel 0000010000014fc4010000010000000fc40201
+tick 1
+execute if block 4 -60 20 minecraft:air
+expect Test passed
+data get block 4 -60 0 bottom_left
+expect iron_ingot
+# Where something it feeds is too far away: nothing is left behind there.
+data merge block 4 -60 0 {bottom_left:{Targeting:[{pos:[I;-22,-60,0],slot:"top_left"}]}}
+payload create:connect_factory_panel 0000014000000fc4010000010000000fc40201
+tick 1
+execute if block 5 -60 0 minecraft:air
+expect Test passed
+data merge block 4 -60 0 {bottom_left:{Targeting:[]}}
+# And to where it can be.
+payload create:connect_factory_panel 0000014000000fc4010000010000000fc40201
+tick 1
+data get block 5 -60 0 top_right
+expect iron_ingot
+tick 12
+execute if block 4 -60 0 minecraft:air
+expect Test passed

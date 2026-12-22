@@ -8,12 +8,12 @@ import core.effects.{sound_at, sound_named}
 import core.entity.{spawn_item}
 import core.level.{UPDATE_ALL, be_of, behaviour_at, be_at, changed, loaded, notify, place_of, send, set_block, state}
 import core.nbt.{Nbt, Uuid, text_tag}
-import core.player.{held, hint, hold, send_near}
-import core.pos.{Pos, opposite}
+import core.player.{held, hint, hold, may_change, reaches, send_near}
+import core.pos.{Pos, axis_of, opposite}
 import core.recipes.{RECIPE_SHAPED, RECIPE_SHAPELESS, recipes_of, takes}
 import core.sounds.{CONFIRM, CONFIRM_2}
 import core.stack.{in_tag, load_all, load_tag, max_count, save_all, save_tag}
-import core.state.{block_of, is_air}
+import core.state.{block_of, collision, is_air}
 import core.targets.{has_target}
 import core.text.{colored, lang, literal}
 import core.types.{BEHAVIOUR_OBSERVE, BEHAVIOUR_PANEL_SUPPORT, Be, EMPTY, Stack}
@@ -413,6 +413,17 @@ pub fn unlink(w: mut World, be: Be, slot: usize, link: Pos) {
     notify(mut w, be)
 }
 
+// Whether a player may move a gauge to a position: near enough to them, on the same plane, and on something that holds it and
+// isn't a packager. A client says where to, and its own screen only checks some of it.
+fn may_move(w: World, be: Be, to: Pos, player: u64) -> bool {
+    let (l, p) = place_of(w, be)
+    if not loaded(w, l, to) or not reaches(w, player, to, 4.0) or not may_change(w, player, to) { return false }
+    let d = away(w.bes[be].state)
+    if to.along(axis_of(d)) != p.along(axis_of(d)) { return false }
+    let on = state(w, l, to.to(opposite(d)))
+    return not collision(on).is_empty() and block_of(on) != blocks.PACKAGER
+}
+
 /// `moveTo`: takes the gauge to another place, with all it's connected to.
 pub fn move_gauge(w: mut World, be: Be, slot: usize, to: Pos, to_slot: i32, player: u64) {
     let (l, p) = place_of(w, be)
@@ -421,18 +432,18 @@ pub fn move_gauge(w: mut World, be: Be, slot: usize, to: Pos, to_slot: i32, play
     let there = state(w, l, to)
     let joins = block_of(there) == blocks.FACTORY_GAUGE
     if (not is_air(there) and not joins) or (joins and there != mine) { return }
-    if not joins { _ = set_block(mut w, l, to, mine, UPDATE_ALL) }
+    if not may_move(w, be, to, player) { return }
     let e = w.packages.boards.at[w.bes[be].data].panels[slot].copy()
     for c in e.links { if not c.from.closer_than(to, MOST_AWAY) { return } }
     for c in e.feeds { if not c.from.closer_than(to, MOST_AWAY) { return } }
     for (at, _) in e.feeding { if not at.closer_than(to, MOST_AWAY) { return } }
+    if not joins and not set_block(mut w, l, to, mine, UPDATE_ALL) { return }
+    let new = board_at(w, l, to) else return
     for c in e.links { if let link = link_at(w, l, c.from) { disconnect_panel(mut w, link, p, i32.wrap(slot)) } }
-    if let new = board_at(w, l, to) {
-        let i = w.bes[new].data
-        w.packages.boards.at[i].panels[usize.wrap(to_slot)] = e.copy()
-        w.packages.boards.at[i].redraw = true
-        notify(mut w, new)
-    }
+    let into = w.bes[new].data
+    w.packages.boards.at[into].panels[usize.wrap(to_slot)] = e.copy()
+    w.packages.boards.at[into].redraw = true
+    notify(mut w, new)
     let i = w.bes[be].data
     w.packages.boards.at[i].panels[slot] = new_panel(mut w)
     w.packages.boards.at[i].redraw = true
