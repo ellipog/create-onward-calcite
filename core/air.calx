@@ -1,0 +1,48 @@
+/// How far air blown by a fan or drawn by a chute gets: `AirCurrent.getFlowLimit`.
+module core.air
+
+import core.level.{loaded, state}
+import core.pos.{Aabb, Pos, axis_of, is_positive}
+import core.stack.{block_in_tag}
+import core.state.{block_of, collision, is_air}
+import core.world.{World}
+
+/// Blocks from `start` toward a side until something's in the way, `max` at most.
+pub fn flow_limit(w: mut World, l: usize, start: Pos, max: f32, side: i32) -> f32 {
+    var at = start
+    var i = 0
+    while f32.nearest(i) < max {
+        at = at.to(side)
+        if not loaded(w, l, at) { return f32.nearest(i) }
+        let s = state(w, l, at)
+        let copied = if let f = w.links.copycat_material { f(w, l, at) } else { 0 }
+        let boxes = collision(s)
+        if not block_in_tag(mut w, block_of(if is_air(copied) { s } else { copied }), "create:fan_transparent") and not boxes.is_empty() {
+            if boxes.len() == 1 and is_whole(boxes[0]) { return f32.nearest(i) }
+            if let depth = most_depth(boxes, side) { return f32.nearest(f64(i) + depth + 1.0 / 32.0).min(max) }
+        }
+        i += 1
+    }
+    return max
+}
+
+fn is_whole(b: Aabb) -> bool { return b.min.x == 0.0 and b.min.y == 0.0 and b.min.z == 0.0 and b.max.x == 1.0 and b.max.y == 1.0 and b.max.z == 1.0 }
+
+const TESTED: [(f64, f64); 5] = [(0.25, 0.25), (0.25, 0.75), (0.5, 0.5), (0.75, 0.25), (0.75, 0.75)]
+
+// `findMaxDepth`: how deep air goes into a shape, none where it has a hole.
+fn most_depth(boxes: List<Aabb>, side: i32) -> f64? {
+    let a = axis_of(side)
+    let (u, v) = if a == 0 { (1, 2) } else if a == 1 { (0, 2) } else { (0, 1) }
+    var most = 0.0
+    for (x, y) in TESTED {
+        var depth = f64.INFINITY
+        for b in boxes {
+            if x < b.min.along(u) or x >= b.max.along(u) or y < b.min.along(v) or y >= b.max.along(v) { continue }
+            depth = depth.min(if is_positive(side) { b.min.along(a) } else { 1.0 - b.max.along(a) })
+        }
+        if depth == f64.INFINITY { return none }
+        most = most.max(depth)
+    }
+    return some(most)
+}

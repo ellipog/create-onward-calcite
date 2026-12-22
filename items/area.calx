@@ -3,6 +3,7 @@ module items.area
 
 import core.world.{World}
 import items.attributes
+import items.chutes
 import items.depot
 import items.filters
 import items.funnels
@@ -12,4 +13,5 @@ pub fn register(w: mut World) {
     filters.register(mut w)
     depot.register(mut w)
     funnels.register(mut w)
+    chutes.register(mut w)
 }

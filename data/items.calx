@@ -1,7 +1,7 @@
 /// What funnels, tunnels, chutes, depots, vaults, crates and filters keep.
 module data.items
 
-import core.types.{Slab, Stack}
+import core.types.{Be, EMPTY, Slab, Stack}
 import std.nbt.{Tag}
 import std.regex.{Regex}
 
@@ -35,6 +35,31 @@ pub struct Funnel {
     pub seen: u64 = 0
 }
 
+/// `ChuteBlockEntity`.
+pub struct Chute {
+    pub item: Stack = EMPTY
+    /// `itemPosition`, now and a tick ago.
+    pub at: f32 = 0.0
+    pub was_at: f32 = 0.0
+    pub pull: f32 = 0.0
+    pub push: f32 = 0.0
+    /// `canPickUpItems`.
+    pub takes: bool = false
+    /// `bottomPullDistance`.
+    pub reach: f32 = 0.0
+    /// `beltBelow` and `beltBelowOffset`.
+    pub belt: Be? = none
+    pub belt_at: i32 = 0
+    /// `updateAirFlow`, and how long until it and items below are looked at again.
+    pub blow: bool = true
+    pub air_wait: i32 = 0
+    pub search_wait: i32 = 0
+    /// It's being broken: the chutes it led to and those that led to it.
+    pub broken: bool = false
+    pub below: Be? = none
+    pub above: List<Be>
+}
+
 /// What an open filter menu keeps besides its slots.
 pub struct FilterMenu {
     pub respect: bool = false
@@ -52,6 +77,7 @@ pub struct Items {
     pub attributes: List<Attribute>
     pub menus: Slab<FilterMenu>
     pub funnels: Slab<Funnel>
+    pub chutes: Slab<Chute>
     /// `deniedByInsertion`, of the funnel that's looking for something to take.
     pub denied: bool
     /// `GlobCache`.
@@ -70,6 +96,7 @@ impl Items {
             attributes: [],
             menus: Slab.new(),
             funnels: Slab.new(),
+            chutes: Slab.new(),
             denied: false,
             globs: Map<String, Regex>(),
             most_levels: Map<String, i32>(),

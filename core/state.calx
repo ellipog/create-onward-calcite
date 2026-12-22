@@ -205,15 +205,25 @@ pub fn no_collision(state: u32) -> bool {
     return i != 65535 and SHAPE_START[usize(i)] == SHAPE_START[usize(i) + 1]
 }
 
+/// `isFaceSturdy` with `SupportType.RIGID`: the outer two pixels all around that side hold things.
+pub fn rigid_face(state: u32, d: i32) -> bool {
+    if sturdy(state, d) { return true }
+    // One that's whole but doesn't hold anything has another shape for that: leaves.
+    return not full_face(state, d) and covers_face(state, d, 0.125)
+}
+
 /// `Block.isFaceFull` of its collision shape: whether that covers a whole side of the block.
-pub fn full_face(state: u32, d: i32) -> bool {
+pub fn full_face(state: u32, d: i32) -> bool { return covers_face(state, d, 0.5) }
+
+// Whether it covers a side, all but the middle that starts `rim` from the edges.
+fn covers_face(state: u32, d: i32, rim: f64) -> bool {
     let (a, far) = (axis_of(d), is_positive(d))
     let (u, v) = if a == 0 { (1, 2) } else if a == 1 { (0, 2) } else { (0, 1) }
     let there = collision(state).filter(|b| if far { b.max.along(a) >= 1.0 } else { b.min.along(a) <= 0.0 })
     if there.is_empty() { return false }
     if there.any(|b| b.min.along(u) <= 0.0 and b.min.along(v) <= 0.0 and b.max.along(u) >= 1.0 and b.max.along(v) >= 1.0) { return true }
     // Several boxes: every piece between their edges has to be in one of them.
-    var (us, vs): (List<f64>, List<f64>) = ([0.0, 1.0], [0.0, 1.0])
+    var (us, vs): (List<f64>, List<f64>) = ([0.0, rim, 1.0 - rim, 1.0], [0.0, rim, 1.0 - rim, 1.0])
     for b in there {
         us.extend([b.min.along(u), b.max.along(u)])
         vs.extend([b.min.along(v), b.max.along(v)])
@@ -224,6 +234,7 @@ pub fn full_face(state: u32, d: i32) -> bool {
         for j in 1..vs.len() {
             let (x, y) = ((us[i - 1] + us[i]) / 2.0, (vs[j - 1] + vs[j]) / 2.0)
             if us[i] - us[i - 1] < 1.0e-7 or vs[j] - vs[j - 1] < 1.0e-7 or x < 0.0 or x > 1.0 or y < 0.0 or y > 1.0 { continue }
+            if x > rim and x < 1.0 - rim and y > rim and y < 1.0 - rim { continue }
             if not there.any(|b| b.min.along(u) <= x and b.max.along(u) >= x and b.min.along(v) <= y and b.max.along(v) >= y) { return false }
         }
     }

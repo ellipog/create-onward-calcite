@@ -1,0 +1,716 @@
+/// `content/logistics/chute`: chutes and smart chutes.
+module items.chutes
+
+import core.air.{flow_limit}
+import core.assist.{with_water}
+import core.awards.{award, award_player}
+import core.effects.{break_effects, sound_named}
+import core.entity.{GONE, IS_ITEM, ITEMS, bounds, entities_in, entity, feet, is, item_in, item_of, remove, scatter, set_item, spawn_item}
+import core.inventory.{container_at, extract, extract_exact, insert_merging, is_nothing, space}
+import core.level.{UPDATE_CLIENTS, alive, be_at, be_of, notify, place_of, powered, schedule, send, set_block, state}
+import core.nbt.{Nbt}
+import core.placing.{place_at, place_use}
+import core.player.{give}
+import core.pos.{Aabb, DOWN, Pos, UP, Vec3, is_horizontal, opposite}
+import core.stack.{block_in_tag, load_tag, max_count, save_tag}
+import core.state.{block_of, cycled, default_state, full_face, get, is as is_block, on, replaceable, rigid_face, with, with_flag}
+import core.targets.{add_version_tracker, await_version, forget_version, still_waiting}
+import core.transported.{becomes, belt_insert_stack, holds_transported, lying_near, takes_belts, takes_from, work_on}
+import core.types.{BEHAVIOUR_FILTER, Be, EMPTY, Stack}
+import core.values.{add_filter, filter_amount, filter_item, passes}
+import core.world.{BeltInputClass, BlockClass, FAIL, Filter, Inv, InvKind, KindClass, PASS, Pick, SUCCESS, TRY_EMPTY, Use, World}
+import data.items.{Chute}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import items.funnel_states.{funnel_facing}
+import kinetics.blocks.{mirror, turn}
+import kinetics.network.{speed}
+
+/// The row of `w.inv_kinds` for `ChuteItemHandler`.
+const KIND_CHUTE: u32 = 102
+
+pub fn register(w: mut World) {
+    w.inv_kinds[usize(KIND_CHUTE)] = InvKind { size: some(one), get: some(get_item), set: some(put_item), may_put: some(may_put), limit: some(slot_limit) }
+    let both = BlockClass {
+        placed: some(on_place),
+        removed: some(on_removed),
+        neighbor: some(neighbor),
+        use_item: some(use_chute),
+        wrenchable: true,
+        land: some(landed),
+    }
+    var plain = both
+    plain.placement = some(place)
+    plain.survives = some(survives)
+    plain.shape = some(shape)
+    plain.tick = some(tick_block)
+    plain.use_item = some(use_plain)
+    plain.wrench = some(wrench)
+    plain.turned = some(turn)
+    plain.mirrored = some(mirror)
+    w.blocks[usize(blocks.CHUTE)] = plain
+    var smart = both
+    smart.placement = some(place_smart)
+    smart.neighbor = some(neighbor_smart)
+    smart.tick = some(tick_smart)
+    w.blocks[usize(blocks.SMART_CHUTE)] = smart
+    let kind = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        ready: some(added),
+        tick: some(tick),
+        destroyed: some(destroyed),
+        removed: some(gone),
+        write: some(write),
+        read: some(read),
+        items: some(chute_items),
+        belt_input: some(BeltInputClass { from: some(open_to_items) }),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_CHUTE)] = kind
+    var smart_kind = kind
+    smart_kind.create = some(create_smart)
+    smart_kind.value_changed = some(filter_changed)
+    w.kinds[usize(ids.BLOCK_ENTITY_SMART_CHUTE)] = smart_kind
+    w.items[usize(items.CHUTE)].use_on = some(use_item_on)
+    w.links.chute_air = some(air_changed)
+    w.links.chute_lifts = some(lifts)
+    w.links.chute_give = some(give_at)
+}
+
+// What a state says
+
+/// `AbstractChuteBlock.isChute`.
+pub fn is_chute(s: u32) -> bool { return is_block(s, blocks.CHUTE) or is_block(s, blocks.SMART_CHUTE) }
+
+/// `getChuteFacing`, -1 for what isn't one.
+pub fn chute_facing(s: u32) -> i32 { return if is_block(s, blocks.CHUTE) { get(s, props.FACING) } else if is_block(s, blocks.SMART_CHUTE) { DOWN } else { -1 } }
+
+/// `isOpenChute`.
+pub fn is_open(s: u32) -> bool {
+    return is_block(s, blocks.SMART_CHUTE) or (is_block(s, blocks.CHUTE) and (get(s, props.FACING) == DOWN or get(s, props.SHAPE) == props.SHAPE_INTERSECTION))
+}
+
+// The blocks
+
+fn place(w: mut World, u: Use) -> u32 {
+    let s = with_water(w, u.level, u.pos, default_state(blocks.CHUTE))
+    if not is_horizontal(u.face) or u.sneaking { return s }
+    w.same()
+    return updated(w, u.level, u.pos, with(s, props.FACING, u.face))
+}
+
+fn place_smart(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_flag(default_state(blocks.SMART_CHUTE), props.POWERED, powered(w, u.level, u.pos))
+}
+
+fn survives(w: mut World, l: usize, p: Pos, _s: u32) -> bool {
+    w.same()
+    let above = chute_facing(state(w, l, p.above()))
+    return above < 0 or above == DOWN
+}
+
+// `ChuteBlock.updateChuteState`.
+fn updated(w: World, l: usize, p: Pos, s: u32) -> u32 {
+    let faces = get(s, props.FACING)
+    let now = get(s, props.SHAPE)
+    if faces != DOWN and not is_chute(state(w, l, p.below().to(opposite(faces)))) { return with(with(s, props.FACING, DOWN), props.SHAPE, props.SHAPE_NORMAL) }
+    var joined = List<i32>()
+    for d in 2..6 {
+        let there = state(w, l, p.above().to(d))
+        if is_block(there, blocks.CHUTE) and get(there, props.FACING) == d { joined.push(d) }
+    }
+    if faces == DOWN {
+        if not joined.is_empty() { return with(s, props.SHAPE, props.SHAPE_INTERSECTION) }
+        return if now == props.SHAPE_INTERSECTION { with(s, props.SHAPE, props.SHAPE_NORMAL) } else { s }
+    }
+    let above = state(w, l, p.above())
+    if joined.len() == 1 and joined[0] == faces and chute_facing(above) != DOWN and funnel_facing(above) != DOWN {
+        return if now == props.SHAPE_ENCASED { s } else { with(s, props.SHAPE, props.SHAPE_NORMAL) }
+    }
+    return with(s, props.SHAPE, props.SHAPE_INTERSECTION)
+}
+
+fn shape(w: mut World, l: usize, p: Pos, s: u32, side: i32, _there: u32) -> u32 {
+    w.same()
+    return if side == UP { updated(w, l, p, s) } else { s }
+}
+
+fn tick_block(w: mut World, l: usize, p: Pos, s: u32) {
+    let next = updated(w, l, p, s)
+    if next != s { _ = set_block(mut w, l, p, next) }
+}
+
+fn tick_smart(w: mut World, l: usize, p: Pos, s: u32) {
+    if on(s, props.POWERED) != powered(w, l, p) { _ = set_block(mut w, l, p, cycled(s, props.POWERED), UPDATE_CLIENTS) }
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _source: u32, from: Pos) {
+    if from != p.below() { return }
+    if let at = chute_place(w, l, p) { w.goods.chutes.at[at].blow = true }
+}
+
+fn neighbor_smart(w: mut World, l: usize, p: Pos, s: u32, source: u32, from: Pos) {
+    neighbor(mut w, l, p, s, source, from)
+    schedule(w, l, p, 1)
+}
+
+fn on_place(w: mut World, l: usize, p: Pos, s: u32, _before: u32) {
+    if let be = chute_at(w, l, p) { added(mut w, be) }
+    update_diagonal(w, l, p, s)
+}
+
+fn on_removed(w: mut World, l: usize, p: Pos, before: u32, _now: u32) {
+    w.same()
+    update_diagonal(w, l, p, before)
+    for d in 2..6 { look_again(w, l, p.above().to(d)) }
+}
+
+// `updateDiagonalNeighbour`.
+fn update_diagonal(w: World, l: usize, p: Pos, s: u32) {
+    let faces = chute_facing(s)
+    if faces >= 0 { look_again(w, l, if faces == DOWN { p.below() } else { p.below().to(opposite(faces)) }) }
+}
+
+fn look_again(w: World, l: usize, p: Pos) { if is_chute(state(w, l, p)) { schedule(w, l, p, 1) } }
+
+fn use_chute(w: mut World, u: Use) -> i32 {
+    if not u.stack.is_empty() { return TRY_EMPTY }
+    let be = chute_at(w, u.level, u.pos) else return TRY_EMPTY
+    let s = inside(w, be)
+    if s.is_empty() { return TRY_EMPTY }
+    give(mut w, u.player, s)
+    fill(mut w, be, EMPTY)
+    return SUCCESS
+}
+
+fn use_plain(w: mut World, u: Use) -> i32 {
+    let now = get(u.state, props.SHAPE)
+    if not u.stack.is(items.INDUSTRIAL_IRON_BLOCK) or now == props.SHAPE_INTERSECTION or now == props.SHAPE_ENCASED { return use_chute(mut w, u) }
+    if u.player == 0 { return SUCCESS }
+    _ = set_block(mut w, u.level, u.pos, with(u.state, props.SHAPE, props.SHAPE_ENCASED))
+    sound_named(w, u.level, u.pos.center(), "minecraft:block.netherite_block.hit", volume: 0.5, pitch: 1.05)
+    return SUCCESS
+}
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    let now = get(u.state, props.SHAPE)
+    if now == props.SHAPE_INTERSECTION { return PASS }
+    if now == props.SHAPE_ENCASED {
+        _ = set_block(mut w, u.level, u.pos, with(u.state, props.SHAPE, props.SHAPE_NORMAL))
+        break_effects(w, u.level, u.pos, default_state(blocks.INDUSTRIAL_IRON_BLOCK))
+    } else if get(u.state, props.FACING) == DOWN {
+        _ = set_block(mut w, u.level, u.pos, with(u.state, props.SHAPE, if now == props.SHAPE_NORMAL { props.SHAPE_WINDOW } else { props.SHAPE_NORMAL }))
+    }
+    return SUCCESS
+}
+
+// `ChuteItem.place`: against the side of a chute it goes on slanting above.
+fn use_item_on(w: mut World, u: Use) -> i32 {
+    var v = place_use(w, u)
+    if not is_chute(state(w, u.level, v.pos.to(opposite(u.face)))) or u.sneaking or not is_horizontal(u.face) { return PASS }
+    let p = v.pos.above()
+    let there = state(w, u.level, p)
+    if replaceable(there) {
+        v.pos = p
+        v.state = there
+        v.replaces = true
+        return place_at(mut w, v, blocks.CHUTE)
+    }
+    if not is_block(there, blocks.CHUTE) or get(there, props.FACING) != DOWN { return FAIL }
+    let next = with_water(w, u.level, p, updated(w, u.level, p, with(there, props.FACING, u.face)))
+    _ = set_block(mut w, u.level, p, next)
+    return SUCCESS
+}
+
+// `onEntityMovement`.
+fn landed(w: mut World, l: usize, _p: Pos, _s: u32, e: u64) {
+    let now = entity(w, e) else return
+    if is(now, GONE) { return }
+    let s = item_in(mut w, now)
+    if s.is_empty() { return }
+    let p = (feet(now) + Vec3 { x: 0.0, y: 0.5, z: 0.0 }).block().below()
+    let be = be_at(w, l, p) else return
+    if not takes_belts(w, be) or not takes_from(w, be, UP) { return }
+    if let f = w.links.center_package { if not f(mut w, e, p.above().corner() + Vec3 { x: 0.5, y: 0.0, z: 0.5 }) { return } }
+    let left = belt_insert_stack(mut w, be, s, UP, false)
+    if left.is_empty() {
+        if let f = w.links.package_thrower { award_player(w, f(w, e), "package_chute_throw") }
+        remove(w, e)
+    } else if left.count < s.count and is(now, IS_ITEM) { set_item(w, e, left) }
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.goods.chutes.add(Chute { above: [] })
+    add_version_tracker(mut w, be)
+}
+
+fn create_smart(w: mut World, be: Be) {
+    add_filter(mut w, be, Filter { show_count: true })
+    create(mut w, be)
+}
+
+fn free(w: mut World, at: usize) { w.goods.chutes.give_back(at) }
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    let c = w.goods.chutes.at[w.bes[be].data].copy()
+    if not c.item.is_empty() { n.put("Item", save_tag(w, c.item)) }
+    n.put_f32("ItemPosition", c.at)
+    n.put_f32("Pull", c.pull)
+    n.put_f32("Push", c.push)
+    n.put_f32("BottomAirFlowDistance", c.reach)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let at = w.bes[be].data
+    let s = if let t = n.get("Item") { load_tag(mut w, t) } else { EMPTY }
+    w.goods.chutes.at[at].item = s
+    w.goods.chutes.at[at].at = n.f32("ItemPosition")
+    w.goods.chutes.at[at].was_at = n.f32("ItemPosition")
+    w.goods.chutes.at[at].pull = n.f32("Pull")
+    w.goods.chutes.at[at].push = n.f32("Push")
+    w.goods.chutes.at[at].reach = n.f32("BottomAirFlowDistance")
+}
+
+fn filter_changed(w: mut World, be: Be, what: u32) { if what == BEHAVIOUR_FILTER { forget_version(mut w, be) } }
+
+fn chute_at(w: World, l: usize, p: Pos) -> Be? {
+    let be = be_at(w, l, p) else return none
+    let k = w.bes[be].kind
+    return if k == ids.BLOCK_ENTITY_CHUTE or k == ids.BLOCK_ENTITY_SMART_CHUTE { some(be) } else { none }
+}
+
+fn chute_place(w: World, l: usize, p: Pos) -> usize? { return if let be = chute_at(w, l, p) { some(w.bes[be].data) } else { none } }
+
+fn is_smart(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_SMART_CHUTE }
+
+fn inside(w: World, be: Be) -> Stack { return w.goods.chutes.at[w.bes[be].data].item }
+
+// `canActivate`.
+fn works(w: World, be: Be) -> bool { return not is_smart(w, be) or not on(w.bes[be].state, props.POWERED) }
+
+// `canAcceptItem`.
+fn accepts(w: mut World, be: Be, s: Stack) -> bool {
+    if not inside(w, be).is_empty() { return false }
+    return not is_smart(w, be) or (works(w, be) and passes(mut w, be, s))
+}
+
+/// `getItemMotion`: blocks a tick, below zero for falling.
+pub fn item_motion(w: World, be: Be) -> f32 {
+    let c = w.goods.chutes.at[w.bes[be].data].copy()
+    let blown = (c.push + c.pull) * (1.0 / 64.0)
+    return (blown.max(-20.0).min(20.0) + (if blown <= 0.0 { -4.0 } else { 0.0 })) / 20.0
+}
+
+// `canDirectlyInsert`.
+fn takes_items(w: World, be: Be) -> bool {
+    let s = w.bes[be].state
+    let (l, p) = place_of(w, be)
+    if not is_chute(s) or chute_facing(state(w, l, p.above())) == DOWN { return false }
+    if item_motion(w, be) > 0.0 and inputs(w, be).is_empty() { return false }
+    return is_open(s)
+}
+
+fn open_to_items(w: World, be: Be, _side: i32) -> bool { return w.goods.chutes.at[w.bes[be].data].takes }
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    w.goods.chutes.at[at].takes = takes_items(w, be)
+    let motion = item_motion(w, be)
+    tick_air(mut w, be, motion)
+    if inside(w, be).is_empty() {
+        if motion < 0.0 { take_in(mut w, be, UP, 1.0) }
+        if motion > 0.0 { take_in(mut w, be, DOWN, 0.0) }
+        return
+    }
+    var next = w.goods.chutes.at[at].at + motion
+    if motion < 0.0 and next < 0.5 {
+        if not put_down(mut w, be, true) { next = 0.5 } else if next < 0.0 {
+            _ = put_down(mut w, be, false)
+            next = w.goods.chutes.at[at].at
+        }
+    } else if motion > 0.0 and next > 0.5 {
+        if not put_up(mut w, be, true) { next = 0.5 } else if next > 1.0 {
+            _ = put_up(mut w, be, false)
+            next = w.goods.chutes.at[at].at
+        }
+    }
+    w.goods.chutes.at[at].was_at = w.goods.chutes.at[at].at
+    w.goods.chutes.at[at].at = next
+}
+
+// `tickAirStreams`.
+fn tick_air(w: mut World, be: Be, motion: f32) {
+    let at = w.bes[be].data
+    w.goods.chutes.at[at].air_wait -= 1
+    if w.goods.chutes.at[at].air_wait < 0 {
+        w.goods.chutes.at[at].air_wait = w.config.fan_block_check_rate
+        w.goods.chutes.at[at].blow = true
+    }
+    if w.goods.chutes.at[at].blow { look_below(mut w, be, motion) }
+    w.goods.chutes.at[at].search_wait -= 1
+    if w.goods.chutes.at[at].search_wait < 0 and w.goods.chutes.at[at].item.is_empty() {
+        w.goods.chutes.at[at].search_wait = 5
+        pick_up(mut w, be, motion)
+    }
+    if motion > 0.0 and w.goods.chutes.at[at].item.is_empty() { take_from_belt(mut w, be) }
+}
+
+// `updateAirFlow`: how far below it draws items up from.
+fn look_below(w: mut World, be: Be, motion: f32) {
+    let at = w.bes[be].data
+    w.goods.chutes.at[at].blow = false
+    if motion > 0.0 {
+        let (l, p) = place_of(w, be)
+        let drawn = w.goods.chutes.at[at].pull - w.goods.chutes.at[at].push
+        var most: f32 = if drawn >= 128.0 { 3.0 } else if drawn >= 64.0 { 2.0 } else if drawn >= 32.0 { 1.0 } else { drawn / 32.0 }
+        if is_chute(state(w, l, p.below())) { most = 0.0 }
+        let limit = if most > 0.0 { flow_limit(mut w, l, p, most, DOWN) } else { most }
+        w.goods.chutes.at[at].belt = none
+        var i = 1
+        while f32.nearest(i) <= limit + 1.0 {
+            if let below = be_at(w, l, p.offset(0, -i, 0)) {
+                if holds_transported(w, below) {
+                    w.goods.chutes.at[at].belt = some(below)
+                    w.goods.chutes.at[at].belt_at = i - 1
+                    break
+                }
+            }
+            i += 1
+        }
+        w.goods.chutes.at[at].reach = limit.max(0.0)
+    }
+    send(mut w, be)
+}
+
+// `findEntities`.
+fn pick_up(w: mut World, be: Be, motion: f32) {
+    let at = w.bes[be].data
+    if motion <= 0.0 or not works(w, be) { return }
+    let (l, p) = place_of(w, be)
+    let mid = p.center()
+    let wide = 0.44999998807907104
+    let area = Aabb {
+        min: mid - Vec3 { x: wide, y: f64(w.goods.chutes.at[at].reach) + 0.5 + wide, z: wide },
+        max: mid + Vec3 { x: wide, y: wide - 0.5, z: wide },
+    }
+    for e in entities_in(w, l, area, ITEMS) {
+        if is(e, GONE) { continue }
+        let s = item_of(mut w, e.entity)
+        if not accepts(mut w, be, s) { continue }
+        let b = bounds(e)
+        fill_at(mut w, be, s, f32.nearest((b.min.y + b.max.y) / 2.0 - f64(p.y)))
+        remove(w, e.entity)
+        return
+    }
+}
+
+// `extractFromBelt`.
+fn take_from_belt(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let below = w.goods.chutes.at[at].belt else return
+    if not alive(w, below) { return }
+    for t in lying_near(mut w, below, 0.5) {
+        if not accepts(mut w, be, t.stack) { continue }
+        let from = -f32.nearest(w.goods.chutes.at[at].belt_at)
+        fill_at(mut w, be, t.stack, from)
+        work_on(mut w, below, t, becomes([]))
+        return
+    }
+}
+
+// `grabCapability`: the inventory at a side of it, with the side things in it are reached through.
+fn beside(w: mut World, be: Be, side: i32, through: i32) -> Inv {
+    let (l, p) = place_of(w, be)
+    if let other = chute_at(w, l, p.to(side)) {
+        if side != DOWN or not is_smart(w, other) or item_motion(w, be) > 0.0 { return Inv.Nothing }
+    }
+    let inv = container_at(mut w, l, p.to(side), opposite(side))
+    return if let Inv.Block(a, b, _) = inv { Inv.Block(a, b, through) } else { inv }
+}
+
+// `handleInput`.
+fn take_in(w: mut World, be: Be, side: i32, start: f32) {
+    let inv = beside(mut w, be, side, -1)
+    if is_nothing(inv) or not works(w, be) or still_waiting(mut w, be, inv) { return }
+    let (most, exact) = asks(w, be)
+    let pick = Pick.Test(accepted, some(be), 0)
+    let s = if exact { extract_exact(mut w, inv, most, pick) } else { extract(mut w, inv, most, pick) }
+    if s.is_empty() { await_version(mut w, be, inv) } else { fill_at(mut w, be, s, start) }
+}
+
+fn accepted(w: mut World, s: Stack, be: Be?, _n: i64) -> bool { return if let b = be { accepts(mut w, b, s) } else { false } }
+
+// `getExtractionAmount` and `getExtractionMode`.
+fn asks(w: World, be: Be) -> (i32, bool) {
+    if not is_smart(w, be) { return (16, false) }
+    let (l, p) = place_of(w, be)
+    // `isExtracting`, and `isCountVisible`.
+    let from = state(w, l, if item_motion(w, be) < 0.0 { p.above() } else { p.below() })
+    let set = filter_item(w, be)
+    let (count, up_to) = filter_amount(w, be)
+    if is_chute(from) or replaceable(from) or (not set.is_empty() and max_count(w, set) <= 1) or count == 0 { return (64, false) }
+    return (count, not up_to)
+}
+
+// What both ways of putting it into an inventory have in common: none where there's none, or it's to
+// go on.
+fn put_into(w: mut World, be: Be, inv: Inv, simulate: bool) -> i32? {
+    if still_waiting(mut w, be, inv) { return none }
+    let s = inside(w, be)
+    let n = if simulate { space(mut w, inv, s.of_count(1)) } else { insert_merging(mut w, inv, s) }
+    if n == 0 { await_version(mut w, be, inv) }
+    return some(n)
+}
+
+// `handleDownwardOutput`.
+fn put_down(w: mut World, be: Be, simulate: bool) -> bool {
+    let at = w.bes[be].data
+    let target = target_of(w, be)
+    let faces = chute_facing(w.bes[be].state)
+    if faces < 0 or not works(w, be) { return false }
+    let (l, p) = place_of(w, be)
+    let below = beside(mut w, be, DOWN, UP)
+    if not is_nothing(below) {
+        let n = put_into(mut w, be, below, simulate) else return false
+        if n != 0 {
+            if not simulate {
+                let (was, left) = (w.goods.chutes.at[at].was_at, inside(w, be).less(n))
+                fill_at(mut w, be, left, was)
+            }
+            return true
+        }
+        if faces == DOWN { return false }
+    }
+    if let other = target {
+        let s = inside(w, be)
+        let can = accepts(mut w, other, s)
+        if not simulate and can {
+            fill_at(mut w, other, s, if faces == DOWN { 1.0 } else { 0.51 })
+            fill(mut w, be, EMPTY)
+        }
+        return can
+    }
+    // Those that slant drop nothing.
+    if faces != DOWN or funnel_facing(state(w, l, p.below())) == DOWN or rigid_face(state(w, l, p.below()), UP) { return false }
+    if not simulate {
+        _ = spawn_item(w, l, p.center() - Vec3 { x: 0.0, y: 0.75, z: 0.0 }, inside(w, be), Vec3 { x: 0.0, y: -0.25, z: 0.0 })
+        fill(mut w, be, EMPTY)
+    }
+    return true
+}
+
+// `handleUpwardOutput`.
+fn put_up(w: mut World, be: Be, simulate: bool) -> bool {
+    if not works(w, be) { return false }
+    let (l, p) = place_of(w, be)
+    let over = state(w, l, p.above())
+    if is_open(w.bes[be].state) {
+        let above = beside(mut w, be, UP, UP)
+        if not is_nothing(above) {
+            let n = put_into(mut w, be, above, simulate) else return false
+            if n != 0 and not simulate {
+                let left = inside(w, be).less(n)
+                w.goods.chutes.at[w.bes[be].data].item = left
+            }
+            return n != 0
+        }
+    }
+    let s = inside(w, be)
+    let chutes = inputs(w, be)
+    var best: Be? = none
+    for other in chutes {
+        if not accepts(mut w, other, s) { continue }
+        let motion = item_motion(w, other)
+        if motion < 0.0 { continue }
+        if let b = best { if item_motion(w, b) >= motion { continue } }
+        best = some(other)
+    }
+    if let other = best {
+        if not simulate {
+            fill_at(mut w, other, s, 0.0)
+            fill(mut w, be, EMPTY)
+        }
+        return true
+    }
+    if funnel_facing(over) == UP or not chutes.is_empty() { return false }
+    if not block_in_tag(mut w, block_of(over), "minecraft:leaves") and full_face(over, DOWN) { return false }
+    if not simulate {
+        let up = f64(item_motion(w, be) * 2.0)
+        _ = spawn_item(w, l, p.center() + Vec3 { x: 0.0, y: 0.5, z: 0.0 }, s, Vec3 { x: 0.0, y: up, z: 0.0 })
+        fill(mut w, be, EMPTY)
+    }
+    return true
+}
+
+/// `setItem`, where it comes in.
+pub fn fill(w: mut World, be: Be, s: Stack) {
+    let from: f32 = if item_motion(w, be) < 0.0 { 1.0 } else { 0.0 }
+    fill_at(mut w, be, s, from)
+}
+
+fn fill_at(w: mut World, be: Be, s: Stack, from: f32) {
+    let at = w.bes[be].data
+    w.goods.chutes.at[at].item = s
+    w.goods.chutes.at[at].at = from
+    w.goods.chutes.at[at].was_at = from
+    forget_version(mut w, be)
+    notify(mut w, be)
+    award(mut w, be, "chute")
+}
+
+// Broken
+
+fn destroyed(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    w.goods.chutes.at[at].broken = true
+    w.goods.chutes.at[at].below = target_of(w, be)
+    w.goods.chutes.at[at].above = inputs(w, be)
+    let s = inside(w, be)
+    if not s.is_empty() { scatter(mut w, l, p, s) }
+}
+
+// The rest of `destroy`, once it isn't there for the others.
+fn gone(w: mut World, be: Be) {
+    let c = w.goods.chutes.at[w.bes[be].data].copy()
+    if not c.broken { return }
+    if let other = c.below {
+        if alive(w, other) {
+            update_pull(mut w, other)
+            pass_push_on(mut w, other)
+        }
+    }
+    for other in c.above { if alive(w, other) { update_push(mut w, other, c.above.len()) } }
+}
+
+// Air
+
+// `onAdded`.
+fn added(w: mut World, be: Be) {
+    update_pull(mut w, be)
+    if let other = target_of(w, be) { pass_push_on(mut w, other) } else { update_push(mut w, be, 1) }
+}
+
+fn update_pull(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let now = pull_of(w, be)
+    if w.goods.chutes.at[at].pull == now { return }
+    w.goods.chutes.at[at].pull = now
+    w.goods.chutes.at[at].blow = true
+    send(mut w, be)
+    if let other = target_of(w, be) { update_pull(mut w, other) }
+}
+
+fn update_push(w: mut World, be: Be, branches: usize) {
+    let at = w.bes[be].data
+    let now = push_of(w, be, branches)
+    if w.goods.chutes.at[at].push == now { return }
+    w.goods.chutes.at[at].blow = true
+    w.goods.chutes.at[at].push = now
+    send(mut w, be)
+    pass_push_on(mut w, be)
+}
+
+// `propagatePush`.
+fn pass_push_on(w: mut World, be: Be) {
+    let others = inputs(w, be)
+    for other in others { update_push(mut w, other, others.len()) }
+}
+
+// The speed of a fan at a position that blows toward a side.
+fn fan_speed(w: World, l: usize, p: Pos, side: i32) -> f32? {
+    let s = state(w, l, p)
+    if not is_block(s, blocks.ENCASED_FAN) or get(s, props.FACING) != side { return none }
+    let fan = be_of(w, l, p, ids.BLOCK_ENTITY_ENCASED_FAN) else return none
+    return some(speed(w, fan))
+}
+
+// `calculatePull`.
+fn pull_of(w: World, be: Be) -> f32 {
+    let (l, p) = place_of(w, be)
+    if let v = fan_speed(w, l, p.above(), DOWN) { return v }
+    var sum: f32 = 0.0
+    for other in inputs(w, be) { sum += w.goods.chutes.at[w.bes[other].data].pull }
+    return sum
+}
+
+// `calculatePush`.
+fn push_of(w: World, be: Be, branches: usize) -> f32 {
+    let (l, p) = place_of(w, be)
+    if let v = fan_speed(w, l, p.below(), UP) { return v }
+    let other = target_of(w, be) else return 0.0
+    return w.goods.chutes.at[w.bes[other].data].push / f32.nearest(branches)
+}
+
+// `getTargetChute`: the one it leads to.
+fn target_of(w: World, be: Be) -> Be? {
+    let faces = chute_facing(w.bes[be].state)
+    if faces < 0 { return none }
+    let (l, p) = place_of(w, be)
+    let at = if faces == DOWN { p.below() } else { p.below().to(opposite(faces)) }
+    return if is_chute(state(w, l, at)) { chute_at(w, l, at) } else { none }
+}
+
+// `getInputChutes`: those that lead to it.
+fn inputs(w: World, be: Be) -> List<Be> {
+    let (l, p) = place_of(w, be)
+    var out = List<Be>()
+    for d in [DOWN, 3, 2, 5, 4] {
+        let at = if d == DOWN { p.above() } else { p.above().to(d) }
+        if chute_facing(state(w, l, at)) != d { continue }
+        if let other = chute_at(w, l, at) { out.push(other) }
+    }
+    return out
+}
+
+// For fans and drills
+
+fn air_changed(w: mut World, l: usize, p: Pos, pulled: bool) {
+    let be = chute_at(w, l, p) else return
+    if pulled { update_pull(mut w, be) } else { update_push(mut w, be, 1) }
+}
+
+fn lifts(w: World, l: usize, p: Pos) -> bool { return if let be = chute_at(w, l, p) { item_motion(w, be) > 0.0 } else { false } }
+
+fn give_at(w: mut World, l: usize, p: Pos, s: Stack) {
+    let be = chute_at(w, l, p) else return
+    if inside(w, be).is_empty() { fill(mut w, be, s) }
+}
+
+// `ChuteItemHandler`
+
+fn chute_items(w: mut World, be: Be, _side: i32) -> Inv {
+    w.same()
+    return Inv.Made(KIND_CHUTE, be, 0)
+}
+
+fn of_inv(inv: Inv) -> Be? { return if let Inv.Made(_, be, _) = inv { some(be) } else { none } }
+
+fn one(w: mut World, _inv: Inv) -> usize {
+    w.same()
+    return 1
+}
+
+fn get_item(w: mut World, inv: Inv, slot: usize) -> Stack {
+    w.same()
+    let be = of_inv(inv) else return EMPTY
+    return if slot == 0 { inside(w, be) } else { EMPTY }
+}
+
+fn put_item(w: mut World, inv: Inv, slot: usize, s: Stack) {
+    let be = of_inv(inv) else return
+    if slot == 0 { fill(mut w, be, s) }
+}
+
+fn may_put(w: mut World, inv: Inv, _slot: usize, s: Stack) -> bool { return if let be = of_inv(inv) { accepts(mut w, be, s) } else { false } }
+
+fn slot_limit(w: mut World, _inv: Inv, _slot: usize) -> i32 {
+    w.same()
+    return 99
+}

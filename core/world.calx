@@ -833,6 +833,17 @@ pub struct Links {
     pub value_settings: (fn(mut World, Be, u64, i32?, i32, i32, i32, bool, i32) -> bool)? = none
     /// `GantryCarriageBlockEntity.queueAssembly` of a carriage.
     pub assemble_carriage: fn(mut World, Be)? = none
+    /// `CopycatBlock.getMaterial` at a position, a state of air where there's none.
+    pub copycat_material: (fn(World, usize, Pos) -> u32)? = none
+    /// `PackageEntity.tossedBy`: the player who threw it, 0 for none.
+    pub package_thrower: (fn(World, u64) -> u64)? = none
+    /// What a fan does to a chute at a position as its speed changes: `updatePull` where it draws from
+    /// above, else `updatePush(1)`.
+    pub chute_air: fn(mut World, usize, Pos, bool)? = none
+    /// Of a chute at a position: whether it blows items up, `getItemMotion() > 0`, and `setItem` where
+    /// it's empty.
+    pub chute_lifts: (fn(World, usize, Pos) -> bool)? = none
+    pub chute_give: fn(mut World, usize, Pos, Stack)? = none
     /// `SmartObserverBlock.onFunnelTransfer`: level, the funnel's position, what went through it.
     pub funnel_moved: fn(mut World, usize, Pos, Stack)? = none
     /// What belts do with the tunnels and the funnels on top of them. The items area fills them in.
