@@ -1,0 +1,326 @@
+/// Compares world generation with the Fabric port's, by the region files of worlds both made from one
+/// seed.
+///
+/// `calx run --release tools/worlds_diff.calx -- diff A/region B/region [OLD=NEW]...` counts the blocks that
+/// differ in the chunks both have whole. `OLD=NEW` has a block of A count as another.
+///
+/// `calx run --release tools/worlds_diff.calx -- layers REGION SEED FEATURE.json RARITY LOWEST HIGHEST`
+/// places the layered ores of one of the mod's features over the port's world with
+/// `worlds.layered_ore`, finds where in the step the feature is, and counts the blocks it's right and
+/// wrong about. The last three are what the placed feature has: its chance and its heights.
+module tools.worlds_diff
+
+import core.state.{block_name, block_named, block_of, default_state}
+import std.env
+import std.fs
+import std.nbt.{Tag}
+import std.nbt.region.{RegionFile}
+import worlds.layered_ore.{LayeredOre, Site, place, read}
+import worlds.random.{Bits, next_float, next_int}
+
+/// The chunks of a world: each section's blocks, by its height, and the sea floor.
+struct Column {
+    sections: Map<i32, List<u16>>
+    floor: List<i32>
+}
+
+struct Blocks {
+    names: List<String>
+    numbers: Map<String, u16>
+    columns: Map<(i32, i32), Column>
+}
+
+impl Blocks {
+    fn number(mut self, name: String) -> u16 {
+        if let n = self.numbers.get(name) { return n }
+        let n = u16.wrap(self.names.len())
+        self.names.push(name.copy())
+        self.numbers.insert(name.copy(), n)
+        return n
+    }
+
+    fn at(self, x: i32, y: i32, z: i32) -> u16? {
+        let c = self.columns.find((x >> 4, z >> 4)) else return none
+        let s = c.sections.find(y >> 4) else return none
+        return some(s[usize.wrap((y & 15) << 8 | (z & 15) << 4 | (x & 15))])
+    }
+}
+
+fn number_of(t: Tag) -> i32 {
+    return match t {
+        Byte(n) => i32(n),
+        Int(n) => n,
+        _ => 0,
+    }
+}
+
+// Values packed in longs, none across two.
+fn unpacked(data: List<i64>, bits: u32, count: usize) -> List<u16> {
+    let each = 64 / bits
+    var out = List<u16>()
+    out.reserve(count)
+    for i in 0..count {
+        let long = u64.wrap(data[i / usize(each)])
+        out.push(u16.wrap((long >> u64((u32.wrap(i) % each) * bits)) & ((1u64 << u64(bits)) - 1)))
+    }
+    return out
+}
+
+fn read_region(b: mut Blocks, path: String) {
+    let region = RegionFile.open_read(path.copy())!
+    for (cx, cz) in region.chunks() {
+        let chunk = region.read(cx, cz)! else continue
+        let Tag.Compound(m) = chunk else continue
+        if let Tag.String(status) = m.find("Status") { if status != "minecraft:full" { continue } }
+        var c = Column { sections: Map<i32, List<u16>>(), floor: List<i32>() }
+        let lowest = number_of(m["yPos"]) * 16
+        if let Tag.Compound(maps) = m.find("Heightmaps") {
+            if let Tag.LongArray(data) = maps.find("OCEAN_FLOOR") {
+                for h in unpacked(data, 9, 256) { c.floor.push(i32(h) + lowest) }
+            }
+        }
+        let Tag.List(sections) = m["sections"] else continue
+        for s in sections {
+            let Tag.Compound(section) = s else continue
+            let given = section.find("block_states") else continue
+            let Tag.Compound(states) = given else continue
+            let Tag.List(palette) = states["palette"] else continue
+            var numbers = List<u16>()
+            for p in palette {
+                match p {
+                    Tag.String(name) => numbers.push(b.number(name)),
+                    Tag.Compound(one) => {
+                        let id = one.find("id") else panic("a state without a name")
+                        let Tag.String(name) = id else panic("a state without a name")
+                        numbers.push(b.number(name))
+                    },
+                    _ => panic("a state that's neither"),
+                }
+            }
+            var all = List<u16>()
+            if let Tag.LongArray(data) = states.find("data") {
+                var bits = 4u32
+                while (1usize << usize(bits)) < numbers.len() { bits += 1 }
+                for i in unpacked(data, bits, 4096) { all.push(numbers[usize(i)]) }
+            } else {
+                for _ in 0..4096 { all.push(numbers[0]) }
+            }
+            c.sections.insert(number_of(section["Y"]), all)
+        }
+        b.columns.insert((cx, cz), c)
+    }
+}
+
+fn read_world(folder: String) -> Blocks {
+    var b = Blocks { names: List<String>(), numbers: Map<String, u16>(), columns: Map<(i32, i32), Column>() }
+    var files = fs.list(folder)!
+    files.sort()
+    for name in files {
+        if name.ends_with(".mca") { read_region(mut b, "{folder}/{name}") }
+    }
+    println("{folder}: {b.columns.len()} whole chunks")
+    return b
+}
+
+fn most_first(counts: Map<String, i64>) -> List<(i64, String)> {
+    var out = List<(i64, String)>()
+    for (k, n) in counts { out.push((n, k.copy())) }
+    out.sort()
+    out.reverse()
+    return out
+}
+
+fn diff(args: List<String>) {
+    let a = read_world(args[1].copy())
+    let b = read_world(args[2].copy())
+    var same = Map<String, String>()
+    for r in args[3..] {
+        let cut = r.find("=") ?? panic("{r} isn't OLD=NEW")
+        same.insert(r[..cut].copy(), r[cut + 1..].copy())
+    }
+    var counts = Map<String, i64>()
+    var chunks = 0
+    var differ = 0
+    var blocks = 0i64
+    for (at, one) in a.columns {
+        let two = b.columns.find(at) else continue
+        chunks += 1
+        var any = false
+        for (y, ours) in one.sections {
+            let theirs = two.sections.find(y) else continue
+            for i in 0usize..4096 {
+                let given = a.names[usize(ours[i])].copy()
+                let name = if let other = same.find(given) { other.copy() } else { given }
+                blocks += 1
+                if name == b.names[usize(theirs[i])] { continue }
+                any = true
+                let key = "{name} is {b.names[usize(theirs[i])]}"
+                counts.insert(key.copy(), (counts.get(key) ?? 0) + 1)
+            }
+        }
+        if any { differ += 1 }
+    }
+    println("{chunks} chunks, {differ} of them differ, {blocks} blocks")
+    for (n, k) in most_first(counts) { println("{n} {k}") }
+}
+
+// Layered ores
+
+/// `WorldgenRandom` of a `XoroshiroRandomSource`.
+struct Random {
+    low: u64
+    high: u64
+}
+
+fn mixed(n: u64) -> u64 {
+    let a = (n ^ (n >> 30)).wrapping_mul(0xBF58476D1CE4E5B9)
+    let b = (a ^ (a >> 27)).wrapping_mul(0x94D049BB133111EB)
+    return b ^ (b >> 31)
+}
+
+impl Random {
+    fn new(seed: i64) -> Random {
+        let low = u64.wrap(seed) ^ 0x6A09E667F3BCC909
+        return Random { low: mixed(low), high: mixed(low.wrapping_add(0x9E3779B97F4A7C15)) }
+    }
+
+    fn long(mut self) -> u64 {
+        let (a, b) = (self.low, self.high)
+        let out = a.wrapping_add(b).rotate_left(17).wrapping_add(a)
+        let c = b ^ a
+        self.low = a.rotate_left(49) ^ c ^ (c << 21)
+        self.high = c.rotate_left(28)
+        return out
+    }
+}
+
+impl Bits for Random {
+    fn next(mut self, bits: i32) -> i32 { return i32.wrap(self.long() >> u64.wrap(64 - bits)) }
+}
+
+// `BitRandomSource.nextLong`.
+fn next_long(r: mut Random) -> i64 {
+    let upper = i64(r.next(32)) << 32
+    return upper.wrapping_add(i64(r.next(32)))
+}
+
+/// The port's world as it was before the feature: stone everywhere.
+struct Over {
+    random: Random
+    blocks: Shared<Blocks>
+    stone: u32
+    placed: List<(i32, i32, i32, u32)>
+}
+
+impl Bits for Over {
+    fn next(mut self, bits: i32) -> i32 { return self.random.next(bits) }
+}
+
+impl Site for Over {
+    fn ocean_floor(self, x: i32, z: i32) -> i32 {
+        let c = self.blocks.value.columns.find((x >> 4, z >> 4)) else return i32.MIN
+        return c.floor[usize.wrap((z & 15) << 4 | (x & 15))]
+    }
+
+    fn inside(self, y: i32) -> bool { return self.blocks.value.names.len() > 0 and y >= -64 and y < 320 }
+
+    fn may_write(self, x: i32, y: i32, z: i32) -> bool {
+        _ = (x, z)
+        return self.inside(y)
+    }
+
+    fn state(self, x: i32, y: i32, z: i32) -> u32 {
+        _ = (x, y, z)
+        return self.stone
+    }
+
+    fn put(mut self, x: i32, y: i32, z: i32, state: u32) { self.placed.push((x, y, z, state)) }
+
+    fn in_tag(self, block: u32, tag: String) -> bool {
+        return block == block_of(self.stone) and (tag == "minecraft:stone_ore_replaceables" or tag == "minecraft:base_stone_nether")
+    }
+}
+
+struct Placing {
+    rarity: i32
+    lowest: i32
+    highest: i32
+}
+
+// What the feature puts down as the chunk's decorated, were it the `index`th of the step.
+fn placed(blocks: Shared<Blocks>, ore: LayeredOre, p: Placing, seed: i64, index: i64, cx: i32, cz: i32) -> List<(i32, i32, i32, u32)> {
+    var first = Random.new(seed)
+    let x_scale = next_long(mut first) | 1
+    let z_scale = next_long(mut first) | 1
+    let decoration = i64(cx << 4).wrapping_mul(x_scale).wrapping_add(i64(cz << 4).wrapping_mul(z_scale)) ^ seed
+    var r = Random.new(decoration.wrapping_add(index).wrapping_add(10000 * 6))
+    if next_float(mut r) >= 1.0 / f32.nearest(p.rarity) { return [] }
+    let x = (cx << 4) + next_int(mut r, 16)
+    let z = (cz << 4) + next_int(mut r, 16)
+    let y = next_int(mut r, p.highest - p.lowest + 1) + p.lowest
+    var site = Over { random: r, blocks: blocks.copy(), stone: default_state(block_named(String("minecraft:stone"))!), placed: List<(i32, i32, i32, u32)>() }
+    _ = place(mut site, ore, x, y, z)
+    return site.placed
+}
+
+fn mine(name: String) -> bool { return name.starts_with("create:") and not name.contains("zinc") }
+
+fn layers(args: List<String>) {
+    let world = Shared(read_world(args[1].copy()))
+    let seed = i64.parse(args[2]) ?? panic("{args[2]} isn't a seed")
+    let ore = read(fs.read_text(args[3])!!)!
+    let p = Placing { rarity: i32.parse(args[4])!, lowest: i32.parse(args[5])!, highest: i32.parse(args[6])! }
+    var best = (0i64, 0i64)
+    for index in 0i64..80 {
+        var right = 0i64
+        for (at, _) in world.value.columns {
+            for (x, y, z, s) in placed(world, ore, p, seed, index, at.0, at.1) {
+                if let b = world.value.at(x, y, z) { if mine(world.value.names[usize(b)]) and world.value.names[usize(b)] == block_name(block_of(s)) { right += 1 } }
+            }
+        }
+        if right > best.1 { best = (index, right) }
+    }
+    println("it's number {best.0} of its step")
+    var expected = Map<(i32, i32, i32), u32>()
+    var origins = Set<(i32, i32)>()
+    for (at, _) in world.value.columns {
+        for dx in -1..=1 {
+            for dz in -1..=1 { origins.insert((at.0 + dx, at.1 + dz)) }
+        }
+    }
+    for (cx, cz) in origins {
+        for (x, y, z, s) in placed(world, ore, p, seed, best.0, cx, cz) { expected.insert((x, y, z), s) }
+    }
+    var counts = Map<String, i64>()
+    var right = 0i64
+    for ((x, y, z), s) in expected {
+        let b = world.value.at(x, y, z) else continue
+        let name = world.value.names[usize(b)].copy()
+        let want = block_name(block_of(s))
+        if name == want {
+            right += 1
+            continue
+        }
+        if not mine(want) and not mine(name) { continue }
+        counts.insert("{want} is {name}", (counts.get("{want} is {name}") ?? 0) + 1)
+    }
+    var missed = 0i64
+    for (at, c) in world.value.columns {
+        for (sy, all) in c.sections {
+            for i in 0..4096 {
+                if not mine(world.value.names[usize(all[usize.wrap(i)])]) { continue }
+                let place_of = (at.0 << 4 | (i & 15), sy << 4 | (i >> 8), at.1 << 4 | ((i >> 4) & 15))
+                if not expected.contains(place_of) { missed += 1 }
+            }
+        }
+    }
+    println("{expected.len()} blocks placed, {right} of them there, {missed} of the mod's there that weren't placed")
+    for (n, k) in most_first(counts) { println("{n} {k}") }
+}
+
+fn main() {
+    let args = env.args()
+    if args.len() >= 3 and args[0] == "diff" { diff(args) } else if args.len() == 7 and args[0] == "layers" { layers(args) } else {
+        panic("worlds_diff.calx diff A B [OLD=NEW]... | layers REGION SEED FEATURE RARITY LOWEST HIGHEST")
+    }
+}

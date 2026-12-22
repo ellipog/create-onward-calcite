@@ -1,0 +1,22 @@
+# The zinc ore feature puts zinc ore in stone, and deepslate zinc ore in deepslate and in tuff far down.
+forceload add -16 -16 16 16
+tick 20
+fill -12 20 -12 12 44 12 minecraft:stone
+place feature create:zinc_ore 0 32 0
+expect Placed "create:zinc_ore" at 0, 32, 0
+fill -12 20 -12 12 44 12 minecraft:glass replace create:zinc_ore
+expect Successfully filled
+execute if blocks -12 20 -12 12 44 12 -12 20 -12 all
+fill -12 -40 -12 12 -16 12 minecraft:deepslate
+place feature create:zinc_ore 0 -28 0
+expect Placed "create:zinc_ore" at 0, -28, 0
+fill -12 -40 -12 12 -16 12 minecraft:glass replace create:deepslate_zinc_ore
+expect Successfully filled
+fill -12 -40 -12 12 -16 12 minecraft:tuff
+place feature create:zinc_ore 0 -28 0
+fill -12 -40 -12 12 -16 12 minecraft:glass replace create:deepslate_zinc_ore
+expect Successfully filled
+# There's none in dirt.
+fill -12 20 -12 12 44 12 minecraft:dirt
+place feature create:zinc_ore 0 32 0
+expect failed

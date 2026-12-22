@@ -1,0 +1,342 @@
+/// `LayeredOreFeature`, the feature type `create:layered_ore`: balls of stone in layers, the striated
+/// ores. It places them as a chunk is decorated, on a chunk worker, so there's no `World` here: what
+/// it reads and writes goes through `Site`.
+module worlds.layered_ore
+
+import core.state.{block_named, block_of, is_air, tag_state}
+import std.json.{Json, parse}
+import std.java.math.{cbrt}
+import std.nbt.{Tag}
+import worlds.random.{Bits, Simplex, between, cos, next_float, next_int, sin}
+
+const MAX_LAYER_DISPLACEMENT: f32 = 1.75
+const LAYER_NOISE_FREQUENCY: f32 = 0.125
+const MAX_RADIAL_THRESHOLD_REDUCTION: f32 = 0.25
+const RADIAL_NOISE_FREQUENCY: f32 = 0.125
+/// `Mth.TWO_PI`.
+const TWO_PI: f32 = 6.2831855
+
+/// The chunks being decorated, with the random the feature draws from.
+pub interface Site {
+    /// `getHeight(OCEAN_FLOOR_WG, x, z)`.
+    fn ocean_floor(self, x: i32, z: i32) -> i32
+    /// Whether there are blocks at a height: `isOutsideBuildHeight`, the other way around.
+    fn inside(self, y: i32) -> bool
+    /// `ensureCanWrite`.
+    fn may_write(self, x: i32, y: i32, z: i32) -> bool
+    /// The state in its section; air outside the world.
+    fn state(self, x: i32, y: i32, z: i32) -> u32
+    /// Puts a state in its section, and nothing else: no heightmaps, no updates.
+    fn put(mut self, x: i32, y: i32, z: i32, state: u32)
+    fn in_tag(self, block: u32, tag: String) -> bool
+}
+
+/// A `RuleTest`.
+pub enum Rule {
+    Always
+    Block(u32)
+    State(u32)
+    RandomBlock(u32, f32)
+    RandomState(u32, f32)
+    Tagged(String)
+    Height(i32, i32)
+    Not(List<Rule>)
+    AllOf(List<Rule>)
+    AnyOf(List<Rule>)
+}
+
+/// `BlockReplacement`.
+pub struct Replacement {
+    pub target: Rule
+    pub state: u32
+}
+
+/// `LayerPattern.Layer`.
+pub struct Layer {
+    pub targets: List<List<Replacement>>
+    pub least: i32
+    pub most: i32
+    pub weight: i32
+}
+
+/// The feature, as its JSON has it.
+pub struct LayeredOre {
+    pub patterns: List<List<Layer>>
+    pub size: i32
+    pub discard: f32
+}
+
+// `ResolvedLayerEntry`: which layer of the pattern, how far out it goes, where it starts.
+struct Resolved {
+    layer: usize
+    radial: f32
+    start: f32
+}
+
+// Reading
+
+/// `LayeredOreFeature.CODEC`.
+pub fn read(text: String) -> LayeredOre ! String {
+    let given = match parse(text) {
+        ok(json) => json,
+        err(e) => fail "{e}",
+    }
+    var patterns = List<List<Layer>>()
+    for pattern in try list_of(given, "layer_patterns") {
+        var layers = List<Layer>()
+        for l in try items_of(pattern) { layers.push(try read_layer(l)) }
+        patterns.push(layers)
+    }
+    let size = try int_of(given, "size", 0, 64)
+    let discard = try float_of(given, "discard_chance_on_air_exposure")
+    if not (discard >= 0.0 and discard <= 1.0) { fail "discard_chance_on_air_exposure isn't from 0 to 1: {discard}" }
+    return LayeredOre { patterns: patterns, size: size, discard: discard }
+}
+
+fn read_layer(l: Json) -> Layer ! String {
+    var targets = List<List<Replacement>>()
+    for all in try list_of(l, "targets") {
+        var choices = List<Replacement>()
+        for r in try items_of(all) {
+            let target = r.get("target") else fail "No key target"
+            let state = r.get("state") else fail "No key state"
+            choices.push(Replacement { target: try read_rule(target), state: try read_state(state) })
+        }
+        targets.push(choices)
+    }
+    return Layer {
+        targets: targets,
+        least: try int_of(l, "min_size", 0, i32.MAX),
+        most: try int_of(l, "max_size", 0, i32.MAX),
+        weight: try int_of(l, "weight", 0, i32.MAX),
+    }
+}
+
+fn read_rule(r: Json) -> Rule ! String {
+    let kind = try text_of(r, "predicate_type")
+    return match kind.trim_prefix("minecraft:") {
+        "always_true" => Rule.Always,
+        "block_match" => Rule.Block(try block_in(r)),
+        "blockstate_match" => Rule.State(try state_in(r)),
+        "random_block_match" => Rule.RandomBlock(try block_in(r), try float_of(r, "probability")),
+        "random_blockstate_match" => Rule.RandomState(try state_in(r), try float_of(r, "probability")),
+        "tag_match" => Rule.Tagged(try text_of(r, "tag")),
+        "height_match" => Rule.Height(try int_of(r, "min_inclusive", i32.MIN, i32.MAX), try int_of(r, "max_inclusive", i32.MIN, i32.MAX)),
+        "not" => {
+            let one = r.get("rule") else fail "No key rule"
+            Rule.Not([try read_rule(one)])
+        },
+        "all_of" => Rule.AllOf(try rules_in(r)),
+        "any_of" => Rule.AnyOf(try rules_in(r)),
+        _ => fail "There's no rule test {kind}",
+    }
+}
+
+fn rules_in(r: Json) -> List<Rule> ! String {
+    var out = List<Rule>()
+    for one in try list_of(r, "rules") { out.push(try read_rule(one)) }
+    return out
+}
+
+fn block_in(r: Json) -> u32 ! String {
+    let name = try text_of(r, "block")
+    let block = block_named(name) else fail "There's no block {name}"
+    return block
+}
+
+fn state_in(r: Json) -> u32 ! String {
+    let given = r.get("block_state") else fail "No key block_state"
+    return try read_state(given)
+}
+
+// `BlockState.CODEC`: an ID, or that with its properties.
+fn read_state(given: Json) -> u32 ! String {
+    let name = if let id = given.as_str() { id.copy() } else { try text_of(given, "id") }
+    if block_named(name) == none { fail "There's no block {name}" }
+    var m = LinkedMap<String, Tag>()
+    m.insert("id", Tag.String(name))
+    if let Json.Object(all) = given.get("properties") ?? Json.Null {
+        var values = LinkedMap<String, Tag>()
+        for (k, v) in all { values.insert(k.copy(), Tag.String(v.as_str() ?? String())) }
+        m.insert("properties", Tag.Compound(values))
+    }
+    return tag_state(Tag.Compound(m))
+}
+
+fn items_of(given: Json) -> List<Json> ! String {
+    let Json.Array(all) = given else fail "Not a list: {given}"
+    return all.copy()
+}
+
+fn list_of(given: Json, key: str) -> List<Json> ! String {
+    let found = given.get(key) else fail "No key {key}"
+    return try items_of(found)
+}
+
+fn text_of(given: Json, key: str) -> String ! String {
+    let found = given.get(key) else fail "No key {key}"
+    let s = found.as_str() else fail "{key} isn't a string: {found}"
+    return s.copy()
+}
+
+fn int_of(given: Json, key: str, least: i32, most: i32) -> i32 ! String {
+    let found = given.get(key) else fail "No key {key}"
+    let n = found.as_i64() else fail "{key} isn't a number: {found}"
+    if n < i64(least) or n > i64(most) { fail "{key} isn't from {least} to {most}: {n}" }
+    return i32.wrap(n)
+}
+
+fn float_of(given: Json, key: str) -> f32 ! String {
+    let found = given.get(key) else fail "No key {key}"
+    let n = found.as_f64() else fail "{key} isn't a number: {found}"
+    return f32.nearest(n)
+}
+
+// Placing
+
+// `RuleTest.test`.
+fn passes<S: Site + Bits>(site: mut S, rule: Rule, state: u32, y: i32) -> bool {
+    match rule {
+        Rule.Always => return true,
+        Rule.Block(b) => return block_of(state) == b,
+        Rule.State(s) => return state == s,
+        Rule.RandomBlock(b, chance) => return block_of(state) == b and next_float(mut site) < chance,
+        Rule.RandomState(s, chance) => return state == s and next_float(mut site) < chance,
+        Rule.Tagged(tag) => return site.in_tag(block_of(state), tag),
+        Rule.Height(least, most) => return least <= y and y <= most,
+        Rule.Not(one) => return not passes(mut site, one[0], state, y),
+        Rule.AllOf(all) => {
+            for r in all {
+                if not passes(mut site, r, state, y) { return false }
+            }
+            return true
+        },
+        Rule.AnyOf(all) => {
+            for r in all {
+                if passes(mut site, r, state, y) { return true }
+            }
+            return false
+        },
+    }
+}
+
+// `LayerPattern.rollNext`: a layer other than the last one.
+fn roll_next<S: Site + Bits>(site: mut S, layers: List<Layer>, last: usize?) -> usize? {
+    var total = 0
+    for i in 0..layers.len() {
+        if last != some(i) { total += layers[i].weight }
+    }
+    if total <= 0 { return none }
+    var rolled = next_int(mut site, total)
+    for i in 0..layers.len() {
+        if last == some(i) { continue }
+        rolled -= layers[i].weight
+        if rolled < 0 { return some(i) }
+    }
+    return none
+}
+
+// `AbstractOreFeature.isAdjacentToAir`.
+fn beside_air<S: Site + Bits>(site: S, x: i32, y: i32, z: i32) -> bool {
+    return is_air(site.state(x, y - 1, z)) or is_air(site.state(x, y + 1, z)) or is_air(site.state(x, y, z - 1)) or is_air(site.state(x, y, z + 1)) or
+        is_air(site.state(x - 1, y, z)) or is_air(site.state(x + 1, y, z))
+}
+
+// `canPlaceOre`.
+fn may_place<S: Site + Bits>(site: mut S, r: Replacement, state: u32, discard: f32, x: i32, y: i32, z: i32) -> bool {
+    if not passes(mut site, r.target, state, y) { return false }
+    // `shouldSkipAirCheck`.
+    if discard <= 0.0 { return true }
+    if discard < 1.0 and next_float(mut site) >= discard { return true }
+    return not beside_air(site, x, y, z)
+}
+
+// `Collections.binarySearch` of the starts, then the layer a value is in.
+fn layer_at(layers: List<Resolved>, value: f32) -> usize {
+    var low = 0i32
+    var high = i32.wrap(layers.len()) - 1
+    while low <= high {
+        let middle = (low + high) >> 1
+        let start = layers[usize.wrap(middle)].start
+        if start < value { low = middle + 1 } else if start > value { high = middle - 1 } else { return usize.wrap(middle) }
+    }
+    return usize.wrap(low - 1)
+}
+
+/// `place`: whether it put any block down.
+pub fn place<S: Site + Bits>(site: mut S, ore: LayeredOre, x0: i32, y0: i32, z0: i32) -> bool {
+    if ore.patterns.is_empty() { return false }
+    let pattern = usize.wrap(next_int(mut site, i32.wrap(ore.patterns.len())))
+    let size = f32.nearest(ore.size + 1)
+    let radius = f32.nearest(ore.size) * 0.5
+    let bound = i32.saturate(radius.ceil()) - 1
+    if y0 >= site.ocean_floor(x0, z0) { return false }
+
+    var rolled = List<(usize, f32)>()
+    var total: f32 = 0.0
+    var last: usize? = none
+    while total < size {
+        let next = roll_next(mut site, ore.patterns[pattern], last) else return false
+        let (least, most) = (ore.patterns[pattern][next].least, ore.patterns[pattern][next].most)
+        let thick = f32.nearest(next_int(mut site, most - least + 1) + least)
+        rolled.push((next, thick))
+        total += thick
+        last = some(next)
+    }
+    var layers = List<Resolved>()
+    var reached = -(total - size) * next_float(mut site)
+    for (layer, thick) in rolled {
+        let start = if layers.is_empty() { -f32.INFINITY } else { reached * (2.0 / size) - 1.0 }
+        reached += thick
+        if reached < 0.0 { continue }
+        let radial = between(mut site, 0.5, 1.0)
+        layers.push(Resolved { layer: layer, radial: radial, start: start })
+    }
+
+    // Which way they're stacked, rather up than sideways.
+    let gy = f32.nearest(cbrt(f64(between(mut site, -1.0, 1.0))))
+    let flat = (1.0 - gy * gy).sqrt()
+    let theta = next_float(mut site) * TWO_PI
+    let gx = cos(f64(theta)) * flat
+    let gz = sin(f64(theta)) * flat
+    let displacement = Simplex.new(mut site)
+    let thresholds = Simplex.new(mut site)
+
+    var placed = false
+    for bz in -bound..=bound {
+        let dz = f32.nearest(bz) * (1.0 / radius)
+        if dz * dz > 1.0 { continue }
+        for bx in -bound..=bound {
+            let dx = f32.nearest(bx) * (1.0 / radius)
+            if dz * dz + dx * dx > 1.0 { continue }
+            for by in -bound..=bound {
+                let dy = f32.nearest(by) * (1.0 / radius)
+                let far = dz * dz + dx * dx + dy * dy
+                if far > 1.0 or not site.inside(y0 + by) { continue }
+                let (x, y, z) = (x0 + bx, y0 + by, z0 + bz)
+                let ramp = gx * dx + gy * dy + gz * dz + scaled(displacement, x, y, z, LAYER_NOISE_FREQUENCY) * (MAX_LAYER_DISPLACEMENT / size)
+                let at = layer_at(layers, ramp)
+                if far > layers[at].radial { continue }
+                let least = 1.0 - MAX_RADIAL_THRESHOLD_REDUCTION
+                // `Mth.map` from -1..1 to least..1.
+                let threshold = least + (scaled(thresholds, x, y, z, RADIAL_NOISE_FREQUENCY) + 1.0) / 2.0 * (1.0 - least)
+                if far > layers[at].radial * threshold { continue }
+                let choices = ore.patterns[pattern][layers[at].layer].targets.len()
+                let choice = if choices == 1 { 0usize } else { usize.wrap(next_int(mut site, i32.wrap(choices))) }
+                if not site.may_write(x, y, z) { continue }
+                let state = site.state(x, y, z)
+                for r in ore.patterns[pattern][layers[at].layer].targets[choice] {
+                    if not may_place(mut site, r, state, ore.discard, x, y, z) or is_air(r.state) { continue }
+                    site.put(x, y, z, r.state)
+                    placed = true
+                    break
+                }
+            }
+        }
+    }
+    return placed
+}
+
+fn scaled(noise: Simplex, x: i32, y: i32, z: i32, by: f32) -> f32 {
+    return noise.get(f64(f32.nearest(x) * by), f64(f32.nearest(y) * by), f64(f32.nearest(z) * by))
+}
