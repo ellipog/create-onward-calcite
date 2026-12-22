@@ -1,0 +1,55 @@
+/// `TrackObserverBlock` and `TrackObserverBlockEntity`.
+module trains.observer
+
+import core.level.{place_of, set_block}
+import core.pos.{Pos}
+import core.state.{on, with_flag}
+import core.types.{Be}
+import core.values.{add_filter, filter_item}
+import core.world.{BlockClass, Filter, KindClass, World}
+import data.trains.{OBSERVER}
+import gen.blocks
+import gen.ids
+import gen.props
+import trains.graph.{graph_at}
+import trains.groups.{wake_trains_along}
+import trains.target.{add_aim, point_of, transform}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.TRACK_OBSERVER)] = BlockClass { signals: some(signals), wrenchable: true }
+    w.kinds[usize(ids.BLOCK_ENTITY_TRACK_OBSERVER)] = KindClass {
+        known: true,
+        create: some(create),
+        tick: some(tick),
+        value_changed: some(filter_changed),
+        transform: some(transform),
+    }
+}
+
+fn create(w: mut World, be: Be) {
+    add_aim(mut w, be, OBSERVER)
+    add_filter(mut w, be, Filter {})
+}
+
+fn signals(w: mut World, _l: usize, _p: Pos, s: u32) -> (u32, u32) {
+    w.same()
+    return (if on(s, props.POWERED) { 0xFFFFFF } else { 0 }, 0)
+}
+
+// `setFilterAndNotify`.
+fn filter_changed(w: mut World, be: Be, _: u32) {
+    let p = point_of(w, be) else return
+    w.trains.points[p].filter = filter_item(w, be)
+    w.trains.changed = true
+    let ends = w.trains.points[p].edge
+    if let g = graph_at(w, ends.0) { wake_trains_along(mut w, g, ends) }
+}
+
+fn tick(w: mut World, be: Be) {
+    let seen = if let p = point_of(w, be) { w.trains.points[p].activated > 0 } else { false }
+    let s = w.bes[be].state
+    if on(s, props.POWERED) == seen { return }
+    let (l, p) = place_of(w, be)
+    _ = set_block(mut w, l, p, with_flag(s, props.POWERED, seen))
+    if let f = w.links.displays_changed { f(mut w, l, p) }
+}

@@ -12,8 +12,10 @@ pub struct Bracket {
 
 pub struct Decoration {
     pub brackets: Slab<Bracket>
+    /// `DoorControlBehaviour`: which doors open, by its `DOORS_...` of `core.doors`.
+    pub door_controls: Slab<u8>
 }
 
 impl Decoration {
-    pub fn new() -> Decoration { return Decoration { brackets: Slab.new() } }
+    pub fn new() -> Decoration { return Decoration { brackets: Slab.new(), door_controls: Slab.new() } }
 }

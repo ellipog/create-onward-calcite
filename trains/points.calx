@@ -11,8 +11,9 @@ import core.world.{World}
 import data.trains.{CROSS_SIGNAL, ENTRY_SIGNAL, INVALID, Loc, OBSERVER, OVERWORLD, POINT_KINDS, Palette, Point, PointH, Port, RED, SIGNAL, STATION, SignalSide}
 import std.nbt.{Tag}
 
-const TYPES: [str; 2] = ["entry_signal", "cross_signal"]
-const STATES: [str; 4] = ["red", "yellow", "green", "invalid"]
+/// The names of `SignalType` and `SignalState`.
+pub const TYPES: [str; 2] = ["entry_signal", "cross_signal"]
+pub const STATES: [str; 4] = ["red", "yellow", "green", "invalid"]
 const TILES: [str; 2] = ["Tiles1", "Tiles2"]
 const GROUPS: [str; 2] = ["Group1", "Group2"]
 const UPDATES: [str; 2] = ["Update1", "Update2"]

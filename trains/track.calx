@@ -3,17 +3,21 @@
 /// invisible blocks under curves that keep other blocks out of the way.
 module trains.track
 
+import calcite.{SOUND_SOURCE_BLOCKS}
 import core.assist.{with_water}
-import core.bytes.{Writer}
-import core.effects.{block_particle, particles}
+import core.bytes.{Reader, Writer}
+import core.effects.{block_particle, particles, sound_at, sound_named}
 import core.entity.{handles, spawn_item}
 import core.level.{alive, be_of, break_block, changed, host, notify, place_of, remove_block, schedule, set_block, set_lazy_rate, state}
 import core.nbt.{Nbt}
-import core.player.{give, send_payload}
+import core.placing.{sounds_of}
+import core.player.{creative, give, reaches, send_payload}
 import core.pos.{Pos, Vec3, Y}
+import core.sounds
 import core.stack.{block_in_tag}
 import core.state.{block_of, default_state, fluid, is, on, replaceable, with_flag}
 import core.types.{Be, Stack}
+import core.values.{configured}
 import core.world.{BlockClass, KindClass, World}
 import data.contraptions.{Transform}
 import data.curve.{Curve, atan2, read_curve}
@@ -46,6 +50,7 @@ pub fn register(w: mut World) {
     }
     w.blocks[usize(blocks.FAKE_TRACK)] = BlockClass { random_tick: some(wear) }
     w.kinds[usize(ids.BLOCK_ENTITY_FAKE_TRACK)] = KindClass { known: true, create: some(create_fake), free: some(free_fake) }
+    w.packets.insert("create:destroy_curved_track", break_packet)
 }
 
 fn create(w: mut World, be: Be) {
@@ -323,8 +328,8 @@ pub fn merge(w: mut World, be: Be, n: Nbt) {
     schedule(w, l, p, 1)
 }
 
-// `applyWithoutOffsetUncentered`.
-fn turned(t: Transform, v: Vec3) -> Vec3 {
+/// `applyWithoutOffsetUncentered`.
+pub fn turned(t: Transform, v: Vec3) -> Vec3 {
     let m = if t.mirror == 1 { Vec3.new(v.x, v.y, -v.z) } else if t.mirror == 2 { Vec3.new(-v.x, v.y, v.z) } else { v }
     return if t.axis < 0 { m } else { m.rotated(f64(t.angle), t.axis) }
 }
@@ -463,4 +468,34 @@ pub fn undo_smoothing(w: mut World, be: Be) {
     notify(mut w, be)
     w.trains.tracks.at[at].handles = none
     _ = rail_added(mut w, l, p, s)
+}
+
+// `AllHandle.onCurvedTrackDestroy`: someone mines a curve, or takes it up with a wrench.
+fn break_packet(w: mut World, player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let (p, target, heard_at, wrenched) = (r.pos(), r.pos(), r.pos(), r.bool())
+    let most = f64(w.config.max_track_placement_length)
+    let be = configured(mut w, player, p, most + 16.0) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_TRACK { return }
+    changed(mut w, be)
+    if not reaches(w, player, p, most * 4.0) { return }
+    let l = w.bes[be].level
+    var curve: Curve? = none
+    if let c = w.trains.tracks.at[w.bes[be].data].curves.find(target) { curve = some(c.copy()) }
+    remove_curve(mut w, be, target)
+    if let other = track_there(w, l, target) { remove_curve(mut w, other, p) }
+    let s = state(w, l, p)
+    rail_removed(mut w, l, p, s)
+    if wrenched {
+        let pitch = w.random_f32() * 0.5 + 0.5
+        sound_at(w, l, heard_at, sounds.WRENCH_REMOVE, 1.0, pitch)
+    }
+    let c = curve else return
+    if not creative(w, player) {
+        if wrenched { give_back(mut w, player, c) } else { drop_items(mut w, l, c) }
+    }
+    show_break(w, l, c)
+    let i = sounds_of(mut w, blocks.TRACK)
+    let set = w.sound_sets[i].copy()
+    sound_named(w, l, heard_at.center(), set.breaks, SOUND_SOURCE_BLOCKS, (set.volume + 1.0) / 2.0, set.pitch * 0.8)
 }

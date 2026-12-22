@@ -1,0 +1,47 @@
+/// `DoorControlBehaviour`: which doors of a train or an elevator open where it stops.
+module core.doors
+
+import core.level.{add_behaviour, behaviour, notify}
+import core.nbt.{Nbt}
+import core.pos.{EAST, NORTH, SOUTH, WEST}
+import core.types.{BEHAVIOUR_DOOR, Be}
+import core.world.{BehaviourClass, World}
+
+/// `DoorControl`, as it's saved and as it's sent, by its number.
+pub const DOORS: [str; 6] = ["all", "north", "east", "south", "west", "none"]
+pub const DOORS_ALL: u8 = 0
+pub const DOORS_NONE: u8 = 5
+
+pub fn register(w: mut World) { w.behaviours[usize(BEHAVIOUR_DOOR)] = BehaviourClass { free: some(free), write: some(write), read: some(read) } }
+
+/// `new DoorControlBehaviour`, in a kind's `create`.
+pub fn add_doors(w: mut World, be: Be) {
+    let at = w.decoration.door_controls.add(DOORS_ALL)
+    add_behaviour(mut w, be, BEHAVIOUR_DOOR, at)
+}
+
+/// `mode`.
+pub fn doors_of(w: World, be: Be) -> u8 { return if let at = behaviour(w, be, BEHAVIOUR_DOOR) { w.decoration.door_controls.at[at] } else { DOORS_NONE } }
+
+/// `set`.
+pub fn set_doors(w: mut World, be: Be, mode: u8) {
+    let at = behaviour(w, be, BEHAVIOUR_DOOR) else return
+    if w.decoration.door_controls.at[at] == mode or mode > DOORS_NONE { return }
+    w.decoration.door_controls.at[at] = mode
+    notify(mut w, be)
+}
+
+/// `matches`: whether a door that faces a side opens.
+pub fn opens(mode: u8, side: i32) -> bool {
+    if mode == DOORS_ALL { return true }
+    return (mode == 1 and side == NORTH) or (mode == 2 and side == EAST) or (mode == 3 and side == SOUTH) or (mode == 4 and side == WEST)
+}
+
+fn free(w: mut World, at: usize) { w.decoration.door_controls.give_back(at) }
+
+fn write(w: World, _: Be, at: usize, n: mut Nbt, _client: bool) { n.put_text("DoorControl", String(DOORS[usize(w.decoration.door_controls.at[at])])) }
+
+fn read(w: mut World, _: Be, at: usize, n: Nbt, _client: bool) {
+    let name = n.text("DoorControl")
+    w.decoration.door_controls.at[at] = u8.wrap(DOORS.position(|s| s == name) ?? 0)
+}

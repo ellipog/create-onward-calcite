@@ -1,0 +1,411 @@
+/// `TrackTargetingBehaviour`, which ties a signal, a station or an observer to a place on a track, and
+/// `TrackTargetingBlockItem`, with which that place is picked.
+module trains.target
+
+import core.awards.{award_player}
+import core.bytes.{Reader}
+import core.effects.{sound_at}
+import core.level.{add_behaviour, behaviour, changed, notify, place_of, send, state}
+import core.nbt.{Nbt}
+import core.placing.{place_item}
+import core.player.{creative, held, hint, hold, hand_slot, level_with, sneaking, view}
+import core.pos.{Pos, Vec3}
+import core.sounds
+import core.stack.{component, component_int, component_nbt, has_component, item_name, with_component, without_component}
+import core.state.{get, on, replaceable}
+import core.text.{colored, translate}
+import core.types.{BEHAVIOUR_TRACK_TARGET, Be, Stack}
+import core.values.{configured, filter_item}
+import core.world.{BehaviourClass, FAIL, ItemClass, MAIN_HAND, SUCCESS, Use, World}
+import data.contraptions.{Transform}
+import data.trains.{Aim, CROSS_SIGNAL, ENTRY_SIGNAL, OBSERVER, Point, PointH, SIGNAL, STATION, Spot}
+
+import gen.ids
+import gen.items
+import gen.props
+import std.nbt.{Tag}
+import trains.graph.{dim_of, direction_at, direction_of, edge_along, length_of, new_uuid, place_on, point_on}
+import trains.groups.{wake_trains_along}
+import trains.network.{add_point, graph_with, remove_everywhere}
+import trains.points.{new_point, read_kept}
+import trains.shapes.{axes_of, shape_of}
+import trains.track.{turned}
+import trains.walk.{curve_spot, is_track, nearest_axis, spot_at, track_at}
+
+const SELECTED: str = "create:track_targeting_item_selected_pos"
+const FACING: str = "create:track_targeting_item_selected_direction"
+const CURVE: str = "create:track_targeting_item_bezier"
+const DATA: str = "minecraft:block_entity_data"
+
+pub fn register(w: mut World) {
+    w.behaviours[usize(BEHAVIOUR_TRACK_TARGET)] = BehaviourClass {
+        tick: some(tick),
+        destroyed: some(destroyed),
+        free: some(free),
+        write: some(write),
+        read: some(read),
+        safe: true,
+    }
+    for item in [items.TRACK_SIGNAL, items.TRACK_STATION, items.TRACK_OBSERVER] { w.items[usize(item)] = ItemClass { use_on: some(use_on) } }
+    w.packets.insert("create:select_curved_track", select_packet)
+}
+
+// The behaviour
+
+/// `new TrackTargetingBehaviour`, in a kind's `create`.
+pub fn add_aim(w: mut World, be: Be, kind: u32) {
+    let id = new_uuid(mut w)
+    let at = w.trains.aims.add(Aim { kind: kind, id: id })
+    add_behaviour(mut w, be, BEHAVIOUR_TRACK_TARGET, at)
+}
+
+fn free(w: mut World, at: usize) { w.trains.aims.give_back(at) }
+
+fn aim_of(w: World, be: Be) -> usize { return behaviour(w, be, BEHAVIOUR_TRACK_TARGET)! }
+
+/// `getEdgePoint`.
+pub fn point_of(w: World, be: Be) -> PointH? {
+    let p = w.trains.aims.at[aim_of(w, be)].point else return none
+    return if w.trains.points.contains(p) { some(p) } else { none }
+}
+
+/// `getGlobalPosition`: the track it's on.
+pub fn track_of(w: World, be: Be) -> Pos { return w.trains.aims.at[aim_of(w, be)].track.plus(w.bes[be].pos) }
+
+/// `getTrackBlockState`.
+pub fn track_state(w: World, be: Be) -> u32 { return state(w, w.bes[be].level, track_of(w, be)) }
+
+/// `hasValidTrack`.
+pub fn has_track(w: World, be: Be) -> bool { return is_track(track_state(w, be)) }
+
+/// `getTargetDirection`: whether it's the positive one.
+pub fn faces_on(w: World, be: Be) -> bool { return w.trains.aims.at[aim_of(w, be)].positive }
+
+/// `determineGraphLocation`.
+pub fn spot_of(w: mut World, be: Be) -> Spot? {
+    let (l, p) = (w.bes[be].level, track_of(w, be))
+    let positive = faces_on(w, be)
+    let curve = w.trains.aims.at[aim_of(w, be)].curve
+    if let c = curve { return curve_spot(mut w, l, p, positive, c) }
+    let axis = axes_of(shape_of(state(w, l, p)))[0]
+    return spot_at(mut w, l, p, positive, axis)
+}
+
+/// `getPositionForMapMarker`.
+pub fn marker_of(w: World, be: Be) -> Pos {
+    let p = track_of(w, be)
+    let (target, segment) = w.trains.aims.at[aim_of(w, be)].curve else return p
+    let at = track_at(w, w.bes[be].level, p) else return p
+    let c = w.trains.tracks.at[at].curves.find(target) else return p
+    return c.at(f64(segment + 1) / (c.length * 2.0).floor()).block()
+}
+
+fn write(w: World, be: Be, at: usize, n: mut Nbt, client: bool) {
+    let aim = w.trains.aims.at[at].copy()
+    n.put_uuid("Id", aim.id)
+    n.put_pos("TargetTrack", aim.track)
+    n.put_bool("Ortho", aim.straight)
+    n.put_bool("TargetDirection", aim.positive)
+    if let v = aim.rotated { n.put_vec("RotatedAxis", v) }
+    if let v = aim.before { n.put_vec("PrevAxis", v) }
+    if not client {
+        if let kept = aim.kept { n.put_compound("Migrate", kept.copy()) }
+    }
+    if let (target, segment) = aim.curve { n.put_compound("Bezier", curve_nbt(target.minus(w.bes[be].pos), segment)) }
+}
+
+fn curve_nbt(target: Pos, segment: i32) -> Nbt {
+    var n = Nbt.new()
+    n.put_i32("Segment", segment)
+    n.put_pos("Key", target)
+    return n
+}
+
+fn read(w: mut World, be: Be, at: usize, n: Nbt, client: bool) {
+    let id = n.find_uuid("Id") ?? new_uuid(mut w)
+    let p = w.bes[be].pos
+    var aim = w.trains.aims.at[at].copy()
+    aim.id = id
+    aim.track = n.pos("TargetTrack")
+    aim.positive = n.bool("TargetDirection")
+    aim.straight = n.bool("Ortho")
+    if let v = n.find_vec("RotatedAxis") { aim.rotated = some(v) }
+    if let v = n.find_vec("PrevAxis") { aim.before = some(v) }
+    if let kept = n.find_compound("Migrate") { aim.kept = some(kept) }
+    if client { aim.point = none }
+    if let c = n.find_compound("Bezier") { aim.curve = some((c.pos("Key").plus(p), c.i32("Segment"))) }
+    w.trains.aims.at[at] = aim
+}
+
+fn tick(w: mut World, be: Be, at: usize) {
+    if point_of(w, be) != none { return }
+    let p = find_point(mut w, be, at)
+    w.trains.aims.at[at].point = p
+}
+
+// `createEdgePoint`: the point it had, one that's there already or a new one.
+fn find_point(w: mut World, be: Be, at: usize) -> PointH? {
+    let (kind, id) = (w.trains.aims.at[at].kind, w.trains.aims.at[at].id)
+    if w.trains.aims.at[at].kept == none {
+        if let (_, p) = graph_with(w, kind, id) { return some(p) }
+    }
+    if not has_track(w, be) { return none }
+    let spot = spot_of(mut w, be) else return none
+    let e = edge_along(w, spot.graph, spot.edge) else return none
+    let front = w.trains.aims.at[at].positive
+    let before = direction_at(w, e, spot.position) * (if front { -1.0 } else { 1.0 })
+    let straight = direction_of(w, e, true)
+    let across = [straight.x, straight.y, straight.z].filter(|v| v != 0.0).len()
+    w.trains.aims.at[at].before = some(before)
+    if let v = w.trains.aims.at[at].rotated {
+        w.trains.aims.at[at].rotated = none
+        if before.dot(v) < f64(-0.85f32) {
+            w.trains.aims.at[at].positive = not front
+            return none
+        }
+    }
+    let kept = w.trains.aims.at[at].kept.copy()
+    w.trains.aims.at[at].kept = none
+    w.trains.aims.at[at].straight = w.trains.aims.at[at].curve == none and across <= 1
+    // Only signals share a place, and only with signals.
+    for other in [SIGNAL, STATION, OBSERVER] {
+        let there = point_on(w, e, other, spot.position) else continue
+        if other != kind or kind != SIGNAL { return none }
+        came(mut w, be, there, front)
+        w.trains.aims.at[at].id = w.trains.points[there].id
+        notify(mut w, be)
+        return some(there)
+    }
+    var made = new_point(kind)
+    if let n = kept { read_kept(mut w, mut made, n) }
+    made.id = id
+    let as_found = front or kind != SIGNAL
+    made.edge = if as_found { spot.edge } else { (spot.edge.1, spot.edge.0) }
+    made.position = if as_found { spot.position } else { length_of(w, e) - spot.position }
+    let facts = facts_of(mut w, be, kind)
+    take_on(mut made, facts, front)
+    let p = add_point(mut w, spot.graph, made)
+    if kind == OBSERVER { wake_trains_along(mut w, spot.graph, spot.edge) }
+    send(mut w, be)
+    return some(p)
+}
+
+/// What a point takes over from its block.
+struct Facts {
+    pos: Pos
+    dim: u32
+    kind: u8? = none
+    power: bool = false
+    assembling: bool = false
+    filter: Stack
+}
+
+fn facts_of(w: mut World, be: Be, kind: u32) -> Facts {
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    let dim = dim_of(mut w, l)
+    var out = Facts { pos: p, dim: dim, filter: Stack.new(0, 0) }
+    if kind == SIGNAL {
+        out.kind = some(if get(s, props.TYPE) == props.TYPE_CROSS_SIGNAL { CROSS_SIGNAL } else { ENTRY_SIGNAL })
+        out.power = w.trains.signals.at[w.bes[be].data].power
+    }
+    if kind == STATION { out.assembling = on(s, props.ASSEMBLING) }
+    if kind == OBSERVER { out.filter = filter_item(w, be) }
+    return out
+}
+
+// `blockEntityAdded`.
+fn take_on(p: mut Point, f: Facts, front: bool) {
+    if p.kind == SIGNAL {
+        let i = if front { 0usize } else { 1usize }
+        if p.sides[i].blocks.is_empty() {
+            if let k = f.kind { p.sides[i].kind = k }
+        }
+        p.sides[i].blocks.insert(f.pos, f.power)
+        return
+    }
+    p.pos = some(f.pos)
+    p.dim = f.dim
+    if p.kind == STATION { p.assembling = f.assembling }
+    if p.kind == OBSERVER { p.filter = f.filter }
+}
+
+fn came(w: mut World, be: Be, p: PointH, front: bool) {
+    let kind = w.trains.points[p].kind
+    let facts = facts_of(mut w, be, kind)
+    if let point = mut w.trains.points.find(p) { take_on(mut point, facts, front) }
+    w.trains.changed = true
+}
+
+// `destroy`, with `blockEntityRemoved`.
+fn destroyed(w: mut World, be: Be, at: usize) {
+    let p = w.trains.aims.at[at].point else return
+    let where = w.bes[be].pos
+    if not w.trains.points.contains(p) { return }
+    let (kind, id) = (w.trains.points[p].kind, w.trains.points[p].id)
+    if kind == SIGNAL {
+        for i in 0usize..2 { _ = w.trains.points[p].sides[i].blocks.remove(where) }
+        w.trains.changed = true
+        if not w.trains.points[p].sides.all(|s| s.blocks.is_empty()) { return }
+    }
+    remove_everywhere(mut w, kind, id)
+}
+
+/// `TrackTargetingBehaviour.transform`, for the `transform` of its kinds.
+pub fn transform(w: mut World, be: Be, t: Transform) {
+    let id = new_uuid(mut w)
+    let p = w.bes[be].pos
+    let at = aim_of(w, be)
+    var aim = w.trains.aims.at[at].copy()
+    aim.id = id
+    aim.track = turned_block(t, aim.track)
+    if let v = aim.before { aim.rotated = some(turned(t, v)) }
+    if let (target, segment) = aim.curve { aim.curve = some((turned_block(t, target.minus(p)).plus(p), segment)) }
+    w.trains.aims.at[at] = aim
+    notify(mut w, be)
+}
+
+// `applyWithoutOffset` of a block.
+fn turned_block(t: Transform, p: Pos) -> Pos { return (turned(t, p.corner()) + Vec3.new(0.5, 0.5, 0.5)).block() }
+
+// The item
+
+// The kind of point an item's block is.
+fn kind_of_item(item: u32) -> u32 { return if item == items.TRACK_SIGNAL { SIGNAL } else if item == items.TRACK_STATION { STATION } else { OBSERVER } }
+
+fn is_aimed(item: u32) -> bool { return item == items.TRACK_SIGNAL or item == items.TRACK_STATION or item == items.TRACK_OBSERVER }
+
+fn cleared(w: mut World, s: Stack) -> Stack {
+    var out = s
+    for id in [SELECTED, FACING, CURVE] { out = without_component(mut w, out, id) }
+    return out
+}
+
+// `withGraphLocation`: what's wrong with a place, "" for nothing.
+fn overlap(w: mut World, l: usize, p: Pos, front: bool, curve: (Pos, i32)?, kind: u32) -> str {
+    let s = state(w, l, p)
+    if not is_track(s) { return "invalid" }
+    let axes = axes_of(shape_of(s))
+    if curve == none and axes.len() > 1 { return "no_junctions" }
+    let found = if let c = curve { curve_spot(mut w, l, p, front, c) } else { spot_at(mut w, l, p, front, axes[0]) }
+    let spot = found else return "invalid"
+    let e = edge_along(w, spot.graph, spot.edge) else return ""
+    for other in w.trains.edges[e].points {
+        let distance = (spot.position - place_on(w, other, e)).abs()
+        if distance > 0.75 { continue }
+        if w.trains.points[other].kind == SIGNAL and kind == SIGNAL and distance < 0.25 { continue }
+        return "occupied"
+    }
+    return ""
+}
+
+fn say(w: World, player: u64, what: str, color: str = "") {
+    let text = translate("create.track_target.{what}")
+    hint(w, player, if color == "" { text } else { colored(text, color) })
+}
+
+// `useOn`.
+fn use_on(w: mut World, u: Use) -> i32 {
+    let (l, p) = (u.level, u.pos)
+    if u.player == 0 { return FAIL }
+    if u.sneaking and has_component(w, u.stack, SELECTED) {
+        forget(mut w, u.player, u.hand, l, p, u.stack)
+        return SUCCESS
+    }
+    if is_track(u.state) {
+        let front = nearest_axis(u.state, view(u.yaw, u.pitch)).1
+        return if select(mut w, u.player, u.hand, u.stack, l, p, front, none, kind_of_item(u.stack.item)) { SUCCESS } else { FAIL }
+    }
+    if not has_component(w, u.stack, SELECTED) {
+        say(w, u.player, "missing", "red")
+        return FAIL
+    }
+    let target = component_nbt_pos(w, u.stack)
+    let to = if replaceable(u.state) { p } else { p.to(u.face) }
+    let curve = if has_component(w, u.stack, CURVE) { some(component_nbt(w, u.stack, CURVE)) } else { none }
+    if not target.closer_than(to, if curve == none { 16.0 } else { f64(w.config.max_track_placement_length + 16) }) {
+        say(w, u.player, "too_far", "red")
+        return FAIL
+    }
+    var data = Nbt.new()
+    // Its block entity's type has the same name.
+    data.put_text("id", item_name(u.stack.item))
+    data.put_bool("TargetDirection", (component_int(w, u.stack, FACING) ?? 0) != 0)
+    if let c = curve { data.put_compound("Bezier", curve_nbt(c.pos("curve_target").minus(to), c.i32("segment"))) }
+    data.put_pos("TargetTrack", target.minus(to))
+    let bare = cleared(mut w, u.stack)
+    hold(mut w, u.player, u.hand, bare)
+    var v = u
+    v.stack = with_component(mut w, bare, DATA, data.tag())
+    let done = place_item(mut w, v)
+    if done == FAIL { return FAIL }
+    if not creative(w, u.player) {
+        let left = held(mut w, u.player, u.hand)
+        let plain = without_component(mut w, left, DATA)
+        hold(mut w, u.player, u.hand, plain)
+    }
+    say(w, u.player, "success", "green")
+    if u.stack.item == items.TRACK_SIGNAL { award_player(w, u.player, "signal") }
+    return done
+}
+
+fn component_nbt_pos(w: World, s: Stack) -> Pos {
+    var n = Nbt.new()
+    if let t = component(w, s, SELECTED) { n.put("at", t) }
+    return n.pos("at")
+}
+
+// What's been picked is dropped.
+fn forget(w: mut World, player: u64, hand: i32, l: usize, p: Pos, s: Stack) {
+    say(w, player, "clear")
+    let bare = cleared(mut w, s)
+    hold(mut w, player, hand, bare)
+    sound_at(w, l, p, sounds.CONTROLLER_CLICK, 1.0, 0.5)
+}
+
+// A place is picked, where it can be.
+fn select(w: mut World, player: u64, hand: i32, s: Stack, l: usize, p: Pos, front: bool, curve: (Pos, i32)?, kind: u32) -> bool {
+    let wrong = overlap(mut w, l, p, front, curve, kind)
+    if wrong != "" {
+        say(w, player, wrong, "red")
+        sound_at(w, l, p, sounds.DENY, 0.5, 1.0)
+        return false
+    }
+    var at = Nbt.new()
+    at.put_pos("at", p)
+    var out = with_component(mut w, s, SELECTED, at.get("at")!)
+    out = with_component(mut w, out, FACING, Tag.Byte(if front { 1 } else { 0 }))
+    if let (target, segment) = curve {
+        var n = Nbt.new()
+        n.put_pos("curve_target", target)
+        n.put_i32("segment", segment)
+        out = with_component(mut w, out, CURVE, n.tag())
+    } else {
+        out = without_component(mut w, out, CURVE)
+    }
+    hold(mut w, player, hand, out)
+    say(w, player, "set")
+    sound_at(w, l, p, sounds.CONTROLLER_CLICK, 1.0, 1.0)
+    return true
+}
+
+// `AllHandle.onCurvedTrackSelection`: a place on a curve is picked.
+fn select_packet(w: mut World, player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let (p, target, front) = (r.pos(), r.pos(), r.bool())
+    let (segment, slot) = (r.varint(), r.varint())
+    let far = f64(w.config.max_track_placement_length + 16)
+    let be = configured(mut w, player, p, far) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_TRACK { return }
+    changed(mut w, be)
+    send(mut w, be)
+    if hand_slot(w, player, MAIN_HAND) != u32.wrap(slot) { return }
+    let s = held(mut w, player)
+    if not is_aimed(s.item) { return }
+    let l = level_with(mut w, player)
+    if sneaking(w, player) and has_component(w, s, SELECTED) {
+        forget(mut w, player, MAIN_HAND, l, p, s)
+        return
+    }
+    _ = select(mut w, player, MAIN_HAND, s, l, p, front, some((target, segment)), if s.item == items.TRACK_SIGNAL { SIGNAL } else { STATION })
+}

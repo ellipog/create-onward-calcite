@@ -6,6 +6,7 @@ import calcite.abi
 import belts.area as belt_area
 import contraptions.area as contraption_area
 import core.calls.{handle}
+import core.doors
 import core.menu
 import core.multi
 import core.recipes
@@ -48,6 +49,7 @@ fn create() -> dyn abi.LiveInstance {
     targets.register(mut w)
     multi.register(mut w)
     menu.register(mut w)
+    doors.register(mut w)
     // A click on a block goes to their hooks in this order, as `ServerClicks` has it: wrench and
     // clipboard, casing by hand, crafter edges, linked controllers, cogwheels.
     equipment_area.register(mut w)

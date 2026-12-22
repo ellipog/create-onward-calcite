@@ -4,6 +4,7 @@ module data.trains
 import core.nbt.{NIL, Nbt, Uuid}
 import core.pos.{Pos, Vec3}
 import core.types.{EMPTY, Slab, Stack}
+import data.contraptions.{Refusal}
 import data.curve.{Curve}
 import std.nbt.{Tag}
 
@@ -301,15 +302,13 @@ pub struct FoundBogey {
     pub at: i32
     /// Its block.
     pub kind: u32
-    pub upside_down: bool
 }
 
 /// `StationBlockEntity`.
 pub struct Station {
     pub failed: i32 = -1
-    /// `lastException`: what went wrong, and where.
-    pub problem: Tag? = none
-    pub problem_at: Pos? = none
+    /// `lastException`.
+    pub problem: Refusal? = none
     pub imminent: Uuid? = none
     pub present: bool = false
     pub backwards: bool = false
@@ -320,7 +319,7 @@ pub struct Station {
     pub old_color: i32 = 0
     pub direction: i32? = none
     pub length: i32 = 0
-    /// `bogeyLocations`, `bogeyTypes` and `upsideDownBogeys`, none till they're looked for.
+    /// `bogeyLocations` and `bogeyTypes`, none till they're looked for.
     pub bogeys: List<FoundBogey>? = none
 }
 

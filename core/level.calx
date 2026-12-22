@@ -345,13 +345,10 @@ fn settle_entity(w: mut World, l: usize, p: Pos, s: u32) {
     }
     let k = kind else return
     if let f = w.blocks[usize(block_of(s))].bare { if f(s) { return } }
-    if usize(k) >= KIND_COUNT or not w.kinds[usize(k)].known or block_of(state(w, l, p)) != block_of(s) or not wants_entity(w, s) { return }
+    if usize(k) >= KIND_COUNT or not w.kinds[usize(k)].known or block_of(state(w, l, p)) != block_of(s) { return }
     let be = make(mut w, l, p, s, k)
     send(mut w, be)
 }
-
-// Whether a state has a block entity, where its block can have one.
-fn wants_entity(w: World, s: u32) -> bool { return if let f = w.blocks[usize(block_of(s))].has_entity { f(s) } else { true } }
 
 /// A block entity in the level, with its behaviours, but nothing read yet.
 fn make(w: mut World, l: usize, p: Pos, s: u32, kind: u32) -> Be {
@@ -514,7 +511,7 @@ pub fn load(w: mut World, l: usize, p: Pos, s: u32) {
     if be_at(w, l, p) != none { return }
     let k = kind_of(block_of(s)) else return
     if let f = w.blocks[usize(block_of(s))].bare { if f(s) { return } }
-    if usize(k) >= KIND_COUNT or not w.kinds[usize(k)].known or not wants_entity(w, s) { return }
+    if usize(k) >= KIND_COUNT or not w.kinds[usize(k)].known { return }
     let be = make(mut w, l, p, s, k)
     let bytes = match w.ctx.live_block_entity_read(host(w, l), p.x, p.y, p.z) {
         ok(b) => b,

@@ -1,0 +1,84 @@
+/// `StandardBogeyBlock` and `StandardBogeyBlockEntity`: the wheels under trains before they're made into
+/// one. There's one style of them, `create:standard`.
+module trains.bogey
+
+import core.level.{changed, send}
+import core.nbt.{Nbt}
+import core.pos.{X, Z}
+import core.state.{block_of, copied, get, with}
+import core.types.{Be, Stack}
+import core.world.{BlockClass, KindClass, Need, World}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+
+/// `BOGEY_STYLE_KEY` and `UPSIDE_DOWN_KEY`.
+pub const STYLE: str = "BogeyStyle"
+pub const UPSIDE_DOWN: str = "UpsideDown"
+
+/// `getWheelPointSpacing`.
+pub const WHEEL_SPACING: f64 = 2.0
+
+pub fn register(w: mut World) {
+    for block in [blocks.SMALL_BOGEY, blocks.LARGE_BOGEY] {
+        w.blocks[usize(block)] = BlockClass {
+            wrenchable: true,
+            rotated: some(|s, _face| s),
+            turned: some(|s, turns| if turns % 2 == 0 { s } else { with(s, props.AXIS, if get(s, props.AXIS) == X { Z } else { X }) }),
+            needs: some(needs),
+        }
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_BOGEY)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        write: some(write),
+        read: some(read),
+    }
+}
+
+/// Whether a state's block is an `AbstractBogeyBlock`.
+pub fn is_bogey(s: u32) -> bool { return block_of(s) == blocks.SMALL_BOGEY or block_of(s) == blocks.LARGE_BOGEY }
+
+/// `getWheelRadius` of one's block.
+pub fn wheel_radius(block: u32) -> f64 { return (if block == blocks.LARGE_BOGEY { 12.5 } else { 6.5 }) / 16.0 }
+
+/// `getNextSize`.
+pub fn next_size(s: u32) -> u32 { return copied(s, if block_of(s) == blocks.SMALL_BOGEY { blocks.LARGE_BOGEY } else { blocks.SMALL_BOGEY }) }
+
+/// `createBogeyData`.
+pub fn new_data() -> Nbt {
+    var n = Nbt.new()
+    n.put_text(STYLE, "create:standard")
+    n.put_bool(UPSIDE_DOWN, false)
+    return n
+}
+
+/// `getBogeyData`.
+pub fn bogey_data(w: World, be: Be) -> Nbt { return w.trains.bogeys.at[w.bes[be].data].copy() }
+
+/// `setBogeyData`.
+pub fn set_bogey_data(w: mut World, be: Be, data: own Nbt) {
+    var n = data
+    if not n.has(STYLE) { n.put_text(STYLE, "create:standard") }
+    w.trains.bogeys.at[w.bes[be].data] = n
+    changed(mut w, be)
+    send(mut w, be)
+}
+
+fn needs(w: mut World, _s: u32, _be: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(items.RAILWAY_CASING) }])
+}
+
+fn create(w: mut World, be: Be) { w.bes[be].data = w.trains.bogeys.add(new_data()) }
+
+fn free(w: mut World, at: usize) { w.trains.bogeys.give_back(at) }
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) { n.put_compound("BogeyData", bogey_data(w, be)) }
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let data = n.find_compound("BogeyData") ?? new_data()
+    w.trains.bogeys.at[w.bes[be].data] = if data.has(STYLE) { data } else { new_data() }
+}

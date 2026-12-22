@@ -1,0 +1,154 @@
+/// `SignalBlock` and `SignalBlockEntity`.
+module trains.signal
+
+import core.level.{UPDATE_CLIENTS, be_of, notify, place_of, powered, schedule, set_block}
+import core.nbt.{Nbt}
+import core.player.{hint}
+import core.pos.{Pos}
+import core.state.{default_state, get, on, with, with_flag}
+import core.text.{translate}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, SUCCESS, Use, World}
+import data.trains.{CROSS_SIGNAL, ENTRY_SIGNAL, GREEN, INVALID, OVERLAY_DUAL, OVERLAY_RENDER, OVERLAY_SKIP, PointH, RED, SIGNAL, Signal, YELLOW}
+import gen.blocks
+import gen.ids
+import gen.props
+import trains.points.{STATES, TYPES}
+import trains.target.{add_aim, point_of, transform}
+
+const OVERLAYS: [str; 3] = ["render", "skip", "dual"]
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.TRACK_SIGNAL)] = BlockClass {
+        placement: some(place),
+        neighbor: some(neighbor),
+        tick: some(power_off),
+        wrenchable: true,
+        wrench: some(wrench),
+        analog: some(analog),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_TRACK_SIGNAL)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        write: some(write),
+        read: some(read),
+        transform: some(transform),
+    }
+}
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.trains.signals.add(Signal {})
+    add_aim(mut w, be, SIGNAL)
+}
+
+fn free(w: mut World, at: usize) { w.trains.signals.give_back(at) }
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let s = w.trains.signals.at[w.bes[be].data]
+    n.put_text("State", String(STATES[usize(s.state)]))
+    n.put_text("Overlay", String(OVERLAYS[usize(s.overlay)]))
+    n.put_bool("Power", s.power)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    let (state, overlay) = (n.text("State"), n.text("Overlay"))
+    w.trains.signals.at[at].state = u8.wrap(STATES.position(|s| s == state) ?? usize(RED))
+    w.trains.signals.at[at].overlay = u8.wrap(OVERLAYS.position(|s| s == overlay) ?? usize(OVERLAY_RENDER))
+    w.trains.signals.at[at].power = n.bool("Power")
+}
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_flag(default_state(blocks.TRACK_SIGNAL), props.POWERED, powered(w, u.level, u.pos))
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _block: u32, _from: Pos) {
+    let lit = on(s, props.POWERED)
+    if lit == powered(w, l, p) { return }
+    if lit { schedule(w, l, p, 4) } else { _ = set_block(mut w, l, p, with_flag(s, props.POWERED, true), UPDATE_CLIENTS) }
+}
+
+fn power_off(w: mut World, l: usize, p: Pos, s: u32) {
+    if on(s, props.POWERED) and not powered(w, l, p) { _ = set_block(mut w, l, p, with_flag(s, props.POWERED, false), UPDATE_CLIENTS) }
+}
+
+// `getTypeFor`: the side of the point a signal's type is on.
+fn side_with(w: World, p: PointH, at: Pos) -> usize { return if w.trains.points[p].sides[0].blocks.contains(at) { 0 } else { 1 } }
+
+// `onWrenched`: from an entry signal to a chain signal and back.
+fn wrench(w: mut World, u: Use) -> i32 {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_TRACK_SIGNAL) else return SUCCESS
+    let p = point_of(w, be) else {
+        if u.player != 0 { hint(w, u.player, translate("create.track_signal.cannot_change_mode")) }
+        return SUCCESS
+    }
+    let i = side_with(w, p, u.pos)
+    let kind = if w.trains.points[p].sides[i].kind == ENTRY_SIGNAL { CROSS_SIGNAL } else { ENTRY_SIGNAL }
+    w.trains.points[p].sides[i].kind = kind
+    if u.player != 0 { hint(w, u.player, translate("create.track_signal.mode_change.{TYPES[usize(kind)]}")) }
+    return SUCCESS
+}
+
+fn analog(w: mut World, l: usize, p: Pos, _: u32) -> i32 {
+    w.same()
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_TRACK_SIGNAL) else return 0
+    return if w.trains.signals.at[w.bes[be].data].state == RED { 15 } else { 0 }
+}
+
+// The block entity
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let p = point_of(w, be) else {
+        enter(mut w, be, INVALID)
+        show_overlay(mut w, be, OVERLAY_RENDER)
+        return
+    }
+    let (l, here) = place_of(w, be)
+    let s = w.bes[be].state
+    let lit = on(s, props.POWERED)
+    if w.trains.signals.at[at].power != lit {
+        w.trains.signals.at[at].power = lit
+        for i in 0usize..2 {
+            if w.trains.points[p].sides[i].blocks.contains(here) { w.trains.points[p].sides[i].blocks.insert(here, lit) }
+        }
+        notify(mut w, be)
+    }
+    let type_now = if w.trains.points[p].sides[side_with(w, p, here)].kind == CROSS_SIGNAL { props.TYPE_CROSS_SIGNAL } else { props.TYPE_ENTRY_SIGNAL }
+    if get(s, props.TYPE) != type_now { _ = set_block(mut w, l, here, with(s, props.TYPE, type_now)) }
+    var state = INVALID
+    var overlay = OVERLAY_SKIP
+    for i in 0usize..2 {
+        if state == INVALID and w.trains.points[p].sides[i].blocks.contains(here) { state = w.trains.points[p].sides[i].state }
+    }
+    for i in 0usize..2 {
+        let first = w.trains.points[p].sides[i].blocks.first() else continue
+        if first == here { overlay = if w.trains.points[p].sides[1 - i].blocks.is_empty() { OVERLAY_RENDER } else { OVERLAY_DUAL } }
+        break
+    }
+    enter(mut w, be, state)
+    show_overlay(mut w, be, overlay)
+}
+
+// `setOverlay`.
+fn show_overlay(w: mut World, be: Be, overlay: u8) {
+    let at = w.bes[be].data
+    if w.trains.signals.at[at].overlay == overlay { return }
+    w.trains.signals.at[at].overlay = overlay
+    notify(mut w, be)
+}
+
+// `enterState`: red only some ticks after it was green or yellow.
+fn enter(w: mut World, be: Be, state: u8) {
+    let at = w.bes[be].data
+    if w.trains.signals.at[at].red_in > 0 { w.trains.signals.at[at].red_in -= 1 }
+    if w.trains.signals.at[at].state == state or (state == RED and w.trains.signals.at[at].red_in > 0) { return }
+    w.trains.signals.at[at].state = state
+    w.trains.signals.at[at].red_in = if state == GREEN or state == YELLOW { 15 } else { 0 }
+    notify(mut w, be)
+}

@@ -28,7 +28,7 @@ pub fn register(w: mut World) {
         removed: some(removed),
         shape: some(updated),
         tick: some(tick),
-        has_entity: some(has_entity),
+        bare: some(|s| not on(s, props.TURN)),
         survives: some(survives),
         wrenchable: true,
         wrench: some(wrench),
@@ -40,7 +40,6 @@ pub fn register(w: mut World) {
     }
 }
 
-fn has_entity(s: u32) -> bool { return on(s, props.TURN) }
 
 fn turn(s: u32, turns: i32) -> u32 { return with(s, props.SHAPE, turned(shape_of(s), turns)) }
 

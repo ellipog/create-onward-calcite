@@ -1,0 +1,348 @@
+/// `StationBlock` and `StationBlockEntity`: where trains stop, and where they're put together.
+module trains.station
+
+import calcite.{SOUND_SOURCE_PLAYERS}
+import core.assist.{with_water}
+import core.bytes.{Reader}
+import core.doors.{add_doors, set_doors}
+import core.effects.{sound_named}
+import core.level.{alive, be_of, behaviour, break_block, changed, notify, place_of, send, set_block, set_lazy_rate, state}
+import core.nbt.{Nbt}
+import core.placing.{place_sound}
+import core.player.{creative, feet_of, give, hint, use_up}
+import core.pos.{Pos, nearest_direction}
+import core.state.{block_of, default_state, hardness, on, with_flag}
+import core.text.{translate}
+import core.types.{BEHAVIOUR_DEPOT, Be, EMPTY, Stack}
+import core.values.{configured}
+import core.world.{BlockClass, DepotClass, FAIL, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.contraptions.{Refusal}
+import data.trains.{FoundBogey, GraphH, PointH, STATION, Station}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_items
+import items.depot.{create_depot, depot_input, depot_items, depot_transported, landed, lying, set_lying}
+import kinetics.blocks.{rotate_sound}
+import trains.bogey.{bogey_data, is_bogey, next_size, set_bogey_data}
+import trains.shapes.{axes_of, normal_of, shape_of}
+import trains.sync.{point_added}
+import trains.target.{add_aim, faces_on, has_track, point_of, spot_of, track_of, track_state, transform}
+import trains.track_block.{bogey_for}
+import trains.walk.{is_track}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.TRACK_STATION)] = BlockClass {
+        placement: some(place),
+        use_item: some(use_station),
+        analog: some(analog),
+        land: some(landed),
+        wrenchable: true,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_TRACK_STATION)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        lazy_tick: some(lazy_tick),
+        removed: some(removed),
+        write: some(write),
+        read: some(read),
+        items: some(depot_items),
+        belt_input: some(depot_input()),
+        transported: some(depot_transported()),
+        depot: some(DepotClass { accepts: some(takes) }),
+        transform: some(transform),
+    }
+    w.blocks[usize(blocks.TRACK)].use_item = some(track_used)
+    w.packets.insert("create:configure_station", edit_packet)
+}
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.trains.stations.add(Station {})
+    set_lazy_rate(mut w, be, 20)
+    add_aim(mut w, be, STATION)
+    add_doors(mut w, be)
+    create_depot(mut w, be)
+}
+
+fn free(w: mut World, at: usize) { w.trains.stations.give_back(at) }
+
+fn takes(w: mut World, _: Be, s: Stack) -> bool {
+    w.same()
+    return s.is(items.SCHEDULE)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let s = w.trains.stations.at[w.bes[be].data].copy()
+    if let why = s.problem {
+        var fault = Nbt.new()
+        fault.put("Component", why.text.copy().tag())
+        if let at = why.at { fault.put_pos("Position", at) }
+        n.put_compound("LastException", fault)
+    }
+    n.put_i32("FailedCarriageIndex", s.failed)
+    if let name = s.old_name { n.put("PrevTrainName", name.copy()) }
+    n.put_i32("PrevTrainColor", s.old_color)
+    if not client { return }
+    let id = s.imminent else return
+    n.put_uuid("ImminentTrain", id)
+    if s.present { n.put_bool("TrainPresent", true) }
+    if s.can_disassemble { n.put_bool("TrainCanDisassemble", true) }
+    if s.backwards { n.put_bool("TrainBackwards", true) }
+    if s.scheduled { n.put_bool("TrainHasSchedule", true) }
+    if s.auto_scheduled { n.put_bool("TrainHasAutoSchedule", true) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    w.trains.stations.at[at].problem = if let fault = n.find_compound("LastException") { some(Refusal { text: fault.compound("Component"), at: fault.find_pos("Position") }) } else { none }
+    w.trains.stations.at[at].failed = n.i32("FailedCarriageIndex")
+    w.trains.stations.at[at].present = n.bool("ForceFlag")
+    w.trains.stations.at[at].old_name = n.get("PrevTrainName")
+    w.trains.stations.at[at].old_color = n.i32("PrevTrainColor")
+}
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, default_state(blocks.TRACK_STATION))
+}
+
+fn analog(w: mut World, l: usize, p: Pos, _: u32) -> i32 {
+    w.same()
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_TRACK_STATION) else return 0
+    return if w.trains.stations.at[w.bes[be].data].present { 15 } else { 0 }
+}
+
+// `useItemOn`: takes the schedule on it.
+fn use_station(w: mut World, u: Use) -> i32 {
+    if u.player == 0 or u.sneaking or u.stack.is(items.WRENCH) { return TRY_EMPTY }
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_TRACK_STATION) else return SUCCESS
+    if u.stack.is(vanilla_items.FILLED_MAP) { return FAIL }
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return SUCCESS
+    let schedule = lying(w, at)
+    if schedule.is_empty() { return SUCCESS }
+    give(mut w, u.player, schedule)
+    set_lying(mut w, at, EMPTY)
+    notify(mut w, be)
+    let pitch = 1.0f32 + w.random_f32()
+    sound_named(w, u.level, feet_of(w, u.player).block().center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
+    return SUCCESS
+}
+
+// `TrackBlock.useItemOn`: a click on a track where a station puts a train together.
+fn track_used(w: mut World, u: Use) -> i32 {
+    for (key, (low, high)) in w.trains.areas.copy() {
+        let p = u.pos
+        let inside = p.x >= low.x and p.x <= high.x and p.y >= low.y and p.y <= high.y and p.z >= low.z and p.z <= high.z
+        if key.0 != u.level or not inside { continue }
+        let be = be_of(w, u.level, key.1, ids.BLOCK_ENTITY_TRACK_STATION) else continue
+        if track_clicked(mut w, be, u) { return SUCCESS }
+    }
+    return TRY_EMPTY
+}
+
+// The block entity
+
+/// `getStation`.
+pub fn station_of(w: World, be: Be) -> PointH? { return point_of(w, be) }
+
+/// `isAssembling`.
+pub fn is_assembling(w: World, be: Be) -> bool { return block_of(w.bes[be].state) == blocks.TRACK_STATION and on(w.bes[be].state, props.ASSEMBLING) }
+
+fn lazy_tick(w: mut World, be: Be) {
+    if is_assembling(w, be) { refresh(mut w, be) }
+}
+
+fn removed(w: mut World, be: Be) { _ = w.trains.areas.remove(place_of(w, be)) }
+
+/// `getAssemblyDirection`: the side trains leave to, none where it has no track.
+pub fn direction_of(w: mut World, be: Be) -> i32? {
+    let at = w.bes[be].data
+    if let d = w.trains.stations.at[at].direction { return some(d) }
+    if not has_track(w, be) { return none }
+    let axis = axes_of(shape_of(track_state(w, be)))[0].normalized() * (if faces_on(w, be) { 1.0 } else { -1.0 })
+    let d = nearest_direction(axis)
+    w.trains.stations.at[at].direction = some(d)
+    return some(d)
+}
+
+
+// `refreshAssemblyInfo`: the tracks a train can stand on, and the bogeys there.
+fn refresh(w: mut World, be: Be) {
+    if not has_track(w, be) { return }
+    if station_of(w, be) == none { return }
+    let (l, here) = place_of(w, be)
+    let at = w.bes[be].data
+    let before = w.trains.stations.at[at].length
+    let target = track_of(w, be)
+    let rail = with_flag(track_state(w, be), props.TURN, false)
+    let d = direction_of(mut w, be) else return
+    let up = normal_of(shape_of(rail)).block()
+    let most = w.config.max_assembly_length
+    var found = List<FoundBogey>()
+    var p = target.to(d)
+    for i in 0..most {
+        if i == most - 1 {
+            w.trains.stations.at[at].length = i
+            break
+        }
+        let there = state(w, l, p)
+        if not is_track(there) or with_flag(there, props.TURN, false) != rail {
+            w.trains.stations.at[at].length = (i - 1).max(0)
+            break
+        }
+        if i32.wrap(found.len()) < w.config.max_bogey_count {
+            let bogey = state(w, l, p.plus(up))
+            if is_bogey(bogey) { found.push(FoundBogey { at: i, kind: block_of(bogey) }) }
+        }
+        p = p.to(d)
+    }
+    w.trains.stations.at[at].bogeys = some(found)
+    let length = w.trains.stations.at[at].length
+    if before == length { return }
+    let start = target.to(d)
+    let end = start.toward(d, length - 1)
+    let low = Pos.new(start.x.min(end.x), start.y.min(end.y), start.z.min(end.z))
+    let high = Pos.new(start.x.max(end.x), start.y.max(end.y), start.z.max(end.z))
+    w.trains.areas.insert((l, here), (low, high))
+}
+
+
+// `isValidBogeyOffset`.
+fn bogey_fits(w: World, be: Be, i: i32) -> bool {
+    let found = w.trains.stations.at[w.bes[be].data].bogeys.copy() ?? List<FoundBogey>()
+    if (i < 3 or found.is_empty()) and i != 0 { return false }
+    return not found.any(|b| i >= b.at - 2 and i <= b.at + 2)
+}
+
+// `trackClicked`: puts a bogey on a track, or makes the one there the next size.
+fn track_clicked(w: mut World, be: Be, u: Use) -> bool {
+    refresh(mut w, be)
+    let (l, here) = place_of(w, be)
+    let p = u.pos
+    let (low, high) = w.trains.areas.get((l, here)) else return false
+    if p.x < low.x or p.x > high.x or p.y < low.y or p.y > high.y or p.z < low.z or p.z > high.z { return false }
+    let normal = normal_of(shape_of(u.state))
+    let up = normal.block()
+    let down = (normal * -1.0).block()
+    let target = track_of(w, be)
+    let d = direction_of(mut w, be) else return false
+    let away = (p.x - target.x).abs().max((p.y - target.y).abs()).max((p.z - target.z).abs())
+    if not bogey_fits(w, be, away - 1) {
+        for by in [up, down] {
+            for i in -1..=1 {
+                let at = p.toward(d, i).plus(by)
+                let there = state(w, l, at)
+                if not is_bogey(there) { continue }
+                let old = be_of(w, l, at, ids.BLOCK_ENTITY_BOGEY) else continue
+                let data = bogey_data(w, old)
+                _ = set_block(mut w, l, at, next_size(there))
+                let new = be_of(w, l, at, ids.BLOCK_ENTITY_BOGEY) else continue
+                set_bogey_data(mut w, new, data)
+                rotate_sound(mut w, l, at)
+                return true
+            }
+        }
+        return false
+    }
+    if not creative(w, u.player) and not u.stack.is(items.RAILWAY_CASING) {
+        hint(w, u.player, translate("create.train_assembly.requires_casing"))
+        return false
+    }
+    let at = p.plus(up)
+    if hardness(state(w, l, at)) == -1.0 { return false }
+    _ = break_block(mut w, l, at, true)
+    let bogey = with_water(w, l, p, bogey_for(u.state))
+    _ = set_block(mut w, l, at, bogey)
+    hint(w, u.player, translate("create.train_assembly.bogey_created"))
+    place_sound(mut w, l, p, block_of(bogey))
+    if not creative(w, u.player) { use_up(mut w, u.player, u.hand) }
+    return true
+}
+
+// What `updateStationState` changes: the point and its graph, none where it can't be found.
+fn point_and_graph(w: mut World, be: Be) -> (PointH, GraphH)? {
+    let p = station_of(w, be) else return none
+    if not has_track(w, be) { return none }
+    let spot = spot_of(mut w, be) else return none
+    return some((p, spot.graph))
+}
+
+// `updateName`.
+fn rename(w: mut World, be: Be, name: String) {
+    let (p, g) = point_and_graph(mut w, be) else return
+    w.trains.points[p].name = name.copy()
+    point_added(mut w, g, p)
+    w.trains.changed = true
+    notify(mut w, be)
+}
+
+fn set_assembling(w: mut World, be: Be, now: bool) {
+    let (p, g) = point_and_graph(mut w, be) else return
+    w.trains.points[p].assembling = now
+    point_added(mut w, g, p)
+    w.trains.changed = true
+}
+
+fn show_assembling(w: mut World, be: Be, now: bool) {
+    let (l, p) = place_of(w, be)
+    let s = with_flag(w.bes[be].state, props.ASSEMBLING, now)
+    _ = set_block(mut w, l, p, s)
+}
+
+// `tryEnterAssemblyMode`: only on a track along X, Y or Z.
+fn may_assemble(w: World, be: Be) -> bool {
+    if not has_track(w, be) { return false }
+    let axis = axes_of(shape_of(track_state(w, be)))[0]
+    return [axis.x, axis.y, axis.z].filter(|v| v != 0.0).len() <= 1
+}
+
+// `enterAssemblyMode`.
+fn start_assembly(w: mut World, be: Be) {
+    if is_assembling(w, be) or not may_assemble(w, be) { return }
+    show_assembling(mut w, be, true)
+    if not alive(w, be) { return }
+    refresh(mut w, be)
+    set_assembling(mut w, be, true)
+}
+
+// `exitAssemblyMode`.
+fn end_assembly(w: mut World, be: Be) {
+    if not is_assembling(w, be) { return }
+    // `cancelAssembly`.
+    w.trains.stations.at[w.bes[be].data].length = 0
+    _ = w.trains.areas.remove(place_of(w, be))
+    refuse(mut w, be, none, -1)
+    show_assembling(mut w, be, false)
+    if alive(w, be) { set_assembling(mut w, be, false) }
+}
+
+// `exception`: what's wrong, and with which carriage.
+fn refuse(w: mut World, be: Be, why: own Refusal?, carriage: i32) {
+    let at = w.bes[be].data
+    w.trains.stations.at[at].failed = carriage
+    w.trains.stations.at[at].problem = why
+    send(mut w, be)
+}
+
+// `AllHandle.onStationEdit`.
+fn edit_packet(w: mut World, player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let p = r.pos()
+    let (drops, assembles) = (r.bool(), r.bool())
+    let tries = if r.bool() { some(r.bool()) } else { none }
+    let doors = if r.bool() { some(r.varint()) } else { none }
+    let name = if r.bool() { r.text() } else { "" }
+    let be = configured(mut w, player, p) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_TRACK_STATION { return }
+    changed(mut w, be)
+    send(mut w, be)
+    if drops { return }
+    if let mode = doors { set_doors(mut w, be, u8.wrap(mode)) }
+    if name.trim() != "" { rename(mut w, be, name) }
+    if tries != none { return }
+    if assembles { start_assembly(mut w, be) } else { end_assembly(mut w, be) }
+}

@@ -110,9 +110,6 @@ pub struct BlockClass {
     /// Whether its block entity stays as another block with the same type takes its place,
     /// `shouldChangedStateKeepBlockEntity`.
     pub keeps_entity: bool = false
-    /// Which of its states have a block entity, where not all do: `newBlockEntity` gives nothing for
-    /// the rest. One that's there already stays till `placed` takes it away with `remove_entity`.
-    pub has_entity: (fn(u32) -> bool)? = none
     /// `canSurvive`: level, position, state.
     pub survives: (fn(mut World, usize, Pos, u32) -> bool)? = none
     /// What its item asks in place of `canSurvive` as it's placed: `BlockItem.canPlace`.
@@ -869,6 +866,9 @@ pub struct Links {
     /// `DisplayLinkBlock.sendToGatherers` with `AccumulatedItemCountDisplaySource.itemReceived`: so
     /// many items went through the block at a position, for the display links on it.
     pub items_counted: fn(mut World, usize, Pos, i32)? = none
+    /// `DisplayLinkBlock.notifyGatherers`: what the block at a position shows changed, for the display
+    /// links on it.
+    pub displays_changed: fn(mut World, usize, Pos)? = none
     /// `CardboardArmorHandler.testForStealth` of an entity.
     pub stealthy: (fn(mut World, u64) -> bool)? = none
     /// `GenericItemEmptying.emptyItem` with `simulate`: the fluid one of a stack holds, and what's
