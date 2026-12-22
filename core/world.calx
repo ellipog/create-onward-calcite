@@ -855,6 +855,10 @@ pub struct Links {
     /// it's empty.
     pub chute_lifts: (fn(World, usize, Pos) -> bool)? = none
     pub chute_give: fn(mut World, usize, Pos, Stack)? = none
+    /// `updatePush` or `updatePull` of a chute a fan is at, where there is one: true to push.
+    pub fan_at_chute: fn(mut World, usize, Pos, bool)? = none
+    /// `CopycatBlock.getMaterial` at a position, air where that's no copycat.
+    pub copycat_material: (fn(World, usize, Pos) -> u32)? = none
     /// `StockTickerInteractionHandler.interactWithLogisticsManagerAt`: player, level, position.
     pub open_stock_ticker: fn(mut World, u64, usize, Pos)? = none
     /// `PackageEntity.getBox` of an entity, `EMPTY` for one that isn't a package.

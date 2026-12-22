@@ -2,8 +2,8 @@
 module data.processing
 
 import core.nbt.{NIL, Uuid}
-import core.pos.{Pos}
-import core.types.{EMPTY, Fluid, Slab, Stack}
+import core.pos.{Aabb, Pos, Vec3}
+import core.types.{Be, EMPTY, Fluid, Slab, Stack}
 
 /// `MillstoneBlockEntity`.
 pub struct Mill {
@@ -46,6 +46,11 @@ pub struct Processing {
     pub burners: Slab<Burner>
     pub saws: Slab<Saw>
     pub drills: Slab<Drill>
+    pub fans: Slab<Fan>
+    pub nozzles: Slab<Nozzle>
+    /// `ITEM_TYPE` and `ITEM_TIME` of item entities, and `HAUNTING` of horses.
+    pub fanned: Map<u64, (u32, i32)>
+    pub haunted: Map<u64, i32>
     /// Whether the server tells of entities inside a block and of those that land on one. Till it
     /// does, machines look for them each tick.
     pub hears_inside: bool = false
@@ -53,7 +58,7 @@ pub struct Processing {
 }
 
 impl Processing {
-    pub fn new() -> Processing { return Processing { mills: Slab.new(), crushers: Slab.new(), basins: Slab.new(), operators: Slab.new(), burners: Slab.new(), saws: Slab.new(), drills: Slab.new() } }
+    pub fn new() -> Processing { return Processing { mills: Slab.new(), crushers: Slab.new(), basins: Slab.new(), operators: Slab.new(), burners: Slab.new(), saws: Slab.new(), drills: Slab.new(), fans: Slab.new(), nozzles: Slab.new(), fanned: Map<u64, (u32, i32)>(), haunted: Map<u64, i32>() } }
 }
 
 /// `BasinBlockEntity`, whose tanks are behaviours.
@@ -135,4 +140,39 @@ pub struct Drill {
     /// `currentConfig`, the states around what it breaks, and `currentOutput`.
     pub around: List<u32> = []
     pub output: u32 = 0
+}
+
+/// `AirCurrent`.
+pub struct Air {
+    /// `bounds`, `direction` and `maxDistance`.
+    pub box: Aabb = Aabb { min: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, max: Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+    pub side: i32 = 0
+    pub pushing: bool = false
+    pub reach: f32 = 0.0
+    pub segments: List<Segment>
+    /// `affectedItemHandlers`, each with a `FAN_...` of `core.transported`.
+    pub holders: List<(Be, u32)>
+    pub caught: List<u64>
+}
+
+/// `AirCurrentSegment`: a `FAN_...`, and how far from the source it ends.
+pub struct Segment {
+    pub kind: u32
+    pub end: i32
+}
+
+/// `EncasedFanBlockEntity`.
+pub struct Fan {
+    pub air: Air
+    /// `airCurrentUpdateCooldown`, `entitySearchCooldown` and `updateAirFlow`.
+    pub cooldown: i32 = 0
+    pub search: i32 = 0
+    pub update: bool = true
+}
+
+/// `NozzleBlockEntity`.
+pub struct Nozzle {
+    pub pushed: List<u64>
+    pub range: f32 = 0.0
+    pub pushing: bool = false
 }

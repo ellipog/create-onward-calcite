@@ -1,0 +1,248 @@
+/// The encased fan and the nozzle.
+module processing.fan
+
+import calcite.{LIVE_EXPLOSION_NONE, LIVE_FIELD_FALL_DISTANCE, LiveEntity}
+import core.awards.{award}
+import core.effects.{clip, explode}
+import core.entity.{GONE, IS_ITEM, SNEAKING, SPECTATOR, entities_in, entity, feet, is, motion, remove, set_field, set_motion}
+import core.level.{be_of, break_block, place_of, send, set_lazy_rate, state}
+import core.nbt.{Nbt}
+import core.pos.{Aabb, Pos, is_horizontal, opposite}
+import core.state.{block_of, default_state, get, with}
+import core.types.{Be}
+import core.world.{BlockClass, FAIL, KindClass, Use, World}
+import data.processing.{Air, Fan, Nozzle}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{axis_faced, looking, mirror, shaft_facing, turn}
+import kinetics.network.{speed, toward}
+import processing.air.{blow, find_entities, flies_freely, forget_gone, reach_at, rebuild}
+import processing.drill.{shaft_behind}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.ENCASED_FAN)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        neighbor: some(neighbor),
+        shape: some(shaped),
+        wrenchable: true,
+        wrenched: some(wrenched),
+        axis: some(axis_faced),
+        shaft: some(shaft_behind),
+        turned: some(turn),
+        mirrored: some(mirror),
+        impact: 2.0,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_ENCASED_FAN)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        removed: some(update_chute),
+        speed_changed: some(speed_changed),
+    }
+    w.blocks[usize(blocks.NOZZLE)] = BlockClass {
+        placement: some(place_nozzle),
+        survives: some(nozzle_stays),
+        neighbor: some(nozzle_neighbor),
+        wrenchable: true,
+        wrench: some(leave),
+        turned: some(turn),
+        mirrored: some(mirror),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_NOZZLE)] = KindClass {
+        known: true,
+        create: some(create_nozzle),
+        free: some(free_nozzle),
+        tick: some(tick_nozzle),
+        lazy_tick: some(look_around),
+        write: some(write_nozzle),
+    }
+    w.hooks.server_tick.push(forget_gone)
+}
+
+// EncasedFanBlock
+
+/// `AbstractChuteBlock.isChute`.
+pub fn is_chute(s: u32) -> bool { return block_of(s) == blocks.CHUTE or block_of(s) == blocks.SMART_CHUTE }
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = default_state(blocks.ENCASED_FAN)
+    if is_chute(state(w, u.level, u.pos.to(opposite(u.face)))) { return with(s, props.FACING, opposite(u.face)) }
+    if is_chute(state(w, u.level, u.pos.to(u.face))) { return with(s, props.FACING, u.face) }
+    let d = shaft_facing(w, u) ?? looking(u)
+    return with(s, props.FACING, if u.sneaking { d } else { opposite(d) })
+}
+
+fn front_changed(w: mut World, l: usize, p: Pos) { if let be = be_of(w, l, p, ids.BLOCK_ENTITY_ENCASED_FAN) { w.processing.fans.at[w.bes[be].data].update = true } }
+
+fn placed(w: mut World, l: usize, p: Pos, _s: u32, _was: u32) { front_changed(mut w, l, p) }
+
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _source: u32, _from: Pos) { front_changed(mut w, l, p) }
+
+fn shaped(w: mut World, l: usize, p: Pos, s: u32, _side: i32, _there: u32) -> u32 {
+    front_changed(mut w, l, p)
+    return s
+}
+
+fn wrenched(w: mut World, l: usize, p: Pos, s: u32) -> u32 {
+    front_changed(mut w, l, p)
+    return s
+}
+
+// EncasedFanBlockEntity
+
+fn create(w: mut World, be: Be) { w.bes[be].data = w.processing.fans.add(Fan { air: Air { segments: [], holders: [], caught: [] } }) }
+
+fn free(w: mut World, at: usize) { w.processing.fans.give_back(at) }
+
+fn speed_changed(w: mut World, be: Be, _: f32) {
+    w.processing.fans.at[w.bes[be].data].update = true
+    update_chute(mut w, be)
+}
+
+/// `updateChute`.
+fn update_chute(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let d = get(w.bes[be].state, props.FACING)
+    if is_horizontal(d) { return }
+    if let f = w.links.fan_at_chute { f(mut w, l, p.to(d), d == 1) }
+}
+
+/// `getAirFlowDirection` of a fan, none while it's still.
+pub fn air_way(w: World, be: Be) -> i32? {
+    let turning = speed(w, be)
+    let d = get(w.bes[be].state, props.FACING)
+    if turning == 0.0 { return none }
+    return some(if toward(turning, d) > 0.0 { d } else { opposite(d) })
+}
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    let turning = speed(w, be)
+    var a = w.processing.fans.at[at].air.copy()
+    w.processing.fans.at[at].cooldown -= 1
+    if w.processing.fans.at[at].cooldown < 0 {
+        w.processing.fans.at[at].cooldown = w.config.fan_block_check_rate
+        w.processing.fans.at[at].update = true
+    }
+    if w.processing.fans.at[at].update {
+        w.processing.fans.at[at].update = false
+        let (way, side) = (air_way(w, be), get(w.bes[be].state, props.FACING))
+        rebuild(mut w, mut a, l, p, side, way, turning)
+        if a.reach > 0.0 { award(mut w, be, "encased_fan") }
+        send(mut w, be)
+    }
+    if turning != 0.0 {
+        w.processing.fans.at[at].search -= 1
+        if w.processing.fans.at[at].search < 0 {
+            w.processing.fans.at[at].search = 5
+            find_entities(w, mut a, l)
+        }
+        blow(mut w, mut a, be, turning)
+    }
+    if w.bes.contains(be) { w.processing.fans.at[at].air = a }
+}
+
+// NozzleBlock
+
+fn place_nozzle(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with(default_state(blocks.NOZZLE), props.FACING, u.face)
+}
+
+fn leave(w: mut World, _: Use) -> i32 {
+    w.same()
+    return FAIL
+}
+
+// The fan a nozzle is on.
+fn fan_behind(w: World, l: usize, p: Pos, s: u32) -> Be? { return be_of(w, l, p.to(opposite(get(s, props.FACING))), ids.BLOCK_ENTITY_ENCASED_FAN) }
+
+fn nozzle_stays(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    let be = fan_behind(w, l, p, s) else return false
+    return get(w.bes[be].state, props.FACING) == get(s, props.FACING)
+}
+
+fn nozzle_neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, from: Pos) {
+    // Its own position comes from a server that doesn't tell where the change was.
+    if from != p and from != p.to(opposite(get(s, props.FACING))) { return }
+    if not nozzle_stays(mut w, l, p, s) { _ = break_block(mut w, l, p) }
+}
+
+// NozzleBlockEntity
+
+fn create_nozzle(w: mut World, be: Be) {
+    w.bes[be].data = w.processing.nozzles.add(Nozzle { pushed: [] })
+    set_lazy_rate(mut w, be, 5)
+}
+
+fn free_nozzle(w: mut World, at: usize) { w.processing.nozzles.give_back(at) }
+
+fn tick_nozzle(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    var range = 0.0f32
+    if let source = fan_behind(w, l, p, w.bes[be].state) {
+        if speed(w, source) != 0.0 {
+            w.processing.nozzles.at[at].pushing = air_way(w, source) == some(get(w.bes[source].state, props.FACING))
+            range = reach_at(w, speed(w, source))
+        }
+    }
+    if w.processing.nozzles.at[at].range != range {
+        w.processing.nozzles.at[at].range = range
+        if range == 0.0 { w.processing.nozzles.at[at].pushed.clear() }
+        send(mut w, be)
+    }
+    let pushing = w.processing.nozzles.at[at].pushing
+    var still = List<u64>()
+    for e in w.processing.nozzles.at[at].pushed.copy() {
+        let now = entity(w, e) else continue
+        let from = feet(now) - p.center()
+        let far = from.length()
+        if out_of_it(w, now, far, range) { continue }
+        still.push(e)
+        if not pushing and far < 1.5 { continue }
+        let by = from.normalized() * ((f64(range) - far) * (if pushing { 1.0 } else { -1.0 }))
+        set_motion(w, e, motion(now) + by * (if is(now, IS_ITEM) { 0.0078125 } else { 0.03125 }), true)
+        set_field(w, e, LIVE_FIELD_FALL_DISTANCE, 0.0)
+    }
+    w.processing.nozzles.at[at].pushed = still
+}
+
+fn out_of_it(w: World, e: LiveEntity, far: f64, range: f32) -> bool { return far > f64(range) or is(e, SNEAKING) or flies_freely(w, e) }
+
+/// `lazyTick`: who's near it with nothing between.
+fn look_around(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    let range = w.processing.nozzles.at[at].range
+    if range == 0.0 { return }
+    let mid = p.center()
+    for e in entities_in(w, l, Aabb { min: mid, max: mid }.grown(f64(range / 2.0))) {
+        if is(e, SPECTATOR) or out_of_it(w, e, feet(e).distance(mid), range) { continue }
+        let hit = clip(w, l, feet(e), mid)
+        let sees = hit.hit == 0 or (hit.block_x == p.x and hit.block_y == p.y and hit.block_z == p.z)
+        let known = w.processing.nozzles.at[at].pushed.contains(e.entity)
+        if sees and not known { w.processing.nozzles.at[at].pushed.push(e.entity) }
+        if not sees and known { w.processing.nozzles.at[at].pushed.retain(|o| o != e.entity) }
+    }
+    let there = w.processing.nozzles.at[at].pushed.filter(|e| if let now = entity(w, e) { not is(now, GONE) } else { false })
+    w.processing.nozzles.at[at].pushed = there.copy()
+    if not w.processing.nozzles.at[at].pushing and there.len() > 256 {
+        explode(mut w, l, mid, 2.0, LIVE_EXPLOSION_NONE)
+        for e in there { remove(w, e) }
+        w.processing.nozzles.at[at].pushed.clear()
+    }
+}
+
+fn write_nozzle(w: World, be: Be, n: mut Nbt, client: bool) {
+    if not client { return }
+    n.put_f32("Range", w.processing.nozzles.at[w.bes[be].data].range)
+    n.put_bool("Pushing", w.processing.nozzles.at[w.bes[be].data].pushing)
+}

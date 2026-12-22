@@ -1,0 +1,353 @@
+/// The air a fan moves, and what it does to what's in it: `AirCurrent`, `FanProcessing` and
+/// `AllFanProcessingTypes`.
+module processing.air
+
+import calcite.{LIVE_FIELD_FALL_DISTANCE, LIVE_FIELD_FIRE_TICKS, LIVE_SLOT_BODY, LiveEntity, SOUND_SOURCE_NEUTRAL}
+import core.awards.{award}
+import core.effects.{sound_named}
+import core.entity.{FIREPROOF, IS_ITEM, IS_LIVING, IS_PLAYER, ON_FIRE, SNEAKING, SPECTATOR, add_effect, block_pos, bounds, entities_in, entity, feet, hurt, is, item_of, kind, motion, read, remove, set_field, set_motion, slot, spawn, spawn_item}
+import core.level.{alive, be_at, loaded, place_of, state}
+import core.player.{FLYING, creative, flag, player_of}
+import core.pos.{Aabb, Pos, Vec3, axis_of, is_horizontal, is_positive, opposite}
+import core.recipes.{RECIPE_BLASTING, RECIPE_HAUNTING, RECIPE_SMELTING, RECIPE_SMOKING, RECIPE_SPLASHING, apply_recipe, assemble, recipe_for}
+import core.stack.{block_in_tag, fluid_in_tag, full_component}
+import core.state.{FULL_COLLISION, block_of, collision, fluid, get, has, is_air, on, flag as state_flag}
+import core.transported.{FAN_BLASTING, FAN_HAUNTING, FAN_NONE, FAN_SMOKING, FAN_SPLASHING, becomes, holds_transported, lying_near, similar, stays, work_on}
+import core.types.{Be, Stack, Transported}
+import core.world.{World}
+import data.processing.{Air, Segment}
+import gen.entity_types
+import gen.props
+import processing.common.{multiplied}
+import processing.press.{become}
+
+/// `getMaxDistance` of a source that turns at a speed.
+pub fn reach_at(w: World, turning: f32) -> f32 {
+    let part = (turning.abs() / f32.nearest(w.config.fan_rotation_argmax)).min(1.0)
+    let most = if turning > 0.0 { w.config.fan_push_distance } else { w.config.fan_pull_distance }
+    return 3.0 + part * (f32.nearest(most) - 3.0)
+}
+
+/// `rebuild`: works out how far the air gets from a position to a side, and what it goes through.
+pub fn rebuild(w: mut World, a: mut Air, l: usize, start: Pos, side: i32, way: i32?, turning: f32) {
+    a.segments.clear()
+    if turning == 0.0 {
+        a.reach = 0.0
+        a.box = Aabb.new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        return
+    }
+    a.side = side
+    a.pushing = way == some(side)
+    let most = reach_at(w, turning)
+    a.reach = flow_limit(mut w, l, start, most, side)
+    let limit = i32.saturate(a.reach.ceil())
+    let first = if a.pushing { 1 } else { limit }
+    let last = if a.pushing { limit } else { 1 }
+    let step = if a.pushing { 1 } else { -1 }
+    let shift = if a.pushing { -1 } else { 0 }
+    var now = FAN_NONE
+    var open: u32? = none
+    var i = first
+    while i * step <= last * step {
+        let there = type_at(mut w, l, start.toward(side, i))
+        if there != FAN_NONE { now = there }
+        if let was = open {
+            if was != now {
+                a.segments.push(Segment { kind: was, end: i + shift })
+                open = some(now)
+            }
+        } else { open = some(now) }
+        i += step
+    }
+    if let was = open { a.segments.push(Segment { kind: was, end: last + step + shift }) }
+    if a.reach < 0.25 { a.box = Aabb.new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0) } else {
+        let by = Vec3.unit(side) * f64(a.reach - 1.0)
+        let near = Aabb.block(start.to(side))
+        a.box = if a.reach > 1.0 { near.expanded(by) } else { contracted(near, by).moved(by) }
+    }
+    find_holders(mut w, mut a, l, start, limit)
+}
+
+// `AABB.contract`.
+fn contracted(b: Aabb, by: Vec3) -> Aabb {
+    return Aabb {
+        min: b.min - Vec3 { x: by.x.min(0.0), y: by.y.min(0.0), z: by.z.min(0.0) },
+        max: b.max - Vec3 { x: by.x.max(0.0), y: by.y.max(0.0), z: by.z.max(0.0) },
+    }
+}
+
+/// `getFlowLimit`: how far air gets through blocks that let it pass.
+pub fn flow_limit(w: mut World, l: usize, start: Pos, most: f32, side: i32) -> f32 {
+    var i = 0
+    while f32.nearest(i) < most {
+        let p = start.toward(side, i + 1)
+        if not loaded(w, l, p) { return f32.nearest(i) }
+        let s = state(w, l, p)
+        let made_of = if let f = w.links.copycat_material { f(w, l, p) } else { 0 }
+        let looks = if is_air(made_of) { s } else { made_of }
+        i += 1
+        if block_in_tag(mut w, block_of(looks), "create:fan_transparent") { continue }
+        let boxes = collision(s)
+        if boxes.is_empty() { continue }
+        if state_flag(s, FULL_COLLISION) { return f32.nearest(i - 1) }
+        if let depth = deepest(boxes, side) { return f32.nearest(f64(i - 1) + depth + 0.03125).min(most) }
+    }
+    return most
+}
+
+// `findMaxDepth`: how deep into a shape the air gets at most, or none through a hole.
+fn deepest(boxes: List<Aabb>, side: i32) -> f64? {
+    let axis = axis_of(side)
+    var out = 0.0
+    for (a, b) in [(0.25, 0.25), (0.25, 0.75), (0.5, 0.5), (0.75, 0.25), (0.75, 0.75)] {
+        var depth: f64? = none
+        for box in boxes {
+            let (one, two) = ((axis + 1) % 3, (axis + 2) % 3)
+            if a < box.min.along(one) or a >= box.max.along(one) or b < box.min.along(two) or b >= box.max.along(two) { continue }
+            let at = if is_positive(side) { box.min.along(axis) } else { 1.0 - box.max.along(axis) }
+            depth = some(if let was = depth { was.min(at) } else { at })
+        }
+        let d = depth else return none
+        out = out.max(d)
+    }
+    return some(out)
+}
+
+/// `getTypeAt`: what the air does so far from the source.
+pub fn kind_at(a: Air, far: f32) -> u32 {
+    if far < 0.0 or far > a.reach { return FAN_NONE }
+    for s in a.segments { if (if a.pushing { far <= f32.nearest(s.end) } else { far >= f32.nearest(s.end) }) { return s.kind } }
+    return FAN_NONE
+}
+
+/// `findAffectedHandlers`.
+fn find_holders(w: mut World, a: mut Air, l: usize, start: Pos, limit: i32) {
+    a.holders.clear()
+    for i in 1..=limit {
+        let there = kind_at(a, f32.nearest(i - 1))
+        for down in 0..2 {
+            let p = start.toward(a.side, i).offset(0, -down, 0)
+            if let be = be_at(w, l, p) {
+                if holds_transported(w, be) {
+                    let there_too = type_at(mut w, l, p)
+                    a.holders.push((be, if there_too == FAN_NONE { there } else { there_too }))
+                }
+            }
+            if not is_horizontal(a.side) { break }
+        }
+    }
+}
+
+/// `findEntities`.
+pub fn find_entities(w: World, a: mut Air, l: usize) {
+    a.caught.clear()
+    if a.reach < 0.25 { return }
+    for e in entities_in(w, l, a.box) { if not is(e, SPECTATOR) { a.caught.push(e.entity) } }
+}
+
+/// `isPlayerCreativeFlying`.
+pub fn flies_freely(w: World, e: LiveEntity) -> bool {
+    if not is(e, IS_PLAYER) { return false }
+    let p = player_of(w, e.entity)
+    return creative(w, p) and flag(w, p, FLYING)
+}
+
+/// `tick`: moves who's in the air and works on what it goes over, for a fan at a position.
+pub fn blow(w: mut World, a: mut Air, by: Be, turning: f32) {
+    let (l, p) = place_of(w, by)
+    let pace = turning.abs()
+    let flow = Vec3.unit(if a.pushing { a.side } else { opposite(a.side) })
+    var still = List<u64>()
+    for e in a.caught {
+        let now = entity(w, e) else continue
+        if is(now, 256) or not bounds(now).intersects(a.box) or flies_freely(w, now) { continue }
+        still.push(e)
+        let far = (feet(now).along(axis_of(a.side)) - f64(p.along(axis_of(a.side)) + (if is_positive(a.side) { 1 } else { 0 }))).abs()
+        let from_middle = feet(now).distance(p.center())
+        let pull = f64(f32.nearest(f64(pace / (if is(now, SNEAKING) { 4096.0 } else { 512.0 })) / (from_middle / f64(a.reach))))
+        let was = motion(now)
+        let more = Vec3 { x: within(flow.x * pull - was.x), y: within(flow.y * pull - was.y), z: within(flow.z * pull - was.z) }
+        set_motion(w, e, was + more * 0.125)
+        set_field(w, e, LIVE_FIELD_FALL_DISTANCE, 0.0)
+        let k = kind_at(a, f32.nearest(far))
+        if k == FAN_NONE { continue }
+        if is(now, IS_ITEM) {
+            if can_work(mut w, e, k) and work_item(mut w, l, e, k) { award(mut w, by, "fan_processing") }
+        } else { affect(mut w, l, now, k) }
+    }
+    a.caught = still
+    for (be, k) in a.holders.copy() {
+        if k == FAN_NONE or not alive(w, be) { continue }
+        for t in lying_near(mut w, be) { if work_lying(mut w, be, t, k) { award(mut w, by, "fan_processing") } }
+    }
+}
+
+fn within(v: f64) -> f64 { return v.max(-5.0).min(5.0) }
+
+// FanProcessing
+
+/// `canProcess` of an item entity.
+fn can_work(w: mut World, e: u64, k: u32) -> bool {
+    if let (was, time) = w.processing.fanned.get(e) { if was == k { return time != -1 } }
+    let s = item_of(mut w, e)
+    return can_fan(mut w, s, k)
+}
+
+/// `applyProcessing` of an item entity: true once it's something else.
+fn work_item(w: mut World, l: usize, e: u64, k: u32) -> bool {
+    let s = item_of(mut w, e)
+    var time = w.config.fan_processing_time * ((s.count - 1) / 16 + 1)
+    if let (was, left) = w.processing.fanned.get(e) { if was == k { time = left - 1 } }
+    w.processing.fanned.insert(e, (k, time))
+    if time != 0 { return false }
+    let made = fan(mut w, s, k) else return false
+    become(mut w, l, e, made)
+    return not made.is_empty()
+}
+
+/// `applyProcessing` of something that lies on a block.
+fn work_lying(w: mut World, be: Be, was: Transported, k: u32) -> bool {
+    var t = was
+    if t.fan != k {
+        t.fan = k
+        t.fan_time = if can_fan(mut w, t.stack, k) { w.config.fan_processing_time * ((t.stack.count - 1) / 16 + 1) + 1 } else { -1 }
+        work_on(mut w, be, t, stays())
+        return false
+    }
+    if t.fan_time == -1 { return false }
+    t.fan_time -= 1
+    if t.fan_time >= 0 {
+        work_on(mut w, be, t, stays())
+        return false
+    }
+    let made = fan(mut w, t.stack, k) else {
+        work_on(mut w, be, t, stays())
+        return false
+    }
+    var out = List<Transported>()
+    for s in made { out.push(similar(mut w, t, s)) }
+    work_on(mut w, be, t, becomes(out))
+    return true
+}
+
+// AllFanProcessingTypes
+
+/// `FanProcessingType.getAt`: what a block makes of the air that goes through it.
+pub fn type_at(w: mut World, l: usize, p: Pos) -> u32 {
+    let s = state(w, l, p)
+    if is_air(s) { return FAN_NONE }
+    if catches(mut w, s, "create:fan_processing_catalysts/splashing") != 0 { return FAN_SPLASHING }
+    let haunts = catches(mut w, s, "create:fan_processing_catalysts/haunting")
+    if haunts == 2 or (haunts == 1 and burns(mut w, s) and (not has(s, props.FLAME_TYPE) or get(s, props.FLAME_TYPE) == props.FLAME_TYPE_SOUL)) { return FAN_HAUNTING }
+    let smokes = catches(mut w, s, "create:fan_processing_catalysts/smoking")
+    if smokes == 2 { return FAN_SMOKING }
+    if smokes == 1 and burns(mut w, s) and (not has(s, props.FLAME_TYPE) or get(s, props.FLAME_TYPE) == props.FLAME_TYPE_REGULAR) {
+        if not has(s, props.BLAZE) or get(s, props.BLAZE) == props.BLAZE_SMOULDERING { return FAN_SMOKING }
+    }
+    let blasts = catches(mut w, s, "create:fan_processing_catalysts/blasting")
+    if blasts == 2 or (blasts == 1 and (not has(s, props.BLAZE) or get(s, props.BLAZE) >= props.BLAZE_FADING)) { return FAN_BLASTING }
+    return FAN_NONE
+}
+
+// Whether a tag has the fluid in a block, 2, or the block itself, 1.
+fn catches(w: mut World, s: u32, tag: str) -> i32 {
+    if fluid(s) != 0 and fluid_in_tag(mut w, fluid(s), tag) { return 2 }
+    return if block_in_tag(mut w, block_of(s), tag) { 1 } else { 0 }
+}
+
+// False for a campfire that's out.
+fn burns(w: mut World, s: u32) -> bool { return not has(s, props.LIT) or on(s, props.LIT) or not block_in_tag(mut w, block_of(s), "minecraft:campfires") }
+
+// The first recipe of a kind that takes a stack, where machines may use that one.
+fn cooking(w: World, k: u32, s: Stack) -> usize? {
+    let r = recipe_for(w, k, s) else return none
+    return if w.recipes.all[r].automated { some(r) } else { none }
+}
+
+/// `canProcess` of a stack.
+pub fn can_fan(w: mut World, s: Stack, k: u32) -> bool {
+    if s.is_empty() { return false }
+    if k == FAN_SPLASHING { return recipe_for(w, RECIPE_SPLASHING, s) != none }
+    if k == FAN_HAUNTING { return recipe_for(w, RECIPE_HAUNTING, s) != none }
+    if k == FAN_SMOKING { return cooking(w, RECIPE_SMOKING, s) != none }
+    if cooking(w, RECIPE_SMELTING, s) != none or cooking(w, RECIPE_BLASTING, s) != none { return true }
+    return full_component(mut w, s, "minecraft:damage_resistant") == none
+}
+
+/// `process`: what a stack becomes, nothing where it burns up, none where nothing comes of it.
+pub fn fan(w: mut World, s: Stack, k: u32) -> List<Stack>? {
+    if k == FAN_SPLASHING or k == FAN_HAUNTING {
+        let r = recipe_for(w, if k == FAN_SPLASHING { RECIPE_SPLASHING } else { RECIPE_HAUNTING }, s) else return none
+        return some(apply_recipe(mut w, s.count, r, [s]))
+    }
+    let smoked = cooking(w, RECIPE_SMOKING, s)
+    if k == FAN_SMOKING {
+        let r = smoked else return none
+        let made = assemble(mut w, r, s)
+        return some(multiplied(w, made, s.count))
+    }
+    let r = cooking(w, RECIPE_SMELTING, s) ?? cooking(w, RECIPE_BLASTING, s) else return some([])
+    let made = assemble(mut w, r, s)
+    if made.is_empty() { return some([]) }
+    if let other = smoked {
+        // Food burns up.
+        let cooked = assemble(mut w, other, s)
+        if not cooked.is_empty() and cooked[0].item == made[0].item { return some([]) }
+    }
+    return some(multiplied(w, made, s.count))
+}
+
+/// `affectEntity`: what the air does to those who aren't items.
+pub fn affect(w: mut World, l: usize, e: LiveEntity, k: u32) {
+    if k == FAN_BLASTING or k == FAN_SMOKING {
+        if is(e, FIREPROOF) { return }
+        let ticks = if k == FAN_BLASTING { 200.0 } else { 40.0 }
+        let burning = if is(e, ON_FIRE) { read(w, e.entity).f64("Fire") } else { 0.0 }
+        if burning < ticks { set_field(w, e.entity, LIVE_FIELD_FIRE_TICKS, ticks) }
+        _ = if k == FAN_BLASTING { hurt(w, e.entity, "create:fan_lava", 4.0) } else { hurt(w, e.entity, "create:fan_fire", 2.0) }
+    }
+    if k == FAN_HAUNTING { haunt(mut w, l, e) }
+    if k == FAN_SPLASHING {
+        if kind(e) == entity_types.ENDERMAN or kind(e) == entity_types.SNOW_GOLEM or kind(e) == entity_types.BLAZE { _ = hurt(w, e.entity, "minecraft:drown", 2.0) }
+        if is(e, ON_FIRE) {
+            set_field(w, e.entity, LIVE_FIELD_FIRE_TICKS, 0.0)
+            let pitch = 1.6 + (w.random_f32() - w.random_f32()) * 0.4
+            sound_named(w, l, block_pos(e).center(), "minecraft:entity.generic.extinguish_fire", SOUND_SOURCE_NEUTRAL, 0.7, pitch)
+        }
+    }
+}
+
+fn haunt(w: mut World, l: usize, e: LiveEntity) {
+    if is(e, IS_LIVING) {
+        add_effect(w, e.entity, "minecraft:blindness", 30, 0, false)
+        add_effect(w, e.entity, "minecraft:slowness", 20, 1, false)
+    }
+    if kind(e) != entity_types.HORSE { return }
+    let at = block_pos(e).center()
+    let progress = w.processing.haunted.get(e.entity) ?? 0
+    if progress < 100 {
+        if progress % 10 == 0 { sound_named(w, l, at, "minecraft:particle.soul_escape", SOUND_SOURCE_NEUTRAL, 1.0, 1.5 * f32.nearest(progress) / 100.0) }
+        w.processing.haunted.insert(e.entity, progress + 1)
+        return
+    }
+    sound_named(w, l, at, "minecraft:entity.generic.extinguish_fire", SOUND_SOURCE_NEUTRAL, 1.25, 0.65)
+    var data = read(w, e.entity)
+    data.remove("UUID")
+    data.remove("id")
+    let armor = slot(mut w, e.entity, LIVE_SLOT_BODY)
+    if not armor.is_empty() { _ = spawn_item(w, l, feet(e), armor) }
+    _ = spawn(w, l, entity_types.SKELETON_HORSE, feet(e), e.yaw, e.pitch, data.bytes())
+    remove(w, e.entity)
+}
+
+/// Forgets what the air did to those who are gone.
+pub fn forget_gone(w: mut World) {
+    if w.ticks % 1200 != 0 { return }
+    var gone = List<u64>()
+    for (e, _) in w.processing.fanned { if entity(w, e) == none { gone.push(e) } }
+    for (e, _) in w.processing.haunted { if entity(w, e) == none { gone.push(e) } }
+    for e in gone {
+        _ = w.processing.fanned.remove(e)
+        _ = w.processing.haunted.remove(e)
+    }
+}
