@@ -408,12 +408,16 @@ fn read_hung(w: mut World, t: Tag) -> Hung {
     return if id > 0 { Hung { at: n.f32("Position"), box: box, id: id } } else { hang(mut w, n.f32("Position"), box) }
 }
 
+// Longer than any setting is likely to let a chain be.
+const FARTHEST: f64 = 4096.0
+
 fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
     let i = w.bes[be].data
     w.packages.conveyors.at[i].connections.clear()
     w.packages.conveyors.at[i].travelling.clear()
     w.packages.conveyors.at[i].looping.clear()
-    for c in n.positions("Connections") { w.packages.conveyors.at[i].connections.insert(c) }
+    // One that's too long to be true would be paid back in chains without end.
+    for c in n.positions("Connections") { if c.closer_than(Pos.zero(), FARTHEST) { w.packages.conveyors.at[i].connections.insert(c) } }
     let travelling = n.compound("TravellingPackages")
     let (keys, values) = (travelling.list("Keys"), travelling.list("Values"))
     if keys.len() == values.len() {

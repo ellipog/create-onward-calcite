@@ -372,9 +372,13 @@ fn read_section(n: Nbt) -> Section {
     }
 }
 
+// `updateControllerStatus` looks no farther than this.
+const LONGEST: i32 = 32
+
 fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
     let i = w.bes[be].data
-    let (width, height) = (n.i32("XSize"), n.i32("YSize").max(0))
+    // There's work for every line of one.
+    let (width, height) = (n.i32("XSize").max(0).min(LONGEST), n.i32("YSize").max(0).min(LONGEST))
     var b = Board { first: n.bool("Controller"), running: w.trains.boards.at[i].running, width: width, height: height, lines: none, colors: [], glowing: [], manual: [] }
     for line in 0..usize.wrap(height * 2) {
         b.manual.push(of_line(n, "CustomLine", line) == some(Tag.Byte(1)))

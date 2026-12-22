@@ -1,0 +1,17 @@
+# Sizes in a saved world that would have the mod work, or fill its memory, without end.
+forceload add -16 -16 16 16
+tick 5
+setblock 2 80 2 create:chain_conveyor{Connections:[[I;2147483647,2147483647,2147483647],[I;-9000,0,0],[I;0,0,8]]}
+tick 2
+data get block 2 80 2 Connections
+expect-not 2147483647
+setblock 2 80 2 minecraft:air
+tick 5
+setblock 6 80 2 create:display_board[facing=south]{Controller:1b,XSize:2147483647,YSize:2147483647}
+tick 2
+data get block 6 80 2 YSize
+expect block data: 1
+setblock 6 80 2 create:display_board[facing=south]{Controller:1b,XSize:-5,YSize:-5}
+tick 5
+execute if block 6 80 2 create:display_board
+expect passed
