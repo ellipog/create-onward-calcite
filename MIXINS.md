@@ -16,7 +16,7 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `ServerPlayerGameMode.handleBlockBreakAction` | `ServerClicks.leftClickBlock`: zappers pick a block, clipboards paste, cardboard swords make a noise | equipment | live call `attack_block`, there |
 | `ServerPlayerGameMode.destroyBlock` `onDestroyedByPlayer` | A factory gauge is taken from its block, which stays | packages | hook before a player's break takes the block away |
 | `ServerPlayerGameMode.destroyBlock` after | `SymmetryHandler.onBlockDestroyed`; `ExtendoGripItem.postMine` | equipment | hook after a player broke a block: the state it was, the tool |
-| `ServerPlayerGameMode.destroyBlock` `hasCorrectToolForDrops` | A copycat drops by what its material needs | decoration | hook, with `getDestroyProgress` |
+| `ServerPlayerGameMode.destroyBlock` `hasCorrectToolForDrops` | A copycat drops by what its material needs | decoration | waits for the server: what a block entity counts as (wishlist, Hooks), with `getDestroyProgress` |
 | `ItemStack.useOn` | A placed block: glue in the off hand (`glueListensForBlockPlacement`), the symmetry wand; `ExtendoGripItem.postPlace` | contraptions, equipment | hook after an item placed a block: where, the state |
 | `BlockItem.useOn`, `.place`, `BlockPlaceContext` | Placement in a mirrored place, and the sound of tracks and packages as they're placed | equipment, trains | the plugin places those itself, nothing needed |
 | `BlockTransformer.transformBlock` | The deforester's sound as it strips a log | equipment | definition of the item, or left out |
@@ -56,8 +56,8 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `Entity.move` seat, bounce | Seats and sails bounce who falls on them, not who sneaks, and packages | contraptions | callback `fall_on`, definition `bounce` |
 | `Entity.move` `onEntityMovement` | Belts, seats, saws, depots and more move or take who stands on them | many | block callback `land` |
 | `EntityType.trackDeltas` | Contraptions never send their velocity | contraptions | definition `sync_velocity` |
-| `WitherBoss`, `WitherSkull`, `EnderDragon` | They break a copycat by its material | decoration | hook or field on the block entity: what it counts as |
-| `Leashable`, `ExperienceOrb`, `AbstractBoat`, `ItemEntity`, `LivingEntity` friction | A copycat is as slippery as its material | decoration | the same |
+| `WitherBoss`, `WitherSkull`, `EnderDragon` | They break a copycat by its material | decoration | waits for the server: what a block entity counts as |
+| `Leashable`, `ExperienceOrb`, `AbstractBoat`, `ItemEntity`, `LivingEntity` friction | A copycat is as slippery as its material | decoration | waits for the server: what a block entity counts as |
 
 ## Blocks and fluids
 
@@ -67,8 +67,8 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `MultiNeighborUpdate`, `DiodeBlock`, `DetectorRailBlock`, `ObserverBlock`, `ExperimentalRedstoneWireEvaluator`, `PistonHeadBlock`, `ServerLevel` | `neighborUpdate` with the place it came from | redstone, contraptions | where the change was, in `neighbor` |
 | `SignalGetter.getSignal` | `shouldCheckWeakPower` | kinetics | definition `weak_power: false` |
 | `RailState` | Controller rails make no slopes | contraptions | definition of the rail |
-| `EnchantingTableBlock` | A copycat of bookshelves counts as them | decoration | what it counts as |
-| `ExplosionDamageCalculator` | A copycat resists as its material | decoration | the same |
+| `EnchantingTableBlock` | A copycat of bookshelves counts as them | decoration | waits for the server: what a block entity counts as |
+| `ExplosionDamageCalculator` | A copycat resists as its material | decoration | waits for the server: what a block entity counts as |
 | `BeehiveBlock` | Bees aren't angry at deployers | crafting | the plugin takes the honey itself |
 | `Lectern` and `SignBlockEntity` | Keep a display link's target data | redstone | kept data of block entities that aren't the plugin's |
 | `FlowingFluid.canMaybePassThrough` | Water on a water wheel only flows along its turning | kinetics | hook |
