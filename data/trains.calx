@@ -438,6 +438,8 @@ pub struct Track {
     pub cancel_drops: bool = false
     /// `boundLocation`: the other end of a track through a portal.
     pub bound: (u32, Pos)? = none
+    /// Where that joins this one, and its normal, for when its chunk isn't loaded.
+    pub far: (Loc, Vec3)? = none
     /// `smoothingAngle` and `previousSmoothingHandles`.
     pub angle: f64? = none
     pub handles: List<(Vec3, i32)>? = none

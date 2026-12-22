@@ -279,6 +279,9 @@ fn plan_of(w: World, u: Laying, from: Nbt, state1: u32) -> (Plan?, str) {
     if p1 == p2 { return (none, "second_point") }
     if p1.distance_squared(p2) > far * far { return (none, "too_far") }
     if not is_track(state1) { return (none, "original_missing") }
+    // A client in creative mode can write anything on its items.
+    let fits = (axis1.length() - 1.25).abs() < 0.3 and (normal1.length() - 1.0).abs() < 0.1 and end1.distance(p1.center()) < 2.0
+    if not fits { return (none, "original_missing") }
     if is_tilted(w, u.level, p2) { return (none, "turn_start") }
     if axis1.dot(end2 - end1) < 0.0 {
         axis1 = axis1 * -1.0

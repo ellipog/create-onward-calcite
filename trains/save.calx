@@ -323,6 +323,12 @@ pub fn sweep(w: mut World) {
             for p in kind.values() { points.insert(p) }
         }
     }
+    // An edge of two graphs that became one can have a node of its own at a place.
+    for e in edges {
+        let edge = w.trains.edges.find(e) else continue
+        nodes.insert(edge.a)
+        nodes.insert(edge.b)
+    }
     for h in w.trains.signal_groups.values() {
         groups.insert(h)
         for o in w.trains.groups[h].resolved { groups.insert(o) }

@@ -8,7 +8,7 @@ import core.assist.{with_water}
 import core.bytes.{Reader, Writer}
 import core.effects.{block_particle, particles, sound_at, sound_named}
 import core.entity.{handles, spawn_item}
-import core.level.{alive, be_of, break_block, changed, host, notify, place_of, remove_block, schedule, set_block, set_lazy_rate, state}
+import core.level.{alive, be_of, break_block, changed, host, loaded, notify, place_of, remove_block, schedule, set_block, set_lazy_rate, state}
 import core.nbt.{Nbt}
 import core.placing.{sounds_of}
 import core.player.{creative, give, reaches, send_payload}
@@ -88,10 +88,14 @@ pub fn is_tilted(w: World, l: usize, p: Pos) -> bool {
 fn track_there(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_TRACK) }
 
 fn lazy_tick(w: mut World, be: Be) {
-    let l = w.bes[be].level
+    let (l, p) = place_of(w, be)
     for c in curves_of(w, be) {
         if c.primary { cover(mut w, l, c, false) }
     }
+    // The other end of a track through a portal can go while this one's chunk isn't loaded.
+    let b = w.trains.tracks.at[w.bes[be].data].bound else return
+    let other = level_in(mut w, b.0) else return
+    if is_portal(shape_of(w.bes[be].state)) and loaded(w, other, b.1) and not is_track(state(w, other, b.1)) { _ = break_block(mut w, l, p, false) }
 }
 
 /// `validateConnections`: makes sure the curves' other ends know of them, and drops those that have none.
@@ -236,6 +240,7 @@ pub fn stacks_of(item: u32, count: i32) -> List<Stack> {
 pub fn bind(w: mut World, be: Be, other: usize, at: Pos) {
     let dim = dim_of(mut w, other)
     w.trains.tracks.at[w.bes[be].data].bound = some((dim, at))
+    w.trains.tracks.at[w.bes[be].data].far = none
     changed(mut w, be)
 }
 
