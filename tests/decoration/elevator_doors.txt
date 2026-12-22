@@ -1,0 +1,34 @@
+# A sliding door in an elevator's cabin is shut on the way and opens at the contact it was called to.
+# Waits for the server: the entity types of contraptions.
+forceload add -16 -16 32 32
+tick 20
+setblock 0 90 0 create:elevator_pulley[facing=north]
+setblock 0 70 0 minecraft:gold_block
+fill 0 71 0 1 71 0 minecraft:slime_block
+setblock 1 72 0 create:train_door[facing=east,half=lower]
+setblock 1 73 0 create:train_door[facing=east,half=upper]
+setblock 1 70 0 create:redstone_contact[facing=east]
+setblock 2 70 0 create:redstone_contact[facing=west]
+setblock 2 80 0 create:redstone_contact[facing=west]
+setblock 1 90 0 create:creative_motor[facing=west]
+setblock 3 89 0 minecraft:stone
+setworldspawn 3 90 0
+join Lift
+tick 5
+as Lift
+use 0 90 0 up
+tick 5
+execute if block 1 72 0 minecraft:air
+expect passed
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect Type: "create:elevator"
+expect-not open: "true"
+tick 20
+setblock 2 80 1 minecraft:redstone_block
+tick 10
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect Type: "create:elevator"
+expect-not open: "true"
+tick 300
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect open: "true"

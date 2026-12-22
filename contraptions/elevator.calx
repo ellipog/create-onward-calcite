@@ -96,7 +96,7 @@ fn build(w: mut World, c: Con, l: usize, p: Pos) -> Tried {
 }
 
 // `getCurrentTargetY`.
-fn target_of(w: World, c: Con) -> i32? {
+pub fn target_of(w: World, c: Con) -> i32? {
     let column = w.contraptions.columns.find(column_of(w, c)) else return none
     let y = column.target else return none
     return if unreachable(w, c, y) { none } else { some(y) }

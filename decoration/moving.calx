@@ -3,11 +3,13 @@
 module decoration.moving
 
 import calcite.{SOUND_SOURCE_BLOCKS}
+import contraptions.column.{column_of, contact_at}
 import contraptions.contraption.{block_in, find_boxes}
+import contraptions.elevator.{target_of}
 import contraptions.mover.{change_block, con_of, turn}
 import core.doors.{doors_of, opens}
 import core.effects.{game_event, sound_named}
-import core.level.{alive, set_block, state}
+import core.level.{alive, be_at, set_block, state}
 import core.player.{feet_of, level_with}
 import core.pos.{Pos, Vec3, axis_of, direction_on, nearest_direction}
 import core.stack.{block_in_tag}
@@ -111,13 +113,19 @@ fn should_open(w: mut World, c: Con, i: usize) -> bool {
         if alive(w, be) { return opens_at(w, c, i, m, be) }
     }
     w.contraptions.all[c].actors[i].extra = Extra.Nothing
-    var found: Be? = none
-    for f in [w.links.elevator_doors, w.links.station_doors] {
-        if let ask = f { found = found ?? ask(w, c) }
-    }
+    var found = elevator_doors(w, c)
+    if let ask = w.links.station_doors { found = found ?? ask(w, c) }
     let be = found else return false
     w.contraptions.all[c].actors[i].extra = Extra.Controls(be)
     return opens_at(w, c, i, m, be)
+}
+
+// `getElevatorDoorControl`: the contact of the floor it goes to.
+fn elevator_doors(w: World, c: Con) -> Be? {
+    if w.contraptions.all[c].kind != ELEVATOR { return none }
+    let y = target_of(w, c) else return none
+    let at = column_of(w, c)
+    return be_at(w, at.level, contact_at(at, y))
 }
 
 fn opens_at(w: World, c: Con, i: usize, m: Mover, be: Be) -> bool { return opens(doors_of(w, be), facing_now(w, c, i, m)) }

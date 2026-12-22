@@ -37,7 +37,7 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | packages | packager, links, factory gauges, stock, requesters, table cloths, ports, chain conveyors | |
 | equipment | wrench, toolbox, armor, potato cannon, blueprint, clipboard, symmetry wand, bells, zappers | wrench done |
 | schematics | table, cannon, printing | |
-| decoration | copycats, doors, girders, placards, ladders, slabs, encasing | all of it; doors on contraptions not run yet; what a copycat counts as, burning cardboard, girder supports, scaffolding by who climbs it and mobs at doors wait for the server |
+| decoration | copycats, doors, girders, placards, ladders, slabs, encasing | all of it; doors on contraptions and in elevators not run yet; what a copycat counts as, burning cardboard, girder supports, scaffolding by who climbs it and mobs at doors wait for the server |
 | worlds | world generation, commands, what the mixins change | |
 
 Behaviour is checked with test scripts in `tests/`, with what the port's own game tests expect, and with the Fabric client joining the
