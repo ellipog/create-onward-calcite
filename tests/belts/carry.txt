@@ -17,6 +17,9 @@ data get block 0 80 0
 expect IsController: 1b
 expect Inventory: {PositiveOrder: 0b}
 setblock 0 80 1 create:creative_motor[facing=north]
+# Something for it to land on.
+fill 5 79 -1 9 79 1 minecraft:stone
+fill -5 79 -1 -1 79 1 minecraft:stone
 tick 3
 data get block 4 80 0
 expect Speed: -16.0f
@@ -40,15 +43,16 @@ expect-not cardboard_package_12x10
 tick 140
 data get block 0 80 0
 expect-not cardboard_package
-execute positioned 5 80 0 run data get entity @e[type=!minecraft:player,distance=..4,limit=1,sort=nearest] Item
+execute positioned 7 80 0 run data get entity @e[type=!minecraft:player,distance=..4,limit=1,sort=nearest] Item
 expect cardboard_package_12x12
 # It runs the other way, and what lies on it goes back.
 item replace entity Pat weapon.mainhand with create:cardboard_package_12x12
 use 2 80 0 up
 tick 5
-setblock 0 80 1 create:creative_motor[facing=south]
+setblock 0 80 1 minecraft:air
+setblock 0 80 -1 create:creative_motor[facing=south]
 tick 200
 data get block 0 80 0
 expect-not cardboard_package
-execute positioned -1 80 0 run data get entity @e[type=!minecraft:player,distance=..2,limit=1,sort=nearest] Item
+execute positioned -3 80 0 run data get entity @e[type=!minecraft:player,distance=..4,limit=1,sort=nearest] Item
 expect cardboard_package_12x12

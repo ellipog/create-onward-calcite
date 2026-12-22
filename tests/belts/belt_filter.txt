@@ -1,0 +1,30 @@
+# A brass funnel at a belt's side with a filter takes what's in it, and lets the rest go by to the end.
+forceload add -16 -16 16 16
+tick 20
+# Out of one chest, along the belt and into the one at its end. The funnels turn into belt funnels as the belt comes under them.
+setblock 5 81 0 minecraft:chest[facing=north]
+setblock 4 81 0 create:brass_funnel[facing=west,extracting=false]
+setblock 0 81 -1 minecraft:chest[facing=north]
+setblock 0 81 0 create:andesite_funnel[facing=south,extracting=true]
+setblock 2 81 -1 minecraft:chest[facing=north]
+setblock 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 3 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 4 80 0 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 1 create:creative_motor[facing=north]
+setblock 2 81 0 create:brass_belt_funnel[facing=south,shape=pulling]
+join Pat
+tp Pat 2.5 80 2.5
+item replace entity Pat weapon.mainhand with minecraft:diamond
+payload create:value_settings 00000080000000510000010100030001
+data get block 2 81 0
+expect minecraft:diamond
+data merge block 0 81 -1 {Items:[{Slot:0b,id:"minecraft:diamond",count:2},{Slot:1b,id:"minecraft:copper_ingot",count:2}]}
+tick 300
+data get block 2 81 -1 Items
+expect diamond
+expect-not copper_ingot
+data get block 5 81 0 Items
+expect copper_ingot
+expect-not diamond
