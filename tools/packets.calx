@@ -1,0 +1,203 @@
+/// Writes test scripts of broken packets, one kind for each line of a list:
+///
+///     calx run --release tools/packets.calx -- tests/core/packets.list tests/core/packets.txt
+///     calx run --release tools/packets.calx -- tests/core/packets.list FOLDER
+///
+/// The first writes the one script that's kept, with some of the ways to break a packet. The second
+/// writes a script for each channel with all of them, some 10000 packets in 16 MB, to run by hand.
+///
+/// A line of the list is `CHANNEL | COMMANDS | FIELDS | ENTITIES | CHECKS`. The commands are apart by `;` (`~` is one
+/// within a command) and are done again every few packets, but for those that start with `!`. The
+/// fields are of a packet the server takes, each `TYPE:VALUE`: `v` varint, `i` int, `b` bool, `p` place,
+/// `t` text, `f` float, `d` double, `n` NBT, `S` stack, `u` UUID and `h` bytes, the last four as hex.
+/// `@1` is the ID of the first entity the commands make, and ENTITIES is how many they do. The checks are
+/// lines of the script that show that the server took the packet as it should be, which is sent first.
+import std.env
+import std.fs
+
+
+fn hex(v: u64, bytes: i32) -> String {
+    var out = String()
+    let digits = "0123456789abcdef"
+    for i in 0..bytes * 2 {
+        let d = usize.wrap((v >> u64.wrap((bytes * 2 - 1 - i) * 4)) & 15)
+        out.push_str(digits[d..d + 1])
+    }
+    return out
+}
+
+fn varint(v: i64) -> String {
+    var n = u64(u32.wrap(v))
+    var out = String()
+    while n >= 128 {
+        out.push_str(hex((n & 127) | 128, 1))
+        n >>= 7
+    }
+    out.push_str(hex(n, 1))
+    return out
+}
+
+fn text(s: String) -> String {
+    var out = varint(i64.wrap(s.len()))
+    for b in s.to_bytes() { out.push_str(hex(u64(b), 1)) }
+    return out
+}
+
+fn pos(x: i64, y: i64, z: i64) -> String {
+    let v = ((u64.wrap(x) & 0x3FFFFFF) << 38) | ((u64.wrap(z) & 0x3FFFFFF) << 12) | (u64.wrap(y) & 0xFFF)
+    return hex(v, 8)
+}
+
+fn number(s: String) -> i64 { return i64.parse(s) ?? panic("no number: {s}") }
+
+fn times(s: String, n: i32) -> String {
+    var out = String()
+    for _ in 0..n { out.push_str(s) }
+    return out
+}
+
+fn valid(kind: String, value: String) -> String {
+    return match kind {
+        "v" => varint(number(value)),
+        "i" => hex(u64(u32.wrap(number(value))), 4),
+        "b" => hex(u64.wrap(number(value)), 1),
+        "p" => {
+            let parts = value.split(",")
+            pos(number(parts[0]), number(parts[1]), number(parts[2]))
+        },
+        "t" => text(value),
+        "f" => hex(u64(f32.nearest(f64.nearest(number(value))).to_bits()), 4),
+        "d" => hex(f64.nearest(number(value)).to_bits(), 8),
+        _ => value.copy(),
+    }
+}
+
+fn broken(kind: String) -> List<String> {
+    return match kind {
+        "v" => ["ffffffff0f", "ffffffff07", "8080808008", "00", "01", "02", "03", "05", "7f", "e807", "ffffffffffffffffffffff"],
+        "i" => ["00000000", "ffffffff", "7fffffff", "80000000", "00000003", "000003e8"],
+        "b" => ["00", "01", "ff"],
+        "p" => [hex(0, 8), "ffffffffffffffff", "7fffffffffffffff", "8000000000000000", pos(33554431, 2047, 33554431), pos(-33554432, -2048, -33554432), pos(2, 80, 3), pos(2, 319, 2), pos(2, 320, 2), pos(2, -65, 2), pos(30000000, 80, 0)],
+        "t" => ["00", "ffffffff0f", "ffffffff07", "ffff01", "04fffefdfc", "0120", "0100", "02c3a9", "04f09f9880", "a09c01{times("61", 20000)}", "0b{times("c2a7", 5)}61"],
+        "n" => [
+            "00", "0a00", "0aff", "ff", "08000161", "0a03000161", "0a{times("0a000161", 600)}{times("00", 601)}", "0a{times("0a000161", 5000)}",
+            "0a09000161{times("0900000001", 600)}", "0a0900016103ffffffff00", "0a09000161037fffffff00", "0a09000161000000000500", "0a09000161007fffffff00", "0a0b000161ffffffff00", "0a0b0001617fffffff00",
+            "0a07000161ffffffff00", "0a070001617fffffff00", "0a0c000161ffffffff00", "0a08000161ffff00", "0a080001610002fffe00", "0a050001617fc0000000", "0a060001617ff000000000000000",
+        ],
+        "f" => ["7fc00000", "7f800000", "ff800000", "7f7fffff", "ff7fffff", "80000000", "00000001"],
+        "d" => ["7ff8000000000000", "7ff0000000000000", "fff0000000000000", "7fefffffffffffff", "ffefffffffffffff", "8000000000000000", "0000000000000001"],
+        "S" => ["00", "ffffffff0f050000", "ffffffff07050000", "01ffffffff070000", "01ffffffff0f0000", "018f4e0000", "6405", "0105ffffffff0700", "010500ffffffff07", "01050100", "0105010001ffffffff0f", "01050001ff01", "64050000", "0100", "01000000"],
+        "u" => ["ffffffffffffffffffffffffffffffff"],
+        _ => [],
+    }
+}
+
+/// A channel of the list.
+struct Channel {
+    name: String
+    /// What's done once, and what's done again every few packets, as they may have undone it.
+    first: List<String>
+    again: List<String>
+    /// The fields of a packet the server takes, their types and their bytes.
+    kinds: List<String>
+    values: List<String>
+    /// What shows that the server took it.
+    checks: List<String>
+}
+
+/// `next` is the ID of the next entity there will be. A `@1` in the list is the first of the channel's own.
+fn read_channel(line: String, next: mut i64) -> Channel {
+    let parts = line.replace("@1", "{next}").replace("@2", "{next + 1}").split("|")
+    let setup = parts[1].split(";").map(|s| s.trim().replace("~", ";")).filter(|s| s != "" and s != "-")
+    var c = Channel { name: parts[0].trim(), first: [], again: [], kinds: [], values: [], checks: [] }
+    for one in setup { if one.starts_with("!") { c.first.push(one[1..].copy()) } else { c.again.push(one.copy()) } }
+    for word in parts[2].split(" ") {
+        if word.trim() == "" { continue }
+        let at = word.find(":") ?? panic("{c.name}: {word}")
+        c.kinds.push(word[..at].copy())
+        c.values.push(valid(word[..at], word[at + 1..]))
+    }
+    next += number(parts[3].trim())
+    for one in parts[4].split(";") { if one.trim() != "" { c.checks.push(one.trim().replace("~", ";")) } }
+    return c
+}
+
+/// Every way to break a packet: cut off at each byte, each field wrong in each way, with the rest behind
+/// it and without, and far too long.
+fn every_way(c: Channel) -> List<String> {
+    let whole = c.values.join("")
+    var all: List<String> = [whole.copy(), String()]
+    var cut = 2usize
+    while cut < whole.len() and cut < 240 {
+        all.push(whole[..cut].copy())
+        cut += 2
+    }
+    for i in 0..c.kinds.len() {
+        for bad in broken(c.kinds[i]) {
+            var changed = c.values.copy()
+            changed[i] = bad.copy()
+            let start = changed[..i + 1].join("")
+            all.push(changed.join(""))
+            all.push("{start}{times("ff", 40)}")
+            all.push("{start}{times("00", 40)}")
+            all.push(start)
+        }
+    }
+    all.push("{whole}{times("5a", 4000)}")
+    for one in ["ff", "00", "01"] { all.push(times(one, 30000)) }
+    return all
+}
+
+/// Few enough of them for a script that's kept: each field wrong in the first three ways.
+fn some_ways(c: Channel) -> List<String> {
+    let whole = c.values.join("")
+    var all: List<String> = [whole.copy(), String(), whole[..whole.len() / 4 * 2].copy(), times("ff", 40)]
+    for i in 0..c.kinds.len() {
+        if c.kinds[i] == "b" { continue }
+        let ways = broken(c.kinds[i])
+        for bad in ways[..ways.len().min(3)] {
+            var changed = c.values.copy()
+            changed[i] = bad.copy()
+            all.push(changed.join(""))
+        }
+    }
+    return all
+}
+
+fn write_channel(out: mut String, c: Channel, all: List<String>) {
+    for one in c.first { out.push_str("{one}\n") }
+    for i in 0..all.len() {
+        if i % 8 == 0 { for one in c.again { out.push_str("{one}\n") } }
+        out.push_str("payload create:{c.name} {all[i]}\ntick 1\n")
+        if i == 0 { for one in c.checks { out.push_str("{one}\n") } }
+    }
+}
+
+const START: str = "forceload add -16 -16 16 16\ntick 5\njoin Ada\ntp Ada 1 80 1\ntick 2\n"
+const END: str = "tick 60\nsave-all\ntick 5\nsetblock 2 80 2 create:creative_motor\ntick 2\ndata get block 2 80 2\nexpect create:motor\n"
+
+fn main() {
+    let args = env.args()
+    let list = fs.read_text(args[0])! ?? panic("no list {args[0]}")
+    let one_script = args[1].ends_with(".txt")
+    var out = "# Broken packets on every channel a client may send. Written by `tools/packets.calx` from `packets.list`.\n{START}"
+    var next = 2i64
+    for line in list.split("\n") {
+        if line.trim() == "" or line.starts_with("#") { continue }
+        if not one_script { next = 2 }
+        let c = read_channel(line, mut next)
+        if one_script {
+            out.push_str("# {c.name}\nclose\nsetblock 2 80 2 minecraft:air\nclear Ada\ntp Ada 1 80 1\n")
+            write_channel(mut out, c, some_ways(c))
+        } else {
+            var alone = String(START)
+            write_channel(mut alone, c, every_way(c))
+            alone.push_str(END)
+            fs.write_text("{args[1]}/{c.name}.txt", alone)!
+        }
+    }
+    if one_script {
+        out.push_str(END)
+        fs.write_text(args[1], out)!
+    }
+}

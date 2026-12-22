@@ -1,0 +1,2331 @@
+# Broken packets on every channel a client may send. Written by `tools/packets.calx` from `packets.list`.
+forceload add -16 -16 16 16
+tick 5
+join Ada
+tp Ada 1 80 1
+tick 2
+# request_floor_list
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 0 90 0 minecraft:air
+fill 0 66 0 3 95 1 minecraft:air
+setblock 0 90 0 create:elevator_pulley[facing=north]
+setblock 0 70 0 minecraft:gold_block
+fill 0 71 0 1 71 0 minecraft:slime_block
+setblock 1 70 0 create:redstone_contact[facing=east]
+setblock 2 70 0 create:redstone_contact[facing=west]
+setblock 2 80 0 create:redstone_contact[facing=west]
+setblock 1 90 0 create:creative_motor[facing=west]
+setblock 3 89 0 minecraft:stone
+tp Ada 3 90 0
+tick 2
+use 0 90 0 up
+tick 5
+tp Ada 0 72 0
+tick 20
+payload create:request_floor_list 00000003
+tick 1
+got create:update_elevator_floors
+expect 0130
+payload create:request_floor_list 
+tick 1
+payload create:request_floor_list 0000
+tick 1
+payload create:request_floor_list ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:request_floor_list 00000000
+tick 1
+payload create:request_floor_list ffffffff
+tick 1
+payload create:request_floor_list 7fffffff
+tick 1
+# elevator_set_floor
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 0 90 0 minecraft:air
+fill 0 66 0 3 95 1 minecraft:air
+setblock 0 90 0 create:elevator_pulley[facing=north]
+setblock 0 70 0 minecraft:gold_block
+fill 0 71 0 1 71 0 minecraft:slime_block
+setblock 1 70 0 create:redstone_contact[facing=east]
+setblock 2 70 0 create:redstone_contact[facing=west]
+setblock 2 80 0 create:redstone_contact[facing=west]
+setblock 1 90 0 create:creative_motor[facing=west]
+setblock 3 89 0 minecraft:stone
+tp Ada 3 90 0
+tick 2
+use 0 90 0 up
+tick 5
+tp Ada 0 72 0
+tick 20
+payload create:elevator_set_floor 0000000500000050
+tick 1
+payload create:elevator_set_floor 
+tick 1
+payload create:elevator_set_floor 00000005
+tick 1
+payload create:elevator_set_floor ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:elevator_set_floor 0000000000000050
+tick 1
+payload create:elevator_set_floor ffffffff00000050
+tick 1
+payload create:elevator_set_floor 7fffffff00000050
+tick 1
+payload create:elevator_set_floor 0000000500000000
+tick 1
+payload create:elevator_set_floor 00000005ffffffff
+tick 1
+payload create:elevator_set_floor 000000057fffffff
+tick 1
+# configure_elevator_contact
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:elevator_contact
+payload create:configure_elevator_contact 000000800000205002616202636401
+tick 1
+data get block 2 80 2
+expect ShortName: "ab"
+payload create:configure_elevator_contact 
+tick 1
+payload create:configure_elevator_contact 00000080000020
+tick 1
+payload create:configure_elevator_contact ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_elevator_contact 000000000000000002616202636401
+tick 1
+payload create:configure_elevator_contact ffffffffffffffff02616202636401
+tick 1
+payload create:configure_elevator_contact 7fffffffffffffff02616202636401
+tick 1
+payload create:configure_elevator_contact 00000080000020500002636401
+tick 1
+setblock 2 80 2 create:elevator_contact
+payload create:configure_elevator_contact 0000008000002050ffffffff0f02636401
+tick 1
+payload create:configure_elevator_contact 0000008000002050ffffffff0702636401
+tick 1
+payload create:configure_elevator_contact 00000080000020500261620001
+tick 1
+payload create:configure_elevator_contact 0000008000002050026162ffffffff0f01
+tick 1
+payload create:configure_elevator_contact 0000008000002050026162ffffffff0701
+tick 1
+payload create:configure_elevator_contact 0000008000002050026162026364ffffffff0f
+tick 1
+payload create:configure_elevator_contact 0000008000002050026162026364ffffffff07
+tick 1
+payload create:configure_elevator_contact 00000080000020500261620263648080808008
+tick 1
+# minecart_coupling_creation
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+summon minecart 1 80 3
+summon minecart 2 80 3
+tick 2
+payload create:minecart_coupling_creation 0607
+tick 1
+payload create:minecart_coupling_creation 
+tick 1
+payload create:minecart_coupling_creation 06
+tick 1
+payload create:minecart_coupling_creation ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:minecart_coupling_creation ffffffff0f07
+tick 1
+payload create:minecart_coupling_creation ffffffff0707
+tick 1
+payload create:minecart_coupling_creation 808080800807
+tick 1
+payload create:minecart_coupling_creation 06ffffffff0f
+tick 1
+payload create:minecart_coupling_creation 06ffffffff07
+tick 1
+payload create:minecart_coupling_creation 068080808008
+tick 1
+# contraption_interact
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 0 90 0 minecraft:air
+fill 0 66 0 3 95 1 minecraft:air
+setblock 0 90 0 create:elevator_pulley[facing=north]
+setblock 0 70 0 minecraft:gold_block
+fill 0 71 0 1 71 0 minecraft:slime_block
+setblock 1 70 0 create:redstone_contact[facing=east]
+setblock 2 70 0 create:redstone_contact[facing=west]
+setblock 2 80 0 create:redstone_contact[facing=west]
+setblock 1 90 0 create:creative_motor[facing=west]
+setblock 3 89 0 minecraft:stone
+tp Ada 3 90 0
+tick 2
+use 0 90 0 up
+tick 5
+tp Ada 0 72 0
+tick 20
+payload create:contraption_interact 0100000000090000000000000fec
+tick 1
+payload create:contraption_interact 
+tick 1
+payload create:contraption_interact 01000000000900
+tick 1
+payload create:contraption_interact ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:contraption_interact 01ffffffff0f000000090000000000000fec
+tick 1
+payload create:contraption_interact 01ffffffff07000000090000000000000fec
+tick 1
+payload create:contraption_interact 018080808008000000090000000000000fec
+tick 1
+payload create:contraption_interact 0100000000000000000000000fec
+tick 1
+payload create:contraption_interact 0100ffffffff0000000000000fec
+tick 1
+payload create:contraption_interact 01007fffffff0000000000000fec
+tick 1
+payload create:contraption_interact 0100000000090000000000000000
+tick 1
+payload create:contraption_interact 010000000009ffffffffffffffff
+tick 1
+payload create:contraption_interact 0100000000097fffffffffffffff
+tick 1
+# clear_container
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:mechanical_crafter
+item replace entity Ada weapon.mainhand with create:filter
+use-item
+payload create:clear_container 00
+tick 1
+payload create:clear_container 
+tick 1
+payload create:clear_container 
+tick 1
+payload create:clear_container ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+# submit_ghost_item
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+close
+item replace entity Ada weapon.mainhand with create:filter
+use-item
+payload create:submit_ghost_item 0105000000000003
+tick 1
+payload create:submit_ghost_item 
+tick 1
+payload create:submit_ghost_item 01050000
+tick 1
+payload create:submit_ghost_item ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:submit_ghost_item 0000000003
+tick 1
+payload create:submit_ghost_item ffffffff0f05000000000003
+tick 1
+payload create:submit_ghost_item ffffffff0705000000000003
+tick 1
+payload create:submit_ghost_item 0105000000000000
+tick 1
+close
+item replace entity Ada weapon.mainhand with create:filter
+use-item
+payload create:submit_ghost_item 01050000ffffffff
+tick 1
+payload create:submit_ghost_item 010500007fffffff
+tick 1
+# value_settings
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:creative_motor[facing=up]
+setblock 2 80 3 create:brass_tunnel
+payload create:value_settings 0000008000002050001400010040000000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+data get block 2 80 2
+expect ScrollValue: -20
+payload create:value_settings 
+tick 1
+payload create:value_settings 00000080000020500014000100400000000000000040540000
+tick 1
+payload create:value_settings ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:value_settings 0000000000000000001400010040000000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings ffffffffffffffff001400010040000000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 7fffffffffffffff001400010040000000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 0000008000002050ffffffff0f1400010040000000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+setblock 2 80 2 create:creative_motor[facing=up]
+setblock 2 80 3 create:brass_tunnel
+payload create:value_settings 0000008000002050ffffffff071400010040000000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 000000800000205080808080081400010040000000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 000000800000205000ffffffff0f00010040000000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 000000800000205000ffffffff0700010040000000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 000000800000205000808080800800010040000000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 000000800000205000140001007ff80000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 000000800000205000140001007ff00000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 00000080000020500014000100fff00000000000004054000000000000400000000000000001000000800000205000010000
+tick 1
+setblock 2 80 2 create:creative_motor[facing=up]
+setblock 2 80 3 create:brass_tunnel
+payload create:value_settings 0000008000002050001400010040000000000000007ff8000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 0000008000002050001400010040000000000000007ff0000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 000000800000205000140001004000000000000000fff0000000000000400000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 00000080000020500014000100400000000000000040540000000000007ff800000000000001000000800000205000010000
+tick 1
+payload create:value_settings 00000080000020500014000100400000000000000040540000000000007ff000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 0000008000002050001400010040000000000000004054000000000000fff000000000000001000000800000205000010000
+tick 1
+payload create:value_settings 00000080000020500014000100400000000000000040540000000000004000000000000000ffffffff0f000000800000205000010000
+tick 1
+payload create:value_settings 00000080000020500014000100400000000000000040540000000000004000000000000000ffffffff07000000800000205000010000
+tick 1
+setblock 2 80 2 create:creative_motor[facing=up]
+setblock 2 80 3 create:brass_tunnel
+payload create:value_settings 000000800000205000140001004000000000000000405400000000000040000000000000008080808008000000800000205000010000
+tick 1
+payload create:value_settings 0000008000002050001400010040000000000000004054000000000000400000000000000001000000000000000000010000
+tick 1
+payload create:value_settings 0000008000002050001400010040000000000000004054000000000000400000000000000001ffffffffffffffff00010000
+tick 1
+payload create:value_settings 00000080000020500014000100400000000000000040540000000000004000000000000000017fffffffffffffff00010000
+tick 1
+payload create:value_settings 0000008000002050001400010040000000000000004054000000000000400000000000000001000000800000205000ffffffff0f0000
+tick 1
+payload create:value_settings 0000008000002050001400010040000000000000004054000000000000400000000000000001000000800000205000ffffffff070000
+tick 1
+payload create:value_settings 000000800000205000140001004000000000000000405400000000000040000000000000000100000080000020500080808080080000
+tick 1
+payload create:value_settings 00000080000020500014000100400000000000000040540000000000004000000000000000010000008000002050000100ffffffff0f
+tick 1
+setblock 2 80 2 create:creative_motor[facing=up]
+setblock 2 80 3 create:brass_tunnel
+payload create:value_settings 00000080000020500014000100400000000000000040540000000000004000000000000000010000008000002050000100ffffffff07
+tick 1
+payload create:value_settings 000000800000205000140001004000000000000000405400000000000040000000000000000100000080000020500001008080808008
+tick 1
+# configure_symmetry_wand
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+item replace entity Ada weapon.mainhand with create:wand_of_symmetry
+payload create:configure_symmetry_wand 01000000003ff000000000000040540000000000003ff000000000000005706c616e6501
+tick 1
+data get entity Ada SelectedItem
+expect type: "plane"
+payload create:configure_symmetry_wand 
+tick 1
+payload create:configure_symmetry_wand 01000000003ff00000000000004054000000
+tick 1
+payload create:configure_symmetry_wand ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_symmetry_wand 01000000003ff000000000000040540000000000003ff000000000000005706c616e6501
+tick 1
+payload create:configure_symmetry_wand 01ffffffff3ff000000000000040540000000000003ff000000000000005706c616e6501
+tick 1
+payload create:configure_symmetry_wand 017fffffff3ff000000000000040540000000000003ff000000000000005706c616e6501
+tick 1
+payload create:configure_symmetry_wand 01000000007ff800000000000040540000000000003ff000000000000005706c616e6501
+tick 1
+item replace entity Ada weapon.mainhand with create:wand_of_symmetry
+payload create:configure_symmetry_wand 01000000007ff000000000000040540000000000003ff000000000000005706c616e6501
+tick 1
+payload create:configure_symmetry_wand 0100000000fff000000000000040540000000000003ff000000000000005706c616e6501
+tick 1
+payload create:configure_symmetry_wand 01000000003ff00000000000007ff80000000000003ff000000000000005706c616e6501
+tick 1
+payload create:configure_symmetry_wand 01000000003ff00000000000007ff00000000000003ff000000000000005706c616e6501
+tick 1
+payload create:configure_symmetry_wand 01000000003ff0000000000000fff00000000000003ff000000000000005706c616e6501
+tick 1
+payload create:configure_symmetry_wand 01000000003ff000000000000040540000000000007ff800000000000005706c616e6501
+tick 1
+payload create:configure_symmetry_wand 01000000003ff000000000000040540000000000007ff000000000000005706c616e6501
+tick 1
+payload create:configure_symmetry_wand 01000000003ff00000000000004054000000000000fff000000000000005706c616e6501
+tick 1
+item replace entity Ada weapon.mainhand with create:wand_of_symmetry
+payload create:configure_symmetry_wand 01000000003ff000000000000040540000000000003ff00000000000000001
+tick 1
+payload create:configure_symmetry_wand 01000000003ff000000000000040540000000000003ff0000000000000ffffffff0f01
+tick 1
+payload create:configure_symmetry_wand 01000000003ff000000000000040540000000000003ff0000000000000ffffffff0701
+tick 1
+# toolbox_equip
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:red_toolbox{Inventory:{Items:[{Slot:0,id:"minecraft:dirt",count:5}]}}
+item replace entity Ada weapon.mainhand with minecraft:dirt 3
+payload create:toolbox_equip 0100000080000020500000
+tick 1
+payload create:toolbox_equip 
+tick 1
+payload create:toolbox_equip 0100000080
+tick 1
+payload create:toolbox_equip ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:toolbox_equip 0100000000000000000000
+tick 1
+payload create:toolbox_equip 01ffffffffffffffff0000
+tick 1
+payload create:toolbox_equip 017fffffffffffffff0000
+tick 1
+payload create:toolbox_equip 010000008000002050ffffffff0f00
+tick 1
+setblock 2 80 2 create:red_toolbox{Inventory:{Items:[{Slot:0,id:"minecraft:dirt",count:5}]}}
+item replace entity Ada weapon.mainhand with minecraft:dirt 3
+payload create:toolbox_equip 010000008000002050ffffffff0700
+tick 1
+payload create:toolbox_equip 010000008000002050808080800800
+tick 1
+payload create:toolbox_equip 01000000800000205000ffffffff0f
+tick 1
+payload create:toolbox_equip 01000000800000205000ffffffff07
+tick 1
+payload create:toolbox_equip 010000008000002050008080808008
+tick 1
+# toolbox_dispose_all
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:red_toolbox
+item replace entity Ada weapon.mainhand with minecraft:dirt 3
+payload create:toolbox_dispose_all 0000008000002050
+tick 1
+payload create:toolbox_dispose_all 
+tick 1
+payload create:toolbox_dispose_all 00000080
+tick 1
+payload create:toolbox_dispose_all ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:toolbox_dispose_all 0000000000000000
+tick 1
+payload create:toolbox_dispose_all ffffffffffffffff
+tick 1
+payload create:toolbox_dispose_all 7fffffffffffffff
+tick 1
+# trigger_ejector
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:weighted_ejector
+payload create:trigger_ejector 0000008000002050
+tick 1
+payload create:trigger_ejector 
+tick 1
+payload create:trigger_ejector 00000080
+tick 1
+payload create:trigger_ejector ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:trigger_ejector 0000000000000000
+tick 1
+payload create:trigger_ejector ffffffffffffffff
+tick 1
+payload create:trigger_ejector 7fffffffffffffff
+tick 1
+# place_ejector
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:weighted_ejector
+payload create:place_ejector 0000000300000001000000800000205003
+tick 1
+data get block 2 80 2
+expect HorizontalDistance: 3
+payload create:place_ejector 
+tick 1
+payload create:place_ejector 0000000300000001
+tick 1
+payload create:place_ejector ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:place_ejector 0000000000000001000000800000205003
+tick 1
+payload create:place_ejector ffffffff00000001000000800000205003
+tick 1
+payload create:place_ejector 7fffffff00000001000000800000205003
+tick 1
+payload create:place_ejector 0000000300000000000000800000205003
+tick 1
+setblock 2 80 2 create:weighted_ejector
+payload create:place_ejector 00000003ffffffff000000800000205003
+tick 1
+payload create:place_ejector 000000037fffffff000000800000205003
+tick 1
+payload create:place_ejector 0000000300000001000000000000000003
+tick 1
+payload create:place_ejector 0000000300000001ffffffffffffffff03
+tick 1
+payload create:place_ejector 00000003000000017fffffffffffffff03
+tick 1
+payload create:place_ejector 00000003000000010000008000002050ffffffff0f
+tick 1
+payload create:place_ejector 00000003000000010000008000002050ffffffff07
+tick 1
+payload create:place_ejector 000000030000000100000080000020508080808008
+tick 1
+# ejector_elytra
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:weighted_ejector
+payload create:ejector_elytra 0000008000002050
+tick 1
+payload create:ejector_elytra 
+tick 1
+payload create:ejector_elytra 00000080
+tick 1
+payload create:ejector_elytra ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:ejector_elytra 0000000000000000
+tick 1
+payload create:ejector_elytra ffffffffffffffff
+tick 1
+payload create:ejector_elytra 7fffffffffffffff
+tick 1
+# ejector_award
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:weighted_ejector
+payload create:ejector_award 0000008000002050
+tick 1
+payload create:ejector_award 
+tick 1
+payload create:ejector_award 00000080
+tick 1
+payload create:ejector_award ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:ejector_award 0000000000000000
+tick 1
+payload create:ejector_award ffffffffffffffff
+tick 1
+payload create:ejector_award 7fffffffffffffff
+tick 1
+# configure_worldshaper
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+item replace entity Ada weapon.mainhand with create:handheld_worldshaper
+payload create:configure_worldshaper 0101010303030101
+tick 1
+data get entity Ada SelectedItem
+expect create:placement_pattern
+payload create:configure_worldshaper 
+tick 1
+payload create:configure_worldshaper 01010103
+tick 1
+payload create:configure_worldshaper ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_worldshaper 01ffffffff0f010303030101
+tick 1
+payload create:configure_worldshaper 01ffffffff07010303030101
+tick 1
+payload create:configure_worldshaper 018080808008010303030101
+tick 1
+payload create:configure_worldshaper 0101ffffffff0f0303030101
+tick 1
+item replace entity Ada weapon.mainhand with create:handheld_worldshaper
+payload create:configure_worldshaper 0101ffffffff070303030101
+tick 1
+payload create:configure_worldshaper 010180808080080303030101
+tick 1
+payload create:configure_worldshaper 010101ffffffff0f03030101
+tick 1
+payload create:configure_worldshaper 010101ffffffff0703030101
+tick 1
+payload create:configure_worldshaper 010101808080800803030101
+tick 1
+payload create:configure_worldshaper 01010103ffffffff0f030101
+tick 1
+payload create:configure_worldshaper 01010103ffffffff07030101
+tick 1
+payload create:configure_worldshaper 010101038080808008030101
+tick 1
+item replace entity Ada weapon.mainhand with create:handheld_worldshaper
+payload create:configure_worldshaper 0101010303ffffffff0f0101
+tick 1
+payload create:configure_worldshaper 0101010303ffffffff070101
+tick 1
+payload create:configure_worldshaper 010101030380808080080101
+tick 1
+payload create:configure_worldshaper 010101030303ffffffff0f01
+tick 1
+payload create:configure_worldshaper 010101030303ffffffff0701
+tick 1
+payload create:configure_worldshaper 010101030303808080800801
+tick 1
+payload create:configure_worldshaper 01010103030301ffffffff0f
+tick 1
+payload create:configure_worldshaper 01010103030301ffffffff07
+tick 1
+item replace entity Ada weapon.mainhand with create:handheld_worldshaper
+payload create:configure_worldshaper 010101030303018080808008
+tick 1
+# place_arm
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:mechanical_arm
+setblock 2 80 4 create:depot
+payload create:place_arm 010a08000454797065000c6372656174653a6465706f740b0003506f73000000030000000000000000000000020800044d6f646500076465706f736974000000008000002050
+tick 1
+data get block 2 80 2
+expect create:depot
+payload create:place_arm 
+tick 1
+payload create:place_arm 010a08000454797065000c6372656174653a6465706f740b0003506f73000000030000
+tick 1
+payload create:place_arm ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:place_arm ffffffff0f0a08000454797065000c6372656174653a6465706f740b0003506f73000000030000000000000000000000020800044d6f646500076465706f736974000000008000002050
+tick 1
+payload create:place_arm ffffffff070a08000454797065000c6372656174653a6465706f740b0003506f73000000030000000000000000000000020800044d6f646500076465706f736974000000008000002050
+tick 1
+payload create:place_arm 80808080080a08000454797065000c6372656174653a6465706f740b0003506f73000000030000000000000000000000020800044d6f646500076465706f736974000000008000002050
+tick 1
+payload create:place_arm 01000000008000002050
+tick 1
+setblock 2 80 2 create:mechanical_arm
+setblock 2 80 4 create:depot
+payload create:place_arm 010a000000008000002050
+tick 1
+payload create:place_arm 010aff0000008000002050
+tick 1
+payload create:place_arm 010a08000454797065000c6372656174653a6465706f740b0003506f73000000030000000000000000000000020800044d6f646500076465706f736974000000000000000000
+tick 1
+payload create:place_arm 010a08000454797065000c6372656174653a6465706f740b0003506f73000000030000000000000000000000020800044d6f646500076465706f73697400ffffffffffffffff
+tick 1
+payload create:place_arm 010a08000454797065000c6372656174653a6465706f740b0003506f73000000030000000000000000000000020800044d6f646500076465706f736974007fffffffffffffff
+tick 1
+# blueprint_complete_recipe
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+summon create:crafting_blueprint 2 81 2
+tick 2
+close
+interact 10
+payload create:blueprint_complete_recipe 02010500000001060000
+tick 1
+got create:open_screen
+expect 0
+payload create:blueprint_complete_recipe 
+tick 1
+payload create:blueprint_complete_recipe 0201050000
+tick 1
+payload create:blueprint_complete_recipe ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:blueprint_complete_recipe ffffffff0f010500000001060000
+tick 1
+payload create:blueprint_complete_recipe ffffffff07010500000001060000
+tick 1
+payload create:blueprint_complete_recipe 8080808008010500000001060000
+tick 1
+payload create:blueprint_complete_recipe 02000001060000
+tick 1
+close
+interact 10
+payload create:blueprint_complete_recipe 02ffffffff0f0500000001060000
+tick 1
+payload create:blueprint_complete_recipe 02ffffffff070500000001060000
+tick 1
+payload create:blueprint_complete_recipe 02010500000001060000
+tick 1
+payload create:blueprint_complete_recipe 0201050000ffffffff0f05000001060000
+tick 1
+payload create:blueprint_complete_recipe 0201050000ffffffff0705000001060000
+tick 1
+payload create:blueprint_complete_recipe 02010500000000
+tick 1
+payload create:blueprint_complete_recipe 020105000000ffffffff0f050000
+tick 1
+payload create:blueprint_complete_recipe 020105000000ffffffff07050000
+tick 1
+# request_blueprint_preview
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+summon create:crafting_blueprint 2 81 2
+tick 2
+payload create:request_blueprint_preview 0000000b0000
+tick 1
+got create:blueprint_preview
+expect 00
+payload create:request_blueprint_preview 
+tick 1
+payload create:request_blueprint_preview 000000
+tick 1
+payload create:request_blueprint_preview ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:request_blueprint_preview 000000000000
+tick 1
+payload create:request_blueprint_preview ffffffff0000
+tick 1
+payload create:request_blueprint_preview 7fffffff0000
+tick 1
+payload create:request_blueprint_preview 0000000bffffffff0f00
+tick 1
+payload create:request_blueprint_preview 0000000bffffffff0700
+tick 1
+payload create:request_blueprint_preview 0000000b808080800800
+tick 1
+# chain_conveyor_connection
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:chain_conveyor
+setblock 6 80 6 create:chain_conveyor
+payload create:chain_conveyor_connection 000000800000205000000180000060500105000001
+tick 1
+data get block 2 80 2
+expect Connections: [[I; 4, 0, 4]]
+payload create:chain_conveyor_connection 
+tick 1
+payload create:chain_conveyor_connection 00000080000020500000
+tick 1
+payload create:chain_conveyor_connection ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:chain_conveyor_connection 000000000000000000000180000060500105000001
+tick 1
+payload create:chain_conveyor_connection ffffffffffffffff00000180000060500105000001
+tick 1
+payload create:chain_conveyor_connection 7fffffffffffffff00000180000060500105000001
+tick 1
+payload create:chain_conveyor_connection 000000800000205000000000000000000105000001
+tick 1
+setblock 2 80 2 create:chain_conveyor
+setblock 6 80 6 create:chain_conveyor
+payload create:chain_conveyor_connection 0000008000002050ffffffffffffffff0105000001
+tick 1
+payload create:chain_conveyor_connection 00000080000020507fffffffffffffff0105000001
+tick 1
+payload create:chain_conveyor_connection 000000800000205000000180000060500001
+tick 1
+payload create:chain_conveyor_connection 00000080000020500000018000006050ffffffff0f05000001
+tick 1
+payload create:chain_conveyor_connection 00000080000020500000018000006050ffffffff0705000001
+tick 1
+# chain_conveyor_riding
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:chain_conveyor
+payload create:chain_conveyor_riding 000000800000205000
+tick 1
+payload create:chain_conveyor_riding 
+tick 1
+payload create:chain_conveyor_riding 00000080
+tick 1
+payload create:chain_conveyor_riding ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:chain_conveyor_riding 000000000000000000
+tick 1
+payload create:chain_conveyor_riding ffffffffffffffff00
+tick 1
+payload create:chain_conveyor_riding 7fffffffffffffff00
+tick 1
+# chain_package_interaction
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:chain_conveyor
+item replace entity Ada weapon.mainhand with create:cardboard_package_12x12
+payload create:chain_package_interaction 00000080000020500100000000000000004120000000
+tick 1
+data get block 2 80 2
+expect create:cardboard_package_12x12
+payload create:chain_package_interaction 
+tick 1
+payload create:chain_package_interaction 0000008000002050010000
+tick 1
+payload create:chain_package_interaction ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:chain_package_interaction 00000000000000000100000000000000004120000000
+tick 1
+payload create:chain_package_interaction ffffffffffffffff0100000000000000004120000000
+tick 1
+payload create:chain_package_interaction 7fffffffffffffff0100000000000000004120000000
+tick 1
+payload create:chain_package_interaction 00000080000020500100000000000000004120000000
+tick 1
+setblock 2 80 2 create:chain_conveyor
+item replace entity Ada weapon.mainhand with create:cardboard_package_12x12
+payload create:chain_package_interaction 000000800000205001ffffffffffffffff4120000000
+tick 1
+payload create:chain_package_interaction 0000008000002050017fffffffffffffff4120000000
+tick 1
+payload create:chain_package_interaction 00000080000020500100000000000000007fc0000000
+tick 1
+payload create:chain_package_interaction 00000080000020500100000000000000007f80000000
+tick 1
+payload create:chain_package_interaction 0000008000002050010000000000000000ff80000000
+tick 1
+# place_package_port
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:package_frogport
+setblock 4 80 2 create:chain_conveyor
+payload create:place_package_port 0000000080000000004120000000000000008000002050
+tick 1
+data get block 2 80 2
+expect chain_pos: 10.0f
+payload create:place_package_port 
+tick 1
+payload create:place_package_port 0000000080000000004120
+tick 1
+payload create:place_package_port ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:place_package_port ffffffff0f00000080000000004120000000000000008000002050
+tick 1
+payload create:place_package_port ffffffff0700000080000000004120000000000000008000002050
+tick 1
+payload create:place_package_port 808080800800000080000000004120000000000000008000002050
+tick 1
+payload create:place_package_port 0000000000000000004120000000000000008000002050
+tick 1
+setblock 2 80 2 create:package_frogport
+setblock 4 80 2 create:chain_conveyor
+payload create:place_package_port 00ffffffffffffffff4120000000000000008000002050
+tick 1
+payload create:place_package_port 007fffffffffffffff4120000000000000008000002050
+tick 1
+payload create:place_package_port 0000000080000000007fc0000000000000008000002050
+tick 1
+payload create:place_package_port 0000000080000000007f80000000000000008000002050
+tick 1
+payload create:place_package_port 000000008000000000ff80000000000000008000002050
+tick 1
+payload create:place_package_port 0000000080000000004120000000000000000000000000
+tick 1
+payload create:place_package_port 000000008000000000412000000000ffffffffffffffff
+tick 1
+payload create:place_package_port 0000000080000000004120000000007fffffffffffffff
+tick 1
+# package_port_configuration
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:package_frogport
+payload create:package_port_configuration 00000080000020500361626301
+tick 1
+data get block 2 80 2
+expect AddressFilter: "abc"
+payload create:package_port_configuration 
+tick 1
+payload create:package_port_configuration 000000800000
+tick 1
+payload create:package_port_configuration ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:package_port_configuration 00000000000000000361626301
+tick 1
+payload create:package_port_configuration ffffffffffffffff0361626301
+tick 1
+payload create:package_port_configuration 7fffffffffffffff0361626301
+tick 1
+payload create:package_port_configuration 00000080000020500001
+tick 1
+setblock 2 80 2 create:package_frogport
+payload create:package_port_configuration 0000008000002050ffffffff0f01
+tick 1
+payload create:package_port_configuration 0000008000002050ffffffff0701
+tick 1
+# configure_filter
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+close
+item replace entity Ada weapon.mainhand with create:filter
+use-item
+payload create:configure_filter 04010a030004536c6f740000000200
+tick 1
+payload create:configure_filter 
+tick 1
+payload create:configure_filter 04010a03000453
+tick 1
+payload create:configure_filter ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_filter ffffffff0f010a030004536c6f740000000200
+tick 1
+payload create:configure_filter ffffffff07010a030004536c6f740000000200
+tick 1
+payload create:configure_filter 8080808008010a030004536c6f740000000200
+tick 1
+payload create:configure_filter 040100
+tick 1
+close
+item replace entity Ada weapon.mainhand with create:filter
+use-item
+payload create:configure_filter 04010a00
+tick 1
+payload create:configure_filter 04010aff
+tick 1
+# connect_factory_panel
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:factory_gauge{top_left:{Filter:{id:"minecraft:dirt"},Count:5},top_right:{Filter:{id:"minecraft:stone"},Count:5}}
+payload create:connect_factory_panel 00000080000020500000000080000020500100
+tick 1
+data get block 2 80 2
+expect arrow_bending
+payload create:connect_factory_panel 
+tick 1
+payload create:connect_factory_panel 000000800000205000
+tick 1
+payload create:connect_factory_panel ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:connect_factory_panel 00000000000000000000000080000020500100
+tick 1
+payload create:connect_factory_panel ffffffffffffffff0000000080000020500100
+tick 1
+payload create:connect_factory_panel 7fffffffffffffff0000000080000020500100
+tick 1
+payload create:connect_factory_panel 0000008000002050ffffffff0f00000080000020500100
+tick 1
+setblock 2 80 2 create:factory_gauge{top_left:{Filter:{id:"minecraft:dirt"},Count:5},top_right:{Filter:{id:"minecraft:stone"},Count:5}}
+payload create:connect_factory_panel 0000008000002050ffffffff0700000080000020500100
+tick 1
+payload create:connect_factory_panel 0000008000002050808080800800000080000020500100
+tick 1
+payload create:connect_factory_panel 00000080000020500000000000000000000100
+tick 1
+payload create:connect_factory_panel 000000800000205000ffffffffffffffff0100
+tick 1
+payload create:connect_factory_panel 0000008000002050007fffffffffffffff0100
+tick 1
+payload create:connect_factory_panel 0000008000002050000000008000002050ffffffff0f00
+tick 1
+payload create:connect_factory_panel 0000008000002050000000008000002050ffffffff0700
+tick 1
+payload create:connect_factory_panel 0000008000002050000000008000002050808080800800
+tick 1
+# configure_factory_panel
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:factory_gauge{top_left:{Filter:{id:"minecraft:dirt"},Count:5}}
+payload create:configure_factory_panel 0000008000002050000361626301000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+data get block 2 80 2
+expect RecipeAddress: "abc"
+payload create:configure_factory_panel 
+tick 1
+payload create:configure_factory_panel 0000008000002050000361626301000000800000305000
+tick 1
+payload create:configure_factory_panel ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_factory_panel 0000000000000000000361626301000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel ffffffffffffffff000361626301000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 7fffffffffffffff000361626301000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 0000008000002050ffffffff0f0361626301000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+setblock 2 80 2 create:factory_gauge{top_left:{Filter:{id:"minecraft:dirt"},Count:5}}
+payload create:configure_factory_panel 0000008000002050ffffffff070361626301000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205080808080080361626301000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 0000008000002050000001000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205000ffffffff0f01000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205000ffffffff0701000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 00000080000020500003616263ffffffff0f000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 00000080000020500003616263ffffffff07000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205000036162638080808008000000800000305000000000050101050000010201000000800000305000000000
+tick 1
+setblock 2 80 2 create:factory_gauge{top_left:{Filter:{id:"minecraft:dirt"},Count:5}}
+payload create:configure_factory_panel 0000008000002050000361626301000000000000000000000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 0000008000002050000361626301ffffffffffffffff00000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 00000080000020500003616263017fffffffffffffff00000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 00000080000020500003616263010000008000003050ffffffff0f000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 00000080000020500003616263010000008000003050ffffffff07000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205000036162630100000080000030508080808008000000050101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 0000008000002050000361626301000000800000305000000000000101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 0000008000002050000361626301000000800000305000ffffffff0101050000010201000000800000305000000000
+tick 1
+setblock 2 80 2 create:factory_gauge{top_left:{Filter:{id:"minecraft:dirt"},Count:5}}
+payload create:configure_factory_panel 00000080000020500003616263010000008000003050007fffffff0101050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205000036162630100000080000030500000000005ffffffff0f01050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205000036162630100000080000030500000000005ffffffff0701050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205000036162630100000080000030500000000005808080800801050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 0000008000002050000361626301000000800000305000000000050100010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 00000080000020500003616263010000008000003050000000000501ffffffff0f050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 00000080000020500003616263010000008000003050000000000501ffffffff07050000010201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 0000008000002050000361626301000000800000305000000000050101050000ffffffff0f0201000000800000305000000000
+tick 1
+setblock 2 80 2 create:factory_gauge{top_left:{Filter:{id:"minecraft:dirt"},Count:5}}
+payload create:configure_factory_panel 0000008000002050000361626301000000800000305000000000050101050000ffffffff070201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205000036162630100000080000030500000000005010105000080808080080201000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205000036162630100000080000030500000000005010105000001ffffffff0f01000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205000036162630100000080000030500000000005010105000001ffffffff0701000000800000305000000000
+tick 1
+payload create:configure_factory_panel 000000800000205000036162630100000080000030500000000005010105000001808080800801000000800000305000000000
+tick 1
+payload create:configure_factory_panel 0000008000002050000361626301000000800000305000000000050101050000010201000000000000000000000000
+tick 1
+payload create:configure_factory_panel 0000008000002050000361626301000000800000305000000000050101050000010201ffffffffffffffff00000000
+tick 1
+payload create:configure_factory_panel 00000080000020500003616263010000008000003050000000000501010500000102017fffffffffffffff00000000
+tick 1
+setblock 2 80 2 create:factory_gauge{top_left:{Filter:{id:"minecraft:dirt"},Count:5}}
+payload create:configure_factory_panel 00000080000020500003616263010000008000003050000000000501010500000102010000008000003050ffffffff0f000000
+tick 1
+payload create:configure_factory_panel 00000080000020500003616263010000008000003050000000000501010500000102010000008000003050ffffffff07000000
+tick 1
+payload create:configure_factory_panel 000000800000205000036162630100000080000030500000000005010105000001020100000080000030508080808008000000
+tick 1
+# configure_redstone_requester
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:redstone_requester
+payload create:configure_redstone_requester 00000080000020500361626301020000000300000004
+tick 1
+data get block 2 80 2
+expect EncodedAddress: "abc"
+payload create:configure_redstone_requester 
+tick 1
+payload create:configure_redstone_requester 0000008000002050036162
+tick 1
+payload create:configure_redstone_requester ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_redstone_requester 00000000000000000361626301020000000300000004
+tick 1
+payload create:configure_redstone_requester ffffffffffffffff0361626301020000000300000004
+tick 1
+payload create:configure_redstone_requester 7fffffffffffffff0361626301020000000300000004
+tick 1
+payload create:configure_redstone_requester 00000080000020500001020000000300000004
+tick 1
+setblock 2 80 2 create:redstone_requester
+payload create:configure_redstone_requester 0000008000002050ffffffff0f01020000000300000004
+tick 1
+payload create:configure_redstone_requester 0000008000002050ffffffff0701020000000300000004
+tick 1
+payload create:configure_redstone_requester 00000080000020500361626301ffffffff0f0000000300000004
+tick 1
+payload create:configure_redstone_requester 00000080000020500361626301ffffffff070000000300000004
+tick 1
+payload create:configure_redstone_requester 0000008000002050036162630180808080080000000300000004
+tick 1
+payload create:configure_redstone_requester 00000080000020500361626301020000000000000004
+tick 1
+payload create:configure_redstone_requester 0000008000002050036162630102ffffffff00000004
+tick 1
+payload create:configure_redstone_requester 00000080000020500361626301027fffffff00000004
+tick 1
+setblock 2 80 2 create:redstone_requester
+payload create:configure_redstone_requester 00000080000020500361626301020000000300000000
+tick 1
+payload create:configure_redstone_requester 000000800000205003616263010200000003ffffffff
+tick 1
+payload create:configure_redstone_requester 0000008000002050036162630102000000037fffffff
+tick 1
+# link_settings
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 79 2 minecraft:stone
+setblock 2 80 2 create:redstone_link[facing=up]
+payload create:link_settings 00000080000020500101
+tick 1
+payload create:link_settings 
+tick 1
+payload create:link_settings 0000008000
+tick 1
+payload create:link_settings ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:link_settings 00000000000000000101
+tick 1
+payload create:link_settings ffffffffffffffff0101
+tick 1
+payload create:link_settings 7fffffffffffffff0101
+tick 1
+# logistics_stock_request
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:stock_ticker
+payload create:logistics_stock_request 0000008000002050
+tick 1
+payload create:logistics_stock_request 
+tick 1
+payload create:logistics_stock_request 00000080
+tick 1
+payload create:logistics_stock_request ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:logistics_stock_request 0000000000000000
+tick 1
+payload create:logistics_stock_request ffffffffffffffff
+tick 1
+payload create:logistics_stock_request 7fffffffffffffff
+tick 1
+# logistics_package_request
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:stock_ticker
+payload create:logistics_package_request 000000800000205001010500000501010105000001030361626300
+tick 1
+data get block 2 80 2
+expect PreviousAddress: "abc"
+payload create:logistics_package_request 
+tick 1
+payload create:logistics_package_request 00000080000020500101050000
+tick 1
+payload create:logistics_package_request ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:logistics_package_request 000000000000000001010500000501010105000001030361626300
+tick 1
+payload create:logistics_package_request ffffffffffffffff01010500000501010105000001030361626300
+tick 1
+payload create:logistics_package_request 7fffffffffffffff01010500000501010105000001030361626300
+tick 1
+payload create:logistics_package_request 0000008000002050ffffffff0f010500000501010105000001030361626300
+tick 1
+setblock 2 80 2 create:stock_ticker
+payload create:logistics_package_request 0000008000002050ffffffff07010500000501010105000001030361626300
+tick 1
+payload create:logistics_package_request 00000080000020508080808008010500000501010105000001030361626300
+tick 1
+payload create:logistics_package_request 000000800000205001000501010105000001030361626300
+tick 1
+payload create:logistics_package_request 000000800000205001ffffffff0f0500000501010105000001030361626300
+tick 1
+payload create:logistics_package_request 000000800000205001ffffffff070500000501010105000001030361626300
+tick 1
+payload create:logistics_package_request 00000080000020500101050000ffffffff0f01010105000001030361626300
+tick 1
+payload create:logistics_package_request 00000080000020500101050000ffffffff0701010105000001030361626300
+tick 1
+payload create:logistics_package_request 00000080000020500101050000808080800801010105000001030361626300
+tick 1
+setblock 2 80 2 create:stock_ticker
+payload create:logistics_package_request 0000008000002050010105000005ffffffff0f010105000001030361626300
+tick 1
+payload create:logistics_package_request 0000008000002050010105000005ffffffff07010105000001030361626300
+tick 1
+payload create:logistics_package_request 00000080000020500101050000058080808008010105000001030361626300
+tick 1
+payload create:logistics_package_request 000000800000205001010500000501ffffffff0f0105000001030361626300
+tick 1
+payload create:logistics_package_request 000000800000205001010500000501ffffffff070105000001030361626300
+tick 1
+payload create:logistics_package_request 00000080000020500101050000050180808080080105000001030361626300
+tick 1
+payload create:logistics_package_request 000000800000205001010500000501010001030361626300
+tick 1
+payload create:logistics_package_request 00000080000020500101050000050101ffffffff0f05000001030361626300
+tick 1
+setblock 2 80 2 create:stock_ticker
+payload create:logistics_package_request 00000080000020500101050000050101ffffffff0705000001030361626300
+tick 1
+payload create:logistics_package_request 0000008000002050010105000005010101050000ffffffff0f030361626300
+tick 1
+payload create:logistics_package_request 0000008000002050010105000005010101050000ffffffff07030361626300
+tick 1
+payload create:logistics_package_request 00000080000020500101050000050101010500008080808008030361626300
+tick 1
+payload create:logistics_package_request 000000800000205001010500000501010105000001ffffffff0f0361626300
+tick 1
+payload create:logistics_package_request 000000800000205001010500000501010105000001ffffffff070361626300
+tick 1
+payload create:logistics_package_request 00000080000020500101050000050101010500000180808080080361626300
+tick 1
+payload create:logistics_package_request 000000800000205001010500000501010105000001030000
+tick 1
+setblock 2 80 2 create:stock_ticker
+payload create:logistics_package_request 00000080000020500101050000050101010500000103ffffffff0f00
+tick 1
+payload create:logistics_package_request 00000080000020500101050000050101010500000103ffffffff0700
+tick 1
+# configure_stock_keeper_categories
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:stock_ticker
+payload create:configure_stock_keeper_categories 0000008000002050020105000000
+tick 1
+data get block 2 80 2
+expect Categories: [{count: 1
+payload create:configure_stock_keeper_categories 
+tick 1
+payload create:configure_stock_keeper_categories 00000080000020
+tick 1
+payload create:configure_stock_keeper_categories ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_stock_keeper_categories 0000000000000000020105000000
+tick 1
+payload create:configure_stock_keeper_categories ffffffffffffffff020105000000
+tick 1
+payload create:configure_stock_keeper_categories 7fffffffffffffff020105000000
+tick 1
+payload create:configure_stock_keeper_categories 0000008000002050ffffffff0f0105000000
+tick 1
+setblock 2 80 2 create:stock_ticker
+payload create:configure_stock_keeper_categories 0000008000002050ffffffff070105000000
+tick 1
+payload create:configure_stock_keeper_categories 000000800000205080808080080105000000
+tick 1
+payload create:configure_stock_keeper_categories 0000008000002050020000
+tick 1
+payload create:configure_stock_keeper_categories 000000800000205002ffffffff0f05000000
+tick 1
+payload create:configure_stock_keeper_categories 000000800000205002ffffffff0705000000
+tick 1
+payload create:configure_stock_keeper_categories 0000008000002050020105000000
+tick 1
+payload create:configure_stock_keeper_categories 00000080000020500201050000ffffffff0f050000
+tick 1
+payload create:configure_stock_keeper_categories 00000080000020500201050000ffffffff07050000
+tick 1
+# refund_stock_keeper_category
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:stock_ticker
+payload create:refund_stock_keeper_category 000000800000205001050000
+tick 1
+payload create:refund_stock_keeper_category 
+tick 1
+payload create:refund_stock_keeper_category 000000800000
+tick 1
+payload create:refund_stock_keeper_category ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:refund_stock_keeper_category 000000000000000001050000
+tick 1
+payload create:refund_stock_keeper_category ffffffffffffffff01050000
+tick 1
+payload create:refund_stock_keeper_category 7fffffffffffffff01050000
+tick 1
+payload create:refund_stock_keeper_category 000000800000205000
+tick 1
+setblock 2 80 2 create:stock_ticker
+payload create:refund_stock_keeper_category 0000008000002050ffffffff0f050000
+tick 1
+payload create:refund_stock_keeper_category 0000008000002050ffffffff07050000
+tick 1
+# lock_stock_keeper
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:stock_ticker
+payload create:lock_stock_keeper 000000800000205001
+tick 1
+payload create:lock_stock_keeper 
+tick 1
+payload create:lock_stock_keeper 00000080
+tick 1
+payload create:lock_stock_keeper ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:lock_stock_keeper 000000000000000001
+tick 1
+payload create:lock_stock_keeper ffffffffffffffff01
+tick 1
+payload create:lock_stock_keeper 7fffffffffffffff01
+tick 1
+# stock_keeper_hide_category
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:stock_ticker
+payload create:stock_keeper_hide_category 0000008000002050020000000000000001
+tick 1
+data get block 2 80 2
+expect : [0, 1]
+payload create:stock_keeper_hide_category 
+tick 1
+payload create:stock_keeper_hide_category 0000008000002050
+tick 1
+payload create:stock_keeper_hide_category ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:stock_keeper_hide_category 0000000000000000020000000000000001
+tick 1
+payload create:stock_keeper_hide_category ffffffffffffffff020000000000000001
+tick 1
+payload create:stock_keeper_hide_category 7fffffffffffffff020000000000000001
+tick 1
+payload create:stock_keeper_hide_category 0000008000002050ffffffff0f0000000000000001
+tick 1
+setblock 2 80 2 create:stock_ticker
+payload create:stock_keeper_hide_category 0000008000002050ffffffff070000000000000001
+tick 1
+payload create:stock_keeper_hide_category 000000800000205080808080080000000000000001
+tick 1
+payload create:stock_keeper_hide_category 0000008000002050020000000000000001
+tick 1
+payload create:stock_keeper_hide_category 000000800000205002ffffffff00000001
+tick 1
+payload create:stock_keeper_hide_category 0000008000002050027fffffff00000001
+tick 1
+payload create:stock_keeper_hide_category 0000008000002050020000000000000000
+tick 1
+payload create:stock_keeper_hide_category 00000080000020500200000000ffffffff
+tick 1
+payload create:stock_keeper_hide_category 000000800000205002000000007fffffff
+tick 1
+# configure_data_gatherer
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 79 2 minecraft:oak_sign
+setblock 2 80 2 create:display_link[facing=up]{TargetOffset:[I;0,-1,0],Source:{Id:"create:redstone_power"}}
+payload create:configure_data_gatherer 00000080000020500a080002496400156372656174653a72656473746f6e655f706f7765720000
+tick 1
+payload create:configure_data_gatherer 
+tick 1
+payload create:configure_data_gatherer 00000080000020500a08000249640015637265
+tick 1
+payload create:configure_data_gatherer ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_data_gatherer 00000000000000000a080002496400156372656174653a72656473746f6e655f706f7765720000
+tick 1
+payload create:configure_data_gatherer ffffffffffffffff0a080002496400156372656174653a72656473746f6e655f706f7765720000
+tick 1
+payload create:configure_data_gatherer 7fffffffffffffff0a080002496400156372656174653a72656473746f6e655f706f7765720000
+tick 1
+payload create:configure_data_gatherer 00000080000020500000
+tick 1
+setblock 2 79 2 minecraft:oak_sign
+setblock 2 80 2 create:display_link[facing=up]{TargetOffset:[I;0,-1,0],Source:{Id:"create:redstone_power"}}
+payload create:configure_data_gatherer 00000080000020500a0000
+tick 1
+payload create:configure_data_gatherer 00000080000020500aff00
+tick 1
+payload create:configure_data_gatherer 00000080000020500a080002496400156372656174653a72656473746f6e655f706f77657200ffffffff0f
+tick 1
+payload create:configure_data_gatherer 00000080000020500a080002496400156372656174653a72656473746f6e655f706f77657200ffffffff07
+tick 1
+payload create:configure_data_gatherer 00000080000020500a080002496400156372656174653a72656473746f6e655f706f776572008080808008
+tick 1
+# configure_schematicannon
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+close
+setblock 2 80 2 create:schematicannon
+use 2 80 2 up
+payload create:configure_schematicannon 0401
+tick 1
+data get block 2 80 2
+expect skip_missing: 1b
+payload create:configure_schematicannon 
+tick 1
+payload create:configure_schematicannon 04
+tick 1
+payload create:configure_schematicannon ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_schematicannon ffffffff0f01
+tick 1
+payload create:configure_schematicannon ffffffff0701
+tick 1
+payload create:configure_schematicannon 808080800801
+tick 1
+# linked_controller_input
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+item replace entity Ada weapon.mainhand with create:linked_controller
+payload create:linked_controller_input 0200000000000000010100
+tick 1
+payload create:linked_controller_input 
+tick 1
+payload create:linked_controller_input 0200000000
+tick 1
+payload create:linked_controller_input ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:linked_controller_input ffffffff0f00000000000000010100
+tick 1
+payload create:linked_controller_input ffffffff0700000000000000010100
+tick 1
+payload create:linked_controller_input 808080800800000000000000010100
+tick 1
+payload create:linked_controller_input 0200000000000000010100
+tick 1
+item replace entity Ada weapon.mainhand with create:linked_controller
+payload create:linked_controller_input 02ffffffff000000010100
+tick 1
+payload create:linked_controller_input 027fffffff000000010100
+tick 1
+payload create:linked_controller_input 0200000000000000000100
+tick 1
+payload create:linked_controller_input 0200000000ffffffff0100
+tick 1
+payload create:linked_controller_input 02000000007fffffff0100
+tick 1
+# linked_controller_bind
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+item replace entity Ada weapon.mainhand with create:linked_controller
+setblock 2 79 2 minecraft:stone
+setblock 2 80 2 create:redstone_link[facing=up]
+payload create:linked_controller_bind 000000008000002050
+tick 1
+payload create:linked_controller_bind 
+tick 1
+payload create:linked_controller_bind 00000000
+tick 1
+payload create:linked_controller_bind ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:linked_controller_bind ffffffff0f0000008000002050
+tick 1
+payload create:linked_controller_bind ffffffff070000008000002050
+tick 1
+payload create:linked_controller_bind 80808080080000008000002050
+tick 1
+payload create:linked_controller_bind 000000000000000000
+tick 1
+item replace entity Ada weapon.mainhand with create:linked_controller
+setblock 2 79 2 minecraft:stone
+setblock 2 80 2 create:redstone_link[facing=up]
+payload create:linked_controller_bind 00ffffffffffffffff
+tick 1
+payload create:linked_controller_bind 007fffffffffffffff
+tick 1
+# linked_controller_use_lectern
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:lectern_controller
+payload create:linked_controller_use_lectern 0000008000002050
+tick 1
+payload create:linked_controller_use_lectern 
+tick 1
+payload create:linked_controller_use_lectern 00000080
+tick 1
+payload create:linked_controller_use_lectern ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:linked_controller_use_lectern 0000000000000000
+tick 1
+payload create:linked_controller_use_lectern ffffffffffffffff
+tick 1
+payload create:linked_controller_use_lectern 7fffffffffffffff
+tick 1
+# clipboard_edit
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+item replace entity Ada weapon.mainhand with create:clipboard
+payload create:clipboard_edit 000101010100080002616201050000000000030000010a0000
+tick 1
+data get entity Ada SelectedItem
+expect create:clipboard_content
+payload create:clipboard_edit 
+tick 1
+payload create:clipboard_edit 000101010100080002616201
+tick 1
+payload create:clipboard_edit ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:clipboard_edit ffffffff0f0101010100080002616201050000000000030000010a0000
+tick 1
+payload create:clipboard_edit ffffffff070101010100080002616201050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 80808080080101010100080002616201050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 0001ffffffff0f010100080002616201050000000000030000010a0000
+tick 1
+item replace entity Ada weapon.mainhand with create:clipboard
+payload create:clipboard_edit 0001ffffffff07010100080002616201050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 00018080808008010100080002616201050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 000101ffffffff0f0100080002616201050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 000101ffffffff070100080002616201050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 00010180808080080100080002616201050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 00010101ffffffff0f00080002616201050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 00010101ffffffff0700080002616201050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 00010101808080800800080002616201050000000000030000010a0000
+tick 1
+item replace entity Ada weapon.mainhand with create:clipboard
+payload create:clipboard_edit 0001010101000001050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 0001010101000a0001050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 0001010101000aff01050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 000101010100080002616200000000030000010a0000
+tick 1
+payload create:clipboard_edit 0001010101000800026162ffffffff0f050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 0001010101000800026162ffffffff07050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 000101010100080002616201050000000000000000010a0000
+tick 1
+payload create:clipboard_edit 000101010100080002616201050000ffffffff0000010a0000
+tick 1
+item replace entity Ada weapon.mainhand with create:clipboard
+payload create:clipboard_edit 0001010101000800026162010500007fffffff0000010a0000
+tick 1
+payload create:clipboard_edit 0001010101000800026162010500000000000300ffffffff0f010a0000
+tick 1
+payload create:clipboard_edit 0001010101000800026162010500000000000300ffffffff07010a0000
+tick 1
+payload create:clipboard_edit 00010101010008000261620105000000000003008080808008010a0000
+tick 1
+payload create:clipboard_edit 000101010100080002616201050000000000030000010000
+tick 1
+payload create:clipboard_edit 000101010100080002616201050000000000030000010a0000
+tick 1
+payload create:clipboard_edit 000101010100080002616201050000000000030000010aff00
+tick 1
+# configure_stockswitch
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:stockpile_switch
+payload create:configure_stockswitch 000000800000205000000003000000050000
+tick 1
+data get block 2 80 2
+expect OnAboveAmount: 5.0f
+payload create:configure_stockswitch 
+tick 1
+payload create:configure_stockswitch 000000800000205000
+tick 1
+payload create:configure_stockswitch ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_stockswitch 000000000000000000000003000000050000
+tick 1
+payload create:configure_stockswitch ffffffffffffffff00000003000000050000
+tick 1
+payload create:configure_stockswitch 7fffffffffffffff00000003000000050000
+tick 1
+payload create:configure_stockswitch 000000800000205000000000000000050000
+tick 1
+setblock 2 80 2 create:stockpile_switch
+payload create:configure_stockswitch 0000008000002050ffffffff000000050000
+tick 1
+payload create:configure_stockswitch 00000080000020507fffffff000000050000
+tick 1
+payload create:configure_stockswitch 000000800000205000000003000000000000
+tick 1
+payload create:configure_stockswitch 000000800000205000000003ffffffff0000
+tick 1
+payload create:configure_stockswitch 0000008000002050000000037fffffff0000
+tick 1
+# glue_in_area
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+item replace entity Ada weapon.mainhand with create:super_glue
+setblock 2 80 2 minecraft:stone
+setblock 2 80 3 minecraft:stone
+payload create:glue_in_area 00000080000020500000008000003050
+tick 1
+payload create:glue_in_area 
+tick 1
+payload create:glue_in_area 0000008000002050
+tick 1
+payload create:glue_in_area ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:glue_in_area 00000000000000000000008000003050
+tick 1
+payload create:glue_in_area ffffffffffffffff0000008000003050
+tick 1
+payload create:glue_in_area 7fffffffffffffff0000008000003050
+tick 1
+payload create:glue_in_area 00000080000020500000000000000000
+tick 1
+item replace entity Ada weapon.mainhand with create:super_glue
+setblock 2 80 2 minecraft:stone
+setblock 2 80 3 minecraft:stone
+payload create:glue_in_area 0000008000002050ffffffffffffffff
+tick 1
+payload create:glue_in_area 00000080000020507fffffffffffffff
+tick 1
+# glue_removed
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 minecraft:stone
+setblock 2 80 3 minecraft:stone
+item replace entity Ada weapon.mainhand with create:super_glue
+payload create:glue_in_area 0000008000002050000000800000003050
+tick 2
+payload create:glue_removed 0000000c0000008000002050
+tick 1
+payload create:glue_removed 
+tick 1
+payload create:glue_removed 0000000c0000
+tick 1
+payload create:glue_removed ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:glue_removed 000000000000008000002050
+tick 1
+payload create:glue_removed ffffffff0000008000002050
+tick 1
+payload create:glue_removed 7fffffff0000008000002050
+tick 1
+payload create:glue_removed 0000000c0000000000000000
+tick 1
+payload create:glue_removed 0000000cffffffffffffffff
+tick 1
+payload create:glue_removed 0000000c7fffffffffffffff
+tick 1
+# observer_stressometer
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:stressometer
+payload create:observer_stressometer 0000008000002050
+tick 1
+payload create:observer_stressometer 
+tick 1
+payload create:observer_stressometer 00000080
+tick 1
+payload create:observer_stressometer ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:observer_stressometer 0000000000000000
+tick 1
+payload create:observer_stressometer ffffffffffffffff
+tick 1
+payload create:observer_stressometer 7fffffffffffffff
+tick 1
+# controls_input
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 0 90 0 minecraft:air
+fill 0 66 0 3 95 1 minecraft:air
+setblock 0 90 0 create:elevator_pulley[facing=north]
+setblock 0 70 0 minecraft:gold_block
+fill 0 71 0 1 71 0 minecraft:slime_block
+setblock 1 70 0 create:redstone_contact[facing=east]
+setblock 2 70 0 create:redstone_contact[facing=west]
+setblock 2 80 0 create:redstone_contact[facing=west]
+setblock 1 90 0 create:creative_motor[facing=west]
+setblock 3 89 0 minecraft:stone
+tp Ada 3 90 0
+tick 2
+use 0 90 0 up
+tick 5
+tp Ada 0 72 0
+tick 20
+payload create:controls_input 020001010000000e0000000000000fec00
+tick 1
+payload create:controls_input 
+tick 1
+payload create:controls_input 020001010000000e
+tick 1
+payload create:controls_input ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:controls_input ffffffff0f0001010000000e0000000000000fec00
+tick 1
+payload create:controls_input ffffffff070001010000000e0000000000000fec00
+tick 1
+payload create:controls_input 80808080080001010000000e0000000000000fec00
+tick 1
+payload create:controls_input 02ffffffff0f01010000000e0000000000000fec00
+tick 1
+payload create:controls_input 02ffffffff0701010000000e0000000000000fec00
+tick 1
+payload create:controls_input 02808080800801010000000e0000000000000fec00
+tick 1
+payload create:controls_input 0200ffffffff0f010000000e0000000000000fec00
+tick 1
+payload create:controls_input 0200ffffffff07010000000e0000000000000fec00
+tick 1
+payload create:controls_input 02008080808008010000000e0000000000000fec00
+tick 1
+payload create:controls_input 02000101000000000000000000000fec00
+tick 1
+payload create:controls_input 02000101ffffffff0000000000000fec00
+tick 1
+payload create:controls_input 020001017fffffff0000000000000fec00
+tick 1
+payload create:controls_input 020001010000000e000000000000000000
+tick 1
+payload create:controls_input 020001010000000effffffffffffffff00
+tick 1
+payload create:controls_input 020001010000000e7fffffffffffffff00
+tick 1
+# c_configure_train
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+payload create:c_configure_train 0000000000000000000000000000000103616263126372656174653a747261646974696f6e616c00000000
+tick 1
+payload create:c_configure_train 
+tick 1
+payload create:c_configure_train 000000000000000000000000000000010361626312
+tick 1
+payload create:c_configure_train ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:c_configure_train ffffffffffffffffffffffffffffffff03616263126372656174653a747261646974696f6e616c00000000
+tick 1
+payload create:c_configure_train 0000000000000000000000000000000100126372656174653a747261646974696f6e616c00000000
+tick 1
+payload create:c_configure_train 00000000000000000000000000000001ffffffff0f126372656174653a747261646974696f6e616c00000000
+tick 1
+payload create:c_configure_train 00000000000000000000000000000001ffffffff07126372656174653a747261646974696f6e616c00000000
+tick 1
+payload create:c_configure_train 00000000000000000000000000000001036162630000000000
+tick 1
+payload create:c_configure_train 0000000000000000000000000000000103616263ffffffff0f00000000
+tick 1
+payload create:c_configure_train 0000000000000000000000000000000103616263ffffffff0700000000
+tick 1
+payload create:c_configure_train 0000000000000000000000000000000103616263126372656174653a747261646974696f6e616c00000000
+tick 1
+payload create:c_configure_train 0000000000000000000000000000000103616263126372656174653a747261646974696f6e616cffffffff
+tick 1
+payload create:c_configure_train 0000000000000000000000000000000103616263126372656174653a747261646974696f6e616c7fffffff
+tick 1
+# c_train_hud
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+payload create:c_train_hud 00000000000000000000000000000001013ff0000000000000
+tick 1
+payload create:c_train_hud 
+tick 1
+payload create:c_train_hud 000000000000000000000000
+tick 1
+payload create:c_train_hud ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:c_train_hud ffffffffffffffffffffffffffffffff013ff0000000000000
+tick 1
+payload create:c_train_hud 00000000000000000000000000000001017ff8000000000000
+tick 1
+payload create:c_train_hud 00000000000000000000000000000001017ff0000000000000
+tick 1
+payload create:c_train_hud 0000000000000000000000000000000101fff0000000000000
+tick 1
+# c_train_honk
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+payload create:c_train_honk 0000000000000000000000000000000101
+tick 1
+payload create:c_train_honk 
+tick 1
+payload create:c_train_honk 0000000000000000
+tick 1
+payload create:c_train_honk ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:c_train_honk ffffffffffffffffffffffffffffffff01
+tick 1
+# train_collision
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 0 90 0 minecraft:air
+fill 0 66 0 3 95 1 minecraft:air
+setblock 0 90 0 create:elevator_pulley[facing=north]
+setblock 0 70 0 minecraft:gold_block
+fill 0 71 0 1 71 0 minecraft:slime_block
+setblock 1 70 0 create:redstone_contact[facing=east]
+setblock 2 70 0 create:redstone_contact[facing=west]
+setblock 2 80 0 create:redstone_contact[facing=west]
+setblock 1 90 0 create:creative_motor[facing=west]
+setblock 3 89 0 minecraft:stone
+tp Ada 3 90 0
+tick 2
+use 0 90 0 up
+tick 5
+tp Ada 0 72 0
+tick 20
+payload create:train_collision 0000000500000010
+tick 1
+payload create:train_collision 
+tick 1
+payload create:train_collision 00000005
+tick 1
+payload create:train_collision ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:train_collision 0000000000000010
+tick 1
+payload create:train_collision ffffffff00000010
+tick 1
+payload create:train_collision 7fffffff00000010
+tick 1
+payload create:train_collision 0000000500000000
+tick 1
+payload create:train_collision 00000005ffffffff
+tick 1
+payload create:train_collision 000000057fffffff
+tick 1
+# relocate_train
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff000000000000000000000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff000000000000000
+tick 1
+payload create:relocate_train ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:relocate_train ffffffffffffffffffffffffffffffff00000080000020503ff000000000000000000000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000000000000003ff000000000000000000000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 00000000000000000000000000000001ffffffffffffffff3ff000000000000000000000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 000000000000000000000000000000017fffffffffffffff3ff000000000000000000000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020507ff800000000000000000000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020507ff000000000000000000000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 000000000000000000000000000000010000008000002050fff000000000000000000000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff00000000000007ff80000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff00000000000007ff00000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff0000000000000fff00000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff000000000000000000000000000007ff8000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff000000000000000000000000000007ff0000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff00000000000000000000000000000fff0000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff000000000000000000000000000000000000000000000000000000101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff000000000000000000000000000000000000000000000ffffffff0101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff0000000000000000000000000000000000000000000007fffffff0101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff000000000000000000000000000000000000000000000000000050101000000000000000000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff000000000000000000000000000000000000000000000000000050101ffffffffffffffff00000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff0000000000000000000000000000000000000000000000000000501017fffffffffffffff00000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff000000000000000000000000000000000000000000000000000050101000000800000305000000000
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff0000000000000000000000000000000000000000000000000000501010000008000003050ffffffff
+tick 1
+payload create:relocate_train 0000000000000000000000000000000100000080000020503ff00000000000000000000000000000000000000000000000000005010100000080000030507fffffff
+tick 1
+# track_graph_request
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+payload create:track_graph_request 00000000
+tick 1
+payload create:track_graph_request 
+tick 1
+payload create:track_graph_request 0000
+tick 1
+payload create:track_graph_request ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:track_graph_request 00000000
+tick 1
+payload create:track_graph_request ffffffff
+tick 1
+payload create:track_graph_request 7fffffff
+tick 1
+# train_map_request
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+payload create:train_map_request 00000000
+tick 1
+payload create:train_map_request 
+tick 1
+payload create:train_map_request 0000
+tick 1
+payload create:train_map_request ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:train_map_request 00000000
+tick 1
+payload create:train_map_request ffffffff
+tick 1
+payload create:train_map_request 7fffffff
+tick 1
+# configure_station
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 79 2 minecraft:stone
+setblock 2 80 2 create:track_station
+payload create:configure_station 00000080000020500001010101010103616263
+tick 1
+payload create:configure_station 
+tick 1
+payload create:configure_station 000000800000205000
+tick 1
+payload create:configure_station ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_station 00000000000000000001010101010103616263
+tick 1
+payload create:configure_station ffffffffffffffff0001010101010103616263
+tick 1
+payload create:configure_station 7fffffffffffffff0001010101010103616263
+tick 1
+payload create:configure_station 00000080000020500001010101ffffffff0f0103616263
+tick 1
+setblock 2 79 2 minecraft:stone
+setblock 2 80 2 create:track_station
+payload create:configure_station 00000080000020500001010101ffffffff070103616263
+tick 1
+payload create:configure_station 0000008000002050000101010180808080080103616263
+tick 1
+payload create:configure_station 00000080000020500001010101010100
+tick 1
+payload create:configure_station 000000800000205000010101010101ffffffff0f
+tick 1
+payload create:configure_station 000000800000205000010101010101ffffffff07
+tick 1
+# place_curved_track
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+item replace entity Ada weapon.mainhand with create:track
+payload create:place_curved_track 01
+tick 1
+data get entity Ada SelectedItem
+expect create:track_extend_curve
+payload create:place_curved_track 
+tick 1
+payload create:place_curved_track 
+tick 1
+payload create:place_curved_track ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+# select_curved_track
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 79 2 minecraft:stone
+setblock 2 80 2 create:track
+item replace entity Ada weapon.mainhand with create:track_station
+payload create:select_curved_track 00000080000020500000008000003050010000
+tick 1
+payload create:select_curved_track 
+tick 1
+payload create:select_curved_track 000000800000205000
+tick 1
+payload create:select_curved_track ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:select_curved_track 00000000000000000000008000003050010000
+tick 1
+payload create:select_curved_track ffffffffffffffff0000008000003050010000
+tick 1
+payload create:select_curved_track 7fffffffffffffff0000008000003050010000
+tick 1
+payload create:select_curved_track 00000080000020500000000000000000010000
+tick 1
+setblock 2 79 2 minecraft:stone
+setblock 2 80 2 create:track
+item replace entity Ada weapon.mainhand with create:track_station
+payload create:select_curved_track 0000008000002050ffffffffffffffff010000
+tick 1
+payload create:select_curved_track 00000080000020507fffffffffffffff010000
+tick 1
+payload create:select_curved_track 0000008000002050000000800000305001ffffffff0f00
+tick 1
+payload create:select_curved_track 0000008000002050000000800000305001ffffffff0700
+tick 1
+payload create:select_curved_track 0000008000002050000000800000305001808080800800
+tick 1
+payload create:select_curved_track 000000800000205000000080000030500100ffffffff0f
+tick 1
+payload create:select_curved_track 000000800000205000000080000030500100ffffffff07
+tick 1
+payload create:select_curved_track 0000008000002050000000800000305001008080808008
+tick 1
+# destroy_curved_track
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 79 2 minecraft:stone
+setblock 2 80 2 create:track[turn=true]
+payload create:destroy_curved_track 00000080000020500000008000008050000000800000205001
+tick 1
+payload create:destroy_curved_track 
+tick 1
+payload create:destroy_curved_track 000000800000205000000080
+tick 1
+payload create:destroy_curved_track ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:destroy_curved_track 00000000000000000000008000008050000000800000205001
+tick 1
+payload create:destroy_curved_track ffffffffffffffff0000008000008050000000800000205001
+tick 1
+payload create:destroy_curved_track 7fffffffffffffff0000008000008050000000800000205001
+tick 1
+payload create:destroy_curved_track 00000080000020500000000000000000000000800000205001
+tick 1
+setblock 2 79 2 minecraft:stone
+setblock 2 80 2 create:track[turn=true]
+payload create:destroy_curved_track 0000008000002050ffffffffffffffff000000800000205001
+tick 1
+payload create:destroy_curved_track 00000080000020507fffffffffffffff000000800000205001
+tick 1
+payload create:destroy_curved_track 00000080000020500000008000008050000000000000000001
+tick 1
+payload create:destroy_curved_track 00000080000020500000008000008050ffffffffffffffff01
+tick 1
+payload create:destroy_curved_track 000000800000205000000080000080507fffffffffffffff01
+tick 1
+# upload_schematic
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:schematic_table
+payload create:upload_schematic 006401076162632e6e62740103010203
+tick 1
+payload create:upload_schematic 
+tick 1
+payload create:upload_schematic 006401076162632e
+tick 1
+payload create:upload_schematic ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:upload_schematic ffffffff0f6401076162632e6e62740103010203
+tick 1
+payload create:upload_schematic ffffffff076401076162632e6e62740103010203
+tick 1
+payload create:upload_schematic 80808080086401076162632e6e62740103010203
+tick 1
+payload create:upload_schematic 00ffffffff0f01076162632e6e62740103010203
+tick 1
+setblock 2 80 2 create:schematic_table
+payload create:upload_schematic 00ffffffff0701076162632e6e62740103010203
+tick 1
+payload create:upload_schematic 00808080800801076162632e6e62740103010203
+tick 1
+payload create:upload_schematic 006401000103010203
+tick 1
+payload create:upload_schematic 006401ffffffff0f0103010203
+tick 1
+payload create:upload_schematic 006401ffffffff070103010203
+tick 1
+payload create:upload_schematic 006401076162632e6e627401ffffffff0f010203
+tick 1
+payload create:upload_schematic 006401076162632e6e627401ffffffff07010203
+tick 1
+payload create:upload_schematic 006401076162632e6e6274018080808008010203
+tick 1
+# place_schematic
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+payload create:place_schematic 01050000
+tick 1
+payload create:place_schematic 
+tick 1
+payload create:place_schematic 0105
+tick 1
+payload create:place_schematic ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:place_schematic 00
+tick 1
+payload create:place_schematic ffffffff0f050000
+tick 1
+payload create:place_schematic ffffffff07050000
+tick 1
+# instant_schematic
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+item replace entity Ada weapon.mainhand with create:schematic_and_quill
+payload create:instant_schematic 076162632e6e62740000008000002050000000c000003003
+tick 1
+data get entity Ada SelectedItem
+expect create:schematic_bounds
+payload create:instant_schematic 
+tick 1
+payload create:instant_schematic 076162632e6e627400000080
+tick 1
+payload create:instant_schematic ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:instant_schematic 000000008000002050000000c000003003
+tick 1
+payload create:instant_schematic ffffffff0f0000008000002050000000c000003003
+tick 1
+payload create:instant_schematic ffffffff070000008000002050000000c000003003
+tick 1
+payload create:instant_schematic 076162632e6e62740000000000000000000000c000003003
+tick 1
+item replace entity Ada weapon.mainhand with create:schematic_and_quill
+payload create:instant_schematic 076162632e6e6274ffffffffffffffff000000c000003003
+tick 1
+payload create:instant_schematic 076162632e6e62747fffffffffffffff000000c000003003
+tick 1
+payload create:instant_schematic 076162632e6e627400000080000020500000000000000000
+tick 1
+payload create:instant_schematic 076162632e6e62740000008000002050ffffffffffffffff
+tick 1
+payload create:instant_schematic 076162632e6e627400000080000020507fffffffffffffff
+tick 1
+# sync_schematic
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+item replace entity Ada weapon.mainhand with create:schematic
+payload create:sync_schematic 000100000080000020500101
+tick 1
+data get entity Ada SelectedItem
+expect create:schematic_anchor
+payload create:sync_schematic 
+tick 1
+payload create:sync_schematic 000100000080
+tick 1
+payload create:sync_schematic ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:sync_schematic ffffffff0f0100000080000020500101
+tick 1
+payload create:sync_schematic ffffffff070100000080000020500101
+tick 1
+payload create:sync_schematic 80808080080100000080000020500101
+tick 1
+payload create:sync_schematic 000100000000000000000101
+tick 1
+item replace entity Ada weapon.mainhand with create:schematic
+payload create:sync_schematic 0001ffffffffffffffff0101
+tick 1
+payload create:sync_schematic 00017fffffffffffffff0101
+tick 1
+payload create:sync_schematic 00010000008000002050ffffffff0f01
+tick 1
+payload create:sync_schematic 00010000008000002050ffffffff0701
+tick 1
+payload create:sync_schematic 00010000008000002050808080800801
+tick 1
+payload create:sync_schematic 0001000000800000205001ffffffff0f
+tick 1
+payload create:sync_schematic 0001000000800000205001ffffffff07
+tick 1
+payload create:sync_schematic 00010000008000002050018080808008
+tick 1
+# configure_schedule
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+item replace entity Ada weapon.mainhand with create:schedule
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001010a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+data get entity Ada SelectedItem
+expect create:destination
+payload create:configure_schedule 
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001
+tick 1
+payload create:configure_schedule ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_schedule ffffffff0f0a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001010a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+payload create:configure_schedule ffffffff070a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001010a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+payload create:configure_schedule 80808080080a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001010a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+payload create:configure_schedule 010001010a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+item replace entity Ada weapon.mainhand with create:schedule
+payload create:configure_schedule 010a0001010a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+payload create:configure_schedule 010aff01010a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a000444617461000000ffffffff0f010a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a000444617461000000ffffffff07010a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a0004446174610000008080808008010a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001ffffffff0f0a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001ffffffff070a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a0004446174610000000180808080080a080002496400126372656174653a74696d655f6f665f6461790a00044461746100000100
+tick 1
+item replace entity Ada weapon.mainhand with create:schedule
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a0004446174610000000101000100
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001010a000100
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001010aff0100
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001010a080002496400126372656174653a74696d655f6f665f6461790a000444617461000001ffffffff0f
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001010a080002496400126372656174653a74696d655f6f665f6461790a000444617461000001ffffffff07
+tick 1
+payload create:configure_schedule 010a080002496400126372656174653a64657374696e6174696f6e0a00044461746100000001010a080002496400126372656174653a74696d655f6f665f6461790a0004446174610000018080808008
+tick 1
+# configure_sequencer
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:sequenced_gearshift
+payload create:configure_sequencer 00000080000020500200005a040000
+tick 1
+data get block 2 80 2
+expect turn_angle
+payload create:configure_sequencer 
+tick 1
+payload create:configure_sequencer 00000080000020
+tick 1
+payload create:configure_sequencer ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:configure_sequencer 00000000000000000200005a040000
+tick 1
+payload create:configure_sequencer ffffffffffffffff0200005a040000
+tick 1
+payload create:configure_sequencer 7fffffffffffffff0200005a040000
+tick 1
+payload create:configure_sequencer 0000008000002050ffffffff0f00005a040000
+tick 1
+setblock 2 80 2 create:sequenced_gearshift
+payload create:configure_sequencer 0000008000002050ffffffff0700005a040000
+tick 1
+payload create:configure_sequencer 0000008000002050808080800800005a040000
+tick 1
+payload create:configure_sequencer 000000800000205002ffffffff0f005a040000
+tick 1
+payload create:configure_sequencer 000000800000205002ffffffff07005a040000
+tick 1
+payload create:configure_sequencer 0000008000002050028080808008005a040000
+tick 1
+payload create:configure_sequencer 00000080000020500200ffffffff0f5a040000
+tick 1
+payload create:configure_sequencer 00000080000020500200ffffffff075a040000
+tick 1
+payload create:configure_sequencer 0000008000002050020080808080085a040000
+tick 1
+setblock 2 80 2 create:sequenced_gearshift
+payload create:configure_sequencer 0000008000002050020000ffffffff0f040000
+tick 1
+payload create:configure_sequencer 0000008000002050020000ffffffff07040000
+tick 1
+payload create:configure_sequencer 00000080000020500200008080808008040000
+tick 1
+payload create:configure_sequencer 00000080000020500200005affffffff0f0000
+tick 1
+payload create:configure_sequencer 00000080000020500200005affffffff070000
+tick 1
+payload create:configure_sequencer 00000080000020500200005a80808080080000
+tick 1
+payload create:configure_sequencer 00000080000020500200005a04ffffffff0f00
+tick 1
+payload create:configure_sequencer 00000080000020500200005a04ffffffff0700
+tick 1
+setblock 2 80 2 create:sequenced_gearshift
+payload create:configure_sequencer 00000080000020500200005a04808080800800
+tick 1
+payload create:configure_sequencer 00000080000020500200005a0400ffffffff0f
+tick 1
+payload create:configure_sequencer 00000080000020500200005a0400ffffffff07
+tick 1
+payload create:configure_sequencer 00000080000020500200005a04008080808008
+tick 1
+tick 60
+save-all
+tick 5
+setblock 2 80 2 create:creative_motor
+tick 2
+data get block 2 80 2
+expect create:motor
