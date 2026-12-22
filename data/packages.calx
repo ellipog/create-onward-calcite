@@ -1,7 +1,9 @@
 /// What packagers, stock links, factory gauges, frogports and chain conveyors keep.
 module data.packages
 
-import core.types.{EMPTY, Stack}
+import core.nbt.{Uuid}
+import core.pos.{Pos}
+import core.types.{Be, EMPTY, Slab, Stack}
 
 /// `BigItemStack`: a stack with a count of its own, which may be far more than fits in a slot.
 pub struct Big {
@@ -59,6 +61,143 @@ pub struct Summary {
     pub links: i32 = 0
 }
 
+/// `RequestPromise`: something that's on its way, and for how many ticks.
+pub struct Promise {
+    pub age: i32 = 0
+    pub what: Big
+}
+
+/// `RequestPromiseQueue`: promises by item. `packages.promises` has its functions.
+pub struct Promises {
+    pub by_item: LinkedMap<u32, List<Promise>>
+    /// It differs from what's saved.
+    pub changed: bool = false
+}
+
+/// `LogisticsNetwork`.
+pub struct Network {
+    /// `panelPromises`.
+    pub promises: Promises
+    /// `totalLinks` and `loadedLinks`: the level's name, the position.
+    pub links: LinkedSet<(String, Pos)>
+    pub loaded: LinkedSet<(String, Pos)>
+    pub owner: Uuid? = none
+    pub locked: bool = false
+}
+
+/// `LogisticallyLinkedBehaviour`.
+pub struct Link {
+    /// `linkId`.
+    pub id: u64
+    /// `freqId`: none where its data has none.
+    pub freq: Uuid?
+    pub power: i32 = 0
+    /// Whether the network's to know of it, and whether it does: `global`, `addedGlobally`, `loadedGlobally`.
+    pub global: bool
+    pub added: bool = false
+    pub loaded: bool = false
+    pub lazy: i32 = 10
+    /// `PackagerLinkBlockEntity.placedBy`.
+    pub placed_by: Uuid? = none
+}
+
+/// The links of a network that are in loaded chunks, and when that was last asked: a row of `LINKS`.
+pub struct Present {
+    pub asked: i64
+    /// By `linkId`, each with when it last said it's there.
+    pub links: Map<u64, (Be, i64)>
+}
+
+/// `InventoryIdentifier`: which blocks and sides are one inventory. `kind` says how `at` and `to`
+/// are meant: 0 one block, 1 two of them, 2 all between them, 3 one block from the sides whose bits are set.
+pub struct Ident {
+    pub kind: u8
+    pub at: Pos
+    pub to: Pos
+    pub sides: u32 = 0
+}
+
+/// `PackagerBlockEntity`.
+pub struct Packager {
+    /// `redstonePowered` and `buttonCooldown`.
+    pub powered: bool = false
+    pub cooldown: i32 = 0
+    /// `signBasedAddress`.
+    pub sign: String
+    /// `heldBox` and `previouslyUnwrapped`.
+    pub held: Stack = EMPTY
+    pub unwrapped: Stack = EMPTY
+    /// `queuedExitingPackages`.
+    pub queue: List<Big>
+    /// `animationTicks` and `animationInward`.
+    pub ticks: i32 = 0
+    pub inward: bool = true
+    /// `availableItems`, none before it was first counted.
+    pub items: Summary? = none
+}
+
+/// `PackagingRequest`.
+pub struct Asked {
+    pub stack: Stack
+    pub count: i32
+    pub address: String
+    pub link: i32
+    pub last_link: bool
+    pub order: i32
+    pub about: Wanted?
+}
+
+/// `FactoryPanelConnection`: something a gauge takes in or a link it's on. Its path is the client's.
+pub struct Feed {
+    pub from: Pos
+    /// The `PanelSlot`, by number.
+    pub slot: i32
+    pub amount: i32
+    /// `arrowBendMode`.
+    pub bend: i32 = -1
+}
+
+/// `ServerFactoryPanelBehaviour`: one of the four gauges a block may have.
+pub struct Panel {
+    pub active: bool = false
+    pub filter: Stack = EMPTY
+    pub count: i32 = 0
+    pub up_to: bool = true
+    /// `targetedBy`, `targetedByLinks` and `targeting`, by block and slot.
+    pub feeds: List<Feed>
+    pub links: List<Feed>
+    pub feeding: List<(Pos, i32)>
+    /// `activeCraftingArrangement` and `craftingList`.
+    pub arrangement: List<Stack>
+    pub recipe: List<Big>? = none
+    pub satisfied: bool = false
+    pub promised_satisfied: bool = false
+    pub waiting: bool = false
+    pub address: String
+    /// `recipeOutput`.
+    pub output: i32 = 1
+    /// `promiseClearingInterval` and `forceClearPromises`.
+    pub clearing: i32 = -1
+    pub clear: bool = false
+    pub network: Uuid
+    pub powered: bool = false
+    /// `restockerPromises`.
+    pub promises: Promises
+    /// `lastReportedUnloadedLinks`, `lastReportedLevelInStorage` and `lastReportedPromises`.
+    pub unloaded: i32 = 0
+    pub stored: i32 = 0
+    pub promised: i32 = 0
+    pub timer: i32 = 0
+    pub lazy: i32 = 40
+}
+
+/// `FactoryPanelBlockEntity`, with its gauges by `PanelSlot`.
+pub struct Board {
+    pub panels: List<Panel>
+    pub redraw: bool = true
+    pub restocker: bool = false
+}
+
 /// `PackageEntity`.
 pub struct Parcel {
     pub box: Stack = EMPTY
@@ -72,12 +211,33 @@ pub struct Parcel {
 pub struct Packages {
     /// By the entity's handle.
     pub parcels: Map<u64, Parcel>
+    pub packagers: Slab<Packager>
+    pub boards: Slab<Board>
+    pub links: Slab<Link>
+    /// `LogisticallyLinkedBehaviour.LINKS`.
+    pub present: Map<Uuid, Present>
+    /// `GlobalLogisticsManager.logisticsNetworks`, whether they were read, and whether they differ from what's saved.
+    pub networks: LinkedMap<Uuid, Network>
+    pub loaded: bool
+    pub changed: bool
+    /// `LogisticsManager.ACCURATE_SUMMARIES` and `SUMMARIES`, each with when it was counted.
+    pub accurate: Map<Uuid, (i64, Summary)>
+    pub counted: Map<Uuid, (i64, Summary)>
 }
 
 impl Packages {
     pub fn new() -> Packages {
         return Packages {
             parcels: Map<u64, Parcel>(),
+            packagers: Slab.new(),
+            boards: Slab.new(),
+            links: Slab.new(),
+            present: Map<Uuid, Present>(),
+            networks: LinkedMap<Uuid, Network>(),
+            loaded: false,
+            changed: false,
+            accurate: Map<Uuid, (i64, Summary)>(),
+            counted: Map<Uuid, (i64, Summary)>(),
         }
     }
 }

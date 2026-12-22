@@ -1,0 +1,90 @@
+/// Stock links: `PackagerLinkBlock` and its block entity, which put what a packager's on on a network.
+module packages.links
+
+import core.assist.{with_water}
+import core.level.{UPDATE_CLIENTS, be_of, notify, set_block, signal_from}
+import core.nbt.{Nbt}
+import core.player.{uuid}
+import core.pos.{Pos, opposite}
+import core.state.{cycled, default_state, get, on, with, with_flag}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, Use, World}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{mirror, turn}
+import packages.manager.{packager_of}
+import packages.network.{add_link, linked_item, placed_by, set_placed_by, set_power, write_network}
+import packages.packager.{recheck_links}
+import redstone.blocks.{away, hang}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.STOCK_LINK)] = BlockClass {
+        placement: some(place),
+        placed_by: some(remember_owner),
+        neighbor: some(neighbor),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+    }
+    w.items[usize(items.STOCK_LINK)] = linked_item()
+    w.kinds[usize(ids.BLOCK_ENTITY_PACKAGER_LINK)] = KindClass {
+        known: true,
+        create: some(create),
+        ready: some(ready),
+        write: some(write),
+        read: some(read),
+        safe: some(write_network),
+    }
+}
+
+fn link_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_PACKAGER_LINK) }
+
+fn place(w: mut World, u: Use) -> u32 {
+    var s = hang(mut w, u, default_state(blocks.STOCK_LINK), some(anywhere))
+    if get(s, props.FACE) == props.FACE_CEILING { s = with(s, props.FACING, opposite(get(s, props.FACING))) }
+    return with_water(w, u.level, u.pos, with_flag(s, props.POWERED, power_at(w, u.level, u.pos, s) > 0))
+}
+
+// `canSurvive`.
+fn anywhere(w: mut World, _l: usize, _p: Pos, _s: u32) -> bool {
+    w.same()
+    return true
+}
+
+// `getPower`: from all sides but the block it's on.
+fn power_at(w: World, l: usize, p: Pos, s: u32) -> i32 {
+    var most = 0
+    for d in 0i32..6 { if opposite(d) != away(s) { most = most.max(signal_from(w, l, p.to(d), d)) } }
+    return most
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, _from: Pos) {
+    let power = power_at(w, l, p, s)
+    if on(s, props.POWERED) != (power > 0) { _ = set_block(mut w, l, p, cycled(s, props.POWERED), UPDATE_CLIENTS) }
+    if let be = link_at(w, l, p) { set_power(mut w, be, power) }
+}
+
+fn remember_owner(w: mut World, u: Use) {
+    if u.player == 0 { return }
+    let be = link_at(w, u.level, u.pos) else return
+    let who = uuid(w, u.player)
+    set_placed_by(mut w, be, some(who))
+    notify(mut w, be)
+}
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].lazy_rate = 10
+    add_link(mut w, be, true)
+}
+
+fn ready(w: mut World, be: Be) {
+    let power = power_at(w, w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    set_power(mut w, be, power)
+    if let packager = packager_of(w, be) { recheck_links(mut w, packager) }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) { if let who = placed_by(w, be) { n.put("PlacedBy", who.tag()) } }
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) { set_placed_by(mut w, be, n.find_uuid("PlacedBy")) }

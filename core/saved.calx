@@ -1,0 +1,54 @@
+/// Data of the mod's that's saved with the world, `SavedData`, however big it gets.
+module core.saved
+
+import calcite.{DATA_OWNER_GLOBAL, LIFETIME_SAVED}
+import core.nbt.{Nbt}
+import core.world.{World}
+import std.nbt.{Tag}
+
+// A record holds at most 1 MiB, so what's saved goes into several.
+const PART: usize = 900000
+
+fn read_part(w: World, name: String) -> List<u8>? {
+    return match w.ctx.data_read(DATA_OWNER_GLOBAL, 0, LIFETIME_SAVED, name.copy()) {
+        ok(bytes) => some(bytes),
+        err(e) => {
+            w.failed("data_read", e)
+            none
+        },
+    }
+}
+
+/// What was saved under a name, empty where nothing was. None where it can't be read now.
+pub fn load_data(w: World, name: str) -> Nbt? {
+    let index = read_part(w, String(name)) else return none
+    var bytes = List<u8>()
+    for i in 0..Nbt.read(index).i32("Parts") {
+        let part = read_part(w, "{name}.{i}") else return none
+        let t = Nbt.read(part).get("Data") else continue
+        if let Tag.ByteArray(data) = t {
+            for b in data { bytes.push(u8.wrap(b)) }
+        }
+    }
+    return some(Nbt.read(bytes))
+}
+
+/// Saves it under a name, in place of what was there.
+pub fn save_data(w: World, name: str, n: Nbt) {
+    let bytes = n.bytes()
+    let parts = (bytes.len() + PART - 1) / PART
+    for i in 0..parts {
+        var data = List<i8>()
+        for b in bytes[i * PART..((i + 1) * PART).min(bytes.len())] { data.push(i8.wrap(b)) }
+        var one = Nbt.new()
+        one.put("Data", Tag.ByteArray(data))
+        write_part(w, "{name}.{i}", one)
+    }
+    var index = Nbt.new()
+    index.put_i32("Parts", i32.wrap(parts))
+    write_part(w, String(name), index)
+}
+
+fn write_part(w: World, name: String, n: Nbt) {
+    if let err(e) = w.ctx.data_write(DATA_OWNER_GLOBAL, 0, LIFETIME_SAVED, name.copy(), n.bytes()) { w.failed("data_write", e) }
+}

@@ -137,6 +137,14 @@ pub fn add(w: World, to: mut Summary, s: Stack, count: i32) {
     to.items[s.item].push(Big { stack: if s.count > max_count(w, s) { s.of_count(1) } else { s }, count: count })
 }
 
+/// `InventorySummary.CODEC`.
+pub fn save_summary(w: World, all: Summary) -> Tag { return save_bigs(w, listed_plain(all)) }
+
+pub fn load_summary(w: mut World, t: Tag) -> Summary {
+    let all = load_bigs(mut w, some(t.copy()))
+    return summed(w, all)
+}
+
 /// `add` of another one.
 pub fn add_all(w: World, to: mut Summary, from: Summary) {
     for b in listed_plain(from) { add(w, mut to, b.stack, b.count) }

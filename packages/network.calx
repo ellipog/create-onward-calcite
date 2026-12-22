@@ -1,0 +1,366 @@
+/// Networks of stock links: `LogisticallyLinkedBehaviour`, which every block that's on one has, `GlobalLogisticsManager`
+/// with what's saved of each, and `LogisticallyLinkedBlockItem`.
+module packages.network
+
+import core.level.{add_behaviour, alive, behaviour, behaviour_at, changed, place_of}
+import core.nbt.{NIL, Nbt, Uuid}
+import core.placing.{place_item}
+import core.player.{held, hint, hold, uuid}
+import core.pos.{Pos}
+import core.saved.{load_data, save_data}
+import core.stack.{component_nbt, has_component, with_component, without_component}
+import core.text.{colored, lang}
+import core.types.{BEHAVIOUR_LOGISTIC_LINK, Be, Stack}
+import core.world.{BehaviourClass, FAIL, ItemClass, PASS, SUCCESS, Use, World}
+import data.packages.{Link, Network, Present}
+import gen.ids
+import gen.items
+import packages.promises.{age_promises, load_promises, new_promises, save_promises}
+
+const NAME: str = "create_logistics"
+const BLOCK_DATA: str = "minecraft:block_entity_data"
+
+/// How long a network and a link are known after they were last heard of, `LINKS`.
+const NETWORK_TICKS: i64 = 20
+const LINK_TICKS: i64 = 400
+
+pub fn register(w: mut World) {
+    w.behaviours[usize(BEHAVIOUR_LOGISTIC_LINK)] = BehaviourClass {
+        ready: some(ready),
+        tick: some(tick),
+        destroyed: some(destroyed),
+        closed: some(closed),
+        free: some(free),
+        write: some(write),
+        read: some(read),
+    }
+    w.hooks.started.push(load)
+    w.hooks.saved.push(save)
+    w.hooks.level_tick.push(tick_level)
+}
+
+// The behaviour
+
+/// Puts a block entity on a network of its own till it's told another, in its `create`. `global` is whether it counts as
+/// a link of it.
+pub fn add_link(w: mut World, be: Be, global: bool) {
+    w.next_id += 1
+    let (id, freq) = (w.next_id, new_network(mut w))
+    let at = w.packages.links.add(Link { id: id, freq: some(freq), global: global })
+    add_behaviour(mut w, be, BEHAVIOUR_LOGISTIC_LINK, at)
+}
+
+/// `UUID.randomUUID`.
+pub fn new_network(w: mut World) -> Uuid {
+    var parts = [0u64, 0u64]
+    for i in 0..2usize {
+        for _ in 0..4 { parts[i] = parts[i] << 16 | u64.wrap(w.random(65536)) }
+    }
+    return Uuid { most: (parts[0] & 0xFFFF_FFFF_FFFF_0FFF) | 0x4000, least: (parts[1] & 0x3FFF_FFFF_FFFF_FFFF) | 0x8000_0000_0000_0000 }
+}
+
+fn link(w: World, be: Be) -> usize? { return behaviour(w, be, BEHAVIOUR_LOGISTIC_LINK) }
+
+/// `freqId`.
+pub fn network_of(w: World, be: Be) -> Uuid { return if let i = link(w, be) { w.packages.links.at[i].freq ?? NIL } else { NIL } }
+
+/// `redstonePower`.
+pub fn power_of(w: World, be: Be) -> i32 { return if let i = link(w, be) { w.packages.links.at[i].power } else { 0 } }
+
+/// `getAllPresent`: the links of a network that are loaded, or with `sorted` those with the least power first.
+pub fn links_of(w: mut World, freq: Uuid, sorted: bool) -> List<Be> {
+    if not w.packages.present.contains(freq) { return [] }
+    if w.packages.present[freq].asked < w.ticks - NETWORK_TICKS {
+        _ = w.packages.present.remove(freq)
+        return []
+    }
+    w.packages.present[freq].asked = w.ticks
+    var found = List<(u64, Be)>()
+    var gone = List<u64>()
+    for (id, (be, at)) in w.packages.present[freq].links {
+        if at < w.ticks - LINK_TICKS { gone.push(id) } else if alive(w, be) and not w.bes[be].unloaded { found.push((id, be)) }
+    }
+    for id in gone { _ = w.packages.present[freq].links.remove(id) }
+    found.sort_by(|a, b| a.0.cmp(b.0))
+    if sorted {
+        var by_power = List<(i32, u64, Be)>()
+        for (id, be) in found { by_power.push((power_of(w, be), id, be)) }
+        by_power.sort_by(|a, b| if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) })
+        return by_power.map(|x| x.2)
+    }
+    return found.map(|x| x.1)
+}
+
+/// `keepAlive`.
+pub fn keep_alive(w: mut World, be: Be) {
+    let i = link(w, be) else return
+    if w.packages.links.at[i].power == 15 { return }
+    let freq = w.packages.links.at[i].freq else return
+    let id = w.packages.links.at[i].id
+    if not w.packages.present.contains(freq) or w.packages.present[freq].asked < w.ticks - NETWORK_TICKS {
+        w.packages.present.insert(freq, Present { asked: w.ticks, links: Map<u64, (Be, i64)>() })
+    }
+    w.packages.present[freq].asked = w.ticks
+    w.packages.present[freq].links.insert(id, (be, w.ticks))
+}
+
+// `LogisticallyLinkedBehaviour.remove`.
+fn forget(w: mut World, i: usize) {
+    let freq = w.packages.links.at[i].freq else return
+    if not w.packages.present.contains(freq) { return }
+    let id = w.packages.links.at[i].id
+    _ = w.packages.present[freq].links.remove(id)
+}
+
+fn global_place(w: World, be: Be) -> (String, Pos) {
+    let (l, p) = place_of(w, be)
+    return (w.levels[l].name.copy(), p)
+}
+
+fn ready(w: mut World, be: Be, i: usize) {
+    let freq = w.packages.links.at[i].freq else return
+    if not w.packages.links.at[i].global { return }
+    let place = global_place(w, be)
+    if not w.packages.links.at[i].loaded {
+        w.packages.links.at[i].loaded = true
+        known(mut w, freq)
+        w.packages.networks[freq].loaded.insert(place.copy())
+        // Whatever its power is, or it wouldn't be there till its next lazy tick.
+        keep_alive(mut w, be)
+    }
+    if w.packages.links.at[i].added { return }
+    w.packages.links.at[i].added = true
+    changed(mut w, be)
+    if w.bes[be].kind != ids.BLOCK_ENTITY_PACKAGER_LINK { return }
+    // `linkAdded`
+    known(mut w, freq)
+    w.packages.networks[freq].links.insert(place)
+    if w.packages.networks[freq].owner == none { w.packages.networks[freq].owner = w.packages.links.at[i].placed_by }
+    w.packages.changed = true
+}
+
+fn known(w: mut World, freq: Uuid) {
+    if w.packages.networks.contains(freq) { return }
+    w.packages.networks.insert(freq, Network { promises: new_promises(), links: LinkedSet<(String, Pos)>(), loaded: LinkedSet<(String, Pos)>() })
+}
+
+// `lazyTick`.
+fn tick(w: mut World, be: Be, i: usize) {
+    w.packages.links.at[i].lazy -= 1
+    if w.packages.links.at[i].lazy >= 0 { return }
+    w.packages.links.at[i].lazy = 10
+    keep_alive(mut w, be)
+}
+
+fn closed(w: mut World, be: Be, i: usize) {
+    if w.packages.links.at[i].loaded and w.packages.links.at[i].global {
+        // `linkInvalidated`
+        if let freq = w.packages.links.at[i].freq {
+            let place = global_place(w, be)
+            if w.packages.networks.contains(freq) { w.packages.networks[freq].loaded.remove(place) }
+        }
+    }
+    forget(mut w, i)
+}
+
+fn destroyed(w: mut World, be: Be, i: usize) {
+    if not w.packages.links.at[i].added or not w.packages.links.at[i].global { return }
+    // `linkRemoved`
+    let freq = w.packages.links.at[i].freq else return
+    if not w.packages.networks.contains(freq) { return }
+    let place = global_place(w, be)
+    w.packages.networks[freq].links.remove(place)
+    w.packages.networks[freq].loaded.remove(place)
+    if w.packages.networks[freq].links.is_empty() { _ = w.packages.networks.remove(freq) }
+    w.packages.changed = true
+}
+
+fn free(w: mut World, i: usize) { w.packages.links.give_back(i) }
+
+/// `redstonePowerChanged`.
+pub fn set_power(w: mut World, be: Be, power: i32) {
+    let i = link(w, be) else return
+    if w.packages.links.at[i].power == power { return }
+    w.packages.links.at[i].power = power
+    changed(mut w, be)
+    if power == 15 { forget(mut w, i) } else { keep_alive(mut w, be) }
+}
+
+/// Who placed it, for the network's owner.
+pub fn set_placed_by(w: mut World, be: Be, who: Uuid?) {
+    if let i = link(w, be) { w.packages.links.at[i].placed_by = who }
+}
+
+pub fn placed_by(w: World, be: Be) -> Uuid? { return if let i = link(w, be) { w.packages.links.at[i].placed_by } else { none } }
+
+/// `writeSafe`, for the `safe` of each kind that has it.
+pub fn write_network(w: World, be: Be, n: mut Nbt) {
+    let i = link(w, be) else return
+    if let freq = w.packages.links.at[i].freq { n.put("Freq", freq.tag()) }
+}
+
+fn write(w: World, _be: Be, i: usize, n: mut Nbt, _client: bool) {
+    let e = w.packages.links.at[i]
+    if let freq = e.freq { n.put("Freq", freq.tag()) }
+    n.put_i32("Power", e.power)
+    n.put_bool("Added", e.added)
+}
+
+fn read(w: mut World, _be: Be, i: usize, n: Nbt, _client: bool) {
+    w.packages.links.at[i].freq = n.find_uuid("Freq")
+    w.packages.links.at[i].power = n.i32("Power")
+    w.packages.links.at[i].added = n.bool("Added")
+}
+
+// The networks
+
+/// `mayInteract`: whether a player may use what's on a network.
+pub fn may_interact(w: World, freq: Uuid, player: u64) -> bool {
+    let n = w.packages.networks.find(freq) else return true
+    let owner = n.owner else return true
+    return not n.locked or owner == uuid(w, player)
+}
+
+/// `mayInteractMessage`: and tells them if they may not.
+pub fn may_interact_told(w: World, freq: Uuid, player: u64) -> bool {
+    let may = may_interact(w, freq, player)
+    if not may { hint(w, player, colored(lang("logistically_linked.protected"), "red")) }
+    return may
+}
+
+/// `mayAdministrate`.
+pub fn may_administrate(w: World, freq: Uuid, player: u64) -> bool {
+    let n = w.packages.networks.find(freq) else return true
+    let owner = n.owner else return true
+    return owner == uuid(w, player)
+}
+
+/// `isLockable` and `isLocked`.
+pub fn is_lockable(w: World, freq: Uuid) -> bool { return w.packages.networks.contains(freq) }
+
+pub fn is_locked(w: World, freq: Uuid) -> bool { return if let n = w.packages.networks.find(freq) { n.locked } else { false } }
+
+pub fn set_locked(w: mut World, freq: Uuid, locked: bool) {
+    if not w.packages.networks.contains(freq) { return }
+    w.packages.networks[freq].locked = locked
+    w.packages.changed = true
+}
+
+/// `getUnloadedLinkCount`.
+pub fn unloaded_links(w: World, freq: Uuid) -> i32 {
+    let n = w.packages.networks.find(freq) else return 0
+    return i32.wrap(n.links.len()) - i32.wrap(n.loaded.len())
+}
+
+// The promises get older with the overworld.
+fn tick_level(w: mut World, l: usize) {
+    if w.levels[l].name != "minecraft:overworld" { return }
+    var all = List<Uuid>()
+    for (freq, n) in w.packages.networks { if not n.promises.by_item.is_empty() { all.push(freq) } }
+    for freq in all { age_promises(mut w.packages.networks[freq].promises) }
+}
+
+// `LogisticsNetworkSavedData`
+
+fn load(w: mut World) {
+    if w.packages.loaded { return }
+    let n = load_data(w, NAME) else return
+    w.packages.loaded = true
+    for one in n.compounds("Networks") {
+        let freq = one.find_uuid("Id") else continue
+        known(mut w, freq)
+        let promises = load_promises(mut w, one.compound("Promises"))
+        w.packages.networks[freq].promises = promises
+        w.packages.networks[freq].owner = one.find_uuid("Owner")
+        w.packages.networks[freq].locked = one.bool("Locked")
+        for at in one.compounds("Links") {
+            if let p = at.find_pos("pos") { w.packages.networks[freq].links.insert((at.text("dimension"), p)) }
+        }
+    }
+}
+
+fn save(w: mut World) {
+    if not w.packages.loaded { return }
+    var differs = w.packages.changed
+    for (_, n) in w.packages.networks { if n.promises.changed { differs = true } }
+    if not differs { return }
+    var all = List<Nbt>()
+    var known_ones = List<Uuid>()
+    for (freq, n) in w.packages.networks {
+        known_ones.push(freq)
+        var one = Nbt.new()
+        one.put("Id", freq.tag())
+        one.put_compound("Promises", save_promises(w, n.promises))
+        var links = List<Nbt>()
+        for (dimension, p) in n.links {
+            var at = Nbt.new()
+            at.put_text("dimension", dimension.copy())
+            at.put_pos("pos", p)
+            links.push(at)
+        }
+        one.put_compounds("Links", links)
+        if let owner = n.owner { one.put("Owner", owner.tag()) }
+        one.put_bool("Locked", n.locked)
+        all.push(one)
+    }
+    for freq in known_ones { w.packages.networks[freq].promises.changed = false }
+    w.packages.changed = false
+    var n = Nbt.new()
+    n.put_compounds("Networks", all)
+    save_data(w, NAME, n)
+}
+
+// The items
+
+/// The ID of the type of block entity an item's block has.
+pub fn kind_id(item: u32) -> str {
+    return if item == items.STOCK_LINK { "create:packager_link" } else if item == items.STOCK_TICKER { "create:stock_ticker" } else if item == items.REDSTONE_REQUESTER { "create:redstone_requester" } else { "create:factory_panel" }
+}
+
+/// `isTuned`.
+pub fn is_tuned(w: World, s: Stack) -> bool { return has_component(w, s, BLOCK_DATA) }
+
+/// `networkFromStack`.
+pub fn network_from(w: World, s: Stack) -> Uuid? { return component_nbt(w, s, BLOCK_DATA).find_uuid("Freq") }
+
+/// `assignFrequency`: the stack on a network, and tells them.
+pub fn tuned(w: mut World, player: u64, s: Stack, freq: Uuid) -> Stack {
+    var n = component_nbt(w, s, BLOCK_DATA)
+    n.put("Freq", freq.tag())
+    n.put_text("id", String(kind_id(s.item)))
+    hint(w, player, lang("logistically_linked.tuned"))
+    return with_component(mut w, s, BLOCK_DATA, n.tag())
+}
+
+/// An item that's tuned to a network, `LogisticallyLinkedBlockItem`.
+pub fn linked_item() -> ItemClass { return ItemClass { use_on: some(use_on), use: some(clear_network) } }
+
+// `use`: forgets the network.
+fn clear_network(w: mut World, player: u64, hand: i32) -> i32 {
+    let s = held(mut w, player, hand)
+    if not is_tuned(w, s) { return PASS }
+    hint(w, player, lang("logistically_linked.cleared"))
+    let bare = without_component(mut w, s, BLOCK_DATA)
+    hold(mut w, player, hand, bare)
+    return SUCCESS
+}
+
+fn use_on(w: mut World, u: Use) -> i32 { return use_linked(mut w, u, place_item) }
+
+/// `useOn`: takes the network of the block it's used on, or puts its own block down with `place`.
+pub fn use_linked(w: mut World, u: Use, place: fn(mut World, Use) -> i32) -> i32 {
+    if u.player == 0 { return FAIL }
+    if u.sneaking { return place(mut w, u) }
+    let had = is_tuned(w, u.stack)
+    if let i = behaviour_at(w, u.level, u.pos, BEHAVIOUR_LOGISTIC_LINK) {
+        let freq = w.packages.links.at[i].freq ?? NIL
+        if not may_interact_told(w, freq, u.player) { return SUCCESS }
+        let s = tuned(mut w, u.player, u.stack, freq)
+        hold(mut w, u.player, u.hand, s)
+        return SUCCESS
+    }
+    let result = place(mut w, u)
+    if result == FAIL { return result }
+    hint(w, u.player, lang(if had { "logistically_linked.connected" } else { "logistically_linked.new_network_started" }))
+    return result
+}

@@ -1,0 +1,49 @@
+/// `UnpackingHandler` and `AllUnpackingHandlers`: how what's in a package goes into the block a packager's on.
+module packages.unpacking
+
+import core.inventory.{container_at, fits_all, insert_all, is_nothing}
+import core.level.{be_of, state}
+import core.pos.{Pos}
+import core.state.{is as is_block}
+import core.types.{Stack}
+import core.world.{World}
+import data.packages.{Wanted}
+import gen.blocks
+import gen.ids
+import gen.vanilla_blocks
+
+/// `unpack`: level, the block, the side it goes in at, the stacks, what was ordered, whether it's only tried. True where all
+/// of it went in.
+pub fn unpack_into(w: mut World, l: usize, p: Pos, side: i32, given: List<Stack>, order: Wanted?, simulate: bool) -> bool {
+    let s = state(w, l, p)
+    if is_block(s, blocks.CREATIVE_CRATE) { return true }
+    if is_block(s, blocks.BASIN) {
+        let be = be_of(w, l, p, ids.BLOCK_ENTITY_BASIN) else return false
+        let i = w.bes[be].data
+        w.processing.basins.at[i].open = true
+        let done = into_container(mut w, l, p, side, given, simulate)
+        w.processing.basins.at[i].open = false
+        return done
+    }
+    if is_block(s, blocks.MECHANICAL_CRAFTER) {
+        if let o = order {
+            if let pattern = o.crafting() {
+                let be = be_of(w, l, p, ids.BLOCK_ENTITY_MECHANICAL_CRAFTER) else return false
+                let f = w.links.unpack_crafting else return false
+                return f(mut w, be, pattern.map(|b| b.stack), given, simulate)
+            }
+        }
+    }
+    // A composter holds items without a block entity.
+    if is_block(s, vanilla_blocks.COMPOSTER) { return false }
+    return into_container(mut w, l, p, side, given, simulate)
+}
+
+// `DefaultUnpackingHandler`.
+fn into_container(w: mut World, l: usize, p: Pos, side: i32, given: List<Stack>, simulate: bool) -> bool {
+    let inv = container_at(mut w, l, p, side)
+    if is_nothing(inv) { return false }
+    if simulate { return fits_all(mut w, inv, given) }
+    _ = insert_all(mut w, inv, given)
+    return true
+}

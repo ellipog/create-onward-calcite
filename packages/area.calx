@@ -2,8 +2,14 @@
 module packages.area
 
 import core.world.{World}
+import packages.links
+import packages.network
+import packages.packager
 import packages.parcels
 
 pub fn register(w: mut World) {
     parcels.register(mut w)
+    network.register(mut w)
+    packager.register(mut w)
+    links.register(mut w)
 }

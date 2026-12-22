@@ -1,0 +1,66 @@
+# A packager takes what's in a chest once it's powered.
+forceload add -16 -16 16 16
+tick 20
+setblock -8 80 0 minecraft:chest
+item replace block -8 80 0 container.0 with minecraft:iron_ingot 40
+item replace block -8 80 0 container.3 with minecraft:iron_ingot 30
+item replace block -8 80 0 container.5 with minecraft:gold_ingot 5
+setblock -8 81 0 create:packager[facing=up]
+setblock -9 81 0 minecraft:oak_wall_sign[facing=west]
+data merge block -9 81 0 {front_text:{messages:["","Iron","  works",""]}}
+tick 10
+setblock -8 81 1 minecraft:redstone_block
+tick 2
+data get block -8 81 0 HeldBox
+expect count: 64
+expect count: 6,
+expect minecraft:gold_ingot
+expect "create:package_address": "Iron works"
+data get block -8 80 0 Items
+expect []
+# A repackager waits for all parts of an order.
+setblock 0 80 0 create:item_vault
+setblock 0 81 0 create:repackager[facing=up]
+tick 5
+data merge block 0 80 0 {Inventory:[{Slot:0b,id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"home","create:package_contents":[{slot:0,item:{id:"minecraft:apple",count:3}}],"create:package_order_data":{order_id:7,link_index:0,is_final_link:0b,fragment_index:0,is_final:1b}}}]}
+tick 10
+data get block 0 80 0
+setblock 0 81 1 minecraft:redstone_block
+tick 12
+data get block 0 81 0
+expect-not HeldBox
+data merge block 0 80 0 {Inventory:[{Slot:0b,id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"home","create:package_contents":[{slot:0,item:{id:"minecraft:apple",count:3}}],"create:package_order_data":{order_id:7,link_index:0,is_final_link:0b,fragment_index:0,is_final:1b}}},{Slot:1b,id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"home","create:package_contents":[{slot:0,item:{id:"minecraft:stick",count:2}}],"create:package_order_data":{order_id:7,link_index:1,is_final_link:1b,fragment_index:0,is_final:1b}}}]}
+tick 45
+data get block 0 81 0 HeldBox
+expect minecraft:apple
+expect minecraft:stick
+expect "create:package_address": "home"
+data get block 0 80 0
+expect-not minecraft:apple
+# What's ordered as recipes comes out as one package a craft, and none for a craft there's too little for.
+setblock 4 80 0 create:item_vault
+setblock 4 81 0 create:repackager[facing=up]
+tick 5
+data merge block 4 80 0 {Inventory:[{Slot:0b,id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:stick",count:3}}],"create:package_order_data":{order_id:9,link_index:0,is_final_link:1b,fragment_index:0,is_final:1b,order_context:{ordered_stacks:{entries:[{item_stack:{id:"minecraft:stick",count:1},count:3}]},ordered_crafts:[{pattern:{entries:[{item_stack:{id:"minecraft:stick",count:1},count:1},{item_stack:{id:"minecraft:stick",count:1},count:1}]},count:2},{pattern:{entries:[{item_stack:{id:"minecraft:coal",count:1},count:1},{item_stack:{id:"minecraft:stick",count:1},count:1}]},count:1}]}}}}]}
+tick 10
+setblock 4 81 1 minecraft:redstone_block
+tick 12
+data get block 4 81 0 HeldBox
+expect slot: 1
+data get block 4 81 0 QueuedExitingPackages
+expect minecraft:stick
+expect-not slot: 1
+# A package with what's to be unpacked goes into a vault.
+setblock 8 80 0 create:item_vault
+setblock 8 81 0 create:packager[facing=up]
+setblock 8 82 0 create:chute
+tick 10
+data merge block 8 82 0 {Item:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:apple",count:3}},{slot:4,item:{id:"minecraft:stick",count:9}}]}},ItemPosition:0.5f}
+tick 10
+data get block 8 80 0
+expect minecraft:apple
+expect minecraft:stick
+data get block 8 81 0
+expect InsertedBox
+expect AnimationInward: 1b
+stop

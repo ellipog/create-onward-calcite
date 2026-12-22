@@ -1,0 +1,201 @@
+/// `LogisticsManager`: what's in all the inventories of a network, and which of its packagers are asked for what.
+module packages.manager
+
+import core.level.{be_of, notify}
+import core.nbt.{Uuid}
+import core.pos.{opposite}
+import core.targets.{has_target}
+import core.types.{BEHAVIOUR_OBSERVE, Be, Stack}
+import core.world.{World}
+import data.packages.{Asked, Ident, Summary, Wanted}
+import gen.ids
+import packages.identity.{Identified, identified}
+import packages.network.{links_of, power_of}
+import packages.orders.{add, add_all, count_of, summary}
+import packages.packager.{all_available, available, check_stock, flash_link, is_on, is_too_busy, send_asked}
+import redstone.blocks.{away}
+
+/// How long what was counted is good for: `ACCURATE_SUMMARIES` and `SUMMARIES`.
+const ACCURATE_TICKS: i64 = 1
+const TICKS: i64 = 20
+
+/// `PackagerLinkBlockEntity.getPackager`: the packager a stock link is on, unless its signal turns it off.
+pub fn packager_of(w: World, link: Be) -> Be? {
+    if w.bes[link].kind != ids.BLOCK_ENTITY_PACKAGER_LINK or power_of(w, link) == 15 { return none }
+    let p = w.bes[link].pos.to(opposite(away(w.bes[link].state)))
+    return be_of(w, w.bes[link].level, p, ids.BLOCK_ENTITY_PACKAGER)
+}
+
+// `getInventoryIdentifierFromLink`.
+fn ident_of(w: mut World, link: Be) -> Ident? {
+    let packager = packager_of(w, link) else return none
+    if not has_target(w, packager, BEHAVIOUR_OBSERVE) { return none }
+    let found = identified(mut w, packager, BEHAVIOUR_OBSERVE) else return none
+    return found.ident
+}
+
+// Counts a network again if what's known is too old.
+fn count_network(w: mut World, freq: Uuid, accurate: bool) {
+    let known_at: i64? = if accurate {
+        if let (at, _) = w.packages.accurate.find(freq) { some(at) } else { none }
+    } else {
+        if let (at, _) = w.packages.counted.find(freq) { some(at) } else { none }
+    }
+    if let at = known_at { if at >= w.ticks - (if accurate { ACCURATE_TICKS } else { TICKS }) { return } }
+    // `createSummaryOfNetwork`
+    var all = summary()
+    var seen = Set<Ident>()
+    for link in links_of(mut w, freq, false) {
+        if let ident = ident_of(mut w, link) {
+            if seen.contains(ident) { continue }
+            seen.insert(ident)
+        }
+        let packager = packager_of(w, link) else continue
+        all.links += 1
+        let part = all_available(mut w, packager)
+        add_all(w, mut all, part)
+    }
+    let now = w.ticks
+    if accurate { w.packages.accurate.insert(freq, (now, all)) } else { w.packages.counted.insert(freq, (now, all)) }
+}
+
+/// `getSummaryOfNetwork`. `accurate` is of this tick or the last, otherwise it may be a second old.
+pub fn network_summary(w: mut World, freq: Uuid, accurate: bool) -> Summary {
+    count_network(mut w, freq, accurate)
+    if accurate {
+        if let (_, all) = w.packages.accurate.find(freq) { return all.copy() }
+    } else {
+        if let (_, all) = w.packages.counted.find(freq) { return all.copy() }
+    }
+    return summary()
+}
+
+/// `getSummaryOfNetwork(...).getCountOf`.
+pub fn network_count(w: mut World, freq: Uuid, accurate: bool, s: Stack) -> i32 {
+    count_network(mut w, freq, accurate)
+    if accurate {
+        if let (_, all) = w.packages.accurate.find(freq) { return count_of(all, s) }
+    } else {
+        if let (_, all) = w.packages.counted.find(freq) { return count_of(all, s) }
+    }
+    return 0
+}
+
+/// `getStockOf`: how much of an item the links of a network have, but for what's in one inventory.
+pub fn stock_of(w: mut World, freq: Uuid, s: Stack, ignored: Identified?) -> i32 {
+    var n = 0
+    for link in links_of(mut w, freq, false) {
+        let packager = packager_of(w, link) else continue
+        if is_on(mut w, packager, ignored) { continue }
+        n = n.wrapping_add(available(mut w, packager, s))
+    }
+    return n
+}
+
+/// `broadcastPackageRequest`: has the packagers of a network send an order to an address. `most` is one of the
+/// packager's `FOR_...`. False where one of them has too much to do.
+pub fn request(w: mut World, freq: Uuid, most: usize, order: Wanted, ignored: Identified?, address: String) -> bool {
+    if order.is_empty() { return false }
+    let asked = find_packagers(mut w, freq, order, ignored, address)
+    if any_too_busy(w, asked, most) { return false }
+    send_all(mut w, asked)
+    return true
+}
+
+/// Whether any of those asked has too many packages waiting.
+pub fn any_too_busy(w: World, asked: List<(Be, List<Asked>)>, most: usize) -> bool { return asked.any(|x| is_too_busy(w, x.0, most)) }
+
+/// `findPackagersForRequest`: which packager is asked for what.
+pub fn find_packagers(w: mut World, freq: Uuid, order: Wanted, ignored: Identified?, address: String) -> List<(Be, List<Asked>)> {
+    let wanted = order.stacks.filter(|b| not b.stack.is_empty() and b.count > 0)
+    // Of the links on one inventory, one at random.
+    var by_ident = LinkedMap<Ident, List<Be>>()
+    var links = List<Be>()
+    for link in links_of(mut w, freq, true) {
+        if let ident = ident_of(mut w, link) {
+            if not by_ident.contains(ident) { by_ident.insert(ident, []) }
+            by_ident[ident].push(link)
+        } else {
+            links.push(link)
+        }
+    }
+    var groups = List<List<Be>>()
+    for (_, group) in by_ident { groups.push(group.copy()) }
+    for group in groups { links.push(group[usize.wrap(w.random(i32.wrap(group.len())))]) }
+    var used = List<Be>()
+    // The `finalLink` of each request, a place in `last`: it may only be known later that it's the last one.
+    var last = List<bool>()
+    last.push(false)
+    var tracker = 0usize
+    var about: Wanted? = some(order.copy())
+    let id = w.random(65536) << 16 | w.random(65536)
+    var found = List<(Be, List<(Asked, usize)>)>()
+    for k in 0..wanted.len() {
+        let entry = wanted[k]
+        var left = entry.count
+        for link in links {
+            let before = used.position(|x| x == link)
+            let index = before ?? used.len()
+            var final_link = tracker
+            if index + 1 != used.len() {
+                last.push(false)
+                final_link = last.len() - 1
+            }
+            // `processRequest`
+            let packager = packager_of(w, link) else continue
+            if is_on(mut w, packager, ignored) { continue }
+            let there = available(mut w, packager, entry.stack)
+            if there == 0 { continue }
+            let n = left.min(there)
+            let one = Asked { stack: entry.stack, count: n, address: address.copy(), link: i32.wrap(index), last_link: false, order: id, about: about.copy() }
+            if let at = found.position(|x| x.0 == packager) { found[at].1.push((one, final_link)) } else { found.push((packager, [(one, final_link)])) }
+            if n > 0 and before == none {
+                about = none
+                used.push(link)
+                tracker = final_link
+            }
+            left -= n
+            if left > 0 { continue }
+            if k + 1 == wanted.len() { last[tracker] = true }
+            break
+        }
+    }
+    var out = List<(Be, List<Asked>)>()
+    for (packager, all) in found {
+        var asked = List<Asked>()
+        for (one, final_link) in all {
+            var a = one.copy()
+            a.last_link = last[final_link]
+            asked.push(a)
+        }
+        out.push((packager, asked))
+    }
+    return out
+}
+
+/// `performPackageRequests`.
+pub fn send_all(w: mut World, asked: List<(Be, List<Asked>)>) {
+    for (packager, all) in asked {
+        if not w.bes.contains(packager) { continue }
+        if not all.is_empty() {
+            flash_link(w, packager)
+            send_asked(mut w, packager, all)
+        }
+        check_stock(mut w, packager)
+        notify(mut w, packager)
+    }
+}
+
+/// `deductFromAccurateSummary`: what's in a package isn't there any more.
+pub fn deduct(w: mut World, freq: Uuid, given: List<Stack>) {
+    if let (at, _) = w.packages.accurate.find(freq) { if at < w.ticks - ACCURATE_TICKS { return } } else { return }
+    var all = network_summary(mut w, freq, true)
+    let at = if let (then, _) = w.packages.accurate.find(freq) { then } else { w.ticks }
+    for s in given {
+        if s.is_empty() { continue }
+        let n = count_of(all, s).min(s.count)
+        add(w, mut all, s, -n)
+    }
+    w.packages.accurate.insert(freq, (at, all))
+}
+

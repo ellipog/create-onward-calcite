@@ -36,15 +36,16 @@ pub fn fall_off(w: mut World, l: usize, p: Pos, s: u32, side: i32, _there: u32) 
     return if opposite(away(s)) == side and not hangs(mut w, l, p, s) { AIR } else { s }
 }
 
-/// `getStateForPlacement` of such a block: on the first side they look toward that holds it.
-pub fn hang(w: mut World, u: Use, s: u32) -> u32 {
+/// `getStateForPlacement` of such a block: on the first side they look toward that holds it, by its
+/// own `canSurvive` where it has one.
+pub fn hang(w: mut World, u: Use, s: u32, survives: (fn(mut World, usize, Pos, u32) -> bool)? = none) -> u32 {
     for d in nearest_sides(u) {
         let tried = if axis_of(d) == Y {
             with(with(s, props.FACE, if d == UP { props.FACE_CEILING } else { props.FACE_FLOOR }), props.FACING, from_y_rot(f64(u.yaw)))
         } else {
             with(with(s, props.FACE, props.FACE_WALL), props.FACING, opposite(d))
         }
-        if hangs(mut w, u.level, u.pos, tried) { return tried }
+        if let f = survives { if f(mut w, u.level, u.pos, tried) { return tried } } else if hangs(mut w, u.level, u.pos, tried) { return tried }
     }
     return AIR
 }

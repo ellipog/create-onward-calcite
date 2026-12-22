@@ -263,6 +263,16 @@ pub fn send_watching(w: World, l: usize, p: Pos, channel: str, payload: List<u8>
     for who in there { send_payload(w, who, String(channel), payload) }
 }
 
+/// Sends a payload to every player nearer to a block's corner than so many blocks: `PlayerList.broadcast`.
+pub fn send_near(w: World, l: usize, p: Pos, within: f64, channel: str, payload: List<u8>) {
+    for who in players(w) {
+        let now = player(w, who) else continue
+        let at = Vec3 { x: now.x, y: now.y, z: now.z }
+        if now.world != w.levels[l].handle or at.distance(p.corner()) >= within { continue }
+        send_payload(w, who, String(channel), payload)
+    }
+}
+
 /// Sends a payload of the mod's, by its channel.
 pub fn send_payload(w: World, p: u64, channel: String, payload: List<u8>) {
     let now = player(w, p) else return

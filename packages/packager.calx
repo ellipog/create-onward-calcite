@@ -1,0 +1,744 @@
+/// `content/logistics/packager`: packagers, which put what's in the block behind them into packages and unpack those they're
+/// given into it, and repackagers, which put the packages of an order together.
+module packages.packager
+
+import core.assist.{nearest_sides}
+import core.awards.{award}
+import core.bytes.{Writer}
+import core.effects.{sound_at, sound_named}
+import core.entity.{scatter}
+import core.inventory.{container_at, extract_full, extract_stack, insert_whole, is_nothing, space, stacks}
+import core.level.{UPDATE_CLIENTS, be_at, be_of, changed, loaded, notify, powered, saved, set_block, state}
+import core.nbt.{Nbt, Uuid}
+import core.player.{feet_of, give, hint, hold, is_stand_in, looking_order, send_near}
+import core.pos.{Pos, UP, axis_of, clockwise_about, opposite}
+import core.sounds.{DEPOT_PLOP}
+import core.stack.{block_of_item, fits_in_boxes, load_tag, max_count, save_tag}
+import core.state.{AIR, block_name, block_of, cycled, default_state, get, has, on, with, with_flag}
+import core.targets.{add_target, add_version_tracker, await_version, behind, still_waiting, target_changed, target_inv, target_place}
+import core.text.{lang}
+import core.types.{BEHAVIOUR_OBSERVE, Be, EMPTY, Stack}
+import core.world.{BlockClass, Inv, InvKind, KindClass, Pick, SUCCESS, TRY_EMPTY, Use, World}
+import calcite.{SOUND_SOURCE_PLAYERS}
+import data.packages.{Asked, Big, Craft, Packager, Part, Summary, Wanted}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import items.attributes.{plain_text}
+import kinetics.blocks.{mirror, turn}
+import packages.boxes.{SLOTS, box_of, contents, has_part, is_box, order_id, order_of, part_of, with_address, with_part, without_address}
+import core.address.{address_of}
+import packages.identity.{Identified, holds, is_same}
+import packages.network.{network_of}
+import packages.orders.{ENDLESS, add, big, count_of, listed, load_bigs, load_summary, save_bigs, save_summary, summary}
+import packages.promises.{arrived}
+import packages.unpacking.{unpack_into}
+import redstone.blocks.{away}
+import std.nbt.{Tag}
+
+/// The row of `w.inv_kinds` for `PackagerItemHandler`.
+const KIND_PACKAGER: u32 = 150
+/// The one of a creative crate's.
+const KIND_CRATE: u32 = 106
+
+/// `CYCLE`.
+const CYCLE: i32 = 20
+
+/// `RequestType`, by how many packages may be waiting before it's turned down.
+pub const FOR_RESTOCK: usize = 10
+pub const FOR_REDSTONE: usize = 20
+pub const FOR_PLAYER: usize = 50
+
+pub fn register(w: mut World) {
+    w.inv_kinds[usize(KIND_PACKAGER)] = InvKind {
+        size: some(slots),
+        get: some(get_item),
+        set: some(set_item),
+        may_put: some(may_put),
+        may_take: some(may_take),
+        changed: some(inventory_changed),
+    }
+    for b in [blocks.PACKAGER, blocks.REPACKAGER] {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(place),
+            neighbor: some(neighbor),
+            beside_changed: some(beside_changed),
+            use_item: some(use_item),
+            wrenchable: true,
+            rotated: some(rotated),
+            turned: some(turn),
+            mirrored: some(mirror),
+            analog: some(analog),
+        }
+    }
+    for k in [ids.BLOCK_ENTITY_PACKAGER, ids.BLOCK_ENTITY_REPACKAGER] {
+        w.kinds[usize(k)] = KindClass {
+            known: true,
+            create: some(create),
+            free: some(free),
+            ready: some(recheck_links),
+            tick: some(tick),
+            lazy_tick: some(lazy_tick),
+            destroyed: some(destroyed),
+            write: some(write),
+            read: some(read),
+            items: some(own_items),
+        }
+    }
+}
+
+// The block
+
+fn is_packager(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_PACKAGER or w.bes[be].kind == ids.BLOCK_ENTITY_REPACKAGER }
+
+fn is_repackager(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_REPACKAGER }
+
+fn place(w: mut World, u: Use) -> u32 {
+    var faces: i32? = none
+    for d in nearest_sides(u) {
+        let p = u.pos.to(d)
+        if let be = be_at(w, u.level, p) { if is_packager(w, be) { continue } }
+        // A composter holds items without a block entity.
+        if block_of(state(w, u.level, p)) == vanilla_blocks.COMPOSTER or is_nothing(container_at(mut w, u.level, p)) { continue }
+        faces = some(opposite(d))
+        break
+    }
+    let ahead = looking_order(u.yaw, u.pitch)[0]
+    let d = faces ?? if u.player != 0 and u.sneaking { ahead } else { opposite(ahead) }
+    if u.player != 0 and not is_stand_in(u.player) and block_of(state(w, u.level, u.pos.to(opposite(d)))) == blocks.PORTABLE_STORAGE_INTERFACE {
+        hint(w, u.player, lang("packager.no_portable_storage"))
+        return AIR
+    }
+    return with(with_flag(default_state(block_of_item(u.stack.item)), props.POWERED, powered(w, u.level, u.pos)), props.FACING, d)
+}
+
+fn rotated(s: u32, side: i32) -> u32 {
+    let faces = get(s, props.FACING)
+    return if axis_of(faces) == axis_of(side) { s } else { with(s, props.FACING, clockwise_about(faces, axis_of(side))) }
+}
+
+fn packager_at(w: World, l: usize, p: Pos) -> Be? {
+    let be = be_at(w, l, p) else return none
+    return if is_packager(w, be) { some(be) } else { none }
+}
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    let s = u.stack
+    if s.is(items.WRENCH) or s.is(items.FACTORY_GAUGE) or s.is(items.PACKAGE_FROGPORT) { return TRY_EMPTY }
+    if s.is(items.STOCK_LINK) and not on(u.state, props.LINKED) { return TRY_EMPTY }
+    let be = packager_at(w, u.level, u.pos) else return SUCCESS
+    let i = w.bes[be].data
+    if w.packages.packagers.at[i].ticks > 0 { return SUCCESS }
+    let box = w.packages.packagers.at[i].held
+    if box.is_empty() {
+        if not is_box(s) or not unwrap(mut w, be, s, true) { return SUCCESS }
+        _ = unwrap(mut w, be, s, false)
+        check_stock(mut w, be)
+        hold(mut w, u.player, u.hand, s.less(1))
+        sound_at(w, u.level, u.pos, DEPOT_PLOP)
+        return SUCCESS
+    }
+    give(mut w, u.player, box)
+    let pitch = 1.0f32 + w.random_f32()
+    sound_named(w, u.level, feet_of(w, u.player).block().center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
+    w.packages.packagers.at[i].held = EMPTY
+    notify(mut w, be)
+    return SUCCESS
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, from: Pos) {
+    target_changed(mut w, l, p, from)
+    let was = on(s, props.POWERED)
+    if was == powered(w, l, p) { return }
+    _ = set_block(mut w, l, p, cycled(s, props.POWERED), UPDATE_CLIENTS)
+    if was { return }
+    if let be = packager_at(w, l, p) { activate(mut w, be) }
+}
+
+fn beside_changed(w: mut World, l: usize, p: Pos, s: u32, from: Pos) {
+    if from.to(get(s, props.FACING)) != p { return }
+    if let be = packager_at(w, l, p) { check_stock(mut w, be) }
+}
+
+fn analog(w: mut World, l: usize, p: Pos, _s: u32) -> i32 {
+    w.same()
+    let be = packager_at(w, l, p) else return 0
+    let e = w.packages.packagers.at[w.bes[be].data].copy()
+    return if e.held.is_empty() and e.ticks == 0 { 0 } else { 15 }
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let i = w.packages.packagers.add(Packager { sign: String(), queue: [], powered: on(w.bes[be].state, props.POWERED) })
+    w.bes[be].data = i
+    add_target(mut w, be, BEHAVIOUR_OBSERVE, behind, accepts: some(supports))
+    add_version_tracker(mut w, be)
+}
+
+// `supportsBlockEntity`: any that's not a portable storage interface.
+fn supports(w: mut World, l: usize, p: Pos, there: Be?) -> bool {
+    w.same()
+    if let be = there { return w.bes[be].kind != ids.BLOCK_ENTITY_PORTABLE_STORAGE_INTERFACE }
+    return block_of(state(w, l, p)) != vanilla_blocks.COMPOSTER
+}
+
+fn free(w: mut World, i: usize) { w.packages.packagers.give_back(i) }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.packages.packagers.at[i].cooldown > 0 { w.packages.packagers.at[i].cooldown -= 1 }
+    if w.packages.packagers.at[i].ticks == 0 {
+        w.packages.packagers.at[i].unwrapped = EMPTY
+        if w.packages.packagers.at[i].queue.is_empty() or not w.packages.packagers.at[i].held.is_empty() { return }
+        w.packages.packagers.at[i].held = w.packages.packagers.at[i].queue[0].stack
+        w.packages.packagers.at[i].queue[0].count -= 1
+        if w.packages.packagers.at[i].queue[0].count <= 0 { _ = w.packages.packagers.at[i].queue.remove(0) }
+        w.packages.packagers.at[i].inward = false
+        w.packages.packagers.at[i].ticks = CYCLE
+        notify(mut w, be)
+        return
+    }
+    w.packages.packagers.at[i].ticks -= 1
+    if w.packages.packagers.at[i].ticks != 0 { return }
+    // `wakeTheFrogs`
+    if let f = w.links.wake_frogport {
+        let (l, p) = (w.bes[be].level, w.bes[be].pos.to(UP))
+        f(mut w, l, p)
+    }
+    changed(mut w, be)
+}
+
+/// `triggerStockCheck`.
+pub fn check_stock(w: mut World, be: Be) { count_items(mut w, be) }
+
+/// `getAvailableItems`: how much of an item is in the inventory it's on.
+pub fn available(w: mut World, be: Be, s: Stack) -> i32 {
+    count_items(mut w, be)
+    return if let all = w.packages.packagers.at[w.bes[be].data].items { count_of(all, s) } else { 0 }
+}
+
+/// `getAvailableItems`.
+pub fn all_available(w: mut World, be: Be) -> Summary {
+    count_items(mut w, be)
+    return if let all = w.packages.packagers.at[w.bes[be].data].items { all.copy() } else { summary() }
+}
+
+/// Whether an inventory is a packager's own.
+pub fn is_packager_inv(inv: Inv) -> bool { return if let Inv.Made(kind, _, _) = inv { kind == KIND_PACKAGER } else { false } }
+
+fn is_endless(inv: Inv) -> bool { return if let Inv.Made(kind, _, _) = inv { kind == KIND_CRATE } else { false } }
+
+// Counts what's in the inventory it's on into `items`, where that may have changed.
+fn count_items(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+    if w.packages.packagers.at[i].items != none and still_waiting(mut w, be, inv) { return }
+    var now = summary()
+    if is_nothing(inv) or is_packager_inv(inv) {
+        w.packages.packagers.at[i].items = some(now)
+        return
+    }
+    let all = stacks(mut w, inv)
+    if is_endless(inv) {
+        add(w, mut now, all[0], ENDLESS)
+        w.packages.packagers.at[i].items = some(now)
+        return
+    }
+    for s in all { add(w, mut now, s, s.count) }
+    await_version(mut w, be, inv)
+    new_arrivals(mut w, be, now)
+    w.packages.packagers.at[i].items = some(now)
+}
+
+// `submitNewArrivals`: what's more now than before keeps the promises of the gauges and the link on it.
+fn new_arrivals(w: mut World, be: Be, now: Summary) {
+    let i = w.bes[be].data
+    if w.packages.packagers.at[i].items == none or now.items.is_empty() { return }
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    // Which queues: those of gauges, by board and slot, and those of networks.
+    var gauges = List<(usize, usize)>()
+    var networks = List<Uuid>()
+    for d in 0i32..6 {
+        let at = p.to(d)
+        if not loaded(w, l, at) { continue }
+        let s = state(w, l, at)
+        if block_of(s) == blocks.FACTORY_GAUGE and away(s) == d {
+            let gauge = be_of(w, l, at, ids.BLOCK_ENTITY_FACTORY_PANEL) else continue
+            let b = w.bes[gauge].data
+            if not w.packages.boards.at[b].restocker { continue }
+            for k in 0..4usize { if w.packages.boards.at[b].panels[k].active { gauges.push((b, k)) } }
+        }
+        if block_of(s) == blocks.STOCK_LINK and away(s) == d {
+            let link = be_of(w, l, at, ids.BLOCK_ENTITY_PACKAGER_LINK) else continue
+            let freq = network_of(w, link)
+            let n = w.packages.networks.find(freq) else continue
+            if not n.promises.by_item.is_empty() and not networks.contains(freq) { networks.push(freq) }
+        }
+    }
+    if gauges.is_empty() and networks.is_empty() { return }
+    var before = if let was = w.packages.packagers.at[i].items { was.copy() } else { summary() }
+    for b in listed(now) { add(w, mut before, b.stack, -b.count) }
+    for b in listed(before) {
+        if b.count >= 0 { continue }
+        for (k, slot) in gauges { arrived(mut w.packages.boards.at[k].panels[slot].promises, b.stack, -b.count) }
+        for freq in networks { arrived(mut w.packages.networks[freq].promises, b.stack, -b.count) }
+    }
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    recheck_links(mut w, be)
+    let i = w.bes[be].data
+    if not w.packages.packagers.at[i].powered { return }
+    w.packages.packagers.at[i].powered = on(w.bes[be].state, props.POWERED)
+    if not by_redstone(w, be) { return }
+    read_signs(mut w, be)
+    send_any(mut w, be)
+}
+
+/// `recheckIfLinksPresent`.
+pub fn recheck_links(w: mut World, be: Be) {
+    let s = w.bes[be].state
+    if not has(s, props.LINKED) { return }
+    if (link_place(w, be) != none) == on(s, props.LINKED) { return }
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    _ = set_block(mut w, l, p, cycled(s, props.LINKED))
+}
+
+// `redstoneModeActive`.
+fn by_redstone(w: World, be: Be) -> bool { return not on(w.bes[be].state, props.LINKED) }
+
+// `getLinkPos`.
+fn link_place(w: World, be: Be) -> Pos? {
+    for d in 0i32..6 {
+        let p = w.bes[be].pos.to(d)
+        let s = state(w, w.bes[be].level, p)
+        if block_of(s) == blocks.STOCK_LINK and away(s) == d { return some(p) }
+    }
+    return none
+}
+
+/// `flashLink`.
+pub fn flash_link(w: World, be: Be) {
+    let p = link_place(w, be) else return
+    var out = Writer.new()
+    out.pos(p)
+    send_near(w, w.bes[be].level, p, 32.0, "create:packager_link_effect", out.bytes)
+}
+
+/// `isTooBusyFor`, one of `FOR_...`.
+pub fn is_too_busy(w: World, be: Be, most: usize) -> bool { return w.packages.packagers.at[w.bes[be].data].queue.len() >= most }
+
+fn activate(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    w.packages.packagers.at[i].powered = true
+    changed(mut w, be)
+    recheck_links(mut w, be)
+    if not by_redstone(w, be) { return }
+    read_signs(mut w, be)
+    send_any(mut w, be)
+    // So a button only sends one.
+    if w.packages.packagers.at[i].cooldown <= 0 { w.packages.packagers.at[i].cooldown = 40 }
+}
+
+/// `unwrapBox`: unpacks a package into the block behind it, or with `simulate` says whether it would.
+pub fn unwrap(w: mut World, be: Be, box: Stack, simulate: bool) -> bool {
+    let i = w.bes[be].data
+    if w.packages.packagers.at[i].ticks > 0 { return false }
+    if is_repackager(w, be) {
+        let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+        if is_nothing(inv) or is_packager_inv(inv) { return false }
+        let done = if simulate { space(mut w, inv, box) == box.count } else { insert_whole(mut w, inv, box) }
+        if not done and not is_endless(inv) { return false }
+        if simulate { return true }
+    } else {
+        let given = contents(mut w, box).filter(|s| not s.is_empty())
+        if given.is_empty() { return true }
+        let order = order_of(mut w, box)
+        let d = get(w.bes[be].state, props.FACING)
+        let (l, p) = (w.bes[be].level, w.bes[be].pos.to(opposite(d)))
+        if not unpack_into(mut w, l, p, d, given, order, simulate) { return false }
+        if simulate { return true }
+    }
+    w.packages.packagers.at[i].unwrapped = box
+    w.packages.packagers.at[i].inward = true
+    w.packages.packagers.at[i].ticks = CYCLE
+    notify(mut w, be)
+    return true
+}
+
+fn fits(w: mut World, s: Stack, _be: Be?, _n: i64) -> bool {
+    w.same()
+    return fits_in_boxes(s.item)
+}
+
+// `attemptToSend()`: a package of whatever's there.
+fn send_any(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if not w.packages.packagers.at[i].held.is_empty() or w.packages.packagers.at[i].ticks != 0 or w.packages.packagers.at[i].cooldown > 0 { return }
+    if is_repackager(w, be) {
+        repackage(mut w, be)
+        return
+    }
+    let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+    if is_nothing(inv) or is_packager_inv(inv) { return }
+    let first = extract_full(mut w, inv, Pick.Any)
+    if first.is_empty() { return }
+    var given = List<Stack>()
+    given.push(first)
+    if fits_in_boxes(first.item) {
+        while given.len() < SLOTS {
+            let s = extract_full(mut w, inv, Pick.Test(fits, none, 0))
+            if s.is_empty() { break }
+            given.push(s)
+        }
+    }
+    let box = boxed(mut w, given)
+    let address = w.packages.packagers.at[i].sign.copy()
+    queue_box(mut w, be, box, address)
+}
+
+// `createBox`: a package by itself only loses its address.
+fn boxed(w: mut World, given: List<Stack>) -> Stack { return if given.len() == 1 and is_box(given[0]) { without_address(mut w, given[0]) } else { box_of(mut w, given) } }
+
+fn is_blank(s: String) -> bool { return s.trim().is_empty() }
+
+// `queuePackage`.
+fn queue_box(w: mut World, be: Be, given: Stack, address: String) {
+    let i = w.bes[be].data
+    let box = if is_blank(address) { given } else { with_address(mut w, given, address) }
+    if not w.packages.packagers.at[i].held.is_empty() or w.packages.packagers.at[i].ticks != 0 {
+        w.packages.packagers.at[i].queue.push(big(box))
+        return
+    }
+    w.packages.packagers.at[i].held = box
+    w.packages.packagers.at[i].inward = false
+    w.packages.packagers.at[i].ticks = CYCLE
+    award(mut w, be, "packager")
+    check_stock(mut w, be)
+    notify(mut w, be)
+}
+
+/// `attemptToSend(queuedRequests)`: packages of what's asked for, those of one order and address together.
+pub fn send_asked(w: mut World, be: Be, asked: List<Asked>) {
+    if asked.is_empty() { return }
+    let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+    if is_nothing(inv) or is_packager_inv(inv) { return }
+    var at = 0usize
+    while at < asked.len() {
+        let first = asked[at].copy()
+        var about = first.about
+        var requests = List<(Stack, i32)>()
+        var bulky = List<(Stack, i32)>()
+        while at < asked.len() and asked[at].order == first.order and asked[at].address == first.address {
+            let (s, n) = (asked[at].stack, asked[at].count)
+            if about == none { about = asked[at].about.copy() }
+            at += 1
+            if not fits_in_boxes(s.item) { bulky.push((s, n)) } else if let k = requests.position(|r| r.0.stacks_with(s)) { requests[k].1 += n } else { requests.push((s, n)) }
+        }
+        var boxes = List<Stack>()
+        var list = List<Stack>()
+        for (s, n) in requests {
+            var left = extract_stack(mut w, inv, s.of_count(n))
+            let most = max_count(w, s)
+            while left > 0 {
+                list.push(s.of_count(left.min(most)))
+                left -= most
+                if list.len() < SLOTS { continue }
+                boxes.push(boxed(mut w, list))
+                list.clear()
+            }
+        }
+        if not list.is_empty() { boxes.push(boxed(mut w, list)) }
+        for (s, n) in bulky {
+            let taken = extract_stack(mut w, inv, s.of_count(n))
+            if taken != 0 { boxes.push(boxed(mut w, [s.of_count(taken)])) }
+        }
+        for k in 0..boxes.len() {
+            let part = Part { order: first.order, link: first.link, last_link: first.last_link, index: i32.wrap(k), last: k + 1 == boxes.len(), about: about.copy() }
+            let box = with_part(mut w, boxes[k], part)
+            queue_box(mut w, be, box, first.address)
+        }
+    }
+}
+
+// `updateSignAddress`.
+fn read_signs(w: mut World, be: Be) {
+    var address = String()
+    for d in 0i32..6 {
+        let text = sign_text(w, w.bes[be].level, w.bes[be].pos.to(d))
+        if not is_blank(text) { address = text }
+    }
+    w.packages.packagers.at[w.bes[be].data].sign = address
+}
+
+// `getSign`: what's written on the front of a sign, or on its back.
+fn sign_text(w: World, l: usize, p: Pos) -> String {
+    let s = block_name(block_of(state(w, l, p)))
+    if not s.ends_with("_sign") { return String() }
+    let n = saved(w, l, p) else return String()
+    for side in ["front_text", "back_text"] {
+        let lines = n.compound(side).list("messages").map(|t| plain_text(t).trim().copy()).filter(|t| not t.is_empty())
+        if not lines.is_empty() { return lines.join(" ") }
+    }
+    return String()
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    let box = w.packages.packagers.at[i].held
+    scatter(mut w, l, p, box)
+    for b in w.packages.packagers.at[i].queue.copy() {
+        for _ in 0..b.count { scatter(mut w, l, p, b.stack) }
+    }
+    w.packages.packagers.at[i].held = EMPTY
+    w.packages.packagers.at[i].queue.clear()
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let e = w.packages.packagers.at[w.bes[be].data].copy()
+    n.put_bool("Active", e.powered)
+    n.put_bool("AnimationInward", e.inward)
+    n.put_i32("AnimationTicks", e.ticks)
+    n.put_text("SignAddress", e.sign)
+    // What a computer sets.
+    n.put_text("ComputerAddress", String())
+    n.put_bool("HasComputerAddress", false)
+    if not e.held.is_empty() { n.put("HeldBox", save_tag(w, e.held)) }
+    if not e.unwrapped.is_empty() { n.put("InsertedBox", save_tag(w, e.unwrapped)) }
+    if client { return }
+    n.put("QueuedExitingPackages", save_bigs(w, e.queue))
+    if let all = e.items { n.put("LastSummary", save_summary(w, all)) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, client: bool) {
+    let i = w.bes[be].data
+    w.packages.packagers.at[i].powered = n.bool("Active")
+    w.packages.packagers.at[i].inward = n.bool("AnimationInward")
+    w.packages.packagers.at[i].ticks = n.i32("AnimationTicks")
+    w.packages.packagers.at[i].sign = n.text("SignAddress")
+    let box = load_tag(mut w, n.get("HeldBox") ?? Tag.Int(0))
+    let unwrapped = load_tag(mut w, n.get("InsertedBox") ?? Tag.Int(0))
+    w.packages.packagers.at[i].held = box
+    w.packages.packagers.at[i].unwrapped = unwrapped
+    if client { return }
+    let queue = load_bigs(mut w, n.get("QueuedExitingPackages"))
+    w.packages.packagers.at[i].queue = queue
+    if let t = n.get("LastSummary") {
+        let all = load_summary(mut w, t)
+        w.packages.packagers.at[i].items = some(all)
+    }
+}
+
+/// `isTargetingSameInventory`: whether the inventory it's on is that one.
+pub fn is_on(w: mut World, be: Be, other: Identified?) -> bool {
+    let o = other else return false
+    let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+    if is_nothing(inv) { return false }
+    if let ident = o.ident {
+        let (p, side) = target_place(w, be, BEHAVIOUR_OBSERVE)
+        return holds(ident, p, side)
+    }
+    return is_same(mut w, inv, o.inv)
+}
+
+// The inventory, `PackagerItemHandler`: the package that's coming out, and any that goes in is unpacked.
+
+fn own_items(w: mut World, be: Be, _side: i32) -> Inv {
+    w.same()
+    return Inv.Made(KIND_PACKAGER, be, 0)
+}
+
+fn owner(w: World, inv: Inv) -> Be? {
+    let Inv.Made(_, be, _) = inv else return none
+    return if w.bes.contains(be) { some(be) } else { none }
+}
+
+fn slots(w: mut World, _inv: Inv) -> usize {
+    w.same()
+    return 1
+}
+
+fn get_item(w: mut World, inv: Inv, _slot: usize) -> Stack {
+    w.same()
+    let be = owner(w, inv) else return EMPTY
+    return w.packages.packagers.at[w.bes[be].data].held
+}
+
+fn set_item(w: mut World, inv: Inv, _slot: usize, s: Stack) {
+    let be = owner(w, inv) else return
+    if s.is_empty() {
+        let i = w.bes[be].data
+        w.packages.packagers.at[i].held = EMPTY
+        return
+    }
+    _ = unwrap(mut w, be, s, false)
+    check_stock(mut w, be)
+}
+
+fn may_put(w: mut World, inv: Inv, _slot: usize, s: Stack) -> bool {
+    let be = owner(w, inv) else return false
+    let i = w.bes[be].data
+    if not w.packages.packagers.at[i].held.is_empty() or not w.packages.packagers.at[i].queue.is_empty() { return false }
+    return is_box(s) and unwrap(mut w, be, s.of_count(1), true)
+}
+
+fn may_take(w: mut World, inv: Inv, _slot: usize, _s: Stack) -> bool {
+    w.same()
+    let be = owner(w, inv) else return false
+    return w.packages.packagers.at[w.bes[be].data].ticks == 0
+}
+
+fn inventory_changed(w: mut World, inv: Inv) { if let be = owner(w, inv) { notify(mut w, be) } }
+
+// The repackager
+
+// `RepackagerBlockEntity.attemptToSend`.
+fn repackage(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if not w.packages.packagers.at[i].queue.is_empty() { return }
+    let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+    if is_nothing(inv) or is_packager_inv(inv) { return }
+    take_boxes(mut w, be, inv)
+    let box = w.packages.packagers.at[i].held
+    if box.is_empty() { return }
+    read_signs(mut w, be)
+    let address = w.packages.packagers.at[i].sign.copy()
+    if is_blank(address) { return }
+    let sent = with_address(mut w, box, address)
+    w.packages.packagers.at[i].held = sent
+}
+
+// `attemptToRepackage`: takes out a package that's no part of an order, or all those of one that's complete.
+fn take_boxes(w: mut World, be: Be, inv: Inv) {
+    let i = w.bes[be].data
+    var orders = LinkedMap<i32, List<Stack>>()
+    var done: i32? = none
+    for s in stacks(mut w, inv) {
+        if not is_box(s) { continue }
+        if not has_part(w, s) {
+            if extract_stack(mut w, inv, s.of_count(1)) == 0 { continue }
+            w.packages.packagers.at[i].held = s.of_count(1)
+            w.packages.packagers.at[i].inward = false
+            w.packages.packagers.at[i].ticks = CYCLE
+            notify(mut w, be)
+            return
+        }
+        // `addPackageFragment`
+        let order = order_id(w, s)
+        if order == -1 { continue }
+        if not orders.contains(order) { orders.insert(order, []) }
+        orders[order].push(s)
+        if is_complete(mut w, orders[order]) {
+            done = some(order)
+            break
+        }
+    }
+    let order = done else return
+    let boxes = repacked(mut w, order, orders[order])
+    if boxes.is_empty() { return }
+    for s in orders[order] { _ = extract_stack(mut w, inv, s) }
+    w.packages.packagers.at[i].queue.extend(boxes)
+    notify(mut w, be)
+}
+
+// `isOrderComplete`.
+fn is_complete(w: mut World, boxes: List<Stack>) -> bool {
+    var parts = List<Part>()
+    for s in boxes { if let part = part_of(mut w, s) { parts.push(part) } }
+    var last_link = false
+    for link in 0i32..1000 {
+        if last_link { break }
+        for index in 0i32..1000 {
+            let k = parts.position(|x| x.link == link and x.index == index) else return false
+            last_link = parts[k].last_link
+            if parts[k].last { break }
+        }
+    }
+    return true
+}
+
+// `repack`.
+fn repacked(w: mut World, order: i32, boxes: List<Stack>) -> List<Big> {
+    var address = String()
+    var about: Wanted? = none
+    var all = summary()
+    for box in boxes {
+        address = address_of(w, box)
+        if let part = part_of(mut w, box) {
+            if let o = part.about { if not o.is_empty() { about = some(o.copy()) } }
+        }
+        for s in contents(mut w, box) { add(w, mut all, s, s.count) }
+    }
+    var out = List<Big>()
+    var wanted = List<Big>()
+    if let o = about {
+        out = by_recipe(mut w, mut all, o.crafts)
+        if out.is_empty() { wanted = o.stacks.copy() }
+    }
+    var left = listed(all).filter(|b| b.count != 0)
+    var laid = List<Stack>()
+    while not left.is_empty() {
+        let target: Big? = if wanted.is_empty() { none } else { some(wanted.remove(0)) }
+        var ask = if let t = target { t.count } else { 0 }
+        for k in 0..left.len() {
+            if left[k].count == 0 { continue }
+            if let t = target { if not left[k].stack.stacks_with(t.stack) { continue } } else { ask = left[k].count }
+            while ask > 0 {
+                let n = ask.min(max_count(w, left[k].stack)).min(left[k].count)
+                if n == 0 { break }
+                ask -= n
+                left[k].count -= n
+                laid.push(left[k].stack.of_count(n))
+            }
+            if ask <= 0 { break }
+        }
+        left = left.filter(|b| b.count != 0)
+    }
+    for k in 0..(laid.len() + SLOTS - 1) / SLOTS {
+        let some_of = laid[k * SLOTS..((k + 1) * SLOTS).min(laid.len())].copy()
+        out.push(big(box_of(mut w, some_of)))
+    }
+    for k in 0..out.len() {
+        if not is_blank(address) { out[k].stack = with_address(mut w, out[k].stack, address) }
+        if order_id(w, out[k].stack) != -1 { continue }
+        let part = Part { order: order, link: 0, last_link: true, index: 0, last: true, about: if k + 1 == out.len() { about.copy() } else { none } }
+        out[k].stack = with_part(mut w, out[k].stack, part)
+    }
+    return out
+}
+
+// `repackBasedOnRecipes`. In Java a craft that runs out of something halfway loses what it took so far, and one that can't
+// be made even once still gets a package with all it needs; here only what's there goes in.
+fn by_recipe(w: mut World, all: mut Summary, crafts: List<Craft>) -> List<Big> {
+    var out = List<Big>()
+    for c in crafts {
+        let needs = c.pattern.map(|b| b.stack).filter(|s| not s.is_empty())
+        var n = 0
+        while n < c.count {
+            var taken = List<Stack>()
+            for s in needs {
+                if count_of(all, s) <= 0 { break }
+                add(w, mut all, s, -1)
+                taken.push(s)
+            }
+            if taken.len() == needs.len() {
+                n += 1
+                continue
+            }
+            for s in taken { add(w, mut all, s, 1) }
+            break
+        }
+        if n == 0 { continue }
+        var laid = List<Stack>()
+        for k in 0..c.pattern.len().min(SLOTS) { laid.push(c.pattern[k].stack.of_count(1)) }
+        let box = box_of(mut w, laid)
+        let order = w.random(65536) << 16 | w.random(65536)
+        let part = Part { order: order, link: 0, last_link: true, index: 0, last: true, about: some(Wanted.recipe(c.pattern.copy())) }
+        out.push(big(with_part(mut w, box, part), n))
+    }
+    return out
+}

@@ -1,0 +1,119 @@
+/// `RequestPromiseQueue`: what was asked for and hasn't arrived.
+module packages.promises
+
+import core.nbt.{Nbt}
+import core.types.{Stack}
+import core.world.{World}
+import data.packages.{Big, Promise, Promises}
+import packages.orders.{load_big, save_big}
+import std.nbt.{Tag}
+
+pub fn new_promises() -> Promises { return Promises { by_item: LinkedMap<u32, List<Promise>>() } }
+
+/// `add`.
+pub fn promise(q: mut Promises, what: Big) {
+    if not q.by_item.contains(what.stack.item) { q.by_item.insert(what.stack.item, []) }
+    q.by_item[what.stack.item].push(Promise { what: what })
+    q.changed = true
+}
+
+/// `getTotalPromisedAndRemoveExpired`: how many are on their way. Those as old as `expiry` ticks don't count any more, unless
+/// that's -1.
+pub fn promised(q: mut Promises, s: Stack, expiry: i32) -> i32 {
+    if not q.by_item.contains(s.item) { return 0 }
+    let list = q.by_item[s.item].copy()
+    var n = 0
+    var kept = List<Promise>()
+    for one in list {
+        if one.what.stack.stacks_with(s) {
+            if expiry != -1 and one.age >= expiry { continue }
+            n = n.wrapping_add(one.what.count)
+        }
+        kept.push(one)
+    }
+    if kept.len() != list.len() {
+        q.changed = true
+        q.by_item.insert(s.item, kept)
+    }
+    return n
+}
+
+/// `forceClear`.
+pub fn forget_promises(q: mut Promises, s: Stack) {
+    if not q.by_item.contains(s.item) { return }
+    let list = q.by_item[s.item].copy()
+    let kept = list.filter(|one| not one.what.stack.stacks_with(s))
+    if kept.len() != list.len() { q.changed = true }
+    put_back(mut q, s.item, kept)
+}
+
+fn put_back(q: mut Promises, item: u32, list: own List<Promise>) {
+    if list.is_empty() { _ = q.by_item.remove(item) } else { q.by_item.insert(item, list) }
+}
+
+/// `itemEnteredSystem`: so many of them are there now.
+pub fn arrived(q: mut Promises, s: Stack, amount: i32) {
+    if not q.by_item.contains(s.item) { return }
+    let list = q.by_item[s.item].copy()
+    var left = amount
+    var done = false
+    var kept = List<Promise>()
+    for one in list {
+        var p = one
+        if not done and p.what.stack.stacks_with(s) {
+            let n = left.min(p.what.count)
+            left -= n
+            p.what.count -= n
+            done = left <= 0
+            if p.what.count <= 0 {
+                q.changed = true
+                continue
+            }
+        }
+        kept.push(p)
+    }
+    put_back(mut q, s.item, kept)
+}
+
+/// `flatten`, or with `sorted` the oldest first.
+pub fn all_promises(q: Promises, sorted: bool) -> List<Promise> {
+    var out = List<Promise>()
+    for (_, list) in q.by_item { out.extend(list) }
+    if sorted { out.sort_by(|a, b| b.age.cmp(a.age)) }
+    return out
+}
+
+/// `tick`.
+pub fn age_promises(q: mut Promises) {
+    var known = List<u32>()
+    for (item, _) in q.by_item { known.push(item) }
+    for item in known {
+        for i in 0..q.by_item[item].len() { q.by_item[item][i].age += 1 }
+    }
+}
+
+/// `RequestPromiseQueue.CODEC`.
+pub fn save_promises(w: World, q: Promises) -> Nbt {
+    var all = List<Nbt>()
+    for one in all_promises(q, false) {
+        var n = Nbt.new()
+        n.put_i32("ticks_existed", one.age)
+        n.put_compound("promised_stack", save_big(w, one.what))
+        all.push(n)
+    }
+    var out = Nbt.new()
+    out.put("List", Tag.List(all.map(|n| n.copy().tag())))
+    return out
+}
+
+pub fn load_promises(w: mut World, n: Nbt) -> Promises {
+    var q = new_promises()
+    for one in n.compounds("List") {
+        let what = load_big(mut w, one.compound("promised_stack"))
+        promise(mut q, what)
+        let i = q.by_item[what.stack.item].len() - 1
+        q.by_item[what.stack.item][i].age = one.i32("ticks_existed")
+    }
+    q.changed = false
+    return q
+}

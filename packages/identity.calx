@@ -1,0 +1,121 @@
+/// `InventoryIdentifier` and `AllInventoryIdentifiers`: which inventory a side of a block belongs to, so two packagers on one
+/// aren't taken for two.
+module packages.identity
+
+import core.inventory.{stacks}
+import core.level.{be_of, state}
+import core.multi.{controller, main_axis, multi}
+import core.pos.{DOWN, Pos, UP, Z, clockwise, counter_clockwise, is_horizontal, opposite}
+import core.stack.{block_in_tag}
+import core.state.{block_of, get, has, is as is_block}
+import core.types.{Be}
+import core.world.{Inv, World}
+import core.targets.{has_target, target_inv, target_place}
+import data.packages.{Ident}
+import gen.blocks
+import gen.ids
+import gen.props
+import gen.vanilla_blocks
+
+/// `IdentifiedInventory`.
+pub struct Identified {
+    pub ident: Ident?
+    pub inv: Inv
+}
+
+/// `InventoryIdentifier.get`: level, position, the side of the block. None where nothing's known of it.
+pub fn identify(w: mut World, l: usize, p: Pos, side: i32) -> Ident? {
+    let s = state(w, l, p)
+    if is_block(s, blocks.ITEM_VAULT) { return vault(w, l, p) }
+    if block_in_tag(mut w, block_of(s), "create:single_block_inventories") { return some(one(p)) }
+    if has(s, props.TYPE) and get(s, props.TYPE) >= props.TYPE_SINGLE and get(s, props.TYPE) <= props.TYPE_RIGHT and has(s, props.FACING) { return some(chest(w, l, p, s)) }
+    let sides = sides_like(s, side) else return none
+    return some(Ident { kind: 3, at: p, to: p, sides: sides })
+}
+
+/// `contains`.
+pub fn holds(i: Ident, p: Pos, side: i32) -> bool {
+    return if i.kind == 0 {
+        p == i.at
+    } else if i.kind == 1 {
+        p == i.at or p == i.to
+    } else if i.kind == 2 {
+        p.x >= i.at.x and p.y >= i.at.y and p.z >= i.at.z and p.x <= i.to.x and p.y <= i.to.y and p.z <= i.to.z
+    } else {
+        p == i.at and side >= 0 and i.sides & (1u32 << u32.wrap(side)) != 0
+    }
+}
+
+fn one(p: Pos) -> Ident { return Ident { kind: 0, at: p, to: p } }
+
+// `ItemVaultBlockEntity.getInvId`.
+fn vault(w: World, l: usize, p: Pos) -> Ident? {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_ITEM_VAULT) else return none
+    let c = controller(w, be) else return none
+    let m = multi(w, c)
+    let (at, long, wide) = (w.bes[c].pos, m.length - 1, m.width - 1)
+    return some(Ident { kind: 2, at: at, to: if main_axis(w.bes[c].state) == Z { at.offset(wide, wide, long) } else { at.offset(long, wide, wide) } })
+}
+
+fn toward_other(s: u32) -> i32 {
+    let d = get(s, props.FACING)
+    return if get(s, props.TYPE) == props.TYPE_LEFT { clockwise(d) } else { counter_clockwise(d) }
+}
+
+fn chest(w: World, l: usize, p: Pos, s: u32) -> Ident {
+    if get(s, props.TYPE) == props.TYPE_SINGLE { return one(p) }
+    let d = toward_other(s)
+    let other = p.to(d)
+    let there = state(w, l, other)
+    if block_of(there) != block_of(s) or toward_other(there) != opposite(d) { return one(p) }
+    return if (p.y, p.z, p.x) < (other.y, other.z, other.x) { Ident { kind: 1, at: p, to: other } } else { Ident { kind: 1, at: other, to: p } }
+}
+
+// `ofWorldlyContainer`: the sides that have the same slots as one, for each container that has some of its own.
+fn sides_like(s: u32, side: i32) -> u32? {
+    if side < 0 { return none }
+    let b = block_of(s)
+    if b == vanilla_blocks.COMPOSTER {
+        let level = get(s, props.LEVEL)
+        if level == 7 { return some(63) }
+        let open = if level == 8 { DOWN } else { UP }
+        let bit = 1u32 << u32.wrap(open)
+        return some(if side == open { bit } else { 63 ^ bit })
+    }
+    if b == vanilla_blocks.FURNACE or b == vanilla_blocks.BLAST_FURNACE or b == vanilla_blocks.SMOKER or b == vanilla_blocks.BREWING_STAND {
+        return some(if is_horizontal(side) { 60 } else { 1u32 << u32.wrap(side) })
+    }
+    if b >= vanilla_blocks.SHULKER_BOX and b <= vanilla_blocks.BLACK_SHULKER_BOX { return some(63) }
+    return none
+}
+
+/// `getIdentifiedInventory` of what a block entity's target, a `BEHAVIOUR_...`, is at.
+pub fn identified(w: mut World, be: Be, kind: u32) -> Identified? {
+    if not has_target(w, be, kind) { return none }
+    let inv = target_inv(mut w, be, kind)
+    let (p, side) = target_place(w, be, kind)
+    let l = w.bes[be].level
+    let ident = identify(mut w, l, p, side)
+    return some(Identified { ident: ident, inv: inv })
+}
+
+// The inventories one is made of.
+fn members(w: World, inv: Inv) -> List<Inv> {
+    if let Inv.Joined(i) = inv {
+        var out = List<Inv>()
+        for one_of in w.joined.at[i] { out.extend(members(w, one_of)) }
+        return out
+    }
+    return [inv]
+}
+
+/// `isSameInventoryFallback`: whether what's in the first slot of the second that isn't empty is in the first too.
+pub fn is_same(w: mut World, first: Inv, second: Inv) -> bool {
+    if first == second { return true }
+    let mine = members(w, first)
+    for inv in members(w, second) {
+        if stacks(mut w, inv).all(|s| s.is_empty()) { continue }
+        return mine.any(|x| x == inv)
+    }
+    return false
+}
