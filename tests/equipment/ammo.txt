@@ -72,3 +72,29 @@ use-item 0 0
 tick 10
 data get entity @e[tag=mark,limit=1] Pos
 expect 80.3d, 5.5d
+kill @e[tag=mark]
+# Potion effects that work at once, and food that takes effects away.
+summon minecraft:cow -0.1 80.3 5 {Tags:["mark"],NoAI:1b,Health:100f,attributes:[{id:"minecraft:max_health",base:100.0}]}
+item replace entity Ada inventory.0 with minecraft:clay
+tick 60
+use-item 0 0
+tick 10
+data get entity @e[tag=mark,limit=1] Health
+expect 88.0f
+effect give @e[tag=mark] minecraft:glowing 100
+effect give @e[tag=mark] minecraft:strength 100
+effect give @e[tag=mark] minecraft:speed 100
+item replace entity Ada inventory.0 with minecraft:quartz
+tick 60
+use-item 0 0
+tick 10
+execute if entity @e[tag=mark,nbt={active_effects:[{id:"minecraft:glowing"}]}]
+expect Test failed
+execute if entity @e[tag=mark,nbt={active_effects:[{id:"minecraft:strength"}]}]
+expect Test passed
+item replace entity Ada inventory.0 with minecraft:charcoal
+tick 60
+use-item 0 0
+tick 10
+execute if entity @e[tag=mark,nbt={active_effects:[{}]}]
+expect Test failed

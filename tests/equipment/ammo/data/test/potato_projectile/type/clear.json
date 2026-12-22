@@ -1,0 +1,1 @@
+{"items":"minecraft:charcoal","velocity_multiplier":2.0,"gravity_multiplier":0.0,"damage":1,"on_entity_hit":{"type":"create:food_effects","food_property":{"on_consume_effects":[{"type":"minecraft:clear_all_effects"}]},"recoverable":false}}
