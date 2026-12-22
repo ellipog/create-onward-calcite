@@ -1,0 +1,292 @@
+/// `content/contraptions/gantry`: the carriage on a gantry shaft, and what it takes along.
+module contraptions.gantry
+
+import contraptions.assembly.{read_refusal, search, take_blocks, write_refusal}
+import contraptions.collision.{collide_blocks, hits_world}
+import contraptions.contraption.{breaks_blocks, free_contraption, new_contraption, start_moving, stop}
+import contraptions.entity.{add_to_level, disassemble, new_mover, shift, tick_actors}
+import contraptions.mover.{anchor, con_of, go, moving, send_seen}
+import contraptions.pulley.{stabilizes}
+import core.assist.{default_of}
+import core.awards.{award}
+import core.bytes.{Writer}
+import core.effects.{sound_at}
+import core.level.{be_of, break_block, place_of, send, state}
+import core.nbt.{Nbt}
+import core.player.{may_build}
+import core.pos.{Pos, Vec3, X, Y, Z, axis_of, axis_step, direction_between, opposite}
+import core.sounds.{CONTRAPTION_ASSEMBLE}
+import core.state.{block_of, cycled, get, on}
+import core.types.{Be}
+import core.world.{BlockClass, ContraptionClass, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.contraptions.{Carriage, Con, GANTRY, Mover, ON_GANTRY, Tried}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{axis_across, axis_faced, facing_axis_state, heading, mirror, shaft_across, turn}
+import kinetics.gantry.{assembles, carriage_speed, pinion_ratio}
+import kinetics.network.{TURN_DISTANCE, full_speed, sequence_value, sign}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.GANTRY_CARRIAGE)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        neighbor: some(neighbor),
+        shape: some(shape),
+        survives: some(survives),
+        use_item: some(use_carriage),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+        shaft: some(shaft_across),
+        axis: some(axis_across),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_GANTRY_PINION)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        ready: some(ready),
+        tick: some(tick),
+        write: some(write),
+        read: some(read),
+        ratio: some(ratio),
+    }
+    w.links.assemble_carriage = some(queue)
+    w.contraption_kinds[usize(GANTRY)] = ContraptionClass { stabilizes: some(stabilizes), anchors: some(anchors), settles: some(settles), write: some(write_con), read: some(read_con) }
+    w.moving_kinds[usize(ON_GANTRY)].tick = some(tick_mover)
+    w.moving_kinds[usize(ON_GANTRY)].disassembling = some(forget_limit)
+    w.moving_kinds[usize(ON_GANTRY)].write = some(write_mover)
+    w.moving_kinds[usize(ON_GANTRY)].read = some(read_mover)
+}
+
+fn is_shaft(s: u32) -> bool { return block_of(s) == blocks.GANTRY_SHAFT }
+
+// `GantryCarriageBlock`
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = facing_axis_state(w, u, default_of(u), u.face, axis_of(heading(u)) == X)
+    let behind = opposite(get(s, props.FACING))
+    return fitted_axis(s, behind, state(w, u.level, u.pos.to(behind)))
+}
+
+// `cycleAxisIfNecessary`: its pinion turns with the shaft on side `d`.
+fn fitted_axis(s: u32, d: i32, there: u32) -> u32 {
+    if not is_shaft(there) or axis_faced(there) == axis_of(d) or rail_axis(s) == axis_faced(there) { return s }
+    return cycled(s, props.AXIS_ALONG_FIRST)
+}
+
+// `getValidGantryShaftAxis`: the axis that's neither the pinion's nor the one it faces along.
+fn rail_axis(s: u32) -> i32 {
+    for a in [X, Y, Z] {
+        if a != axis_across(s) and a != axis_faced(s) { return a }
+    }
+    return Y
+}
+
+fn survives(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    return stands(w, l, p, s)
+}
+
+fn stands(w: World, l: usize, p: Pos, s: u32) -> bool {
+    let there = state(w, l, p.to(opposite(get(s, props.FACING))))
+    return is_shaft(there) and axis_faced(there) != axis_faced(s)
+}
+
+// `updateIndirectNeighbourShapes`: it may set off as it's put down or changed.
+fn placed(w: mut World, l: usize, p: Pos, _s: u32, _old: u32) {
+    if w.flags & 16 != 0 { return }
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_GANTRY_PINION) { check(mut w, be) } else { w.contraptions.new_carriages.insert((l, p)) }
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, _from: Pos) {
+    if not stands(w, l, p, s) { _ = break_block(mut w, l, p) }
+}
+
+fn shape(w: mut World, _l: usize, _p: Pos, s: u32, side: i32, there: u32) -> u32 {
+    w.same()
+    return if get(s, props.FACING) == opposite(side) { fitted_axis(s, side, there) } else { s }
+}
+
+fn use_carriage(w: mut World, u: Use) -> i32 {
+    if not may_build(w, u.player) or u.sneaking or not u.stack.is_empty() { return TRY_EMPTY }
+    if let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_GANTRY_PINION) { check(mut w, be) }
+    return SUCCESS
+}
+
+// `GantryCarriageBlockEntity`
+
+fn create(w: mut World, be: Be) { w.bes[be].data = w.contraptions.carriages.add(Carriage {}) }
+
+fn free(w: mut World, i: usize) { w.contraptions.carriages.give_back(i) }
+
+fn ready(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let fresh = w.contraptions.new_carriages.contains((l, p))
+    w.contraptions.new_carriages.remove((l, p))
+    if not stands(w, l, p, w.bes[be].state) {
+        _ = break_block(mut w, l, p)
+        return
+    }
+    if fresh { check(mut w, be) }
+}
+
+// The shaft it's on.
+fn shaft_of(w: World, l: usize, p: Pos, d: i32) -> Be? {
+    let be = be_of(w, l, p.to(opposite(d)), ids.BLOCK_ENTITY_GANTRY_SHAFT) else return none
+    return if is_shaft(w.bes[be].state) { some(be) } else { none }
+}
+
+// `checkValidGantryShaft`.
+fn check(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let rail = shaft_of(w, l, p, get(w.bes[be].state, props.FACING)) else return
+    if assembles(w, rail) { queue(mut w, be) }
+}
+
+// `queueAssembly`.
+fn queue(w: mut World, be: Be) { w.contraptions.carriages.at[w.bes[be].data].assemble = true }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if not w.contraptions.carriages.at[i].assemble { return }
+    w.contraptions.carriages.at[i].assemble = false
+    assemble(mut w, be)
+}
+
+// `tryAssemble`.
+fn assemble(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let i = w.bes[be].data
+    let d = get(w.bes[be].state, props.FACING)
+    let rail = shaft_of(w, l, p, d) else return
+    let faces = get(w.bes[rail].state, props.FACING)
+    let toward = if carriage_speed(w, rail) < 0.0 { opposite(faces) } else { faces }
+    let c = new_contraption(mut w, GANTRY, l)
+    w.contraptions.all[c].facing = d
+    w.contraptions.carriages.at[i].refusal = none
+    match search(mut w, c, l, p, -1) {
+        Tried.Yes => {},
+        Tried.No => {
+            free_contraption(mut w, c)
+            return
+        },
+        Tried.Refused(why) => {
+            free_contraption(mut w, c)
+            w.contraptions.carriages.at[i].refusal = some(why)
+            send(mut w, be)
+            return
+        },
+    }
+    start_moving(mut w, c)
+    send(mut w, be)
+    if hits_world(mut w, c, l, p.to(toward), toward) {
+        free_contraption(mut w, c)
+        return
+    }
+    if breaks_blocks(w, c) { award(mut w, be, "contraption_actors") }
+    let sequence = w.bes[rail].kin.sequence
+    let turning = full_speed(w, rail)
+    take_blocks(mut w, c, l, Pos.zero())
+    let m = new_mover(mut w, ON_GANTRY, l, c, p.corner())
+    w.contraptions.movers[m].gantry_axis = faces
+    sound_at(w, l, p, CONTRAPTION_ASSEMBLE)
+    if not add_to_level(mut w, m) { return }
+    if let s = sequence {
+        if s.instruction == TURN_DISTANCE { w.contraptions.movers[m].gantry_limit = sequence_value(s, turning) }
+    }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    if let why = w.contraptions.carriages.at[w.bes[be].data].refusal { write_refusal(mut n, why) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) { w.contraptions.carriages.at[w.bes[be].data].refusal = read_refusal(n) }
+
+// `propagateRotationTo`: a powered shaft turns its pinion.
+fn ratio(w: World, from: Be, to: Be, by_axis: bool, _by_cogs: bool) -> f32 {
+    let (s, there) = (w.bes[from].state, w.bes[to].state)
+    if by_axis or not is_shaft(there) or not on(there, props.POWERED) { return 0.0 }
+    let d = direction_between(w.bes[from].pos, w.bes[to].pos) else return 0.0
+    return if get(s, props.FACING) == opposite(d) { pinion_ratio(get(there, props.FACING), get(s, props.FACING)) } else { 0.0 }
+}
+
+// `GantryContraption`
+
+fn anchors(w: World, c: Con, p: Pos) -> bool { return p.to(w.contraptions.all[c].facing) == w.contraptions.all[c].anchor }
+
+fn settles(_w: World, _c: Con, s: u32) -> bool { return block_of(s) != blocks.GANTRY_CARRIAGE }
+
+fn write_con(w: World, c: Con, n: mut Nbt, _client: bool) { n.put_direction("Facing", w.contraptions.all[c].facing) }
+
+fn read_con(w: mut World, c: Con, n: Nbt, _client: bool) { w.contraptions.all[c].facing = n.find_direction("Facing") ?? 0 }
+
+// `GantryContraptionEntity`
+
+fn tick_mover(w: mut World, m: Mover) {
+    let c = con_of(w, m) else return
+    let was = w.contraptions.movers[m].gantry_motion
+    if not follow_shaft(mut w, m, c) {
+        go(mut w, m, Vec3.zero())
+        disassemble(mut w, m)
+        return
+    }
+    tick_actors(mut w, m)
+    if not moving(w, m) { return }
+    var by = w.contraptions.movers[m].motion
+    if collide_blocks(mut w, m) {
+        disassemble(mut w, m)
+        return
+    }
+    if not w.contraptions.movers[m].stalled and w.contraptions.movers[m].age > 2 {
+        let limit = w.contraptions.movers[m].gantry_limit
+        if limit >= 0.0 { by = Vec3 { x: by.x.max(-limit).min(limit), y: by.y.max(-limit).min(limit), z: by.z.max(-limit).min(limit) } }
+        shift(mut w, m, by)
+        if limit > 0.0 { w.contraptions.movers[m].gantry_limit = (limit - by.length()).max(0.0) }
+    }
+    let now = w.contraptions.movers[m].gantry_motion
+    if was != 0.0 and sign(f32.nearest(was)) != sign(f32.nearest(now)) { stop(mut w, c) }
+    if was == now and w.contraptions.movers[m].age % 3 != 0 { return }
+    var out = Writer.new()
+    out.f64(anchor(w, m).along(axis_of(w.contraptions.movers[m].gantry_axis)))
+    out.f64(now)
+    out.f64(w.contraptions.movers[m].gantry_limit)
+    send_seen(w, m, "create:gantry_update", out.bytes)
+}
+
+// `checkPinionShaft`: how fast the shaft under it takes it along. False where there's none, where that
+// stands still, and at its end.
+fn follow_shaft(w: mut World, m: Mover, c: Con) -> bool {
+    let l = w.contraptions.movers[m].level
+    let at = anchor(w, m) + Vec3 { x: 0.5, y: 0.5, z: 0.5 }
+    let be = shaft_of(w, l, at.block(), w.contraptions.all[c].facing) else return false
+    let s = w.bes[be].state
+    var by = carriage_speed(w, be)
+    if on(s, props.POWERED) or by == 0.0 { return false }
+    let limit = w.contraptions.movers[m].gantry_limit
+    if limit >= 0.0 { by = f32.nearest(f64(by).max(-limit).min(limit)) }
+    let d = get(s, props.FACING)
+    let going = Vec3.unit(d) * f64(by)
+    let (here, next) = (at.along(axis_of(d)), (at + going).along(axis_of(d)))
+    if (here.floor() + 0.5 < next) != (by * f32.nearest(axis_step(d)) < 0.0) and not assembles(w, be) { return false }
+    w.contraptions.movers[m].gantry_motion = f64(by)
+    go(mut w, m, going)
+    return true
+}
+
+fn forget_limit(w: mut World, m: Mover) -> bool {
+    w.contraptions.movers[m].gantry_limit = -1.0
+    return true
+}
+
+fn write_mover(w: World, m: Mover, n: mut Nbt, _client: bool) {
+    n.put_direction("GantryAxis", w.contraptions.movers[m].gantry_axis)
+    if w.contraptions.movers[m].gantry_limit >= 0.0 { n.put_f64("SequencedOffsetLimit", w.contraptions.movers[m].gantry_limit) }
+}
+
+fn read_mover(w: mut World, m: Mover, n: Nbt) {
+    w.contraptions.movers[m].gantry_axis = n.find_direction("GantryAxis") ?? 0
+    w.contraptions.movers[m].gantry_limit = n.f64("SequencedOffsetLimit", -1.0)
+}

@@ -6,6 +6,7 @@ import contraptions.chassis
 import contraptions.column
 import contraptions.elevator
 import contraptions.entity
+import contraptions.gantry
 import contraptions.glue
 import contraptions.mover
 import contraptions.passengers
@@ -32,4 +33,5 @@ pub fn register(w: mut World) {
     pulley.register(mut w)
     elevator.register(mut w)
     column.register(mut w)
+    gantry.register(mut w)
 }

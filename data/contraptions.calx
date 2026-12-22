@@ -392,6 +392,8 @@ pub struct Contraptions {
     pub bearings: Slab<Bearing>
     pub contacts: Slab<Contact>
     pub carriages: Slab<Carriage>
+    /// The gantry carriages put down whose block entities haven't ticked yet.
+    pub new_carriages: Set<(usize, Pos)>
     /// `LOADED_COLUMNS`.
     pub columns: Map<ColumnAt, Column>
 }
@@ -421,6 +423,7 @@ impl Contraptions {
             bearings: Slab.new(),
             contacts: Slab.new(),
             carriages: Slab.new(),
+            new_carriages: Set<(usize, Pos)>(),
             columns: Map<ColumnAt, Column>(),
         }
     }

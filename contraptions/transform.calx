@@ -90,6 +90,11 @@ pub fn apply_state(w: World, t: Transform, state: u32) -> u32 {
         }
         return rotated(w, s, t.quarters)
     }
+    if has(s, props.AXIS_ALONG_FIRST) and has(s, props.FACING) {
+        // DirectionalAxisKineticBlock
+        let d = turn_side(t, get(s, props.FACING))
+        return with(if t.axis == axis_of(d) and t.quarters & 1 == 1 { cycled(s, props.AXIS_ALONG_FIRST) } else { s }, props.FACING, d)
+    }
     if has_trait(w, s, FACED) { return turned_faced(t, s) }
     let half = t.quarters == 2
     if has_trait(w, s, STAIRS) { return turned_stairs(t, s) }

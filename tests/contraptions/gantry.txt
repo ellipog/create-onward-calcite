@@ -1,0 +1,50 @@
+# A gantry carriage takes what's on it along its shaft to the end, and back.
+forceload add -16 -16 32 32
+tick 20
+fill 0 80 0 6 80 0 create:gantry_shaft[facing=east,part=middle]
+setblock 0 80 0 create:gantry_shaft[facing=east,part=start]
+setblock 6 80 0 create:gantry_shaft[facing=east,part=end]
+tick 2
+execute if block 3 80 0 create:gantry_shaft[facing=east,part=middle]
+expect passed
+setblock 1 81 0 create:gantry_carriage[facing=up,axis_along_first=false]
+setblock 1 82 0 minecraft:slime_block
+setblock 1 83 0 minecraft:gold_block
+tick 2
+setblock -1 80 0 create:creative_motor[facing=east]
+tick 5
+execute if entity @e[type=create:gantry_contraption]
+expect passed
+execute if block 1 81 0 minecraft:air
+expect passed
+data get entity @e[type=create:gantry_contraption,limit=1]
+expect Type: "create:gantry"
+expect GantryAxis: "east"
+expect Facing: "up"
+tick 200
+execute if entity @e[type=create:gantry_contraption]
+expect Test failed
+execute if block 0 81 0 create:gantry_carriage[facing=up]
+expect passed
+execute if block 0 83 0 minecraft:gold_block
+expect passed
+setblock -1 80 0 minecraft:air
+tick 2
+setblock 7 80 0 create:creative_motor[facing=west]
+tick 5
+execute if entity @e[type=create:gantry_contraption]
+expect passed
+tick 200
+execute if entity @e[type=create:gantry_contraption]
+expect Test failed
+execute if block 6 81 0 create:gantry_carriage[facing=up]
+expect passed
+execute if block 6 83 0 minecraft:gold_block
+expect passed
+# Without its shaft it drops.
+fill 0 80 0 6 80 0 minecraft:air
+tick 3
+execute if block 6 81 0 create:gantry_carriage
+expect Test failed
+execute if block 0 81 0 create:gantry_carriage
+expect Test failed
