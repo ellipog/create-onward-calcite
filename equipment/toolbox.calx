@@ -375,9 +375,8 @@ fn take(w: mut World, inv: usize, most: i32, slot: usize, simulate: bool) -> Sta
             at -= 1
             let found = w.invs.at[inv].slots[at]
             if found.is_empty() { continue }
-            // It counts the same stack again for each one below it.
             var count = found.count
-            for _ in first..at { if count < most { count += found.count } }
+            for i in first..at { count += w.invs.at[inv].slots[i].count }
             return found.of_count(count.min(most))
         }
         return EMPTY
@@ -387,8 +386,7 @@ fn take(w: mut World, inv: usize, most: i32, slot: usize, simulate: bool) -> Sta
     return got
 }
 
-// The slots from `from` to `to`, the last first. As in the port, a stack that's used up below the
-// first one stays where it is: that empties the first one's slot again.
+// The slots from `from` to `to`, the last first.
 fn take_between(w: mut World, inv: usize, most: i32, from: usize, to: usize) -> Stack {
     var i = to + 1
     while i > from {
@@ -406,7 +404,7 @@ fn take_between(w: mut World, inv: usize, most: i32, from: usize, to: usize) -> 
             j -= 1
             let there = w.invs.at[inv].slots[j]
             if there.is_empty() { continue }
-            if there.count > left { w.invs.at[inv].slots[j] = there.less(left) }
+            w.invs.at[inv].slots[j] = if there.count > left { there.less(left) } else { EMPTY }
             left -= there.count.min(left)
         }
         return found.of_count(most - left)
