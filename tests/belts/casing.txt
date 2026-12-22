@@ -1,0 +1,87 @@
+# Casings, what covers them, pulleys, dyes and washing, all by hand, and taking them off with the wrench.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 3 80 0 create:belt[facing=east,part=end,slope=horizontal]
+tick 2
+join Pat
+tp Pat 1.5 80 2.5
+item replace entity Pat weapon.mainhand with create:andesite_casing
+use 1 80 0 south
+execute if block 1 80 0 create:belt[casing=true,part=middle]
+expect passed
+data get block 1 80 0
+expect Casing: "andesite"
+expect Covered: 0b
+setblock 1 81 0 minecraft:stone
+data get block 1 80 0
+tick 1
+data get block 1 80 0
+expect Covered: 1b
+setblock 1 81 0 minecraft:air
+tick 1
+data get block 1 80 0
+expect Covered: 0b
+item replace entity Pat weapon.mainhand with create:brass_casing
+use 1 80 0 south
+tick 1
+data get block 1 80 0
+expect Casing: "brass"
+# A wrench takes the casing off first.
+item replace entity Pat weapon.mainhand with create:wrench
+use 1 80 0 south
+tick 1
+data get block 1 80 0
+expect Casing: "none"
+execute if block 1 80 0 create:belt[casing=false]
+expect passed
+# A shaft makes a pulley, and the wrench takes it out at a side.
+gamemode survival Pat
+item replace entity Pat weapon.mainhand with create:shaft 2
+use 2 80 0 south
+execute if block 2 80 0 create:belt[part=pulley]
+expect passed
+data get entity Pat SelectedItem
+expect count: 1
+item replace entity Pat weapon.mainhand with create:wrench
+use 2 80 0 south
+execute if block 2 80 0 create:belt[part=middle]
+expect passed
+data get entity Pat Inventory
+expect create:shaft
+# Dye goes on the whole belt, water takes it off.
+item replace entity Pat weapon.mainhand with minecraft:red_dye
+use 1 80 0 up
+tick 1
+data get block 3 80 0
+expect Dye: "red"
+data get block 0 80 0
+expect Dye: "red"
+data get entity Pat SelectedItem
+expect red_dye
+item replace entity Pat weapon.mainhand with minecraft:water_bucket
+use 1 80 0 up
+tick 1
+data get block 3 80 0
+expect-not Dye
+data get entity Pat SelectedItem
+expect water_bucket
+# An empty hand takes what lies there.
+clear Pat
+item replace entity Pat weapon.mainhand with create:cardboard_package_12x12
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:1}
+tick 3
+use 1 80 0 up
+tick 2
+data get block 0 80 0
+expect cardboard_package_12x12
+data get entity Pat Inventory
+expect-not cardboard_package
+use 1 80 0 up
+tick 2
+data get block 0 80 0
+expect-not cardboard_package
+data get entity Pat Inventory
+expect cardboard_package_12x12

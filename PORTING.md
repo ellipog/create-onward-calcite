@@ -92,7 +92,7 @@ Rows of `w.inv_kinds` and `w.tank_kinds` (rules for inventories and tanks) are s
 | Area | Rows | Area | Rows |
 | --- | --- | --- | --- |
 | core | 0-9 | contraptions | 250-299 |
-| kinetics, belts | 10-49 | trains | 300-349 |
+| kinetics 10-39, belts 40-49 | 10-49 | trains | 300-349 |
 | processing | 50-99 | equipment | 350-399 |
 | items | 100-149 | redstone | 400-429 |
 | packages | 150-199 | schematics | 430-459 |

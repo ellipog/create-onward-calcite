@@ -1,0 +1,56 @@
+# A belt that loses a block breaks as a whole and leaves its shafts, with water where there was any. One block alone breaks too.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 0 create:belt[facing=east,part=pulley,slope=horizontal]
+setblock 3 80 0 create:belt[facing=east,part=middle,slope=horizontal,waterlogged=true]
+setblock 4 80 0 create:belt[facing=east,part=end,slope=horizontal,waterlogged=true]
+tick 2
+data get block 3 80 0
+expect Length: 5
+setblock 1 80 0 minecraft:air
+execute if block 0 80 0 create:shaft[axis=z]
+expect passed
+execute if block 2 80 0 create:shaft[axis=z]
+expect passed
+execute if block 3 80 0 minecraft:water
+expect passed
+execute if block 4 80 0 create:shaft[axis=z,waterlogged=true]
+expect passed
+# A slope, upright and on its side.
+setblock 0 83 5 create:belt[facing=east,part=start,slope=upward]
+setblock 1 84 5 create:belt[facing=east,part=middle,slope=upward]
+setblock 2 85 5 create:belt[facing=east,part=end,slope=upward]
+setblock 6 80 5 create:belt[facing=south,part=start,slope=vertical]
+setblock 6 81 5 create:belt[facing=south,part=middle,slope=vertical]
+setblock 6 82 5 create:belt[facing=south,part=end,slope=vertical]
+setblock 10 80 5 create:belt[facing=south,part=start,slope=sideways]
+setblock 10 80 6 create:belt[facing=south,part=middle,slope=sideways]
+setblock 10 80 7 create:belt[facing=south,part=end,slope=sideways]
+tick 2
+data get block 2 85 5
+expect Controller: [I; 0, 83, 5]
+data get block 6 82 5
+expect Controller: [I; 6, 80, 5]
+data get block 10 80 7
+expect Controller: [I; 10, 80, 5]
+setblock 2 85 5 minecraft:air
+setblock 6 80 5 minecraft:air
+setblock 10 80 6 minecraft:air
+execute if block 0 83 5 create:shaft[axis=z]
+expect passed
+execute if block 1 84 5 minecraft:air
+expect passed
+execute if block 6 82 5 create:shaft[axis=x]
+expect passed
+execute if block 10 80 7 create:shaft[axis=y]
+expect passed
+# Alone.
+setblock 0 80 9 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 5 80 9 create:belt[facing=east,part=start,slope=horizontal]
+tick 2
+execute if block 0 80 9 minecraft:air
+expect passed
+execute if block 5 80 9 minecraft:air
+expect passed

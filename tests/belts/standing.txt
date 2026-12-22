@@ -1,0 +1,40 @@
+# Items that fall on a belt go on it, others ride on it to its end. A sneaking player stays, and an upright belt takes nothing.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 3 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 4 80 0 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 1 create:creative_motor[facing=north]
+tick 3
+summon minecraft:item 1.5 81.0 0.5 {Item:{id:"minecraft:stone",count:2},Motion:[0.0,0.0,0.0]}
+tick 8
+data get block 0 80 0
+expect minecraft:stone
+expect InSegment: 1
+expect InDirection: "up"
+execute if entity @e[type=minecraft:item]
+expect failed
+tick 130
+execute positioned 5.5 80 0.5 if entity @e[type=minecraft:item,distance=..25]
+expect passed
+kill @e[type=minecraft:item]
+summon minecraft:pig 1.5 81.0 0.5 {NoAI:0b,Tags:["rider"]}
+tick 40
+execute positioned 1.5 80 0.5 if entity @e[tag=rider,distance=..1]
+expect failed
+execute positioned 3 81 0.5 if entity @e[tag=rider,distance=..1.5]
+expect passed
+# Up a slope.
+kill @e[tag=rider]
+setblock 0 80 5 create:belt[facing=east,part=start,slope=upward]
+setblock 1 81 5 create:belt[facing=east,part=middle,slope=upward]
+setblock 2 82 5 create:belt[facing=east,part=middle,slope=upward]
+setblock 3 83 5 create:belt[facing=east,part=end,slope=upward]
+setblock 0 80 6 create:creative_motor[facing=north]
+tick 3
+summon minecraft:armor_stand 0.8 81.0 5.5 {Tags:["climber"]}
+tick 60
+execute positioned 3 84 5.5 if entity @e[tag=climber,distance=..1.8]
+expect passed

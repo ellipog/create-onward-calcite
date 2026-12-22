@@ -1,0 +1,39 @@
+# A shaft at any pulley turns the whole belt, and the belt turns shafts at its other pulleys. Its middle has no shaft.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:belt[facing=east,part=start,slope=upward]
+setblock 1 81 0 create:belt[facing=east,part=middle,slope=upward]
+setblock 2 82 0 create:belt[facing=east,part=pulley,slope=upward]
+setblock 3 83 0 create:belt[facing=east,part=end,slope=upward]
+setblock 1 81 1 create:shaft[axis=z]
+setblock 2 82 1 create:shaft[axis=z]
+setblock 3 83 -1 create:shaft[axis=z]
+setblock 0 80 1 create:creative_motor[facing=north]
+tick 5
+data get block 3 83 0
+expect Speed: -16.0f
+data get block 1 81 1
+expect Speed: 0.0f
+data get block 2 82 1
+expect Speed: -16.0f
+data get block 3 83 -1
+expect Speed: -16.0f
+# Upright, and on its side.
+setblock 0 80 5 create:belt[facing=south,part=start,slope=vertical]
+setblock 0 81 5 create:belt[facing=south,part=middle,slope=vertical]
+setblock 0 82 5 create:belt[facing=south,part=end,slope=vertical]
+setblock 1 80 5 create:creative_motor[facing=west]
+setblock -1 82 5 create:shaft[axis=x]
+setblock 6 80 5 create:belt[facing=south,part=start,slope=sideways]
+setblock 6 80 6 create:belt[facing=south,part=end,slope=sideways]
+setblock 6 79 5 create:creative_motor[facing=up]
+setblock 6 81 6 create:shaft[axis=y]
+tick 5
+data get block -1 82 5
+expect Speed: -16.0f
+data get block 6 81 6
+expect Speed: 16.0f
+setblock 0 80 1 minecraft:air
+tick 5
+data get block 3 83 -1
+expect Speed: 0.0f

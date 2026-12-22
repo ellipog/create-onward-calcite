@@ -1,0 +1,103 @@
+# The connector makes belts between shafts: level, on their side, upright and sloped both ways, whichever shaft is clicked first.
+forceload add -16 -16 16 16
+tick 20
+join Pat
+item replace entity Pat weapon.mainhand with create:belt_connector
+# Level, with a shaft in its middle, clicked from its far end.
+setblock 0 80 0 create:shaft[axis=z]
+setblock 2 80 0 create:shaft[axis=z]
+setblock 4 80 0 create:shaft[axis=z]
+tp Pat 2.5 80 2.5
+use 4 80 0 up
+data get entity Pat SelectedItem
+expect "create:belt_first_shaft": [I; 4, 80, 0]
+tick 6
+use 0 80 0 up
+data get entity Pat SelectedItem
+expect-not belt_first_shaft
+execute if block 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+expect passed
+execute if block 1 80 0 create:belt[part=middle]
+expect passed
+execute if block 2 80 0 create:belt[part=pulley]
+expect passed
+execute if block 4 80 0 create:belt[facing=east,part=end,slope=horizontal]
+expect passed
+tick 2
+data get block 2 80 0
+expect Length: 5
+expect Index: 2
+# Upright.
+setblock 0 82 5 create:shaft[axis=x]
+setblock 0 85 5 create:shaft[axis=x]
+tp Pat 2.5 82 5.5
+tick 6
+use 0 82 5 east
+tick 6
+use 0 85 5 east
+execute if block 0 82 5 create:belt[facing=south,part=start,slope=vertical]
+expect passed
+execute if block 0 85 5 create:belt[facing=south,part=end,slope=vertical]
+expect passed
+# Up to the east: it starts at the top and goes down to the west.
+setblock 5 80 5 create:shaft[axis=z]
+setblock 8 83 5 create:shaft[axis=z]
+tp Pat 6.5 81 7.5
+tick 6
+use 5 80 5 up
+tick 6
+use 8 83 5 up
+execute if block 8 83 5 create:belt[facing=west,part=start,slope=downward]
+expect passed
+execute if block 6 81 5 create:belt[facing=west,part=middle,slope=downward]
+expect passed
+execute if block 5 80 5 create:belt[facing=west,part=end,slope=downward]
+expect passed
+# Up to the north.
+setblock 10 80 5 create:shaft[axis=x]
+setblock 10 82 3 create:shaft[axis=x]
+tp Pat 12.5 81 5.5
+tick 6
+use 10 82 3 up
+tick 6
+use 10 80 5 up
+execute if block 10 80 5 create:belt[facing=north,part=start,slope=upward]
+expect passed
+execute if block 10 82 3 create:belt[facing=north,part=end,slope=upward]
+expect passed
+# On its side.
+setblock 0 80 9 create:shaft[axis=y]
+setblock 0 80 12 create:shaft[axis=y]
+tp Pat 2.5 80 10.5
+tick 6
+use 0 80 9 east
+tick 6
+use 0 80 12 east
+execute if block 0 80 9 create:belt[facing=south,part=start,slope=sideways]
+expect passed
+execute if block 0 80 12 create:belt[facing=south,part=end,slope=sideways]
+expect passed
+tick 2
+data get block 0 80 11
+expect Length: 4
+# Not between shafts along other axes, nor through a block.
+setblock 5 80 9 create:shaft[axis=z]
+setblock 7 80 9 create:shaft[axis=x]
+setblock 9 80 9 create:shaft[axis=z]
+setblock 8 80 9 minecraft:stone
+tp Pat 7.5 80 11.5
+tick 6
+use 5 80 9 up
+tick 6
+use 7 80 9 up
+execute if block 5 80 9 create:shaft
+expect passed
+use 9 80 9 up
+execute if block 5 80 9 create:shaft
+expect passed
+# Sneaking forgets the first shaft.
+sneak on
+use 5 80 9 up
+sneak off
+data get entity Pat SelectedItem
+expect-not belt_first_shaft
