@@ -2,7 +2,7 @@
 /// hiding in cardboard armor.
 module equipment.worn
 
-import calcite.{LIVE_FIELD_AIR, LIVE_FIELD_FIRE_IMMUNE, LivePlayer}
+import calcite.{LIVE_FIELD_AIR, LIVE_FIELD_FIRE_IMMUNE, LIVE_FIELD_HEAVY, LivePlayer}
 import core.awards.{award_player}
 import core.entity.{BOX_HEIGHT, BOX_WIDTH, UNSEEN, bounds, entity, read, set_extra, set_field}
 import core.flow.{fluid_height}
@@ -82,6 +82,7 @@ fn tick(w: mut World) {
             let heavy = is_boots(feet)
             if heavy != worn.heavy {
                 worn.heavy = heavy
+                set_field(w, now.entity, LIVE_FIELD_HEAVY, if heavy { 1.0 } else { 0.0 })
                 set_extra(w, now.entity, PLAYER_HEAVY_BOOTS, [if heavy { 1 } else { 0 }])
             }
         }

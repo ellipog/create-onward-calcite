@@ -1,0 +1,15 @@
+# Item predicates ask for a clipboard's kind, `ClipboardTypePredicate`: one with nothing on it is empty.
+join Steve
+tick 5
+item replace entity Steve weapon.mainhand with create:clipboard
+execute if items entity Steve weapon.mainhand create:clipboard[create:clipboard_type~"empty"]
+expect Test passed
+execute if items entity Steve weapon.mainhand create:clipboard[create:clipboard_type~"written"]
+expect Test failed
+item replace entity Steve weapon.mainhand with create:clipboard[create:clipboard_content={type:"written",pages:[],read_only:0b,previously_opened_page:0}]
+execute if items entity Steve weapon.mainhand create:clipboard[create:clipboard_type~"written"]
+expect Test passed
+execute if items entity Steve weapon.mainhand create:clipboard[create:clipboard_type~"editing"]
+expect Test failed
+execute if items entity Steve weapon.mainhand create:clipboard[create:clipboard_type~"empty"]
+expect Test failed

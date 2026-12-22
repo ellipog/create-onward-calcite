@@ -1,0 +1,21 @@
+# A deployer that punches leaves alone what its owner couldn't change: `Level.mayInteract`.
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+worldborder center 0.0 0.0
+worldborder set 16
+setblock 6 -59 0 create:creative_motor[facing=down]
+setblock 6 -60 0 create:deployer[facing=east,axis_along_first=false]{Mode:"punch",Inventory:{Inventory:[{Slot:0b,id:"minecraft:diamond_pickaxe",count:1}]}}
+setblock 8 -60 0 minecraft:stone
+setblock 2 -59 0 create:creative_motor[facing=down]
+setblock 2 -60 0 create:deployer[facing=east,axis_along_first=false]{Mode:"punch",Inventory:{Inventory:[{Slot:0b,id:"minecraft:diamond_pickaxe",count:1}]}}
+setblock 4 -60 0 minecraft:stone
+tick 300
+execute if block 4 -60 0 minecraft:air
+expect Test passed
+execute if block 8 -60 0 minecraft:stone
+expect Test passed
+worldborder set 1000
+tick 300
+execute if block 8 -60 0 minecraft:air
+expect Test passed

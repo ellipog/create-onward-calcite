@@ -174,11 +174,11 @@ pub fn in_border(w: World, l: usize, b: Aabb) -> bool {
     return b.min.x >= now.center_x - half and b.max.x <= now.center_x + half and b.min.z >= now.center_z - half and b.max.z <= now.center_z + half
 }
 
-/// The game rule `entity_drops`, which the server doesn't tell yet.
-pub fn entity_drops(_w: World, _l: usize) -> bool { return true }
+/// The game rule `entity_drops`.
+pub fn entity_drops(w: World, l: usize) -> bool { return l >= VIRTUAL or conditions(w, l).flags & 1024 != 0 }
 
-/// The game rule `mob_griefing`, which the server doesn't tell yet.
-pub fn mob_griefing(_w: World, _l: usize) -> bool { return true }
+/// The game rule `mob_griefing`.
+pub fn mob_griefing(w: World, l: usize) -> bool { return l >= VIRTUAL or conditions(w, l).flags & 2048 != 0 }
 
 /// `getMaxLocalRawBrightness`, or the sky's or blocks' light alone, a `LIVE_LIGHT_...`.
 pub fn light_at(w: World, l: usize, p: Pos, which: u32 = LIVE_LIGHT_BOTH) -> i32 {

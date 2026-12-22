@@ -8,18 +8,16 @@ import core.effects.{frozen}
 import core.entity.{announce, handles, host_vec, start_watching}
 import core.files.{arrived}
 import core.level.{callback, flush, hear, level_of, load, save_all, tick, unload}
-import core.nbt.{Nbt}
 import core.placing.{is_block_item, place_item, see_placed, watch}
-import core.player.{cooling, creative, facing, held, may_build}
+import core.player.{cooling, creative, facing, held, may_build, may_use}
 import core.pos.{Pos, Vec3}
 import core.serve.{serve}
 import core.settings
-import core.stack.{block_of_item, full_component, pack_all, sweep, tagged, unpack, unpack_all}
-import core.state.{block_named, block_of, named_values, placed_here}
+import core.stack.{block_of_item, pack_all, sweep, unpack, unpack_all}
+import core.state.{block_of, placed_here}
 import core.types.{Stack}
 import core.world.{MAIN_HAND, OFF_HAND, PASS, TRY_EMPTY, Use, World, consumes}
 import std.bytes.{f64_le, u32_le, u64_le}
-import std.nbt.{Tag}
 
 /// Handles a call. True where the server is to leave it at that.
 pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
@@ -285,7 +283,7 @@ pub fn use_own_block(w: mut World, u: Use) -> i32 {
 /// `useOn` of one of the mod's items, and placing its block.
 pub fn use_item_on(w: mut World, u: Use) -> i32 {
     if u.stack.is_empty() or cooling(w, u.player, u.stack.item) { return PASS }
-    if u.player != 0 and not may_build(w, u.player) and not placed_on(mut w, u) { return PASS }
+    if u.player != 0 and not may_build(w, u.player) and not may_use(w, u.player, u.pos, u.stack) { return PASS }
     if let f = w.items[usize(u.stack.item)].use_on {
         let result = f(mut w, u)
         if result != PASS { return result }
@@ -295,35 +293,6 @@ pub fn use_item_on(w: mut World, u: Use) -> i32 {
         if placed_here(block) or w.blocks[usize(block)].placement != none { return place_item(mut w, u) }
     }
     return PASS
-}
-
-// `canPlaceOnBlockInAdventureMode`: whether what's in hand says it may be used on the block. One that asks
-// for more than the block and its state is taken to say no.
-fn placed_on(w: mut World, u: Use) -> bool {
-    let asked = full_component(mut w, u.stack, "minecraft:can_place_on") else return false
-    let all = if let Tag.List(list) = asked { list.copy() } else { [asked.copy()] }
-    for t in all {
-        let one = Nbt.of(t.copy())
-        if one.has("nbt") or one.has("components") or one.has("predicates") { continue }
-        if let blocks = one.get("blocks") { if not names_block(mut w, blocks, block_of(u.state)) { continue } }
-        let values = named_values(u.state)
-        var fits = true
-        for (name, value) in one.compound("state").tags {
-            if not values.any(|v| v.0 == name and some(v.1.copy()) == value.as_str()) { fits = false }
-        }
-        if fits { return true }
-    }
-    return false
-}
-
-fn names_block(w: mut World, blocks: Tag, block: u32) -> bool {
-    if let Tag.List(list) = blocks {
-        for one in list { if names_block(mut w, one, block) { return true } }
-        return false
-    }
-    let name = blocks.as_str() else return false
-    if name.starts_with("#") { return tagged(mut w, "minecraft:block", name[1..].copy(), block) }
-    return block_named(name) == some(block)
 }
 
 // After a player broke a block and, where they're not in creative mode, the tool was worn.
@@ -357,6 +326,7 @@ fn entity_callback(w: mut World, kind: u32, input: List<u8>) -> bool {
             ok(n) => n,
             err(_) => String(),
         }
+        w.hit_by = c.direct
         return f(mut w, l, c.entity, name, c.amount, c.attacker)
     }
     return false

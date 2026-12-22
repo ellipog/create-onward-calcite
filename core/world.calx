@@ -1142,6 +1142,8 @@ pub struct TrainClass {
 pub struct Links {
     /// `core.acts.block_act`: the callback's bit, its input, whether the server waits for an answer.
     pub block_act: (fn(mut World, u32, List<u8>, bool) -> bool)? = none
+    /// What a recipe of the mod's for crafting grids makes of a grid's slots, by the recipe's ID.
+    pub crafted: (fn(mut World, String, List<Stack>) -> Stack)? = none
     /// `core.values.passes` and `passes_fluid`: whether what's set on a block lets a stack through.
     pub passes: (fn(mut World, Be, Stack) -> bool)? = none
     pub passes_fluid: (fn(mut World, Be, Fluid) -> bool)? = none
@@ -1398,6 +1400,8 @@ pub struct World {
     pub ticks: i64
     /// `/tick freeze`: nothing turns, also in the ticks `/tick step` lets go by.
     pub frozen: bool = false
+    /// What dealt the blow the server asks an entity of the mod's about, `getDirectEntity`, or 0.
+    pub hit_by: u64 = 0
     pub seed: u64
     /// The last number given to something that needs one of its own till the server stops.
     pub next_id: u64

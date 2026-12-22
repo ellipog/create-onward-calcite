@@ -7,12 +7,12 @@ import core.assist.{with_water}
 import core.bytes.{Reader, Writer}
 import core.effects.{clip, sound_at, sound_named}
 import core.entity.{pop}
-import core.level.{UPDATE_ALL, break_block, changed, notify, place_of, send, set_block, state}
+import core.level.{UPDATE_ALL, break_block, changed, host, is_virtual, notify, place_of, send, set_block, state}
 import core.menu.{MENU_FACTORY_PANEL_SET_ITEM, add_ghosts, add_player_slots, new_menu, open_menu}
 import core.nbt.{Nbt, Uuid}
 import core.placing.{break_sound, place_at, place_sound, place_sound_at, place_use}
 import core.player.{creative, eyes_of, facing, give, hint, hold, player as player_now, view}
-import core.pos.{Pos, Vec3, X, Y, opposite}
+import core.pos.{Pos, Vec3, X, Y, Z, axis_of, opposite}
 import core.sounds.{DENY}
 import core.stack.{component_nbt, unstream, with_component}
 import core.state.{AIR, block_of, collision, default_state, get, is_air, on, with}
@@ -31,6 +31,7 @@ import packages.gauges.{board_at, check_redstone, connect, destroy_gauge, disabl
 import packages.network.{BLOCK_DATA, is_tuned, linked_item, network_from, new_network, use_linked}
 import redstone.blocks.{all_sides, away, hang, one_side}
 import redstone.panels.{PANEL_SLOTS}
+import std.bytes.{put_f32_le}
 
 pub fn register(w: mut World) {
     w.blocks[usize(blocks.FACTORY_GAUGE)] = BlockClass {
@@ -73,26 +74,47 @@ pub fn register(w: mut World) {
 
 // The block
 
-/// `getTargetedSlot`: the slot a point on a block of a state is closest to.
-pub fn slot_at(p: Pos, s: u32, at: Vec3) -> usize {
-    let local = at - p.corner()
+// The middle of a slot, `up` from what the block's on.
+fn slot_middle(s: u32, slot: usize, up: f64) -> Vec3 {
     let face = get(s, props.FACE)
     // `getXRot` and `getYRot`
     let about_x = if face == props.FACE_CEILING { 90.0 } else if face == props.FACE_FLOOR { -90.0 } else { 0.0 }
     let d = get(s, props.FACING)
     let side = if d == 2 { 180.0 } else if d == 4 { -90.0 } else if d == 5 { -270.0 } else { 0.0 }
     let about_y = side + (if face == props.FACE_CEILING { 180.0 } else { 0.0 })
+    let v = Vec3 { x: if slot % 2 == 0 { 0.75 } else { 0.25 }, y: up, z: if slot < 2 { 0.75 } else { 0.25 } }
+    return v.rotated_centered(180.0, Y).rotated_centered(about_x + 90.0, X).rotated_centered(about_y, Y)
+}
+
+/// `getTargetedSlot`: the slot a point on a block of a state is closest to.
+pub fn slot_at(p: Pos, s: u32, at: Vec3) -> usize {
+    let local = at - p.corner()
     var best = 2usize
     var least = f64.MAX
     for slot in 0..4usize {
-        let v = Vec3 { x: if slot % 2 == 0 { 0.75 } else { 0.25 }, y: 0.0, z: if slot < 2 { 0.75 } else { 0.25 } }
-        let turned = v.rotated_centered(180.0, Y).rotated_centered(about_x + 90.0, X).rotated_centered(about_y, Y)
-        let far = turned.distance_squared(local)
+        let far = slot_middle(s, slot, 0.0).distance_squared(local)
         if far > least { continue }
         least = far
         best = slot
     }
     return best
+}
+
+// `getShape`: the server is told where each of its gauges is, which is what can be looked at. `lastShape`
+// is the server's then.
+fn show_shape(w: World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    if is_virtual(l) or block_of(s) != blocks.FACTORY_GAUGE { return }
+    let axis = axis_of(away(s))
+    let half = Vec3 { x: if axis == X { 1.0 } else { 4.0 }, y: if axis == Y { 1.0 } else { 4.0 }, z: if axis == Z { 1.0 } else { 4.0 } }
+    var boxes = List<u8>()
+    for slot in 0..4usize {
+        if not w.packages.boards.at[w.bes[be].data].panels[slot].active { continue }
+        let v = slot_middle(s, slot, 1.0 / 16.0) * 16.0
+        for end in [v - half, v + half] { for n in [end.x, end.y, end.z] { put_f32_le(mut boxes, f32.nearest(n)) } }
+    }
+    if let err(x) = w.ctx.live_block_boxes(host(w, l), p.x, p.y, p.z, boxes, true) { w.failed("live_block_boxes", x) }
 }
 
 // The slot of the block at a position that someone looks at.
@@ -255,6 +277,7 @@ fn add_gauge(w: mut World, be: Be, slot: usize, freq: Uuid?) -> bool {
     w.packages.boards.at[i].panels[slot].active = true
     if let given = freq { w.packages.boards.at[i].panels[slot].network = given }
     w.packages.boards.at[i].redraw = true
+    show_shape(w, be)
     notify(mut w, be)
     let (l, p) = place_of(w, be)
     if count_active(w, be) > 1 { place_sound(mut w, l, p, blocks.FACTORY_GAUGE) }
@@ -267,6 +290,7 @@ fn remove_gauge(w: mut World, be: Be, slot: usize) -> bool {
     if not w.packages.boards.at[i].panels[slot].active { return false }
     disable(mut w, be, slot)
     w.packages.boards.at[i].redraw = true
+    show_shape(w, be)
     let (l, p) = place_of(w, be)
     if count_active(w, be) > 0 { break_sound(mut w, l, p, blocks.FACTORY_GAUGE) }
     return true
@@ -319,6 +343,7 @@ fn write(w: World, be: Be, n: mut Nbt, client: bool) {
 fn read(w: mut World, be: Be, n: Nbt, client: bool) {
     for slot in 0..4usize { read_gauge(mut w, be, slot, n, client) }
     w.packages.boards.at[w.bes[be].data].restocker = n.bool("Restocker")
+    show_shape(w, be)
 }
 
 fn write_safe(w: World, be: Be, n: mut Nbt) { for slot in 0..4usize { write_gauge_safe(w, be, slot, mut n) } }

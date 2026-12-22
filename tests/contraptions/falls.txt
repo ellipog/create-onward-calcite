@@ -1,0 +1,27 @@
+# A seat takes half of a fall away and a sail all of it, from mobs and players alike.
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+setblock 0 -60 0 minecraft:stone
+setblock 4 -60 0 create:white_seat
+setblock 8 -60 0 create:white_sail[facing=up]
+setblock 12 -60 0 create:sail_frame[facing=up]
+summon minecraft:sheep 0.5 -49 0.5 {Tags:["stone"],NoAI:0b}
+summon minecraft:sheep 4.5 -49 0.5 {Tags:["seat"]}
+summon minecraft:sheep 8.5 -49 0.5 {Tags:["sail"]}
+summon minecraft:sheep 12.5 -49 0.5 {Tags:["frame"]}
+tick 40
+data get entity @e[tag=stone,limit=1] Health
+expect 1.0f
+data get entity @e[tag=seat,limit=1] Health
+expect 6.0f
+data get entity @e[tag=sail,limit=1] Health
+expect 8.0f
+data get entity @e[tag=frame,limit=1] Health
+expect 1.0f
+join Ada
+gamemode survival Ada
+tp Ada 8.5 -49 0.5
+tick 40
+data get entity Ada Health
+expect 20.0f

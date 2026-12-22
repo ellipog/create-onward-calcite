@@ -48,6 +48,20 @@ use 1 79 1 up
 tick 1
 execute if block 1 79 1 minecraft:weathered_copper
 expect Test passed
+# What the block has in its data counts too.
+fill 3 79 -3 4 79 -3 minecraft:barrel
+data merge block 4 79 -3 {CustomName:"mine"}
+item replace entity Ada hotbar.3 with create:andesite_casing[can_place_on={blocks:"minecraft:barrel",nbt:{CustomName:"mine"}}]
+slot 3
+tick 2
+use 3 79 -3 up
+use 4 79 -3 up
+tick 1
+execute if block 3 80 -3 minecraft:air
+expect Test passed
+execute if block 4 80 -3 create:andesite_casing
+expect Test passed
+fill 3 79 -3 4 80 -3 minecraft:stone
 # Nor are they helped to put one beside another.
 setblock 3 80 3 create:shaft[axis=x]
 setblock 3 80 1 create:cogwheel[axis=y]

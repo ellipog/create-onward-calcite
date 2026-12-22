@@ -20,7 +20,6 @@ import kinetics.blocks.{looking, mirror, turn}
 pub fn register(w: mut World) {
     for b in blocks.SAIL_FRAME..=blocks.BLACK_SAIL {
         w.blocks[usize(b)] = BlockClass { placement: some(place), use_item: some(use_sail), wrenchable: true, rotated: some(rotated_facing), turned: some(turn), mirrored: some(mirror) }
-        if b != blocks.SAIL_FRAME { w.blocks[usize(b)].fall_on = some(soften) }
         if b > blocks.WHITE_SAIL { w.blocks[usize(b)].picked = some(picked) }
     }
 }
@@ -30,11 +29,6 @@ fn is_sail(s: u32) -> bool { return block_of(s) >= blocks.SAIL_FRAME and block_o
 fn place(w: mut World, u: Use) -> u32 {
     w.same()
     return with(default_of(u), props.FACING, opposite(looking(u)))
-}
-
-fn soften(w: mut World, _l: usize, _p: Pos, _s: u32, _e: u64, _far: f64) -> bool {
-    w.same()
-    return true
 }
 
 // `getCloneItemStack`: only the white one has an item.

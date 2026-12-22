@@ -1,0 +1,46 @@
+/// `ItemCopyingRecipe`: filters, schedules and clipboards that are set, copied onto ones that aren't.
+module crafting.copying
+
+import core.stack.{full_component, without_component}
+import core.types.{EMPTY, Stack}
+import core.world.{World}
+import gen.items
+
+pub fn register(w: mut World) { w.links.crafted = some(crafted) }
+
+// What a grid's slots make by a recipe with an ID of the mod's, row by row, `EMPTY` for nothing.
+fn crafted(w: mut World, _recipe: String, slots: List<Stack>) -> Stack {
+    var from = EMPTY
+    var found = false
+    for s in slots {
+        if s.is_empty() { continue }
+        let id = copied_component(s) else return EMPTY
+        if full_component(mut w, s, id) == none { continue }
+        from = s
+        found = true
+        break
+    }
+    if not found { return EMPTY }
+    var blank = 0
+    var written = 0
+    for s in slots {
+        if s.is_empty() { continue }
+        let id = copied_component(s) else return EMPTY
+        if s.item != from.item { return EMPTY }
+        if full_component(mut w, s, id) == none { blank += 1 } else { written += 1 }
+    }
+    if written != 1 or blank == 0 { return EMPTY }
+    let plain = without_component(mut w, from, "minecraft:enchantments")
+    return without_component(mut w, plain, "minecraft:stored_enchantments").of_count(blank + 1)
+}
+
+// `getComponentType` of an item that `SupportsItemCopying`: what's copied is copied with the rest, this
+// says whether there's something to copy.
+fn copied_component(s: Stack) -> str? {
+    if s.item == items.FILTER { return some("create:filter_items") }
+    if s.item == items.ATTRIBUTE_FILTER { return some("create:attribute_filter_matched_attributes") }
+    if s.item == items.PACKAGE_FILTER { return some("create:package_address") }
+    if s.item == items.SCHEDULE { return some("create:train_schedule") }
+    if s.item == items.CLIPBOARD { return some("create:clipboard_content") }
+    return none
+}

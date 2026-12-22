@@ -4,6 +4,7 @@ module crafting.area
 import core.world.{World}
 import crafting.connected
 import crafting.arm
+import crafting.copying
 import crafting.crafter
 import crafting.deployer
 import crafting.handler
@@ -13,6 +14,7 @@ pub fn register(w: mut World) {
     crafter.register(mut w)
     connected.register(mut w)
     arm.register(mut w)
+    copying.register(mut w)
     handler.register(mut w)
     deployer.register(mut w)
     moving_deployer.register(mut w)

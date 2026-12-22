@@ -1,0 +1,29 @@
+# What packages meet in the world: cactuses and berries take them apart, fire burns the ones that aren't
+# from the Nether, and an arrow goes on only if it pierces.
+gamerule random_tick_speed 0
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+setblock 2 -61 2 minecraft:sand
+setblock 2 -60 2 minecraft:cactus
+summon create:package 2.5 -57 2.5 {Tags:["cactus"],Box:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:dirt",count:5}}]}}}
+tick 40
+execute if entity @e[tag=cactus]
+expect Test failed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:dirt"}}]
+expect Test passed
+setblock 6 -60 2 minecraft:campfire
+summon create:package 6.5 -58 2.5 {Tags:["fire"],Box:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:cobblestone",count:5}}]}}}
+tick 20
+data get entity @e[tag=fire,limit=1] Fire
+expect-not 0s
+tick 1200
+execute if entity @e[tag=fire]
+expect Test failed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:cobblestone"}}]
+expect Test passed
+setblock 10 -60 2 minecraft:slime_block
+summon create:package 10.5 -56 2.5 {Tags:["slime"],Box:{id:"create:cardboard_package_12x12",count:1}}
+tick 100
+execute if entity @e[tag=slime]
+expect Test passed

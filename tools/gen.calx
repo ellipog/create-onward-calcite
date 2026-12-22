@@ -554,6 +554,7 @@ fn definitions(root: Json, out: mut Out) ! Error {
     // Components before items, whose defaults name them.
     let tables = parse_snbt((try fs.read_text("tools/definitions.snbt")) ?? panic("run this in the repo"))!
     let shared = compound(tables, "shared")
+    let predicates = compound(tables, "predicates")
     for (registry, key) in [("data_component_type", "codec"), ("particle_type", "codec"), ("entity_type", "")] {
         let given = compound(tables, registry)
         for (id, _) in entries_of(registries["minecraft:{registry}"].copy()) {
@@ -563,14 +564,18 @@ fn definitions(root: Json, out: mut Out) ! Error {
             let value = resolve(given[name], shared)
             var m = LinkedMap<String, Tag>()
             if key.is_empty() { m = entity_definition(root, id, value) } else { m.insert(String(key), value) }
+            if registry == "data_component_type" and predicates.contains(name) { m.insert("predicate", predicates[name].copy()) }
             define(mut bytes, registry, id, Tag.Compound(m))
             count += 1
         }
     }
-    // The server passes over the recipes of these types, and leaves them to the plugin.
+    // The server passes over the recipes of these types, and leaves them to the plugin. It asks what the
+    // one for crafting grids makes.
     for (id, _) in entries_of(registries["minecraft:recipe_serializer"].copy()) {
         if not id.starts_with("create:") { continue }
-        define(mut bytes, "recipe_serializer", id, Tag.Compound(LinkedMap<String, Tag>()))
+        var m = LinkedMap<String, Tag>()
+        if id == "create:item_copying" { m.insert("crafting", Tag.Byte(1)) }
+        define(mut bytes, "recipe_serializer", id, Tag.Compound(m))
         count += 1
     }
     for f in array(root, "fluids") {
@@ -765,8 +770,8 @@ fn asked_by(asked: List<(String, String, String)>, registry: str, id: String) ->
 }
 
 // What the port's class has and the callback that stands for it.
-const ASKED_FOR: [(str, str, str); 16] = [
-    ("block", "entityInside", "inside"), ("block", "EntityControlBlock", "land"), ("block", "stepOn", "step_on"), ("block", "fallOn", "fall_on"),
+const ASKED_FOR: [(str, str, str); 15] = [
+    ("block", "entityInside", "inside"), ("block", "EntityControlBlock", "land"), ("block", "stepOn", "step_on"),
     ("block", "onProjectileHit", "projectile"), ("block", "onHit", "projectile"), ("block", "MinecartPassBlock", "minecart"),
     ("block", "NeighborChangeListeningBlock", "neighbor_changed_entity"), ("block", "playerWillDestroy", "before_break"),
     ("block", "BreakControlBlock", "before_break"), ("block", "getDrops", "drops"), ("item", "onUseTick", "use_tick"),
@@ -855,6 +860,8 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     // Their `BlockSetType`s open by hand and by a wind charge.
     if class.ends_with(".SlidingDoorBlock") { m.insert("door", Tag.String("wooden")) }
     if class.ends_with(".TrainTrapdoorBlock") { m.insert("door", Tag.String("trapdoor")) }
+    // Its outline is what its gauges have, which the plugin gives the server for each.
+    if class.ends_with(".FactoryPanelBlock") { m.insert("own_shape", Tag.Byte(1)) }
     // `CopycatBlockEntity.write`.
     if class.ends_with(".CopycatStepBlock") or class.ends_with(".CopycatPanelBlock") { m.insert("counts_as", Tag.String("Material")) }
     // The states' own settings, each with the fewest properties that tell it apart.

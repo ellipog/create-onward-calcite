@@ -13,7 +13,7 @@ import contraptions.storage.{store_of, tick_store, use_storage}
 import contraptions.transform.{apply_point, apply_pos, write_transform}
 import core.bytes.{Reader, Writer}
 import core.effects.{clip, sound_at}
-import core.entity.{announce, entity, eyes, feet, keep, kept, place, remove, ride, riders, set_box, spawn}
+import core.entity.{announce, entity, eyes, feet, keep, kept, place, remove, ride, riders, set_box, spawn, swing}
 import core.level.{be_at, loaded as is_loaded}
 import core.menu.{close_menu}
 import core.nbt.{Nbt}
@@ -504,7 +504,7 @@ fn interacted(w: mut World, player: u64, bytes: List<u8>) {
     let eye = eyes_of(w, player)
     if eye.distance(eyes(e)) > 128.0 or clip(w, l, eye, eyes(e)).hit != 0 { far -= 3.0 }
     if feet_of(w, player).distance_squared(w.contraptions.movers[m].at) > far * far { return }
-    _ = use_at(mut w, m, player, p, hand)
+    if use_at(mut w, m, player, p, hand) { swing(w, now.entity, hand, true) }
 }
 
 /// `handlePlayerInteraction`: a player uses the block at a place on a contraption.

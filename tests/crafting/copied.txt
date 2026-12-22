@@ -1,0 +1,55 @@
+# A filter that's set is copied onto others in a crafting grid: `ItemCopyingRecipe`.
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+setblock 2 -60 2 minecraft:chest
+setblock 2 -59 2 minecraft:crafter[orientation=down_south]
+item replace block 2 -59 2 container.0 with create:filter[create:filter_items=[{slot:0,item:{id:"minecraft:stone",count:1}}],enchantments={"minecraft:sharpness":2}]
+item replace block 2 -59 2 container.1 with create:filter
+item replace block 2 -59 2 container.4 with create:filter
+setblock 3 -59 2 minecraft:redstone_block
+tick 10
+data get block 2 -60 2
+expect create:filter
+expect minecraft:stone
+expect count: 3
+expect-not sharpness
+setblock 3 -59 2 minecraft:air
+tick 5
+# Not onto one that's set itself, nor with something else beside it.
+setblock 2 -60 2 minecraft:air
+setblock 2 -60 2 minecraft:chest
+item replace block 2 -59 2 container.0 with create:filter[create:filter_items=[{slot:0,item:{id:"minecraft:stone",count:1}}]]
+item replace block 2 -59 2 container.1 with create:filter[create:filter_items=[{slot:0,item:{id:"minecraft:dirt",count:1}}]]
+item replace block 2 -59 2 container.4 with create:filter
+setblock 3 -59 2 minecraft:redstone_block
+tick 10
+data get block 2 -60 2
+expect-not create:filter
+setblock 3 -59 2 minecraft:air
+tick 5
+item replace block 2 -59 2 container.1 with create:schedule
+setblock 3 -59 2 minecraft:redstone_block
+tick 10
+data get block 2 -60 2
+expect-not create:filter
+setblock 3 -59 2 minecraft:air
+tick 5
+# A mechanical crafter does it as well.
+setblock 0 -59 6 create:creative_motor[facing=north]
+setblock 0 -59 5 create:cogwheel[axis=z]
+setblock 0 -60 5 create:mechanical_crafter[facing=north,pointing=left]
+setblock 1 -60 5 create:mechanical_crafter[facing=north,pointing=left]
+setblock 2 -60 5 minecraft:chest
+join Steve
+gamemode survival Steve
+tick 5
+item replace entity Steve weapon.mainhand with create:package_filter[create:package_address="home"]
+use 0 -60 5 north
+item replace entity Steve weapon.mainhand with create:package_filter
+use 1 -60 5 north
+tick 400
+data get block 2 -60 5
+expect create:package_filter
+expect home
+expect count: 2

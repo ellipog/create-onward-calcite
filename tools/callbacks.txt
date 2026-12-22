@@ -9,10 +9,8 @@ block land: white_seat orange_seat magenta_seat light_blue_seat yellow_seat lime
     light_gray_seat cyan_seat purple_seat blue_seat brown_seat green_seat red_seat black_seat item_drain belt millstone
     mechanical_saw chute smart_chute depot weighted_ejector basin track_station
 block step_on: sticker
-block fall_on: white_seat orange_seat magenta_seat light_blue_seat yellow_seat lime_seat pink_seat gray_seat
-    light_gray_seat cyan_seat purple_seat blue_seat brown_seat green_seat red_seat black_seat white_sail orange_sail
-    magenta_sail light_blue_sail yellow_sail lime_sail pink_sail gray_sail light_gray_sail cyan_sail purple_sail
-    blue_sail brown_sail green_sail red_sail black_sail sail_frame sticker weighted_ejector copycat_step copycat_panel
+# How much a fall onto seats and sails hurts is in their definitions, and a copycat counts as its material.
+block fall_on: sticker
 block projectile: peculiar_bell haunted_bell
 block minecart: cart_assembler controller_rail
 block neighbor_changed_entity: packager repackager

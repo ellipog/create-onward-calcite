@@ -86,7 +86,7 @@
     package: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "health", codec: "float", default: 5.0f}
     ]},
-    crafting_blueprint: {callbacks: ["tick", "physics", "interact", "hurt"], data: [
+    crafting_blueprint: {attached: 1b, pick_item: "create:crafting_blueprint", callbacks: ["tick", "physics", "interact", "hurt"], data: [
       {name: "direction", codec: "varint", default: 3},
       {name: "recipes", codec: "nbt", default: {}}
     ]}
@@ -243,5 +243,8 @@
     clipboard_read_only: "unit",
     clipboard_copied_values: "nbt",
     clipboard_previously_opened_page: "int"
+  },
+  predicates: {
+    clipboard_content: {id: "create:clipboard_type", field: "type", default: "empty"}
   }
 }

@@ -5,7 +5,7 @@ module core.player
 import calcite.{Connection, LivePlayer, Player, REGISTRY_SOUND_EVENT, SOUND_SOURCE_PLAYERS, STATUS_WRONG_SCOPE, Uuid as HostUuid, Vec3 as HostVec}
 import core.effects.{sound_named}
 import core.entity.{IS_PLAYER, entity, handles, spawn_item}
-import core.level.{host, level_of}
+import core.level.{host, is_virtual, level_of}
 import core.nbt.{NIL, Nbt, Uuid}
 import core.pos.{Pos, Vec3}
 import core.stack.{damaged, enchantment, has_component, item_name, max_count, max_damage, pack, unpack, unpack_all}
@@ -119,9 +119,21 @@ pub fn game_master(w: World, p: u64) -> bool {
 pub fn may_build(w: World, p: u64) -> bool { return flag(w, p, MAY_BUILD) }
 
 /// `Level.mayInteract`: outside the spawn's protection, or they're an operator, and within the world border.
+/// A stand-in is as its owner is, whether they're there or not.
 pub fn may_change(w: World, p: u64, at: Pos) -> bool {
-    if is_stand_in(p) { return true }
+    if is_stand_in(p) {
+        let one = w.stand_ins.at[stand_in(p)].copy()
+        if is_virtual(one.level) { return true }
+        return if let ok(may) = w.ctx.live_may_build_as(host(w, one.level), HostUuid { most: one.uuid.most, least: one.uuid.least }, at.x, at.y, at.z) { may != 0 } else { false }
+    }
     return if let ok(may) = w.ctx.live_may_build(Player { raw: p }, at.x, at.y, at.z) { may != 0 } else { false }
+}
+
+/// `mayUseItemAt` with the block it's used on: anyone who may build may, and in adventure mode where the
+/// stack's `can_place_on` has the block.
+pub fn may_use(w: World, p: u64, on: Pos, s: Stack) -> bool {
+    if is_stand_in(p) { return true }
+    return if let ok(may) = w.ctx.live_may_use(Player { raw: p }, on.x, on.y, on.z, pack(w, s), false) { may != 0 } else { false }
 }
 
 pub fn spectator(w: World, p: u64) -> bool { return if let now = player(w, p) { now.game_mode == 3 } else { false } }

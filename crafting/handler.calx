@@ -11,7 +11,7 @@ import core.flow.{is_full_source}
 import core.level.{UPDATE_ALL, be_at, host, remove_block, set_block, state}
 import core.nbt.{NIL, Nbt}
 import core.placing.{sounds_of}
-import core.player.{drop_stand_in, give, give_in_hand, hold, is_gone, is_stand_in, level_with, new_stand_in, stand_in, wear}
+import core.player.{drop_stand_in, give, give_in_hand, hold, is_gone, is_stand_in, level_with, may_change, new_stand_in, stand_in, wear}
 import core.pos.{Aabb, Pos, UP, Vec3, nearest_direction, opposite}
 import core.recipes.{RECIPE_POLISHING, assemble, recipe_for}
 import core.sounds
@@ -228,6 +228,7 @@ fn interact(w: mut World, p: u64, e: LiveEntity, at: Pos) -> bool {
 
 fn punch_block(w: mut World, u: Use) {
     let (p, l, at) = (u.player, u.level, u.pos)
+    if not may_change(w, p, at) { return }
     let i = stand_in(p)
     if outline(u.state).is_empty() {
         w.stand_ins.at[i].breaking = none

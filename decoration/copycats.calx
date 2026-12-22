@@ -3,11 +3,11 @@
 /// bars, which only turn.
 module decoration.copycats
 
-import calcite.{SOUND_SOURCE_BLOCKS, SOUND_SOURCE_NEUTRAL, SOUND_SOURCE_PLAYERS}
+import calcite.{SOUND_SOURCE_BLOCKS}
 import contraptions.transform.{apply_state}
 import core.assist.{by_distance, default_of, place_offer, pole_offer, sides_off, with_water}
 import core.effects.{break_effects, sound_named}
-import core.entity.{IS_PLAYER, entity, entity_event, fall_damage, feet, is, pop}
+import core.entity.{pop}
 import core.level.{be_at, be_of, changed, notify, place_of, set_block, state}
 import core.nbt.{Nbt}
 import core.placing.{sounds_of}
@@ -32,7 +32,6 @@ pub fn register(w: mut World) {
         wrench: some(strip),
         sneak_wrench: some(strip_and_take),
         before_break: some(broken),
-        fall_on: some(fell_on),
         needs: some(needs),
     }
     var panel = shared
@@ -216,22 +215,6 @@ fn strip_and_take(w: mut World, u: Use) -> i32 {
 fn broken(w: mut World, l: usize, p: Pos, _: u32, player: u64) {
     if not creative(w, player) { return }
     if let be = be_at(w, l, p) { set_item(mut w, be, EMPTY) }
-}
-
-// `fallOn`: as falling on the material is.
-fn fell_on(w: mut World, l: usize, p: Pos, _: u32, e: u64, far: f64) -> bool {
-    w.same()
-    let b = block_of(material_at(w, l, p))
-    if b == vanilla_blocks.SLIME_BLOCK { return true }
-    if b == vanilla_blocks.HAY_BLOCK { _ = fall_damage(w, e, far, 0.2) }
-    if b == vanilla_blocks.HONEY_BLOCK {
-        let it = entity(w, e) else return true
-        let source = if is(it, IS_PLAYER) { SOUND_SOURCE_PLAYERS } else { SOUND_SOURCE_NEUTRAL }
-        sound_named(w, l, feet(it), "minecraft:block.honey_block.slide", source)
-        entity_event(w, e, 54)
-        if fall_damage(w, e, far, 0.2) { sound_named(w, l, feet(it), "minecraft:block.honey_block.fall", source, 0.5, 0.75) }
-    }
-    return b == vanilla_blocks.HAY_BLOCK or b == vanilla_blocks.HONEY_BLOCK
 }
 
 // The block entity

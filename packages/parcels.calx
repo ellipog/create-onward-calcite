@@ -2,7 +2,7 @@
 /// counts the ticks of the mod's entities, so how a living entity falls, burns and gets pushed is here too.
 module packages.parcels
 
-import calcite.{LIVE_FIELD_BODY_YAW, LIVE_FIELD_FIRE_IMMUNE, LIVE_FIELD_FIRE_TICKS, LIVE_FIELD_HEAD_YAW, LIVE_FIELD_NO_PHYSICS, LIVE_FIELD_ON_GROUND, LiveEntity, REGISTRY_DAMAGE_TYPE, SOUND_SOURCE_NEUTRAL, SOUND_SOURCE_PLAYERS}
+import calcite.{Entity, LIVE_FIELD_BODY_YAW, LIVE_FIELD_FIRE_IMMUNE, LIVE_FIELD_FIRE_TICKS, LIVE_FIELD_HEAD_YAW, LIVE_FIELD_NEEDS_SYNC, LIVE_FIELD_NO_PHYSICS, LIVE_FIELD_ON_GROUND, LiveEntity, REGISTRY_DAMAGE_TYPE, SOUND_SOURCE_NEUTRAL, SOUND_SOURCE_PLAYERS}
 import core.bytes.{Writer}
 import core.effects.{conditions, sound_at, sound_named}
 import core.entity.{GONE, IS_LIVING, HAS_RIDERS, IS_PLAYER, ON_FIRE, ON_GROUND, OWN, PUSHABLE, SPECTATOR, block_pos, bounds, entities_in, entity, feet, is, item_of, keep, kept, kind, motion, move_by, place, put_at, read, remove, riders, set_box, set_field, set_motion, set_synced, spawn, spawn_item, watchers}
@@ -16,6 +16,7 @@ import core.state.{SUFFOCATING, block_of, collision, flag, fluid, friction, get,
 import core.types.{EMPTY, Stack}
 import core.world.{EntityClass, ItemClass, PASS, SUCCESS, Use, Using, World}
 import data.packages.{Parcel}
+import std.bytes.{u32_le}
 import gen.entity_types
 import gen.fluids
 import gen.items
@@ -28,8 +29,6 @@ const GRAVITY: f64 = 0.08
 const DRAG: f64 = 0.9800000190734863
 /// What it starts with, and what it's destroyed at: `takeDamage`.
 const HEALTH: f32 = 5.0
-/// `maxEntityCramming`, as it is unless someone changed it.
-const CRAMMING: usize = 24
 
 pub fn register(w: mut World) {
     w.entities[usize(entity_types.PACKAGE)] = EntityClass {
@@ -244,10 +243,9 @@ fn tick(w: mut World, l: usize, e: u64) {
     let before = bounds(now)
     if now.vehicle == 0 { travel(mut w, l, e, now) }
     let after = entity(w, e) else return
-    let through = before.union(bounds(after))
-    meet_blocks(mut w, l, e, through)
+    meet_blocks(mut w, l, e)
     if not w.packages.parcels.contains(e) or is(entity(w, e) ?? after, GONE) { return }
-    touch(mut w, l, e, through, bounds(after))
+    drown(mut w, l, e, before.union(bounds(after)))
     if not w.packages.parcels.contains(e) { return }
     push_others(mut w, l, e)
     for r in riders(w, e) {
@@ -301,25 +299,20 @@ fn lava_over(w: World, l: usize, b: Aabb) -> f64 {
     return most
 }
 
-// `applyEffectsFromBlocks`: what it stands on and what it's in act on it. The server does this for its own entities only,
-// so it's the mod's blocks that hear of it here.
-fn meet_blocks(w: mut World, l: usize, e: u64, through: Aabb) {
-    let now = entity(w, e) else return
-    if is(now, ON_GROUND) {
-        let p = Vec3 { x: now.x, y: now.y - 0.20000000298023224, z: now.z }.block()
-        let s = state(w, l, p)
-        if let f = w.blocks[usize(block_of(s))].step_on { f(mut w, l, p, s, e) }
+// `applyEffectsFromBlocks`: what it stands on and what it's in act on it. The server says what of that hurts it.
+fn meet_blocks(w: mut World, l: usize, e: u64) {
+    let hurts = match w.ctx.live_entity_effects(Entity { raw: e }, true) {
+        ok(bytes) => bytes,
+        err(x) => {
+            w.failed("live_entity_effects", x)
+            return
+        },
     }
-    for p in blocks_in(through.grown(-0.00001)) {
-        let s = state(w, l, p)
-        let f = w.blocks[usize(block_of(s))].inside else continue
-        if not w.packages.parcels.contains(e) or is(entity(w, e) ?? now, GONE) { return }
-        f(mut w, l, p, s, e)
-    }
+    for i in 0..hurts.len() / 8 { _ = hurt_by(mut w, l, e, u32_le(hurts, i * 8), false, 0, 0) }
 }
 
-// `onInsideBlock`, and what lava does: `through` is where it's been since the last tick, `b` where it is.
-fn touch(w: mut World, l: usize, e: u64, through: Aabb, b: Aabb) {
+// `onInsideBlock`: `through` is where it's been since the last tick.
+fn drown(w: mut World, l: usize, e: u64, through: Aabb) {
     for p in blocks_in(through.grown(-0.00001)) {
         let s = state(w, l, p)
         if block_of(s) == vanilla_blocks.WATER or on(s, props.WATERLOGGED) {
@@ -327,10 +320,6 @@ fn touch(w: mut World, l: usize, e: u64, through: Aabb, b: Aabb) {
             return
         }
     }
-    let box = box_in(mut w, e)
-    if lava_over(w, l, b) <= 0.0 or resists(mut w, box) { return }
-    set_field(w, e, LIVE_FIELD_FIRE_TICKS, 300.0)
-    wear_down(mut w, l, e)
 }
 
 // `travel`, where nobody steers it.
@@ -386,6 +375,7 @@ fn step(w: mut World, l: usize, e: u64, now: LiveEntity, going: Vec3) -> (Vec3, 
     }
     set_motion(w, e, going)
     let went = move_by(w, e, by)
+    if going.length_squared() >= 0.01 { set_field(w, e, LIVE_FIELD_NEEDS_SYNC, 1.0) }
     let then = entity(w, e) else return none
     var after = motion(then)
     if by.x != going.x { after.x = 0.0 }
@@ -429,10 +419,11 @@ fn push_others(w: mut World, l: usize, e: u64) {
     let now = entity(w, e) else return
     let near = entities_in(w, l, bounds(now)).filter(|o| o.entity != e and o.flags & (SPECTATOR | GONE) == 0 and (is(o, PUSHABLE) or kind(o) == entity_types.PACKAGE))
     if near.is_empty() { return }
-    if near.len() > CRAMMING - 1 and w.random(4) == 0 {
+    let most = conditions(w, l).max_entity_cramming
+    if most > 0 and near.len() > usize.wrap(most - 1) and w.random(4) == 0 {
         var n = 0usize
         for o in near { if o.vehicle == 0 { n += 1 } }
-        if n > CRAMMING - 1 {
+        if n > usize.wrap(most - 1) {
             _ = hurt(mut w, l, e, "minecraft:cramming", 6.0, 0)
             return
         }
@@ -472,19 +463,25 @@ fn push_others(w: mut World, l: usize, e: u64) {
 
 fn damages(w: mut World, damage: u32, tag: str) -> bool { return tagged(mut w, "minecraft:damage_type", String(tag), damage) }
 
-// `hurtServer`. An arrow that pierces goes on through it in Java, which takes knowing what hit it.
 fn hurt(w: mut World, l: usize, e: u64, name: String, _amount: f32, by: u64) -> bool {
-    let p = w.packages.parcels.get(e) else return false
     let damage = match w.ctx.id_resolve(REGISTRY_DAMAGE_TYPE, name.copy()) {
         ok(id) => u32.wrap(id.raw & 0xFFFFFFFF),
         err(_) => 0u32,
     }
+    let direct = w.hit_by
+    w.hit_by = 0
+    return hurt_by(mut w, l, e, damage, name == "minecraft:in_wall", by, direct)
+}
+
+// `hurtServer`. An arrow that pierces goes on through it.
+fn hurt_by(w: mut World, l: usize, e: u64, damage: u32, walled: bool, by: u64, direct: u64) -> bool {
+    let p = w.packages.parcels.get(e) else return false
     if damages(mut w, damage, "minecraft:bypasses_invulnerability") {
         remove_box(mut w, e)
         return false
     }
     let now = entity(w, e) else return false
-    if name == "minecraft:in_wall" and (now.vehicle != 0 or p.delay < 20) { return false }
+    if walled and (now.vehicle != 0 or p.delay < 20) { return false }
     if damages(mut w, damage, "minecraft:is_fall") { return false }
     let burns = damages(mut w, damage, "minecraft:is_fire")
     if (burns and resists(mut w, p.box)) or read(w, e).bool("Invulnerable") { return false }
@@ -493,9 +490,11 @@ fn hurt(w: mut World, l: usize, e: u64, name: String, _amount: f32, by: u64) -> 
         return false
     }
     let player = if by == 0 { 0u64 } else { player_of(w, by) }
-    if player != 0 and not may_build(w, player) and not damages(mut w, damage, "minecraft:is_explosion") { return false }
+    let blast = damages(mut w, damage, "minecraft:is_explosion")
+    if player != 0 and not may_build(w, player) and not blast { return false }
+    let pierces = not blast and direct != 0 and read(w, direct).i32("PierceLevel") > 0
     destroy(mut w, l, e)
-    return false
+    return pierces
 }
 
 // `takeDamage` of a little fire.

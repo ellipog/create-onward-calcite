@@ -2,7 +2,7 @@
 module contraptions.seats
 
 import core.assist.{default_of, with_water}
-import core.entity.{IS_LIVING, IS_PLAYER, OWN, block_pos, entities_in, entity, fall_damage, held_by, is, kind, read, remove, ride, riders, seat, sit_pose, spawn, write}
+import core.entity.{IS_LIVING, IS_PLAYER, OWN, block_pos, entities_in, entity, held_by, is, kind, read, remove, ride, riders, seat, sit_pose, spawn, write}
 import core.level.{set_block, state}
 import core.nbt.{Uuid}
 import core.player.{body, creative, find_in, give, is_stand_in, sneaking, uuid}
@@ -18,7 +18,7 @@ import gen.vanilla_items
 import std.nbt.{Tag}
 
 pub fn register(w: mut World) {
-    for b in blocks.WHITE_SEAT..=blocks.BLACK_SEAT { w.blocks[usize(b)] = BlockClass { placement: some(place), use_item: some(use_seat), land: some(stood_on), fall_on: some(fell_on) } }
+    for b in blocks.WHITE_SEAT..=blocks.BLACK_SEAT { w.blocks[usize(b)] = BlockClass { placement: some(place), use_item: some(use_seat), land: some(stood_on) } }
     w.entities[usize(entity_types.SEAT)] = EntityClass { tick: some(tick_seat), left: some(got_off) }
 }
 
@@ -63,13 +63,6 @@ fn stood_on(w: mut World, l: usize, _p: Pos, s: u32, e: u64) {
     let p = block_pos(now)
     if not may_sit(mut w, now) or block_of(state(w, l, p)) != block_of(s) or seat_at(w, l, p) != none or is_leashed(w, e) { return }
     sit_down(w, l, p, e)
-}
-
-// `fallOn`: it counts as half as far.
-fn fell_on(w: mut World, _l: usize, _p: Pos, _s: u32, e: u64, far: f64) -> bool {
-    w.same()
-    _ = fall_damage(w, e, far * 0.5, 1.0)
-    return true
 }
 
 /// The seat entity on a block, none where nobody sits there: `isSeatOccupied`.
