@@ -13,7 +13,7 @@ import contraptions.storage.{store_of, tick_store, use_storage}
 import contraptions.transform.{apply_point, apply_pos, write_transform}
 import core.bytes.{Reader, Writer}
 import core.effects.{clip, sound_at}
-import core.entity.{entity, eyes, feet, keep, kept, place, remove, ride, riders, set_box, spawn}
+import core.entity.{announce, entity, eyes, feet, kept, place, remove, ride, riders, set_box, spawn}
 import core.level.{be_at, loaded as is_loaded}
 import core.menu.{close_menu}
 import core.nbt.{Nbt}
@@ -28,8 +28,6 @@ import gen.items
 
 /// `ContraptionSyncLimiting.LIMIT`.
 const MOST_SENT: usize = 1048576 - 20000
-/// How many ticks go between two times it's kept with its entity, besides when it's saved.
-const KEPT_EVERY: i32 = 20
 
 const TYPES: [u32; 4] = [entity_types.STATIONARY_CONTRAPTION, entity_types.CONTRAPTION, entity_types.GANTRY_CONTRAPTION, entity_types.CARRIAGE_CONTRAPTION]
 
@@ -50,7 +48,6 @@ pub fn register(w: mut World) {
     w.moving_kinds[usize(CONTROLLED)].write = some(write_controlled)
     w.moving_kinds[usize(CONTROLLED)].read = some(read_controlled)
     w.hooks.level_tick.push(level_done)
-    w.hooks.saved.push(keep_all)
     w.packets.insert("create:contraption_interact", interacted)
 }
 
@@ -114,7 +111,7 @@ pub fn add_to_level(w: mut World, m: Mover) -> bool {
     found(mut w, m, e)
     fit_box(w, m)
     show_all(w, m)
-    keep_now(mut w, m)
+    announce(mut w, l, e)
     return true
 }
 
@@ -210,24 +207,11 @@ pub fn write_mover(w: mut World, m: Mover, client: bool) -> Nbt {
     return n
 }
 
+// `CarriageContraptionEntity.shouldBeSaved`: never.
 fn saved_data(w: mut World, _l: usize, e: u64) -> Nbt? {
     let m = mover_of(w, e) else return none
     if w.contraptions.movers[m].class == ON_TRACK { return none }
     return some(write_mover(mut w, m, false))
-}
-
-fn keep_now(w: mut World, m: Mover) {
-    w.contraptions.movers[m].kept = 0
-    // `CarriageContraptionEntity.shouldBeSaved`: never.
-    if w.contraptions.movers[m].class == ON_TRACK { return }
-    let n = write_mover(mut w, m, false)
-    keep(w, w.contraptions.movers[m].entity, n)
-}
-
-fn keep_all(w: mut World) {
-    for m in w.contraptions.movers.handles() {
-        if moving(w, m) and w.contraptions.movers[m].entity != 0 { keep_now(mut w, m) }
-    }
 }
 
 // `NbtSpawnPacket`: null in place of what's too long to send.
@@ -289,8 +273,6 @@ fn tick(w: mut World, _l: usize, e: u64) {
     if not moving(w, m) { return }
     count_riders(mut w, m)
     place_riders(w, m)
-    w.contraptions.movers[m].kept += 1
-    if w.contraptions.movers[m].kept >= KEPT_EVERY { keep_now(mut w, m) }
 }
 
 // `contraptionInitialize`: those its bearings hold and those who sat on it get on.

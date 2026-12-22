@@ -244,8 +244,6 @@ pub struct Moving {
     pub gone: bool = false
     /// Who rides it, with their UUID and network ID, as it was last told.
     pub riders: LinkedMap<u64, (Uuid, i32)>
-    /// How long ago it was last kept with its entity.
-    pub kept: i32 = 0
     /// `collidingEntities`: how long ago each last touched it.
     pub touching: LinkedMap<u64, i32>
     /// `ControlledContraptionEntity`.
