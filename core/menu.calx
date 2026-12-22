@@ -559,6 +559,17 @@ fn on_close(w: mut World, p: u64, window: i32) {
     if let m = w.menus.position(|m| m.player == p and m.window == window) { finish(mut w, m) }
 }
 
+// `ClearContainerPacket`.
+fn clear_packet(w: mut World, p: u64, _data: List<u8>) {
+    let m = menu_of(w, p) else return
+    if let f = w.menu_kinds[usize(w.menus[m].kind)].cleared {
+        f(mut w, m)
+        return
+    }
+    let ghosts = w.menus[m].ghosts else return
+    for i in 0..w.invs.at[ghosts].slots.len() { set(mut w, Inv.Own(ghosts), i, EMPTY) }
+}
+
 fn tick(w: mut World) {
     for p in w.menus.map(|m| m.player) {
         let m = menu_of(w, p) else continue
@@ -617,4 +628,5 @@ pub fn register(w: mut World) {
     w.menu = MenuCalls { click: some(on_click), button: some(on_button), close: some(on_close) }
     w.behaviours[usize(BEHAVIOUR_ANIMATED_CONTAINER)] = BehaviourClass { tick: some(tick_count), free: some(free_count), write: some(write_count) }
     w.hooks.server_tick.push(tick)
+    w.packets.insert("create:clear_container", clear_packet)
 }

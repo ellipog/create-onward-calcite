@@ -1,0 +1,466 @@
+/// `DepotBehaviour`, what depots, ejectors and stations have in common, and the depot itself.
+module items.depot
+
+import calcite.{SOUND_SOURCE_PLAYERS}
+import core.assist.{with_water}
+import core.effects.{sound_at, sound_named}
+import core.entity.{IS_ITEM, block_pos, entity, is, item_in, pop, remove, scatter, scatter_all, set_item}
+import core.inventory.{insert_all, mark, new_inv}
+import core.level.{add_behaviour, alive, be_at, behaviour, notify, place_of, send, state}
+import core.nbt.{Nbt}
+import core.player.{facing, give, hold}
+import core.pos.{Vec3, Y, axis_of, from_y_rot, opposite}
+import core.sounds
+import core.stack.{load_tag, max_count, save_tag}
+import core.state.{default_state}
+import core.transported.{WORK_HOLD, WORK_REMOVE, another, belt_insert_stack, encode_transported, is_upright, load_transported, takes_belts, to_belt_funnel, transported, unchanged, work_asks, work_blocked, worker_above}
+import core.types.{BEHAVIOUR_DEPOT, Be, EMPTY, Stack}
+import core.world.{BehaviourClass, BeltInputClass, BlockClass, Depot, DepotClass, Inv, InvKind, KindClass, Moved, SUCCESS, TRY_EMPTY, Transported, TransportedClass, Use, World}
+import core.pos.{Pos}
+import gen.blocks
+import gen.ids
+import gen.items
+import items.funnel_states.{funnel_facing}
+import std.nbt.{Tag}
+
+const OUTPUTS: usize = 8
+/// The rows of `w.inv_kinds` for `DepotOutputHandler` and `DepotItemHandler`.
+const KIND_OUTPUTS: u32 = 100
+const KIND_ITEMS: u32 = 101
+
+pub fn register(w: mut World) {
+    w.behaviours[usize(BEHAVIOUR_DEPOT)] = BehaviourClass { tick: some(tick), destroyed: some(drop_all), free: some(free), write: some(write), read: some(read) }
+    w.inv_kinds[usize(KIND_OUTPUTS)] = InvKind { changed: some(outputs_changed) }
+    w.inv_kinds[usize(KIND_ITEMS)] = InvKind { size: some(items_size), get: some(items_get), set: some(items_set), may_put: some(items_may_put), changed: some(items_changed) }
+    w.blocks[usize(blocks.DEPOT)] = BlockClass { placement: some(place), use_item: some(use_depot), land: some(landed), analog: some(fullness), wrenchable: true }
+    w.kinds[usize(ids.BLOCK_ENTITY_DEPOT)] = KindClass {
+        known: true,
+        create: some(create_depot),
+        items: some(depot_items),
+        belt_input: some(depot_input()),
+        transported: some(depot_transported()),
+    }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, default_state(blocks.DEPOT))
+}
+
+// The behaviour
+
+/// `new DepotBehaviour` and `addSubBehaviours`, in a kind's `create`. The kind also has `depot_input`,
+/// `depot_transported` and `depot_items`, and what's special about it in its `depot`.
+pub fn create_depot(w: mut World, be: Be) {
+    let outputs = new_inv(mut w, OUTPUTS, KIND_OUTPUTS, some(be))
+    let at = w.depots.add(Depot { held: none, incoming: [], outputs: outputs })
+    add_behaviour(mut w, be, BEHAVIOUR_DEPOT, at)
+}
+
+pub fn depot_input() -> BeltInputClass { return BeltInputClass { insert: some(insert_from), occupied: some(is_occupied), funnels: some(yes) } }
+
+pub fn depot_transported() -> TransportedClass { return TransportedClass { near: near, apply: apply, place: middle } }
+
+/// `DepotItemHandler`: what lies on it, then what's been made there.
+pub fn depot_items(w: mut World, be: Be, _side: i32) -> Inv {
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return Inv.Nothing
+    w.same()
+    return Inv.Made(KIND_ITEMS, be, i32.wrap(at))
+}
+
+fn yes(_w: World, _be: Be) -> bool { return true }
+
+fn free(w: mut World, at: usize) {
+    w.invs.give_back(w.depots.at[at].outputs)
+    w.depots.give_back(at)
+}
+
+fn class(w: World, be: Be) -> DepotClass { return w.kinds[usize(w.bes[be].kind)].depot ?? DepotClass {} }
+
+/// `getHeldItemStack`.
+pub fn lying(w: World, at: usize) -> Stack { return if let t = w.depots.at[at].held { t.stack } else { EMPTY } }
+
+fn outputs_empty(w: World, at: usize) -> bool { return not w.invs.at[w.depots.at[at].outputs].slots.any(|s| not s.is_empty()) }
+
+/// `maxStackSize`, 0 for no limit of its own.
+fn most(w: World, be: Be, at: usize) -> i32 {
+    if let f = class(w, be).most { return f(w, be) }
+    let s = lying(w, at)
+    return if s.is_empty() { 99 } else { max_count(w, s) }
+}
+
+fn open(w: World, be: Be) -> bool { return if let f = class(w, be).open { f(w, be) } else { true } }
+
+fn accepts(w: mut World, be: Be, s: Stack) -> bool { return if let f = class(w, be).accepts { f(mut w, be, s) } else { true } }
+
+/// `getPresentStackSize`.
+pub fn present(w: World, at: usize) -> i32 {
+    var n = lying(w, at).count
+    for s in w.invs.at[w.depots.at[at].outputs].slots { n += s.count }
+    return n
+}
+
+// `Containers.dropItemStack` in the space above.
+fn drop_above(w: mut World, be: Be, s: Stack) {
+    let (l, p) = place_of(w, be)
+    scatter(mut w, l, p.above(), s)
+}
+
+fn tick(w: mut World, be: Be, at: usize) {
+    var i = 0usize
+    while i < w.depots.at[at].incoming.len() {
+        var t = w.depots.at[at].incoming[i]
+        let there = slide(mut w, mut t)
+        w.depots.at[at].incoming[i] = t
+        if not there {
+            i += 1
+            continue
+        }
+        if let held = w.depots.at[at].held {
+            if held.stack.stacks_with(t.stack) and held.stack.count + t.stack.count <= max_count(w, held.stack) {
+                var more = held
+                more.stack = held.stack.more(t.stack.count)
+                w.depots.at[at].held = some(more)
+            } else {
+                drop_above(mut w, be, t.stack)
+            }
+        } else {
+            w.depots.at[at].held = some(t)
+        }
+        _ = w.depots.at[at].incoming.remove(i)
+        notify(mut w, be)
+    }
+    var held = w.depots.at[at].held else return
+    let there = slide(mut w, mut held)
+    w.depots.at[at].held = some(held)
+    if not there or to_funnel(mut w, be, at) { return }
+    let (l, p) = place_of(w, be)
+    let worker = worker_above(w, l, p) else return
+    if not held.locked and work_blocked(w, l, p) { return }
+    let before = held
+    let result = work_asks(mut w, worker, mut held, be, before.locked)
+    if not alive(w, be) { return }
+    // What works on it may have put something else in its place by itself.
+    if let now = w.depots.at[at].held { if now.id == before.id { w.depots.at[at].held = some(held) } }
+    if result == WORK_REMOVE {
+        w.depots.at[at].held = none
+        send(mut w, be)
+        return
+    }
+    var now = w.depots.at[at].held else return
+    now.locked = result == WORK_HOLD
+    w.depots.at[at].held = some(now)
+    if now.locked != before.locked or now.stack != before.stack { send(mut w, be) }
+}
+
+// Moves it on to the middle, and tells whether it's as good as there.
+fn slide(w: mut World, t: mut Transported) -> bool {
+    t.was_side = t.side
+    if t.at == 0.5 { return true }
+    t.was_at = t.at
+    let left = 0.5 - t.at
+    if left > 1.0 / 512.0 {
+        if left > 1.0 / 32.0 and not is_upright(mut w, t.stack) { t.angle += 1 }
+        t.at += left / 4.0
+    } else {
+        t.at = 0.5
+        t.was_at = 0.5
+    }
+    return left < 1.0 / 16.0
+}
+
+// `handleBeltFunnelOutput`.
+fn to_funnel(w: mut World, be: Be, at: usize) -> bool {
+    let (l, p) = place_of(w, be)
+    let side = funnel_facing(state(w, l, p.above()))
+    if side < 0 { return false }
+    if let f = class(w, be).pulls { if not f(w, be, opposite(side)) { return false } }
+    let outputs = w.depots.at[at].outputs
+    for i in 0..OUTPUTS {
+        let s = w.invs.at[outputs].slots[i]
+        if s.is_empty() { continue }
+        let left = to_belt_funnel(mut w, be, s, -1, false) else return false
+        if left.count != s.count {
+            w.invs.at[outputs].slots[i] = left
+            notify(mut w, be)
+            return true
+        }
+    }
+    let s = lying(w, at)
+    let left = to_belt_funnel(mut w, be, s, -1, false) else return false
+    if left.count == s.count { return false }
+    set_lying(mut w, at, left)
+    notify(mut w, be)
+    return true
+}
+
+/// Changes how much lies there, or takes it away.
+pub fn set_lying(w: mut World, at: usize, s: Stack) {
+    if s.is_empty() {
+        w.depots.at[at].held = none
+    } else if let t = w.depots.at[at].held {
+        var now = t
+        now.stack = s
+        w.depots.at[at].held = some(now)
+    }
+}
+
+/// `clearContent`.
+pub fn clear_depot(w: mut World, be: Be) {
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return
+    for i in 0..OUTPUTS { w.invs.at[w.depots.at[at].outputs].slots[i] = EMPTY }
+    w.depots.at[at].incoming.clear()
+    w.depots.at[at].held = none
+}
+
+fn drop_all(w: mut World, be: Be, at: usize) {
+    let (l, p) = place_of(w, be)
+    let outputs = w.invs.at[w.depots.at[at].outputs].slots.copy()
+    scatter_all(mut w, l, p, outputs)
+    for t in w.depots.at[at].incoming.copy() { pop(mut w, l, p, t.stack) }
+    let s = lying(w, at)
+    if not s.is_empty() { pop(mut w, l, p, s) }
+}
+
+fn write(w: World, be: Be, at: usize, n: mut Nbt, _client: bool) {
+    if let t = w.depots.at[at].held { n.put_compound("HeldItem", encode_transported(w, t)) }
+    var made = List<Tag>()
+    for s in w.invs.at[w.depots.at[at].outputs].slots { if not s.is_empty() { made.push(save_tag(w, s)) } }
+    n.put_list("Inventory", made)
+    if class(w, be).merges and not w.depots.at[at].incoming.is_empty() {
+        n.put_compounds("Incoming", w.depots.at[at].incoming.map(|t| encode_transported(w, t)))
+    }
+}
+
+fn read(w: mut World, be: Be, at: usize, n: Nbt, _client: bool) {
+    w.depots.at[at].held = if let one = n.find_compound("HeldItem") { some(load_transported(mut w, one)) } else { none }
+    let made = n.list("Inventory")
+    for i in 0..OUTPUTS {
+        let s = if i < made.len() { load_tag(mut w, made[i]) } else { EMPTY }
+        w.invs.at[w.depots.at[at].outputs].slots[i] = s
+    }
+    if class(w, be).merges {
+        var coming = List<Transported>()
+        for one in n.compounds("Incoming") { coming.push(load_transported(mut w, one)) }
+        w.depots.at[at].incoming = coming
+    }
+}
+
+// `getRemainingSpace`.
+fn room(w: World, be: Be, at: usize, s: Stack) -> i32 {
+    var there = present(w, at)
+    for t in w.depots.at[at].incoming { there += t.stack.count }
+    let n = most(w, be, at)
+    return (if n == 0 { 99 } else { n }).min(max_count(w, s)) - there
+}
+
+/// `insert`: puts something on it, or only tells what would be left.
+pub fn insert(w: mut World, be: Be, at: usize, t: Transported, simulate: bool) -> Stack {
+    let s = t.stack
+    if not open(w, be) or not accepts(mut w, be, s) { return s }
+    if class(w, be).merges {
+        let space = room(w, be, at, s)
+        let here = w.depots.at[at].held
+        if space <= 0 { return s }
+        if let held = here { if not (held.stack.stacks_with(s) and held.stack.count + s.count <= max_count(w, held.stack)) { return s } }
+        var put = t
+        if space < s.count { put = another(mut w, t, s.of_count(space)) }
+        if not simulate {
+            if here != none { w.depots.at[at].incoming.push(put) } else { w.depots.at[at].held = some(put) }
+        }
+        return s.less(put.stack.count)
+    }
+    let n = max_count(w, s)
+    let left = s.less(n)
+    if simulate { return left }
+    let (l, p) = place_of(w, be)
+    if w.depots.at[at].held == none and outputs_empty(w, at) { sound_at(w, l, p, if axis_of(t.from) == Y { sounds.DEPOT_PLOP } else { sounds.DEPOT_SLIDE }) }
+    let put = if left.is_empty() { t } else { another(mut w, t, s.of_count(n)) }
+    w.depots.at[at].held = some(put)
+    if let f = class(w, be).took { f(mut w, be, put.stack) }
+    return left
+}
+
+// `isOccupied`.
+fn is_occupied(w: World, be: Be, _side: i32) -> bool {
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return true
+    if not class(w, be).merges and not (lying(w, at).is_empty() and outputs_empty(w, at)) { return true }
+    return not open(w, be)
+}
+
+// `tryInsertingFromSide`.
+fn insert_from(w: mut World, be: Be, t: Transported, side: i32, simulate: bool) -> Stack {
+    if is_occupied(w, be, side) { return t.stack }
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return t.stack
+    var put = another(mut w, t, t.stack)
+    put.at = if axis_of(side) == Y { 0.5 } else { 0.0 }
+    put.from = side
+    put.was_side = put.side
+    put.was_at = put.at
+    let left = insert(mut w, be, at, put, simulate)
+    if left.count != t.stack.count { notify(mut w, be) }
+    return left
+}
+
+fn near(w: mut World, be: Be, distance: f32) -> List<Transported> {
+    w.same()
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return []
+    let t = w.depots.at[at].held else return []
+    return if 0.5 - t.at > distance { [] } else { [t] }
+}
+
+// `applyToAllItems`, for one that's been worked on.
+fn apply(w: mut World, be: Be, now: Transported, m: Moved) {
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return
+    let before = w.depots.at[at].held else return
+    if before.id != now.id { return }
+    w.depots.at[at].held = some(now)
+    if unchanged(m, before.stack) { return }
+    w.depots.at[at].held = none
+    if let held = m.held { set_centered(mut w, at, held) }
+    var rest = m.outputs.map(|t| t.stack)
+    if not rest.is_empty() {
+        if lying(w, at).is_empty() {
+            set_centered(mut w, at, m.outputs[0])
+            _ = rest.remove(0)
+        }
+        let outputs = w.depots.at[at].outputs
+        for s in insert_all(mut w, Inv.Own(outputs), rest) { drop_above(mut w, be, s) }
+    }
+    notify(mut w, be)
+}
+
+/// `setCenteredHeldItem`.
+pub fn set_centered(w: mut World, at: usize, t: Transported) {
+    var put = t
+    put.at = 0.5
+    put.was_at = 0.5
+    w.depots.at[at].held = some(put)
+}
+
+fn middle(w: World, be: Be, _t: Transported) -> Vec3 { return w.bes[be].pos.center() }
+
+// The inventories
+
+fn outputs_changed(w: mut World, inv: Inv) {
+    let Inv.Own(i) = inv else return
+    if let be = w.invs.at[i].owner { notify(mut w, be) }
+}
+
+fn parts(inv: Inv) -> (Be, usize)? { return if let Inv.Made(_, be, at) = inv { some((be, usize.wrap(at))) } else { none } }
+
+fn items_size(w: mut World, _inv: Inv) -> usize {
+    w.same()
+    return OUTPUTS + 1
+}
+
+fn items_get(w: mut World, inv: Inv, slot: usize) -> Stack {
+    w.same()
+    let (_, at) = parts(inv) else return EMPTY
+    if slot == 0 { return lying(w, at) }
+    return if slot <= OUTPUTS { w.invs.at[w.depots.at[at].outputs].slots[slot - 1] } else { EMPTY }
+}
+
+fn items_set(w: mut World, inv: Inv, slot: usize, s: Stack) {
+    let (_, at) = parts(inv) else return
+    if slot == 0 {
+        // The one that's there is changed in place when some of it is taken.
+        if lying(w, at).stacks_with(s) or s.is_empty() { set_lying(mut w, at, s) } else {
+            let new = transported(mut w, s)
+            w.depots.at[at].held = some(new)
+        }
+    } else if slot <= OUTPUTS {
+        w.invs.at[w.depots.at[at].outputs].slots[slot - 1] = s
+    }
+}
+
+fn items_may_put(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
+    let (be, at) = parts(inv) else return false
+    if slot != 0 or not accepts(mut w, be, s) or not open(w, be) { return false }
+    if class(w, be).merges {
+        let n = most(w, be, at)
+        return n == 0 or lying(w, at).count < n
+    }
+    return lying(w, at).is_empty() and outputs_empty(w, at)
+}
+
+fn items_changed(w: mut World, inv: Inv) { if let (be, _) = parts(inv) { notify(mut w, be) } }
+
+// `SharedDepotBlockMethods`
+
+/// `onUse`: takes what lies there, and puts down what's in hand.
+pub fn use_depot(w: mut World, u: Use) -> i32 {
+    if u.face != 1 { return TRY_EMPTY }
+    let be = be_at(w, u.level, u.pos) else return TRY_EMPTY
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return TRY_EMPTY
+    if not open(w, be) { return SUCCESS }
+    var hand = u.stack
+    let puts = not hand.is_empty() and not hand.is(items.MECHANICAL_ARM)
+    var there = lying(w, at)
+    if not there.is_empty() {
+        if there.stacks_with(hand) {
+            let taken = there.count.min(max_count(w, hand) - hand.count)
+            if taken != 0 {
+                hand = hand.more(taken)
+                hold(mut w, u.player, u.hand, hand)
+                there = there.less(taken)
+                set_lying(mut w, at, there)
+            }
+        }
+        if not there.is_empty() {
+            give(mut w, u.player, there)
+            w.depots.at[at].held = none
+            let pitch = 1.0 + w.random_f32()
+            sound_named(w, u.level, u.pos.center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
+        }
+    }
+    var change = false
+    let outputs = w.depots.at[at].outputs
+    for i in 0..OUTPUTS {
+        let s = w.invs.at[outputs].slots[i]
+        if s.is_empty() { continue }
+        w.invs.at[outputs].slots[i] = EMPTY
+        give(mut w, u.player, s)
+        change = true
+    }
+    if change { mark(mut w, Inv.Own(outputs)) }
+    if puts {
+        var t = transported(mut w, hand)
+        let (yaw, _) = facing(w, u.player)
+        t.from = from_y_rot(f64(yaw))
+        t.was_at = 0.25
+        t.at = 0.25
+        w.depots.at[at].held = some(t)
+        hold(mut w, u.player, u.hand, EMPTY)
+        sound_at(w, u.level, u.pos, sounds.DEPOT_SLIDE)
+    }
+    notify(mut w, be)
+    return SUCCESS
+}
+
+/// `onLanded`: what falls or is pushed onto it.
+pub fn landed(w: mut World, l: usize, _p: Pos, _s: u32, e: u64) {
+    let now = entity(w, e) else return
+    let s = item_in(mut w, now)
+    if s.is_empty() { return }
+    let p = block_pos(now)
+    let be = be_at(w, l, p) else return
+    if not takes_belts(w, be) { return }
+    if let f = w.links.center_package { if not f(mut w, e, p.center() + Vec3 { x: 0.0, y: 0.3125, z: 0.0 }) { return } }
+    let left = belt_insert_stack(mut w, be, s, 0, false)
+    if left.is_empty() { remove(w, e) } else if is(now, IS_ITEM) { set_item(w, e, left) }
+}
+
+/// `getComparatorInputOverride`.
+pub fn fullness(w: mut World, l: usize, p: Pos, _s: u32) -> i32 {
+    let be = be_at(w, l, p) else return 0
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return 0
+    w.same()
+    let there = present(w, at)
+    let n = most(w, be, at)
+    let s = lying(w, at)
+    var full = if n == 0 { 99 } else { n }
+    if not s.is_empty() { full = full.min(max_count(w, s)) }
+    let part = f32.nearest(there) / f32.nearest(full)
+    return (i32.saturate((part * 14.0).floor()) + (if part > 0.0 { 1 } else { 0 })).max(0).min(15)
+}

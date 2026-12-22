@@ -1,0 +1,51 @@
+/// Writes which items are in which creative tab from the port's `registries.json`, as its
+/// `RegistryDump` writes it with the contents of the tabs: `gen/tabs.calx` and `gen/tab_items.bin`.
+module tabs
+
+import std.env
+import std.fs
+import std.json
+
+fn main() ! Error {
+    let args = env.args()
+    let dump = try json.parse((try fs.read_text(args[0])) ?? "")
+    let out = args[1].copy()
+    let names_text = (try fs.read_text("{out}/item_names.calx")) ?? ""
+    var items = Map<String, usize>()
+    for line in names_text.lines() {
+        let t = line.trim()
+        if t.starts_with("\"") and t.contains(":") {
+            let n = items.len()
+            items.insert(t.trim_suffix(",").trim_prefix("\"").trim_suffix("\""), n)
+        }
+    }
+    let tabs = dump.get("tabs")!
+    var bits = List<u32>()
+    for _ in 0..items.len() { bits.push(0) }
+    var stacks = String()
+    var names = String()
+    var count = 0
+    for (i, key) in tabs.keys().enumerate() {
+        names.push_str("\"{key}\", ")
+        let json.Json.Array(all) = tabs.get(key)! else continue
+        for one in all {
+            let text = one.as_str()!
+            if let at = items.get(text) {
+                bits[at] |= 1 << u32.wrap(i)
+            } else if text.starts_with("search ") or not text.starts_with("\{") {
+                panic("{key} {text}")
+            } else {
+                stacks.push_str("    ({i}, #\"{text}\"#),\n")
+                count += 1
+            }
+        }
+    }
+    var bytes = List<u8>()
+    for b in bits { for k in 0..4u32 { bytes.push(u8.wrap(b >> (k * 8))) } }
+    try fs.write("{out}/tab_items.bin", bytes)
+    var code = String("/// What's in the creative tabs: their names, a bit for each tab an item is in, and the stacks with\n/// components of their own by the number of the tab.\n/// Written by `tools/tabs.calx`.\nmodule gen.tabs\n\n")
+    code.push_str("pub const TABS: [str; {tabs.keys().len()}] = [{names.trim_suffix(", ")}]\n")
+    code.push_str("pub const TAB_ITEMS: [u32; {items.len()}] = embed(\"tab_items.bin\")\n")
+    code.push_str("pub const TAB_STACKS: [(i32, str); {count}] = [\n{stacks}]\n")
+    try fs.write_text("{out}/tabs.calx", code)
+}

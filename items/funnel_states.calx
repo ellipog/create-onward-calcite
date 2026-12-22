@@ -1,0 +1,24 @@
+/// What a block's state says of a funnel: `AbstractFunnelBlock.isFunnel` and `getFunnelFacing`.
+module items.funnel_states
+
+import core.state.{block_of, get}
+import gen.blocks
+import gen.props
+
+/// The andesite and the brass funnel, on their own and on a belt.
+pub fn is_funnel(s: u32) -> bool {
+    let b = block_of(s)
+    return b >= blocks.ANDESITE_FUNNEL and b <= blocks.BRASS_BELT_FUNNEL
+}
+
+/// `FunnelBlock`: one that isn't on a belt.
+pub fn is_plain_funnel(s: u32) -> bool {
+    let b = block_of(s)
+    return b == blocks.ANDESITE_FUNNEL or b == blocks.BRASS_FUNNEL
+}
+
+/// `BeltFunnelBlock`.
+pub fn is_belt_funnel(s: u32) -> bool { return is_funnel(s) and not is_plain_funnel(s) }
+
+/// The side it opens to, or -1 for what isn't a funnel.
+pub fn funnel_facing(s: u32) -> i32 { return if is_funnel(s) { get(s, props.FACING) } else { -1 } }

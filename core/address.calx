@@ -1,0 +1,173 @@
+/// Addresses and station names with wildcards: `Glob`, `GlobCache` and `PackageItem.matchAddress`.
+module core.address
+
+import core.stack.{component_text}
+import core.types.{Stack}
+import core.world.{World}
+import std.regex.{Regex}
+
+// How many patterns are kept before they're all forgotten.
+const MOST: usize = 2048
+
+fn regex_meta(c: rune) -> bool { return ".^$+\{[]|()".contains("{c}") }
+
+fn glob_meta(c: rune) -> bool { return "\\*?[\{".contains("{c}") }
+
+/// `Glob.toRegexPattern`: the regular expression for a pattern with `*`, `?`, `[...]` and `{a,b}`, or
+/// none where it's broken.
+pub fn glob_regex(glob: String) -> String? {
+    var g = List<rune>()
+    for c in glob.runes() { g.push(c) }
+    var out = String("^")
+    var i = 0usize
+    var in_group = false
+    var negative = false
+    var behind = false
+    var anchored = true
+    while i < g.len() {
+        let c = g[i]
+        i += 1
+        match c {
+            '*' => {
+                out.push_str(".*")
+                if not in_group { anchored = false }
+            },
+            '?' => {
+                out.push_str(".")
+                if not in_group { anchored = true }
+            },
+            ',' => {
+                if in_group {
+                    // Looking back only works for one length at a time here, and two in a row mean the same.
+                    out.push_str(if negative and behind { ")(?<!" } else { "|" })
+                } else {
+                    out.push_str(",")
+                    anchored = true
+                }
+            },
+            '[' => {
+                let end = glob_set(g, i, mut out) else return none
+                i = end
+                if not in_group { anchored = true }
+            },
+            '\\' => {
+                if i == g.len() { return none }
+                let next = g[i]
+                i += 1
+                if glob_meta(next) or regex_meta(next) { out.push_str("\\") }
+                out.push(next)
+                if not in_group { anchored = true }
+            },
+            '{' => {
+                if in_group { return none }
+                out.push_str("(?")
+                negative = i < g.len() and g[i] == '!'
+                behind = not anchored
+                if negative {
+                    out.push_str(if behind { "<!" } else { "!" })
+                    i += 1
+                } else {
+                    out.push_str(":")
+                }
+                in_group = true
+            },
+            '}' => {
+                if in_group {
+                    out.push_str(")")
+                    if anchored and negative {
+                        out.push_str(".*")
+                        anchored = false
+                    }
+                    in_group = false
+                } else {
+                    out.push_str("\\\}")
+                    anchored = true
+                }
+            },
+            _ => {
+                if regex_meta(c) { out.push_str("\\") }
+                out.push(c)
+                if not in_group { anchored = true }
+            },
+        }
+    }
+    if in_group { return none }
+    return some("{out}$")
+}
+
+// `[...]` from after its bracket, and where it ends.
+fn glob_set(g: List<rune>, from: usize, out: mut String) -> usize? {
+    var i = from
+    
+    if rune_at(g, i) == ']' or (rune_at(g, i) == '!' and rune_at(g, i + 1) == ']') { return none }
+    out.push_str("[")
+    if rune_at(g, i) == '^' {
+        out.push_str("\\^")
+        i += 1
+    } else {
+        if rune_at(g, i) == '!' {
+            out.push_str("^")
+            i += 1
+        }
+        if rune_at(g, i) == '-' {
+            out.push_str("\\-")
+            i += 1
+        }
+    }
+    var ranged = false
+    var last = '\0'
+    while i < g.len() {
+        var c = g[i]
+        i += 1
+        if c == ']' {
+            out.push_str("]")
+            return some(i)
+        }
+        if c == '\\' {
+            if i == g.len() { return none }
+            if rune_at(g, i) == ']' or rune_at(g, i) == '-' or rune_at(g, i) == '\\' { out.push_str("\\") }
+            out.push(rune_at(g, i))
+            i += 1
+            continue
+        }
+        if c == '[' { out.push_str("\\") }
+        out.push(c)
+        if c == '-' {
+            if not ranged { return none }
+            c = rune_at(g, i)
+            i += 1
+            if c == '\0' or c == ']' or c < last { return none }
+            out.push(c)
+            ranged = false
+        } else {
+            ranged = true
+            last = c
+        }
+    }
+    return none
+}
+
+/// `GlobCache.get(glob).test(text)`: whether the whole text is what the pattern says. A broken pattern
+/// is only what's empty.
+pub fn glob_matches(w: mut World, glob: String, text: String) -> bool {
+    if not w.goods.globs.contains(glob) {
+        if w.goods.globs.len() >= MOST { w.goods.globs = Map<String, Regex>() }
+        let ok(made) = Regex.python(glob_regex(glob) ?? String()) else return false
+        w.goods.globs.insert(glob.copy(), made)
+    }
+    return w.goods.globs[glob].full_match(text) != none
+}
+
+/// `PackageItem.matchAddress`: whether a package with one address goes where the other says. Both may
+/// have wildcards.
+pub fn match_address(w: mut World, box: String, address: String) -> bool {
+    if address.trim().is_empty() { return box.trim().is_empty() }
+    if address == "*" or box == "*" or address == box { return true }
+    return glob_matches(mut w, box, address) or glob_matches(mut w, address, box)
+}
+
+/// `PackageItem.getAddress`.
+pub fn address_of(w: World, box: Stack) -> String { return component_text(w, box, "create:package_address") ?? String() }
+
+// `next`: what's at a place, or a 0 past the end.
+fn rune_at(g: List<rune>, i: usize) -> rune { return if i < g.len() { g[i] } else { '\0' } }

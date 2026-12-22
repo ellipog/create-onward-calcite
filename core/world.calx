@@ -157,6 +157,8 @@ pub struct BlockClass {
     /// `SpecialBlockItemRequirement.getRequiredItems`: what a schematic needs for its state and the
     /// block entity there. An empty list needs nothing, none can't be placed, `INVALID`.
     pub needs: (fn(mut World, u32, Be?) -> List<Need>?)? = none
+    /// `fallOn`: the same as `inside` and how far. True where that doesn't hurt it as falling on other blocks does.
+    pub fall_on: (fn(mut World, usize, Pos, u32, u64, f64) -> bool)? = none
 }
 
 /// `StackRequirement`: something a schematic takes to place a block or an entity.
@@ -228,6 +230,8 @@ pub struct MenuKind {
     pub valid: (fn(mut World, usize) -> bool)? = none
     /// `saveData`.
     pub closed: fn(mut World, usize)? = none
+    /// `clearContents`, where a `GhostItemMenu` does more or less than empty its slots.
+    pub cleared: fn(mut World, usize)? = none
 }
 
 pub struct MenuSlot {
@@ -339,6 +343,8 @@ pub struct KindClass {
     pub transported: TransportedClass? = none
     pub belt_work: BeltWorkClass? = none
     pub belt_input: BeltInputClass? = none
+    /// What's special about it as a depot, `items.depot`.
+    pub depot: DepotClass? = none
 }
 
 /// What a kind of behaviour does; each is given the block entity and its place in its slab. A block
@@ -403,6 +409,30 @@ pub struct BeltInputClass {
     pub from: (fn(World, Be, i32) -> bool)? = none
     pub occupied: (fn(World, Be, i32) -> bool)? = none
     pub funnels: (fn(World, Be) -> bool)? = none
+}
+
+/// What a `DepotBehaviour` is told by what has it.
+pub struct DepotClass {
+    /// `maxStackSize`, 0 for a full stack; without it, that of what lies there.
+    pub most: (fn(World, Be) -> i32)? = none
+    /// `canAcceptItems`.
+    pub open: (fn(World, Be) -> bool)? = none
+    /// `canFunnelsPullFrom` a side.
+    pub pulls: (fn(World, Be, i32) -> bool)? = none
+    /// `onlyAccepts`.
+    pub accepts: (fn(mut World, Be, Stack) -> bool)? = none
+    /// `withCallback`: something was put on it.
+    pub took: fn(mut World, Be, Stack)? = none
+    /// `enableMerging`.
+    pub merges: bool = false
+}
+
+/// `DepotBehaviour`: what lies on a depot, what's on its way to the middle, and what was made there,
+/// a place in `w.invs`.
+pub struct Depot {
+    pub held: Transported?
+    pub incoming: List<Transported>
+    pub outputs: usize
 }
 
 /// What a kind of block entity that `core.multi` joins to one does.
@@ -780,6 +810,12 @@ pub struct Links {
     pub passes_fluid: (fn(mut World, Be, Fluid) -> bool)? = none
     /// `FluidHelper.hasFluidInventory` of a stack.
     pub holds_fluid: (fn(mut World, Stack) -> bool)? = none
+    /// `FluidHelper.getFluidInventory` of a stack: what each of its tanks holds, none where it has none.
+    pub fluids_held: (fn(mut World, Stack) -> List<Fluid>)? = none
+    /// `GenericItemEmptying.emptyItem` of one item: the fluid and what's left, or none where
+    /// `canItemBeEmptied` is false.
+    pub emptied: (fn(mut World, Stack) -> (Fluid, Stack)?)? = none
+
     /// `AbstractFunnelBlock.isFunnel` of a state.
     pub is_funnel: (fn(u32) -> bool)? = none
     /// `tryExportingToBeltFunnel`: block entity, stack, side or -1, only to see. None without one.
@@ -922,6 +958,7 @@ pub struct World {
     pub smart_tanks: Slab<SmartTank>
     pub deferred: Slab<Deferred>
     pub multis: Slab<Multi>
+    pub depots: Slab<Depot>
     pub links: Links
     /// The flags of the change the mod's blocks are hearing of, `UPDATE_ALL` for the server's own.
     pub flags: u32
@@ -1003,6 +1040,7 @@ impl World {
             smart_tanks: Slab.new(),
             deferred: Slab.new(),
             multis: Slab.new(),
+            depots: Slab.new(),
             links: Links {},
             flags: 3,
             tags: Map<String, Set<u32>>(),

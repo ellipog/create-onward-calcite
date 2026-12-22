@@ -1,0 +1,348 @@
+/// The filter, the attribute filter and the package filter: `FilterItemStack`, the items, their menus
+/// and `FilterScreenPacket`.
+module items.filters
+
+import calcite.{LIVE_MENU_INPUT_QUICK_MOVE, LIVE_MENU_INPUT_THROW}
+import core.address.{address_of, match_address}
+import core.bytes.{Reader}
+import core.inventory.{is_empty, set}
+import core.menu.{MENU_ATTRIBUTE_FILTER, MENU_FILTER, MENU_PACKAGE_FILTER, about_item, add_ghosts, add_player_slots, menu_item, menu_of_kind, new_menu, open_menu, set_menu_item, slot_stack}
+import core.nbt.{Nbt, text_tag}
+import core.player.{held, is_stand_in, sneaking}
+import core.stack.{component,  component_text, full_component, load, load_tag, save_tag, stream, tag_entries, with_component, without_component}
+import core.text.{literal}
+import core.transported.{is_package}
+import core.types.{EMPTY, Fluid, Stack}
+import core.values.{is_filter_item}
+import core.world.{Inv, ItemClass, MAIN_HAND, MenuKind, PASS, SUCCESS, Use, World}
+import data.items.{FilterMenu, ParsedFilter}
+import gen.items
+import gen.vanilla_items
+import items.attributes.{ATTRIBUTE_IN_TAG, applies, read_attribute}
+import std.nbt.{Tag}
+
+const FILTER_LIST: u32 = 1
+const FILTER_ATTRIBUTE: u32 = 2
+const FILTER_PACKAGE: u32 = 3
+
+/// `AttributeFilterWhitelistMode`: one of the attributes, all of them, or none.
+const MODE_ANY: u32 = 0
+const MODE_ALL: u32 = 1
+const MODE_DENY: u32 = 2
+const MODES: [str; 3] = ["whitelist_disj", "whitelist_conj", "blacklist"]
+
+const LIST_ITEMS: str = "create:filter_items"
+const RESPECT: str = "create:filter_items_respect_nbt"
+const DENY: str = "create:filter_items_blacklist"
+const MODE: str = "create:attribute_filter_whitelist_mode"
+const MATCHED: str = "create:attribute_filter_matched_attributes"
+const ADDRESS: str = "create:package_address"
+
+// How many places a list filter has, and which of the attribute filter's slots only shows a name.
+const LIST_SIZE: usize = 18
+const LABEL_SLOT: i32 = 37
+
+pub fn register(w: mut World) {
+    w.filter = some(lets)
+    w.filter_fluid = some(lets_fluid)
+    for item in [items.FILTER, items.ATTRIBUTE_FILTER, items.PACKAGE_FILTER] {
+        w.items[usize(item)] = ItemClass { use_on: some(use_on), use: some(use_filter) }
+    }
+    w.menu_kinds[usize(MENU_FILTER)] = MenuKind { closed: some(save_list) }
+    w.menu_kinds[usize(MENU_ATTRIBUTE_FILTER)] = MenuKind { click: some(click_attributes), closed: some(save_attributes), cleared: some(clear_attributes) }
+    w.menu_kinds[usize(MENU_PACKAGE_FILTER)] = MenuKind { closed: some(save_address), cleared: some(clear_address) }
+    w.packets.insert("create:configure_filter", filter_packet)
+}
+
+// What passes
+
+/// `FilterItemStack.of(filter).test(level, stack)`.
+pub fn lets(w: mut World, filter: Stack, s: Stack) -> bool { return lets_through(mut w, filter, s, false) }
+
+fn lets_through(w: mut World, filter: Stack, s: Stack, respect: bool) -> bool {
+    // A filter nothing's set in is an item like any other.
+    if filter.patch == 0 or not is_filter_item(filter.item) {
+        if filter.is_empty() { return true }
+        if respect { return filter.stacks_with(s) }
+        return not s.is_empty() and (filter.item == s.item or (is_package(filter.item) and is_package(s.item)))
+    }
+    let f = parsed(mut w, filter)
+    let kind = w.goods.filters[f].kind
+    if kind == FILTER_LIST {
+        let (exact, deny) = (w.goods.filters[f].respect, w.goods.filters[f].deny)
+        for i in 0..w.goods.filters[f].inside.len() {
+            let inside = w.goods.filters[f].inside[i]
+            if lets_through(mut w, inside, s, exact) { return not deny }
+        }
+        return deny
+    }
+    if kind == FILTER_ATTRIBUTE {
+        let mode = w.goods.filters[f].mode
+        for i in 0..w.goods.filters[f].tests.len() {
+            let (at, inverted) = w.goods.filters[f].tests[i]
+            if applies(mut w, at, s) != inverted {
+                if mode == MODE_DENY { return false }
+                if mode == MODE_ANY { return true }
+            } else if mode == MODE_ALL {
+                return false
+            }
+        }
+        return mode != MODE_ANY
+    }
+    if not is_package(s.item) { return false }
+    let (box, address) = (address_of(w, s), w.goods.filters[f].address.copy())
+    return match_address(mut w, box, address)
+}
+
+/// The same for a fluid, which has to have the filter's components too.
+pub fn lets_fluid(w: mut World, filter: Stack, s: Fluid) -> bool { return lets_fluid_through(mut w, filter, s, true) }
+
+fn lets_fluid_through(w: mut World, filter: Stack, s: Fluid, respect: bool) -> bool {
+    if filter.patch == 0 or not is_filter_item(filter.item) {
+        if filter.is_empty() { return true }
+        if s.is_empty() { return false }
+        let f = w.links.emptied else return false
+        let (fluid, _) = f(mut w, filter.of_count(1)) else return false
+        if fluid.is_empty() { return false }
+        return if respect { fluid.mixes_with(s) } else { fluid.id == s.id }
+    }
+    let f = parsed(mut w, filter)
+    if w.goods.filters[f].kind != FILTER_LIST { return false }
+    let (exact, deny) = (w.goods.filters[f].respect, w.goods.filters[f].deny)
+    for i in 0..w.goods.filters[f].inside.len() {
+        let inside = w.goods.filters[f].inside[i]
+        if lets_fluid_through(mut w, inside, s, exact) { return not deny }
+    }
+    return deny
+}
+
+fn flag(w: World, s: Stack, id: str) -> bool {
+    let t = component(w, s, id) else return false
+    return t.as_bool() ?? false
+}
+
+fn mode_of(w: World, s: Stack) -> u32 {
+    let name = component_text(w, s, MODE) ?? String()
+    for i in 0..MODES.len() {
+        if name == MODES[i] { return u32.wrap(i) }
+    }
+    return MODE_ANY
+}
+
+fn listed(w: World, s: Stack, id: str) -> List<Tag> {
+    if let List(all) = component(w, s, id) ?? Tag.End { return all.copy() }
+    return []
+}
+
+// What's set in a filter, a place in `w.goods.filters`. Two with the same components are the same.
+fn parsed(w: mut World, s: Stack) -> usize {
+    let key = (u64(s.item) << 32) | u64(s.patch)
+    if let i = w.goods.filter_at.get(key) { return i }
+    var f = ParsedFilter { kind: if s.item == items.FILTER { FILTER_LIST } else if s.item == items.PACKAGE_FILTER { FILTER_PACKAGE } else { FILTER_ATTRIBUTE }, inside: [], tests: [], address: String() }
+    if f.kind == FILTER_LIST {
+        f.inside = filter_list(mut w, s).filter(|one| not one.is_empty())
+        f.respect = flag(w, s, RESPECT)
+        f.deny = flag(w, s, DENY)
+    } else if f.kind == FILTER_ATTRIBUTE {
+        f.mode = mode_of(w, s)
+        for t in listed(w, s, MATCHED) {
+            let one = Nbt.of(t.copy())
+            let a = read_attribute(one.compound("attribute")) else continue
+            w.goods.attributes.push(a)
+            f.tests.push((w.goods.attributes.len() - 1, one.bool("inverted")))
+        }
+    } else {
+        f.address = address_of(w, s)
+    }
+    let i = w.goods.filters.len()
+    w.goods.filters.push(f)
+    w.goods.filter_at.insert(key, i)
+    return i
+}
+
+/// `ListFilterItem.getFilterItemHandler`: its 18 places.
+pub fn filter_list(w: mut World, s: Stack) -> List<Stack> {
+    var out = List<Stack>()
+    for _ in 0..LIST_SIZE { out.push(EMPTY) }
+    for t in listed(w, s, LIST_ITEMS) {
+        let one = Nbt.of(t.copy())
+        let i = one.i32("slot", -1)
+        if i < 0 or usize.wrap(i) >= LIST_SIZE { continue }
+        out[usize.wrap(i)] = if let there = one.get("item") { load_tag(mut w, there) } else { EMPTY }
+    }
+    return out
+}
+
+/// `FilterItem.getFilterItems`: the items a filter is about, where it says which; none where it's one
+/// that keeps items out, or can't tell.
+pub fn filter_items(w: mut World, s: Stack) -> List<Stack> {
+    if s.is(items.FILTER) { return if flag(w, s, DENY) { [] } else { filter_list(mut w, s).filter(|one| not one.is_empty()) } }
+    if not s.is(items.ATTRIBUTE_FILTER) or component_text(w, s, MODE) != some(String(MODES[usize(MODE_ANY)])) { return [] }
+    let all = listed(w, s, MATCHED)
+    if all.len() != 1 { return [] }
+    let a = read_attribute(Nbt.of(all[0].copy()).compound("attribute")) else return []
+    if a.kind != ATTRIBUTE_IN_TAG { return [] }
+    return tag_entries(w, "minecraft:item", a.text).map(|item| Stack.new(item))
+}
+
+// The items
+
+fn use_on(w: mut World, u: Use) -> i32 { return if u.player == 0 { PASS } else { use_filter(mut w, u.player, u.hand) } }
+
+// `FilterItem.use`.
+fn use_filter(w: mut World, player: u64, hand: i32) -> i32 {
+    if sneaking(w, player) or hand != MAIN_HAND { return PASS }
+    if not is_stand_in(player) { open(mut w, player) }
+    return SUCCESS
+}
+
+fn open(w: mut World, player: u64) {
+    let s = held(mut w, player)
+    if not is_filter_item(s.item) { return }
+    let kind = if s.item == items.FILTER { MENU_FILTER } else if s.item == items.ATTRIBUTE_FILTER { MENU_ATTRIBUTE_FILTER } else { MENU_PACKAGE_FILTER }
+    var kept = FilterMenu { selected: [], address: String() }
+    var m = new_menu(player, kind)
+    about_item(mut w, mut m)
+    add_player_slots(mut m)
+    if kind == MENU_FILTER {
+        add_ghosts(mut w, mut m, LIST_SIZE)
+        kept.respect = flag(w, s, RESPECT)
+        kept.deny = flag(w, s, DENY)
+        if let ghosts = m.ghosts { w.invs.at[ghosts].slots = filter_list(mut w, s) }
+    } else if kind == MENU_ATTRIBUTE_FILTER {
+        add_ghosts(mut w, mut m, 2)
+        kept.mode = mode_of(w, s)
+        kept.selected = listed(w, s, MATCHED)
+        let label = with_component(mut w, Stack.new(vanilla_items.NAME_TAG), "minecraft:custom_name", text_tag("Selected Tags"))
+        if let ghosts = m.ghosts { w.invs.at[ghosts].slots[1] = label }
+    } else {
+        add_ghosts(mut w, mut m, 0)
+        kept.address = address_of(w, s)
+    }
+    let title = match full_component(mut w, s, "minecraft:item_name") ?? text_tag("") {
+        String(text) => literal(text),
+        other => Nbt.of(other.copy()),
+    }
+    let place = w.goods.menus.add(kept)
+    m.number = place
+    let data = stream(w, s)
+    if not open_menu(mut w, m, title, data) { w.goods.menus.give_back(place) }
+}
+
+// The menus
+
+// `AbstractFilterMenu.saveData`.
+fn save_ghosts(w: mut World, m: usize, s: Stack) -> Stack {
+    let ghosts = w.menus[m].ghosts else return s
+    var all = List<Nbt>()
+    for (i, one) in w.invs.at[ghosts].slots.enumerate() {
+        if one.is_empty() { continue }
+        var n = Nbt.new()
+        n.put_i32("slot", i32.wrap(i))
+        n.put("item", save_tag(w, one))
+        all.push(n)
+    }
+    if is_empty(mut w, Inv.Own(ghosts)) { return without_component(mut w, s, LIST_ITEMS) }
+    return with_component(mut w, s, LIST_ITEMS, Tag.List(all.map(|n| n.copy().tag())))
+}
+
+fn yes_no(b: bool) -> Tag { return Tag.Byte(if b { 1 } else { 0 }) }
+
+fn save_list(w: mut World, m: usize) {
+    let place = w.menus[m].number
+    var s = menu_item(mut w, m)
+    if not s.is_empty() {
+        let (respect, deny) = (w.goods.menus.at[place].respect, w.goods.menus.at[place].deny)
+        s = save_ghosts(mut w, m, s)
+        s = with_component(mut w, s, RESPECT, yes_no(respect))
+        s = with_component(mut w, s, DENY, yes_no(deny))
+        set_menu_item(mut w, m, s)
+    }
+    w.goods.menus.give_back(place)
+}
+
+fn save_attributes(w: mut World, m: usize) {
+    let place = w.menus[m].number
+    var s = menu_item(mut w, m)
+    if not s.is_empty() {
+        let (mode, selected) = (w.goods.menus.at[place].mode, w.goods.menus.at[place].selected.copy())
+        s = with_component(mut w, s, MODE, text_tag(MODES[usize(mode)]))
+        s = with_component(mut w, s, MATCHED, Tag.List(selected))
+        set_menu_item(mut w, m, s)
+    }
+    w.goods.menus.give_back(place)
+}
+
+fn save_address(w: mut World, m: usize) {
+    let place = w.menus[m].number
+    var s = menu_item(mut w, m)
+    if not s.is_empty() {
+        s = save_ghosts(mut w, m, s)
+        let address = w.goods.menus.at[place].address.copy()
+        s = with_component(mut w, s, ADDRESS, Tag.String(address))
+        set_menu_item(mut w, m, s)
+    }
+    w.goods.menus.give_back(place)
+}
+
+// `AttributeFilterMenu.clicked` and `quickMoveStack`: an item that's moved goes in to be asked about.
+fn click_attributes(w: mut World, m: usize, slot: i32, _button: i32, input: u32) -> bool {
+    if slot == LABEL_SLOT { return true }
+    if input != LIVE_MENU_INPUT_QUICK_MOVE or slot < 0 or slot >= 36 or w.menus[m].drag_stage != 0 { return false }
+    if w.menus[m].hand == some(u32.wrap(slot)) and input != LIVE_MENU_INPUT_THROW { return true }
+    let ghosts = w.menus[m].ghosts else return true
+    let there = slot_stack(mut w, m, usize.wrap(slot))
+    set(mut w, Inv.Own(ghosts), 0, there.of_count(if there.is_empty() { 0 } else { 1 }))
+    return true
+}
+
+fn clear_attributes(w: mut World, m: usize) { w.goods.menus.at[w.menus[m].number].selected.clear() }
+
+fn clear_address(w: mut World, m: usize) { w.goods.menus.at[w.menus[m].number].address = String() }
+
+// `FilterScreenPacket.Option`.
+const OPTION_ALLOW: i32 = 0
+const OPTION_ALLOW_ALL: i32 = 1
+const OPTION_DENY: i32 = 2
+const OPTION_RESPECT: i32 = 3
+const OPTION_IGNORE: i32 = 4
+const OPTION_ITEM: i32 = 5
+const OPTION_ADD: i32 = 6
+const OPTION_ADD_INVERTED: i32 = 7
+const OPTION_ADDRESS: i32 = 8
+
+fn filter_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let option = r.varint()
+    let n = if r.bool() { r.nbt() } else { Nbt.new() }
+    if r.short { return }
+    if let m = menu_of_kind(w, player, MENU_FILTER) {
+        let place = w.menus[m].number
+        if option == OPTION_ALLOW { w.goods.menus.at[place].deny = false }
+        if option == OPTION_DENY { w.goods.menus.at[place].deny = true }
+        if option == OPTION_RESPECT { w.goods.menus.at[place].respect = true }
+        if option == OPTION_IGNORE { w.goods.menus.at[place].respect = false }
+        if option == OPTION_ITEM {
+            let slot = n.i32("Slot")
+            let ghosts = w.menus[m].ghosts else return
+            if slot < 0 or usize.wrap(slot) >= LIST_SIZE { return }
+            let s = load(mut w, n.compound("Item"))
+            set(mut w, Inv.Own(ghosts), usize.wrap(slot), s)
+        }
+    } else if let m = menu_of_kind(w, player, MENU_ATTRIBUTE_FILTER) {
+        let place = w.menus[m].number
+        if option == OPTION_ALLOW { w.goods.menus.at[place].mode = MODE_ANY }
+        if option == OPTION_ALLOW_ALL { w.goods.menus.at[place].mode = MODE_ALL }
+        if option == OPTION_DENY { w.goods.menus.at[place].mode = MODE_DENY }
+        if option == OPTION_ADD or option == OPTION_ADD_INVERTED {
+            let a = n.compound("attribute")
+            if read_attribute(a) == none { return }
+            var one = Nbt.new()
+            one.put_compound("attribute", a)
+            one.put_bool("inverted", option == OPTION_ADD_INVERTED)
+            w.goods.menus.at[place].selected.push(one.tag())
+        }
+    } else if let m = menu_of_kind(w, player, MENU_PACKAGE_FILTER) {
+        if option == OPTION_ADDRESS { w.goods.menus.at[w.menus[m].number].address = n.text("Address") }
+    }
+}

@@ -1,0 +1,6 @@
+/// placeholder
+module gen.tabs
+
+pub const TABS: [str; 1] = ["minecraft:building_blocks"]
+pub const TAB_ITEMS: [u32; 2379] = embed("tab_items.bin")
+pub const TAB_STACKS: [(i32, str); 1] = [(0, "\{id:\"minecraft:stone\"\}")]

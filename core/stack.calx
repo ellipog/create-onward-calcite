@@ -2,6 +2,7 @@
 /// an item is. A component is NBT by its full ID, as data packs write it.
 module core.stack
 
+import core.bytes.{Writer}
 import core.nbt.{Nbt, text_tag}
 import core.types.{EMPTY, Stack}
 import core.world.{Patch, World}
@@ -182,6 +183,21 @@ pub fn load_all(w: mut World, t: Tag?) -> List<Stack> {
 /// An ID with its namespace, `minecraft` where it has none.
 pub fn full_id(id: String) -> String { return if id.contains(":") { id.copy() } else { "minecraft:{id}" } }
 
+/// `ItemStack.OPTIONAL_STREAM_CODEC`, for payloads. Its components are left out, as only the server
+/// knows each one's form in packets.
+pub fn stream(_w: World, s: Stack) -> List<u8> {
+    var out = Writer.new()
+    if s.is_empty() {
+        out.varint(0)
+        return out.bytes.copy()
+    }
+    out.varint(s.count)
+    out.varint(i32.wrap(s.item))
+    out.varint(0)
+    out.varint(0)
+    return out.bytes.copy()
+}
+
 /// A stack as the server's live functions take one.
 pub fn pack(w: World, s: Stack) -> List<u8> {
     var out = List<u8>()
@@ -261,10 +277,15 @@ pub fn dye_color(w: mut World, s: Stack) -> i32 {
 }
 
 /// Whether the entry `id` of a registry is in a tag.
-pub fn tagged(w: mut World, registry: str, tag: String, id: u32) -> bool {
-    let key = "{registry} {tag}"
+pub fn tagged(w: mut World, registry: str, tag: String, id: u32) -> bool { return look_up(mut w, registry, "{registry} {tag}", id) }
+
+/// Whether the item is in a tag whose name isn't known before.
+pub fn in_tag_named(w: mut World, item: u32, tag: String) -> bool { return look_up(mut w, "minecraft:item", "minecraft:item {tag}", item) }
+
+// `key` is the registry, a space, and the tag.
+fn look_up(w: mut World, registry: str, key: own String, id: u32) -> bool {
     if let have = w.tags.find(key) { return have.contains(id) }
-    let ids = tag_entries(w, registry, tag)
+    let ids = tag_entries(w, registry, key[registry.len() + 1..])
     var found = Set<u32>()
     for i in ids { found.insert(i) }
     let there = found.contains(id)

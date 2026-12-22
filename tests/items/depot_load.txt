@@ -1,0 +1,26 @@
+# What was saved on a depot is read as its chunk loads, moves to the middle, is read by comparators, and drops.
+forceload add 160 160 176 176
+tick 20
+setblock 165 80 165 create:depot
+setblock 166 80 165 minecraft:comparator[facing=west]
+data merge block 165 80 165 {HeldItem:{Item:{id:"minecraft:iron_ingot",count:32},Pos:0.0f,PrevPos:0.0f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"},Inventory:[{id:"minecraft:gold_ingot",count:3}]}
+tick 2
+forceload remove 160 160 176 176
+tick 200
+forceload add 160 160 176 176
+tick 60
+data get block 165 80 165 HeldItem
+expect Pos: 0.5f
+expect count: 32
+expect InDirection: "up"
+data get block 165 80 165 "calcite:client"
+expect HeldItem
+expect iron_ingot
+expect gold_ingot
+data get block 166 80 165
+expect OutputSignal: 8
+setblock 165 80 165 minecraft:air
+tick 2
+execute as @e[type=item] run data get entity @s Item
+expect iron_ingot
+expect gold_ingot

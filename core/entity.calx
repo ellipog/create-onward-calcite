@@ -8,6 +8,7 @@ import core.pos.{Aabb, Pos, Vec3}
 import core.stack.{pack, unpack}
 import core.types.{EMPTY, Stack}
 import core.world.{VIRTUAL, World}
+import gen.entity_types
 import std.bytes.{u64_le}
 
 /// What `entities_in` looks for.
@@ -226,6 +227,14 @@ pub fn spawn_item(w: World, l: usize, at: Vec3, s: Stack, going: Vec3 = Vec3 { x
             0u64
         },
     }
+}
+
+/// `ItemHelper.fromItemEntity`: the item it is, or the package.
+pub fn item_in(w: mut World, e: LiveEntity) -> Stack {
+    if e.flags & GONE != 0 { return EMPTY }
+    if e.flags & IS_ITEM != 0 { return item_of(mut w, e.entity) }
+    if kind(e) != entity_types.PACKAGE { return EMPTY }
+    return if let f = w.links.package_box { f(mut w, e.entity) } else { EMPTY }
 }
 
 /// `Block.popResource`: near the block's middle.

@@ -1,10 +1,66 @@
-/// What funnels, tunnels, chutes, depots, vaults, crates and arms keep.
+/// What funnels, tunnels, chutes, depots, vaults, crates and filters keep.
 module data.items
 
+import core.types.{Slab, Stack}
+import std.nbt.{Tag}
+import std.regex.{Regex}
+
+/// `ItemAttribute`: which kind, an `ATTRIBUTE_...` of `items.attributes`, and its value as that kind
+/// has one: a text or a number.
+pub struct Attribute {
+    pub kind: u32
+    pub text: String
+    pub number: i32
+}
+
+/// `FilterItemStack`: what a filter item lets through.
+pub struct ParsedFilter {
+    /// A `FILTER_...` of `items.filters`.
+    pub kind: u32
+    /// `containedItems`, `shouldRespectNBT` and `isBlacklist` of a list filter.
+    pub inside: List<Stack>
+    pub respect: bool = false
+    pub deny: bool = false
+    /// `whitelistMode`, a `MODE_...`, and places in `attributes` with whether each is inverted.
+    pub mode: u32 = 0
+    pub tests: List<(usize, bool)>
+    pub address: String
+}
+
+/// What an open filter menu keeps besides its slots.
+pub struct FilterMenu {
+    pub respect: bool = false
+    pub deny: bool = false
+    pub mode: u32 = 0
+    /// `selectedAttributes`, each as it's saved.
+    pub selected: List<Tag>
+    pub address: String
+}
+
 pub struct Items {
-    pub any: bool = false
+    /// The filters looked at so far, and where each is by its item (the upper half) and patch.
+    pub filters: List<ParsedFilter>
+    pub filter_at: Map<u64, usize>
+    pub attributes: List<Attribute>
+    pub menus: Slab<FilterMenu>
+    /// `GlobCache`.
+    pub globs: Map<String, Regex>
+    /// The highest level of each enchantment asked for.
+    pub most_levels: Map<String, i32>
+    /// The items with components of their own that are in a creative tab, by its number.
+    pub tab_stacks: Map<i32, List<Stack>>
 }
 
 impl Items {
-    pub fn new() -> Items { return Items {} }
+    pub fn new() -> Items {
+        return Items {
+            filters: [],
+            filter_at: Map<u64, usize>(),
+            attributes: [],
+            menus: Slab.new(),
+            globs: Map<String, Regex>(),
+            most_levels: Map<String, i32>(),
+            tab_stacks: Map<i32, List<Stack>>(),
+        }
+    }
 }

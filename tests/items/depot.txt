@@ -1,0 +1,50 @@
+# A hopper fills a depot, comparators read it, a hopper below empties it, and what lies on it drops.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:depot
+setblock 1 80 0 minecraft:comparator[facing=west]
+setblock 0 81 0 minecraft:hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:gold_ingot",count:32}]}
+tick 300
+data get block 0 81 0 Items
+expect []
+data get block 0 80 0
+expect id: "minecraft:gold_ingot"
+expect HeldItem
+expect "calcite:client"
+expect count: 32
+data get block 1 80 0
+expect OutputSignal: 8
+setblock 0 81 0 minecraft:air
+# A hopper below takes it away.
+setblock 0 79 0 minecraft:hopper
+tick 300
+data get block 0 79 0 Items
+expect count: 32
+data get block 0 80 0
+expect-not HeldItem
+data get block 1 80 0
+expect OutputSignal: 0
+setblock 0 79 0 minecraft:air
+# Another item doesn't go on top of the first.
+setblock 0 81 0 minecraft:hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:gold_ingot",count:1},{Slot:1b,id:"minecraft:iron_ingot",count:1}]}
+tick 60
+data get block 0 80 0
+expect gold_ingot
+expect-not iron_ingot
+data get block 0 81 0 Items
+expect iron_ingot
+setblock 0 81 0 minecraft:air
+kill @e[type=item]
+# Broken, it drops what's on it.
+setblock 0 80 0 minecraft:air
+tick 2
+execute as @e[type=item] run data get entity @s Item
+expect gold_ingot
+# What was saved is read again: the item goes to the middle from where it lay.
+setblock 0 80 0 create:depot
+data merge block 0 80 0 {HeldItem:{Item:{id:"minecraft:iron_ingot",count:5},Pos:0.0f,PrevPos:0.0f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"}}
+tick 40
+data get block 0 80 0 HeldItem
+expect Pos: 0.5f
+expect count: 5
+expect InDirection: "up"

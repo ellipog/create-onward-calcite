@@ -1,0 +1,306 @@
+/// `AllItemAttributeTypes` and every `ItemAttribute`: what an attribute filter asks of an item.
+module items.attributes
+
+import core.nbt.{Nbt}
+import core.recipes.{RECIPE_BLASTING, RECIPE_CRUSHING, RECIPE_HAUNTING, RECIPE_MILLING, RECIPE_SMELTING, RECIPE_SMOKING, RECIPE_SPLASHING, json_tag}
+import core.stack.{block_of_item, damage, full_component, full_id, in_tag_named, item_name, load_tag, max_count, max_damage}
+import core.state.{block_name}
+import core.types.{Stack}
+import core.world.{World}
+import data.items.{Attribute}
+import gen.fluids.{FLUIDS}
+import gen.tabs.{TABS, TAB_ITEMS, TAB_STACKS}
+import gen.vanilla_items
+import std.json
+import std.nbt.{Tag, parse_snbt}
+
+pub const ATTRIBUTE_PLACEABLE: u32 = 0
+pub const ATTRIBUTE_CONSUMABLE: u32 = 1
+pub const ATTRIBUTE_FLUID_CONTAINER: u32 = 2
+pub const ATTRIBUTE_ENCHANTED: u32 = 3
+pub const ATTRIBUTE_MAX_ENCHANTED: u32 = 4
+pub const ATTRIBUTE_RENAMED: u32 = 5
+pub const ATTRIBUTE_DAMAGED: u32 = 6
+pub const ATTRIBUTE_BADLY_DAMAGED: u32 = 7
+pub const ATTRIBUTE_NOT_STACKABLE: u32 = 8
+pub const ATTRIBUTE_EQUIPABLE: u32 = 9
+pub const ATTRIBUTE_FURNACE_FUEL: u32 = 10
+pub const ATTRIBUTE_WASHABLE: u32 = 11
+pub const ATTRIBUTE_HAUNTABLE: u32 = 12
+pub const ATTRIBUTE_CRUSHABLE: u32 = 13
+pub const ATTRIBUTE_SMELTABLE: u32 = 14
+pub const ATTRIBUTE_SMOKABLE: u32 = 15
+pub const ATTRIBUTE_BLASTABLE: u32 = 16
+pub const ATTRIBUTE_COMPOSTABLE: u32 = 17
+pub const ATTRIBUTE_IN_TAG: u32 = 18
+pub const ATTRIBUTE_IN_ITEM_GROUP: u32 = 19
+pub const ATTRIBUTE_ADDED_BY: u32 = 20
+pub const ATTRIBUTE_HAS_ENCHANT: u32 = 21
+pub const ATTRIBUTE_SHULKER_FILL_LEVEL: u32 = 22
+pub const ATTRIBUTE_HAS_COLOR: u32 = 23
+pub const ATTRIBUTE_HAS_FLUID: u32 = 24
+pub const ATTRIBUTE_HAS_NAME: u32 = 25
+pub const ATTRIBUTE_BOOK_AUTHOR: u32 = 26
+pub const ATTRIBUTE_BOOK_COPY: u32 = 27
+const NAMES: [str; 28] = ["placeable", "consumable", "fluid_container", "enchanted", "max_enchanted", "renamed", "damaged", "badly_damaged", "not_stackable", "equipable", "furnace_fuel", "washable", "hauntable", "crushable", "smeltable", "smokable", "blastable", "compostable", "in_tag", "in_item_group", "added_by", "has_enchant", "shulker_fill_level", "has_color", "has_fluid", "has_name", "book_author", "book_copy"]
+
+const COLORS: [str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
+/// `DyeColor.getFireworkColor`, in the same order.
+const TINTS: [i32; 16] = [15790320, 15435844, 12801229, 6719955, 14602026, 4312372, 14188952, 4408131, 11250603, 2651799, 8073150, 2437522, 5320730, 3887386, 11743532, 1973019]
+const FILL_LEVELS: [str; 3] = ["empty", "partial", "full"]
+
+pub fn register(w: mut World) { w.hooks.reloaded.push(forget) }
+
+fn forget(w: mut World) { w.goods.most_levels = Map<String, i32>() }
+
+fn place(names: List<str>, name: String) -> i32? {
+    for i in 0..names.len() {
+        if name == names[i] { return some(i32.wrap(i)) }
+    }
+    return none
+}
+
+/// `ItemAttribute.CODEC`: an attribute as it's saved, or none where it isn't one.
+pub fn read_attribute(n: Nbt) -> Attribute? {
+    let id = full_id(n.text("type"))
+    if not id.starts_with("create:") { return none }
+    let row = place(NAMES[..], id[7..]) else return none
+    let kind = u32.wrap(row)
+    var a = Attribute { kind: kind, text: String(), number: 0 }
+    if kind < ATTRIBUTE_IN_TAG { return some(a) }
+    let value = n.get("value") else return none
+    if kind == ATTRIBUTE_BOOK_COPY {
+        let copy_of = value.as_int() else return none
+        a.number = i32.wrap(copy_of)
+        return some(a)
+    }
+    let text = value.as_str() else return none
+    if kind == ATTRIBUTE_IN_TAG {
+        if not text.starts_with("#") { return none }
+        a.text = full_id(text[1..])
+    } else if kind == ATTRIBUTE_IN_ITEM_GROUP {
+        let at = place(TABS[..], full_id(text)) else return none
+        a.number = at
+    } else if kind == ATTRIBUTE_HAS_ENCHANT {
+        a.text = full_id(text)
+    } else if kind == ATTRIBUTE_SHULKER_FILL_LEVEL {
+        let at = place(FILL_LEVELS[..], text) else return none
+        a.number = at
+    } else if kind == ATTRIBUTE_HAS_COLOR {
+        let at = place(COLORS[..], text) else return none
+        a.number = at
+    } else if kind == ATTRIBUTE_HAS_FLUID {
+        let at = place(FLUIDS[..], full_id(text)) else return none
+        a.number = at
+    } else {
+        a.text = text
+    }
+    return some(a)
+}
+
+/// `appliesTo` of the attribute at `i` of `w.goods.attributes`.
+pub fn applies(w: mut World, i: usize, s: Stack) -> bool {
+    let kind = w.goods.attributes[i].kind
+    let number = w.goods.attributes[i].number
+    return match kind {
+        ATTRIBUTE_PLACEABLE => block_of_item(s.item) != 0,
+        ATTRIBUTE_CONSUMABLE => full_component(mut w, s, "minecraft:food") != none,
+        ATTRIBUTE_FLUID_CONTAINER => if let f = w.links.holds_fluid { f(mut w, s) } else { false },
+        ATTRIBUTE_ENCHANTED => not enchantments(mut w, s, "minecraft:enchantments").is_empty(),
+        ATTRIBUTE_MAX_ENCHANTED => fully_enchanted(mut w, s),
+        ATTRIBUTE_RENAMED => full_component(mut w, s, "minecraft:custom_name") != none,
+        ATTRIBUTE_DAMAGED => is_damaged(mut w, s),
+        ATTRIBUTE_BADLY_DAMAGED => is_damaged(mut w, s) and f32.nearest(damage(w, s)) / f32.nearest(max_damage(mut w, s)) > 0.75,
+        ATTRIBUTE_NOT_STACKABLE => max_count(w, s) <= 1 or (damageable(mut w, s) and is_damaged(mut w, s)),
+        ATTRIBUTE_EQUIPABLE => equipable(mut w, s),
+        ATTRIBUTE_FURNACE_FUEL => full_component(mut w, s, "minecraft:cooking_fuel") != none,
+        ATTRIBUTE_WASHABLE => goes_in(w, RECIPE_SPLASHING, s),
+        ATTRIBUTE_HAUNTABLE => goes_in(w, RECIPE_HAUNTING, s),
+        ATTRIBUTE_CRUSHABLE => goes_in(w, RECIPE_CRUSHING, s) or goes_in(w, RECIPE_MILLING, s),
+        ATTRIBUTE_SMELTABLE => goes_in(w, RECIPE_SMELTING, s),
+        ATTRIBUTE_SMOKABLE => goes_in(w, RECIPE_SMOKING, s),
+        ATTRIBUTE_BLASTABLE => goes_in(w, RECIPE_BLASTING, s),
+        ATTRIBUTE_COMPOSTABLE => full_component(mut w, s, "minecraft:compostable") != none,
+        ATTRIBUTE_IN_TAG => {
+            let tag = w.goods.attributes[i].text.copy()
+            in_tag_named(mut w, s.item, tag)
+        },
+        ATTRIBUTE_IN_ITEM_GROUP => in_tab(mut w, number, s),
+        ATTRIBUTE_ADDED_BY => {
+            let name = item_name(s.item)
+            name[..name.find(":") ?? 0] == w.goods.attributes[i].text
+        },
+        ATTRIBUTE_HAS_ENCHANT => {
+            let book = s.is(vanilla_items.ENCHANTED_BOOK)
+            let there = enchantments(mut w, s, if book { "minecraft:stored_enchantments" } else { "minecraft:enchantments" })
+            there.tags.contains(w.goods.attributes[i].text)
+        },
+        ATTRIBUTE_SHULKER_FILL_LEVEL => fill_level(mut w, s) == some(number),
+        ATTRIBUTE_HAS_COLOR => colors_of(mut w, s).contains(number),
+        ATTRIBUTE_HAS_FLUID => if let f = w.links.fluids_held { f(mut w, s).any(|held| held.id == u32.wrap(number)) } else { false },
+        ATTRIBUTE_HAS_NAME => custom_name(mut w, s) == w.goods.attributes[i].text,
+        ATTRIBUTE_BOOK_AUTHOR => written(mut w, s).text("author") == w.goods.attributes[i].text,
+        ATTRIBUTE_BOOK_COPY => full_component(mut w, s, "minecraft:written_book_content") != none and written(mut w, s).i32("generation") == number,
+        _ => false,
+    }
+}
+
+fn enchantments(w: mut World, s: Stack, id: str) -> Nbt { return if let t = full_component(mut w, s, id) { Nbt.of(t) } else { Nbt.new() } }
+
+// Whether one of its enchantments is at its highest level or past it.
+fn fully_enchanted(w: mut World, s: Stack) -> bool {
+    let there = enchantments(mut w, s, "minecraft:enchantments")
+    for (id, level) in there.tags {
+        if i64(most_level(mut w, id)) <= (level.as_int() ?? 0) { return true }
+    }
+    return false
+}
+
+fn most_level(w: mut World, id: String) -> i32 {
+    let name = full_id(id)
+    if let n = w.goods.most_levels.get(name) { return n }
+    let at = name.find(":") ?? 0
+    var most = i32.MAX
+    if let ok(bytes) = w.ctx.live_resource("{name[..at]}:enchantment/{name[at + 1..]}.json") {
+        if let ok(j) = json.parse(String.from_utf8(bytes) ?? String()) {
+            if let v = j.get("max_level") { most = i32.wrap(v.as_i64() ?? 1) }
+        }
+    }
+    w.goods.most_levels.insert(name, most)
+    return most
+}
+
+// `isDamageableItem`.
+fn damageable(w: mut World, s: Stack) -> bool {
+    return full_component(mut w, s, "minecraft:max_damage") != none and full_component(mut w, s, "minecraft:unbreakable") == none and full_component(mut w, s, "minecraft:damage") != none
+}
+
+fn is_damaged(w: mut World, s: Stack) -> bool { return damageable(mut w, s) and damage(w, s).min(max_damage(mut w, s)) > 0 }
+
+fn equipable(w: mut World, s: Stack) -> bool {
+    let t = full_component(mut w, s, "minecraft:equippable") else return false
+    let slot = Nbt.of(t).text("slot")
+    return slot != "mainhand" and slot != "offhand"
+}
+
+// `RecipePropertySet.test`: whether a recipe of that kind starts with the item.
+fn goes_in(w: World, kind: u32, s: Stack) -> bool { return w.recipes.by_item.contains((u64(kind) << 32) | u64(s.item)) }
+
+fn in_tab(w: mut World, tab: i32, s: Stack) -> bool {
+    if TAB_ITEMS[usize(s.item)] >> u32.wrap(tab) & 1 == 1 { return true }
+    if s.patch == 0 { return false }
+    if not w.goods.tab_stacks.contains(tab) {
+        var all = List<Stack>()
+        for (t, text) in TAB_STACKS {
+            if t != tab { continue }
+            if let ok(tag) = parse_snbt(text) {
+                let one = load_tag(mut w, tag)
+                all.push(one)
+            }
+        }
+        w.goods.tab_stacks.insert(tab, all)
+    }
+    return w.goods.tab_stacks[tab].any(|one| one.stacks_with(s))
+}
+
+fn fill_level(w: mut World, s: Stack) -> i32? {
+    let block = block_of_item(s.item)
+    if block == 0 or not block_name(block).ends_with("shulker_box") { return none }
+    let held = if let List(all) = full_component(mut w, s, "minecraft:container") ?? Tag.End { all.len() } else { 0usize }
+    if held == 0 { return some(0) }
+    if full_component(mut w, s, "minecraft:container_loot") != none { return none }
+    return if held < 27 { some(1) } else if held == 27 { some(2) } else { none }
+}
+
+// `findMatchingDyeColors`.
+fn colors_of(w: mut World, s: Stack) -> List<i32> {
+    if let t = full_component(mut w, s, "minecraft:dye") {
+        if let c = place(COLORS[..], t.as_str() ?? String()) { return [c] }
+    }
+    for i in 0..COLORS.len() {
+        if in_tag_named(mut w, s.item, "c:dyes/{COLORS[i]}") { return [i32.wrap(i)] }
+    }
+    var out = List<i32>()
+    if s.is(vanilla_items.FIREWORK_ROCKET) or s.is(vanilla_items.FIREWORK_STAR) {
+        let t = full_component(mut w, s, "minecraft:fireworks") ?? Tag.End
+        for one in Nbt.of(t).compounds("explosions") {
+            for key in ["colors", "fade_colors"] {
+                for tint in ints(one.get(key) ?? Tag.End) {
+                    if let c = TINTS[..].position(|other| other == tint) { out.push(i32.wrap(c)) }
+                }
+            }
+        }
+    }
+    let name = item_name(s.item)
+    let path = name[(name.find(":") ?? 0) + 1..]
+    for i in 0..COLORS.len() {
+        if path.starts_with("{COLORS[i]}_") { out.push(i32.wrap(i)) }
+    }
+    return out
+}
+
+fn ints(t: Tag) -> List<i32> {
+    return match t {
+        IntArray(all) => all.copy(),
+        List(all) => all.map(|n| i32.wrap(n.as_int() ?? 0)),
+        _ => [],
+    }
+}
+
+fn written(w: mut World, s: Stack) -> Nbt { return if let t = full_component(mut w, s, "minecraft:written_book_content") { Nbt.of(t) } else { Nbt.new() } }
+
+/// `Component.getString` of a text component as it's saved. A translated one gives its fallback or its
+/// key: the server has no language files to look it up in.
+pub fn plain_text(t: Tag) -> String {
+    return match t {
+        String(s) => s.copy(),
+        List(all) => all.map(|one| plain_text(one)).join(""),
+        Compound(_) => {
+            let n = Nbt.of(t.copy())
+            let own_text = n.find_text("text") ?? n.find_text("fallback") ?? n.find_text("translate") ?? String()
+            "{own_text}{n.list("extra").map(|one| plain_text(one)).join("")}"
+        },
+        _ => String(),
+    }
+}
+
+// `extractCustomName`: the name is read as JSON once more, so one with several words is no name.
+fn custom_name(w: mut World, s: Stack) -> String {
+    let t = full_component(mut w, s, "minecraft:custom_name") else return String()
+    return read_leniently(w, plain_text(t))
+}
+
+
+// What's left after a value may only be blank or a comment.
+fn ends(rest: String) -> bool {
+    let left = rest.trim_start()
+    return left.is_empty() or left.starts_with("#") or left.starts_with("//")
+}
+
+/// `JsonParser.parseString` in its lenient way, then the text of the component that is.
+fn read_leniently(w: World, name: String) -> String {
+    let text = name.trim()
+    if text.is_empty() or text.starts_with("#") or text.starts_with("//") { return String() }
+    if text.starts_with("\{") or text.starts_with("[") or text.starts_with("\"") {
+        let ok(j) = json.parse(text) else return String()
+        return plain_text(json_tag(w, j))
+    }
+    if text.starts_with("'") {
+        let end = text[1..].find("'") else return String()
+        return if ends(text[end + 2..]) { text[1..end + 1] } else { String() }
+    }
+    var end = 0usize
+    for c in text.runes() {
+        if "/\\;#=\{\}[]:, \t\r\n".contains("{c}") or c == '\u{c}' { break }
+        end += "{c}".len()
+    }
+    let word = text[..end]
+    if word.is_empty() or not ends(text[end..]) { return String() }
+    let lower = word.to_lower_root()
+    if lower == "true" or lower == "false" or lower == "null" { return String() }
+    // A number is no text either.
+    if let ok(j) = json.parse(word) {
+        if j.kind() == "a number" { return String() }
+    }
+    return word
+}

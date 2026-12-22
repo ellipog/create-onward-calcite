@@ -2,7 +2,12 @@
 module items.area
 
 import core.world.{World}
+import items.attributes
+import items.depot
+import items.filters
 
 pub fn register(w: mut World) {
-    w.same()
+    attributes.register(mut w)
+    filters.register(mut w)
+    depot.register(mut w)
 }
