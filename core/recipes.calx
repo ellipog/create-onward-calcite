@@ -36,11 +36,12 @@ pub const RECIPE_STONECUTTING: u32 = 20
 pub const RECIPE_SHAPED: u32 = 21
 pub const RECIPE_SHAPELESS: u32 = 22
 pub const RECIPE_BREWING: u32 = 23
+pub const RECIPE_COPYING: u32 = 24
 /// Any other recipe of a crafting table, whose rules are in the game's code.
-pub const RECIPE_SPECIAL: u32 = 24
-pub const RECIPE_KINDS: usize = 25
+pub const RECIPE_SPECIAL: u32 = 25
+pub const RECIPE_KINDS: usize = 26
 
-const TYPES: [str; 24] = ["create:crushing", "create:cutting", "create:milling", "create:mixing", "create:compacting", "create:pressing", "create:sandpaper_polishing", "create:splashing", "create:haunting", "create:deploying", "create:filling", "create:emptying", "create:item_application", "create:mechanical_crafting", "create:sequenced_assembly", "create:potion", "minecraft:smelting", "minecraft:blasting", "minecraft:smoking", "minecraft:campfire_cooking", "minecraft:stonecutting", "minecraft:crafting_shaped", "minecraft:crafting_shapeless", "minecraft:brewing"]
+const TYPES: [str; 25] = ["create:crushing", "create:cutting", "create:milling", "create:mixing", "create:compacting", "create:pressing", "create:sandpaper_polishing", "create:splashing", "create:haunting", "create:deploying", "create:filling", "create:emptying", "create:item_application", "create:mechanical_crafting", "create:sequenced_assembly", "create:potion", "minecraft:smelting", "minecraft:blasting", "minecraft:smoking", "minecraft:campfire_cooking", "minecraft:stonecutting", "minecraft:crafting_shaped", "minecraft:crafting_shapeless", "minecraft:brewing", "create:item_copying"]
 
 /// `HeatCondition`.
 pub const HEAT_NONE: i32 = 0
@@ -149,7 +150,7 @@ pub fn read_recipe(w: mut World, id: String, j: Json) -> Recipe? ! String {
     let kind = kind_named(text_of(j, "type")) else return none
     var r = Recipe { id: id.copy(), kind: kind, needs: [], fluids: [], results: [], fluid_results: [], shape: [], json: Json.Null, automated: not path(id).ends_with("_manual_only"), ignored: false }
     r.ignored = not r.automated or w.recipes.ignored.contains(text_of(j, "type"))
-    if kind == RECIPE_SPECIAL { return some(r) }
+    if kind == RECIPE_SPECIAL or kind == RECIPE_COPYING { return some(r) }
     if kind == RECIPE_SEQUENCED or kind == RECIPE_BREWING {
         r.json = j.copy()
         return some(r)
@@ -686,7 +687,7 @@ pub fn crafting_for(w: World, grid: List<Stack>, width: usize, height: usize) ->
     return none
 }
 
-/// What a crafting grid makes by the server's own recipes.
+/// What a crafting grid makes by a recipe that isn't looked up here.
 pub struct Crafted {
     pub recipe: String
     pub result: Stack
@@ -700,12 +701,23 @@ pub fn crafted(w: mut World, l: usize, grid: List<Stack>, width: usize, height: 
     if l >= VIRTUAL or width > 16 or height > 16 or grid.all(|s| s.is_empty()) { return none }
     let bytes = match w.ctx.live_craft(host(w, l), u32.wrap(width), u32.wrap(height), pack_all(w, grid)) {
         ok(b) => b,
-        err(_) => return none,
+        err(_) => return copied(mut w, grid),
     }
     let end = 4 + usize(u32_le(bytes, 0))
     let stacks = unpack_all(mut w, bytes, end)
     if stacks.is_empty() { return none }
     return some(Crafted { recipe: String.from_utf8(bytes[4..end].copy()) ?? String(), result: stacks[0], left: stacks[1..].copy() })
+}
+
+// The server knows of `ItemCopyingRecipe`, but it can't ask the mod what it makes while the mod asks the server.
+fn copied(w: mut World, grid: List<Stack>) -> Crafted? {
+    let f = w.links.crafted else return none
+    for i in w.recipes.by_kind[usize(RECIPE_COPYING)].copy() {
+        let id = w.recipes.all[i].id.copy()
+        let made = f(mut w, id, grid)
+        if not made.is_empty() { return some(Crafted { recipe: id, result: made, left: remaining(grid) }) }
+    }
+    return none
 }
 
 /// `getRemainingItems`: what a grid is left with once it's used up.

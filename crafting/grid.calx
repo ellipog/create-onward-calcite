@@ -2,7 +2,7 @@
 module crafting.grid
 
 import core.nbt.{Nbt, paired}
-import core.recipes.{Crafted, RECIPE_MECHANICAL, RECIPE_SHAPED, RECIPE_SHAPELESS, RECIPE_SPECIAL, candidates, crafted, roll, shape_fits, shapeless_fits}
+import core.recipes.{Crafted, RECIPE_COPYING, RECIPE_MECHANICAL, RECIPE_SHAPED, RECIPE_SHAPELESS, RECIPE_SPECIAL, candidates, crafted, roll, shape_fits, shapeless_fits}
 import core.stack.{load_tag, save_tag}
 import core.types.{EMPTY, Stack}
 import core.world.{World}
@@ -99,10 +99,10 @@ pub fn craft(w: mut World, l: usize, g: Grid) -> Stack? {
     return none
 }
 
-// `isRecipeAllowed` for a recipe whose rules are in the server's code.
+// `isRecipeAllowed` for a recipe whose rules are in code.
 fn by_rules(w: World, c: Crafted, input: List<Stack>) -> bool {
     let i = w.recipes.by_id.get(c.recipe) else return false
-    if w.recipes.all[i].kind != RECIPE_SPECIAL or w.recipes.all[i].ignored { return false }
+    if (w.recipes.all[i].kind != RECIPE_SPECIAL and w.recipes.all[i].kind != RECIPE_COPYING) or w.recipes.all[i].ignored { return false }
     let there = input.filter(|s| not s.is_empty()).len()
     return not c.result.is(vanilla_items.FIREWORK_ROCKET) or there <= usize.wrap(w.config.max_firework_ingredients_in_crafter)
 }
