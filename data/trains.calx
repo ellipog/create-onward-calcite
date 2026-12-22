@@ -28,6 +28,9 @@ pub const OVERLAY_RENDER: u8 = 0
 pub const OVERLAY_SKIP: u8 = 1
 pub const OVERLAY_DUAL: u8 = 2
 
+/// The overworld's place in `Trains.dims`.
+pub const OVERWORLD: u32 = 0
+
 pub type GraphH = Handle<Graph>
 pub type NodeH = Handle<Node>
 pub type EdgeH = Handle<Edge>
@@ -68,6 +71,27 @@ impl Loc {
         }
         return out
     }
+}
+
+/// `DimensionPalette`: the dimensions of what's saved or sent with it, places in `Trains.dims`.
+pub struct Palette {
+    pub dims: List<u32>
+}
+
+impl Palette {
+    pub fn new() -> Palette { return Palette { dims: [] } }
+
+    /// `encode`: the number a dimension has in it, a new one if it isn't there.
+    pub fn place(mut self, dim: u32) -> i32 {
+        for i in 0..self.dims.len() {
+            if self.dims[i] == dim { return i32.wrap(i) }
+        }
+        self.dims.push(dim)
+        return i32.wrap(self.dims.len() - 1)
+    }
+
+    /// `decode`: the overworld for a number it doesn't have.
+    pub fn at(self, i: i32) -> u32 { return if i < 0 or usize.wrap(i) >= self.dims.len() { OVERWORLD } else { self.dims[usize.wrap(i)] } }
 }
 
 /// `TrackNode`.
@@ -214,13 +238,25 @@ pub struct Travel {
     pub upside_down: bool = false
 }
 
+/// `TrainMigration`: where one of a train's wheels was as its track went.
+pub struct Migration {
+    pub ends: (Loc, Loc)
+    /// `positionOnOldEdge`.
+    pub at: f64
+    pub curve: bool
+    pub fallback: Vec3
+}
+
 /// `Train`.
 pub struct Train {
     pub id: Uuid
     pub graph: GraphH? = none
     /// `updateSignalBlocks`.
     pub update_signals: bool = true
+    /// Those of all its bogeys, from the front.
     pub points: List<Travel>
+    /// `migratingPoints`.
+    pub migrating: List<Migration>
 }
 
 /// `TrackBlockEntity` and its `TrackBlockEntityTilt`.
@@ -340,7 +376,7 @@ impl Trains {
             by_id: LinkedMap<Uuid, TrainH>(),
             moving: [],
             waiting: [],
-            dims: [],
+            dims: [String("minecraft:overworld")],
             queued: [],
             areas: LinkedMap<(usize, Pos), (Pos, Pos)>(),
             tracks: Slab.new(),

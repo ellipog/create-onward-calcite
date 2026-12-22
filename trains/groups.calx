@@ -1,0 +1,391 @@
+/// Signals on a graph and the groups of edges between them: what `EdgeData`, `SignalEdgeGroup`,
+/// `SignalPropagator` and `SignalBoundary` change.
+module trains.groups
+
+import core.nbt.{NIL, Uuid}
+import core.world.{World}
+import data.trains.{CROSS_SIGNAL, Crossing, EdgeH, GREEN, GraphH, Group, GroupH, INVALID, Loc, NodeH, PointH, RED, SIGNAL, YELLOW}
+import trains.graph.{edge_to, group_named, has_signals, is_first, leads_to, links_from, loc_of, new_uuid, next_point, node_at, place_on, side_of, signal_group}
+import trains.sync.{edge_changed, group_created, group_removed, point_added}
+
+/// `EdgeGroupColor.WHITE`, which more than one group may have.
+const WHITE: i32 = 8
+
+/// Makes a group with an ID: `new SignalEdgeGroup`.
+pub fn add_group(w: mut World, id: Uuid, fallback: bool = false) -> GroupH {
+    let h = w.trains.groups.insert(Group { id: id, trains: [], crossing: LinkedMap<Uuid, Uuid>(), resolved: [], adjacent: LinkedSet<Uuid>(), fallback: fallback })
+    w.trains.signal_groups.insert(id, h)
+    return h
+}
+
+/// Takes a group out and tells of it, if it's there.
+pub fn drop_group(w: mut World, id: Uuid?) {
+    let i = id else return
+    if w.trains.signal_groups.remove(i) != none { group_removed(w, i) }
+}
+
+// `walkIntersecting`: it, and those it crosses through any number of others.
+fn crossed(w: World, h: GroupH) -> List<GroupH> {
+    var out = List<GroupH>()
+    var seen = LinkedSet<GroupH>()
+    cross(w, h, mut seen)
+    for g in seen { out.push(g) }
+    return out
+}
+
+fn cross(w: World, h: GroupH, seen: mut LinkedSet<GroupH>) {
+    if seen.contains(h) { return }
+    seen.insert(h)
+    let group = w.trains.groups.find(h) else return
+    for id in group.crossing.values() {
+        if let other = group_named(w, some(id)) { cross(w, other, mut seen) }
+    }
+}
+
+// Works out `intersectingResolved` where it isn't yet.
+fn resolve(w: mut World, h: GroupH) {
+    if w.trains.groups[h].resolved.is_empty() { w.trains.groups[h].resolved = crossed(w, h) }
+}
+
+/// `isOccupiedUnless` a signal has it reserved.
+pub fn taken_unless_by(w: mut World, h: GroupH, p: PointH) -> bool {
+    resolve(mut w, h)
+    for o in w.trains.groups[h].resolved {
+        let group = w.trains.groups.find(o) else continue
+        if not group.trains.is_empty() or (group.reserved != none and group.reserved != some(p)) { return true }
+    }
+    return false
+}
+
+fn unresolve(w: mut World, h: GroupH) {
+    for o in crossed(w, h) { w.trains.groups[o].resolved.clear() }
+}
+
+/// `putIntersection`.
+pub fn put_crossing(w: mut World, h: GroupH, id: Uuid, other: Uuid) {
+    w.trains.groups[h].crossing.insert(id, other)
+    unresolve(mut w, h)
+    settle_color(mut w, h)
+}
+
+/// `SignalEdgeGroup.removeIntersection`.
+pub fn take_crossing(w: mut World, h: GroupH, id: Uuid) {
+    unresolve(mut w, h)
+    let other = w.trains.groups[h].crossing.remove(id)
+    if let o = group_named(w, other) { _ = w.trains.groups[o].crossing.remove(id) }
+    settle_color(mut w, h)
+}
+
+/// `resolveColor`: the first color none of those beside it has.
+pub fn settle_color(w: mut World, h: GroupH) {
+    resolve(mut w, h)
+    let all = w.trains.groups[h].resolved.copy()
+    var taken = 0
+    for g in all {
+        let group = w.trains.groups.find(g) else continue
+        for id in group.adjacent {
+            let beside = group_named(w, some(id)) else continue
+            if all.contains(beside) { continue }
+            let color = w.trains.groups[beside].color
+            if color != WHITE { taken |= 1 << color }
+        }
+    }
+    var color = 0
+    while color < WHITE and taken & (1 << color) != 0 { color += 1 }
+    if color == w.trains.groups[h].color { return }
+    for g in crossed(w, h) {
+        w.trains.groups[g].color = color
+        group_created(w, g)
+    }
+    w.trains.changed = true
+}
+
+/// `setSingleSignalGroup`.
+pub fn set_edge_group(w: mut World, g: GraphH, e: EdgeH, id: Uuid?) {
+    if id != w.trains.edges[e].group { refresh_crossings(mut w, g, e) }
+    w.trains.edges[e].group = id
+}
+
+/// `refreshIntersectingSignalGroups`.
+pub fn refresh_crossings(w: mut World, g: GraphH, e: EdgeH) {
+    var gone = List<(Uuid, GroupH)>()
+    for c in w.trains.edges[e].crossings {
+        if let h = group_named(w, c.group) { gone.push((c.id, h)) }
+    }
+    for (id, h) in gone { take_crossing(mut w, h, id) }
+    if not w.trains.edges[e].crossings.is_empty() { w.trains.graphs[g].deferred.push(e) }
+}
+
+/// `EdgeData.addIntersection`.
+pub fn add_crossing(w: mut World, g: GraphH, e: EdgeH, id: Uuid, at: f64, a: NodeH, b: NodeH, target_at: f64) {
+    let ends = (loc_of(w, a), loc_of(w, b))
+    for c in w.trains.edges[e].crossings {
+        if (at - c.at).abs() < 0.03125 and (c.target == ends or c.target == (ends.1, ends.0)) { return }
+    }
+    w.trains.edges[e].crossings.push(Crossing { id: id, at: at, target: ends, target_at: target_at })
+    w.trains.graphs[g].deferred.push(e)
+}
+
+/// `EdgeData.removeIntersection`.
+pub fn remove_crossing(w: mut World, g: GraphH, e: EdgeH, id: Uuid) {
+    refresh_crossings(mut w, g, e)
+    w.trains.edges[e].crossings.retain(|c| c.id != id)
+}
+
+/// `EdgeData.addPoint`.
+pub fn put_on_edge(w: mut World, g: GraphH, e: EdgeH, p: PointH) {
+    if w.trains.points[p].kind == SIGNAL { set_edge_group(mut w, g, e, none) }
+    let at = place_on(w, p, e)
+    var i = 0usize
+    for o in w.trains.edges[e].points {
+        if place_on(w, o, e) > at { break }
+        i += 1
+    }
+    w.trains.edges[e].points.insert(i, p)
+}
+
+/// `EdgeData.removePoint`.
+pub fn take_off_edge(w: mut World, g: GraphH, e: EdgeH, p: PointH) {
+    w.trains.edges[e].points.retain(|o| o != p)
+    if w.trains.points[p].kind != SIGNAL { return }
+    let last = next_point(w, e, 0.0, some(SIGNAL)) == none
+    set_edge_group(mut w, g, e, if last { some(NIL) } else { none })
+}
+
+/// `SignalBoundary.setGroup`: side 0 is `true`.
+pub fn set_side_group(w: mut World, p: PointH, side: usize, id: Uuid?) {
+    let before = w.trains.points[p].sides[side].group
+    w.trains.points[p].sides[side].group = id
+    let other = w.trains.points[p].sides[1 - side].group
+    if let h = group_named(w, other) {
+        if let b = before { w.trains.groups[h].adjacent.remove(b) }
+        if let i = id { w.trains.groups[h].adjacent.insert(i) }
+    }
+    if let h = group_named(w, id) {
+        if let o = other { w.trains.groups[h].adjacent.insert(o) }
+    }
+}
+
+// What a walk from a signal along the tracks does with the signals and the edges it comes to.
+enum Walk {
+    /// Signals are to find their group again, and edges without any are their graph's again.
+    Queue
+    /// They all are in a new group.
+    Give(Uuid)
+    /// Gathers the signals that can be reached, `collectChainedSignals`.
+    Gather
+}
+
+// What it does at a signal, seen from a node. True where that changed it.
+fn at_signal(w: mut World, g: GraphH, n: NodeH, p: PointH, how: Walk, found: mut LinkedMap<Uuid, bool>) -> bool {
+    let side = side_of(w, p, n)
+    return match how {
+        Queue => {
+            w.trains.points[p].sides[side].update = true
+            false
+        }
+        Give(id) => {
+            let old = signal_group(w, p, n)
+            drop_group(mut w, old)
+            set_side_group(mut w, p, side, some(id))
+            w.trains.points[p].sides[side].update = false
+            w.trains.points[p].sides[side].chained = none
+            point_added(mut w, g, p)
+            true
+        }
+        Gather => {
+            found.insert(w.trains.points[p].id, not is_first(w, p, n))
+            false
+        }
+    }
+}
+
+// The same at an edge.
+fn at_edge(w: mut World, g: GraphH, e: EdgeH, how: Walk) -> bool {
+    return match how {
+        Queue => {
+            if has_signals(w.trains.edges[e]) { return false }
+            set_edge_group(mut w, g, e, some(NIL))
+            true
+        }
+        Give(id) => {
+            let old = w.trains.edges[e].group
+            drop_group(mut w, old)
+            set_edge_group(mut w, g, e, some(id))
+            true
+        }
+        Gather => false,
+    }
+}
+
+/// `onSignalRemoved`.
+pub fn signal_gone(w: mut World, g: GraphH, p: PointH) {
+    for side in 0usize..2 {
+        if w.trains.points[p].sides[side].update { continue }
+        let old = w.trains.points[p].sides[side].group
+        drop_group(mut w, old)
+        _ = walk_from(mut w, g, p, side, Walk.Queue)
+    }
+}
+
+/// `notifySignalsOfNewNode`.
+pub fn node_came(w: mut World, g: GraphH, n: NodeH) {
+    var found = LinkedMap<Uuid, bool>()
+    walk(mut w, g, n, none, Walk.Queue, mut found)
+}
+
+/// `propagateSignalGroup`.
+pub fn spread_group(w: mut World, g: GraphH, p: PointH, side: usize) {
+    let id = new_uuid(mut w)
+    let h = add_group(mut w, id)
+    set_side_group(mut w, p, side, some(id))
+    point_added(mut w, g, p)
+    _ = walk_from(mut w, g, p, side, Walk.Give(id))
+    settle_color(mut w, h)
+    group_created(w, h)
+}
+
+// `walkSignals` from a side of a signal. Gives what `Gather` found.
+fn walk_from(w: mut World, g: GraphH, p: PointH, side: usize, how: Walk) -> LinkedMap<Uuid, bool> {
+    var found = LinkedMap<Uuid, bool>()
+    let gathers = if let Walk.Gather = how { true } else { false }
+    let ends = w.trains.points[p].edge
+    let nodes = (node_at(w, g, ends.0), node_at(w, g, ends.1))
+    let (from, to) = if side == 0 { nodes } else { (nodes.1, nodes.0) }
+    let start = edge_to(w, g, from, to) else return found
+    let (a, b) = (from!, to!)
+    let back = edge_to(w, g, to, from)
+    if not gathers {
+        wake_trains(mut w, g, start)
+        if let o = back { wake_trains(mut w, g, o) }
+        refresh_crossings(mut w, g, start)
+        edge_changed(mut w, g, a, b, start, back)
+    }
+    if let next = next_point(w, start, place_on(w, p, start), some(SIGNAL)) {
+        if at_signal(mut w, g, a, next, how, mut found) { refresh_crossings(mut w, g, start) }
+        return found
+    }
+    walk(mut w, g, b, some(a), how, mut found)
+    return found
+}
+
+// `walkSignals` from a node on, not back to the one before it.
+fn walk(w: mut World, g: GraphH, start: NodeH, came_from: NodeH?, how: Walk, found: mut LinkedMap<Uuid, bool>) {
+    let gathers = if let Walk.Gather = how { true } else { false }
+    var visited = LinkedSet<EdgeH>()
+    var frontier = Deque<(NodeH, NodeH?)>()
+    frontier.push_last((start, came_from))
+    while let (current, before) = frontier.pop_first() {
+        for (next, edge) in links_from(w, g, current) {
+            if some(next) == before or visited.contains(edge) { continue }
+            visited.insert(edge)
+            if gathers {
+                let came = edge_to(w, g, before, some(current)) else continue
+                if not leads_to(w, came, edge) { continue }
+            }
+            let back = edge_to(w, g, some(next), some(current))
+            if let o = back { visited.insert(o) }
+            var stopped = false
+            for one in [some(edge), back] {
+                let e = one else continue
+                if not has_signals(w.trains.edges[e]) {
+                    if at_edge(mut w, g, e, how) {
+                        wake_trains(mut w, g, e)
+                        edge_changed(mut w, g, current, next, edge, back)
+                    }
+                    continue
+                }
+                let p = next_point(w, e, 0.0, some(SIGNAL)) else continue
+                if at_signal(mut w, g, current, p, how, mut found) {
+                    wake_trains(mut w, g, edge)
+                    if let o = back { wake_trains(mut w, g, o) }
+                    refresh_crossings(mut w, g, e)
+                    edge_changed(mut w, g, current, next, edge, back)
+                }
+                stopped = true
+                break
+            }
+            if not stopped { frontier.push_last((next, some(current))) }
+        }
+    }
+}
+
+/// `notifyTrains`: those on an edge look for their signals again.
+pub fn wake_trains(w: mut World, g: GraphH, e: EdgeH) {
+    for t in mut w.trains.trains {
+        if t.graph != some(g) or t.update_signals { continue }
+        if t.points.any(|p| p.edge == some(e)) { t.update_signals = true }
+    }
+}
+
+/// `SignalBoundary.tick`.
+pub fn signal_tick(w: mut World, g: GraphH, p: PointH, before_trains: bool) {
+    if not before_trains {
+        for side in 0usize..2 { tick_state(mut w, g, p, side) }
+        return
+    }
+    for side in 0usize..2 {
+        if not w.trains.points[p].sides[side].update { continue }
+        w.trains.points[p].sides[side].update = false
+        spread_group(mut w, g, p, side)
+        w.trains.points[p].sides[side].chained = none
+    }
+}
+
+fn tick_state(w: mut World, g: GraphH, p: PointH, side: usize) {
+    if w.trains.points[p].sides[side].blocks.is_empty() { return }
+    let group = w.trains.points[p].sides[side].group
+    var state = INVALID
+    if group != w.trains.points[p].sides[1 - side].group {
+        if let h = group_named(w, group) {
+            let red = forced_red(w, p, side) or taken_unless_by(mut w, h, p)
+            state = if red { RED } else { chain_state(mut w, g, p, side) }
+        }
+    }
+    w.trains.points[p].sides[side].state = state
+}
+
+/// `isForcedRed`: whether one of the signals on a side is powered.
+pub fn forced_red(w: World, p: PointH, side: usize) -> bool {
+    for on in w.trains.points[p].sides[side].blocks.values() {
+        if on { return true }
+    }
+    return false
+}
+
+// `resolveSignalChain`.
+fn chain_state(w: mut World, g: GraphH, p: PointH, side: usize) -> u8 {
+    if w.trains.points[p].sides[side].kind != CROSS_SIGNAL { return GREEN }
+    if w.trains.points[p].sides[side].chained == none {
+        let found = walk_from(mut w, g, p, side, Walk.Gather)
+        w.trains.points[p].sides[side].chained = some(found)
+    }
+    var all_free = true
+    var none_free = true
+    var lost = false
+    if let chained = w.trains.points[p].sides[side].chained {
+        for (id, first) in chained {
+            let other = w.trains.graphs[g].points[usize(SIGNAL)].get(id) else {
+                lost = true
+                break
+            }
+            let there = w.trains.points.find(other) else continue
+            let at = if first { 0usize } else { 1 }
+            if there.sides[at].blocks.is_empty() { continue }
+            let state = there.sides[at].state
+            all_free = all_free and (state == GREEN or state == INVALID)
+            none_free = none_free and state == RED
+        }
+    }
+    if lost {
+        w.trains.points[p].sides[side].chained = none
+        return INVALID
+    }
+    return if all_free { GREEN } else if none_free { RED } else { YELLOW }
+}
+
+/// Whether the trains on an edge between two places are to look for their signals again.
+pub fn wake_trains_along(w: mut World, g: GraphH, ends: (Loc, Loc)) {
+    let e = edge_to(w, g, node_at(w, g, ends.0), node_at(w, g, ends.1)) else return
+    wake_trains(mut w, g, e)
+}

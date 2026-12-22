@@ -1,0 +1,347 @@
+/// The graphs, the groups of signals and the trains as they're saved: `RailwaySavedData`, with the
+/// `encode` and `decode` of `TrackGraph`, `TrackEdge`, `EdgeData` and `SignalEdgeGroup`.
+module trains.save
+
+import calcite.{DATA_OWNER_GLOBAL, LIFETIME_SAVED}
+import core.nbt
+import core.nbt.{NIL, Nbt}
+import core.pos.{Pos}
+import core.world.{World}
+import data.curve.{MATERIAL, read_curve}
+import data.trains.{Crossing, EdgeH, GraphH, GroupH, Loc, Node, NodeH, POINT_KINDS, Palette, PointH, SIGNAL}
+import std.nbt.{Tag}
+import std.uuid.{Uuid}
+import trains.graph.{group_named}
+import trains.groups.{add_group}
+import trains.network.{load_node, new_edge, new_graph, put_edge}
+import trains.points.{ends_tag, kind_named, loc_nbt, palette_tag, point_nbt, read_ends, read_loc, read_palette, read_point}
+
+const COLORS: [str; 9] = ["yellow", "green", "blue", "orange", "lavender", "red", "cyan", "brown", "white"]
+
+// A record holds at most 1 MiB, so what's saved goes into several.
+const PART: usize = 900000
+const NAME: str = "create_tracks"
+
+/// Reads what was saved, once.
+pub fn load(w: mut World) {
+    if w.trains.loaded { return }
+    let index = match w.ctx.data_read(DATA_OWNER_GLOBAL, 0, LIFETIME_SAVED, String(NAME)) {
+        ok(bytes) => Nbt.read(bytes),
+        err(e) => {
+            w.failed("data_read", e)
+            return
+        }
+    }
+    var bytes = List<u8>()
+    for i in 0..index.i32("Parts") {
+        match w.ctx.data_read(DATA_OWNER_GLOBAL, 0, LIFETIME_SAVED, "{NAME}.{i}") {
+            ok(part) => {
+                let n = Nbt.read(part)
+                let t = n.get("Data") else continue
+                if let Tag.ByteArray(data) = t {
+                    for b in data { bytes.push(u8.wrap(b)) }
+                }
+            },
+            err(e) => {
+                w.failed("data_read", e)
+                return
+            }
+        }
+    }
+    w.trains.loaded = true
+    read(mut w, Nbt.read(bytes))
+}
+
+/// Saves it all, if anything's changed.
+pub fn save(w: mut World) {
+    if not w.trains.loaded or not w.trains.changed { return }
+    w.trains.changed = false
+    let bytes = railways_nbt(w).bytes()
+    let parts = (bytes.len() + PART - 1) / PART
+    for i in 0..parts {
+        var data = List<i8>()
+        for b in bytes[i * PART..((i + 1) * PART).min(bytes.len())] { data.push(i8.wrap(b)) }
+        var n = Nbt.new()
+        n.put("Data", Tag.ByteArray(data))
+        if let err(e) = w.ctx.data_write(DATA_OWNER_GLOBAL, 0, LIFETIME_SAVED, "{NAME}.{i}", n.bytes()) { w.failed("data_write", e) }
+    }
+    var index = Nbt.new()
+    index.put_i32("Parts", i32.wrap(parts))
+    if let err(e) = w.ctx.data_write(DATA_OWNER_GLOBAL, 0, LIFETIME_SAVED, String(NAME), index.bytes()) { w.failed("data_write", e) }
+}
+
+/// `RailwaySavedData.save`.
+pub fn railways_nbt(w: World) -> Nbt {
+    var n = Nbt.new()
+    var dims = Palette.new()
+    var graphs = List<Nbt>()
+    for g in w.trains.networks.values() { graphs.push(graph_nbt(w, g, mut dims)) }
+    n.put_compounds("RailGraphs", graphs)
+    var groups = List<Nbt>()
+    for h in w.trains.signal_groups.values() {
+        let group = w.trains.groups.find(h) else continue
+        if group.fallback and not w.trains.networks.contains(group.id) { continue }
+        groups.push(group_nbt(w, h))
+    }
+    n.put_compounds("SignalBlocks", groups)
+    n.put("DimensionPalette", palette_tag(w, dims))
+    return n
+}
+
+/// `RailwaySavedData.load`.
+pub fn read(w: mut World, n: Nbt) {
+    let dims = read_palette(mut w, n.list("DimensionPalette"))
+    for one in n.compounds("RailGraphs") { read_graph(mut w, one, dims) }
+    for one in n.compounds("SignalBlocks") { read_group(mut w, one) }
+    var beside = List<(nbt.Uuid, nbt.Uuid)>()
+    for g in w.trains.networks.values() {
+        for p in w.trains.graphs[g].points[usize(SIGNAL)].values() {
+            let first = w.trains.points[p].sides[0].group else continue
+            let second = w.trains.points[p].sides[1].group else continue
+            beside.push((first, second))
+        }
+    }
+    for (first, second) in beside {
+        let one = group_named(w, some(first)) else continue
+        let other = group_named(w, some(second)) else continue
+        w.trains.groups[one].adjacent.insert(second)
+        w.trains.groups[other].adjacent.insert(first)
+    }
+}
+
+// `TrackGraph.encode`.
+fn graph_nbt(w: World, g: GraphH, dims: mut Palette) -> Nbt {
+    var n = Nbt.new()
+    let graph = w.trains.graphs.find(g) else return n
+    n.put_uuid("Id", graph.id)
+    n.put_i32("Color", graph.color)
+    var numbers = Map<NodeH, i32>()
+    for h in graph.nodes.values() { numbers.insert(h, i32.wrap(numbers.len())) }
+    var nodes = List<Nbt>()
+    for h in graph.nodes.values() {
+        let node = w.trains.nodes.find(h) else continue
+        var one = Nbt.new()
+        one.put_compound("Location", loc_nbt(node.loc, mut dims))
+        one.put_vec("Normal", node.normal)
+        if let links = graph.links.find(h) {
+            var out = List<Nbt>()
+            for (to, e) in links {
+                let i = numbers.get(to) else continue
+                var link = Nbt.new()
+                link.put_i32("To", i)
+                link.put_compound("EdgeData", edge_nbt(w, e, mut dims))
+                out.push(link)
+            }
+            one.put_compounds("Connections", out)
+        }
+        nodes.push(one)
+    }
+    n.put_compounds("Nodes", nodes)
+    var points = Nbt.new()
+    for kind in 0..POINT_KINDS.len() {
+        var all = List<Nbt>()
+        for p in graph.points[kind].values() { all.push(point_nbt(w, p, mut dims)) }
+        points.put_compounds(POINT_KINDS[kind], all)
+    }
+    n.put_compound("Points", points)
+    return n
+}
+
+// `TrackGraph.decode`.
+fn read_graph(w: mut World, n: Nbt, dims: Palette) {
+    let id = n.find_uuid("Id") else return
+    let g = new_graph(mut w, id)
+    w.trains.graphs[g].color = n.i32("Color")
+    let points = n.compound("Points")
+    for kind in 0..POINT_KINDS.len() {
+        for one in points.compounds(POINT_KINDS[kind]) {
+            let point = read_point(mut w, u32.wrap(kind), one, dims) else continue
+            let point_id = point.id
+            let p = w.trains.points.insert(point)
+            w.trains.graphs[g].points[kind].insert(point_id, p)
+        }
+    }
+    let saved = n.compounds("Nodes")
+    var nodes = List<NodeH>()
+    for one in saved {
+        let at = read_loc(one.compound("Location"), dims)
+        nodes.push(load_node(mut w, g, Node { net: 0, loc: at, normal: one.vec("Normal") }))
+    }
+    for (i, one) in saved.enumerate() {
+        for link in one.compounds("Connections") {
+            let to = usize.wrap(link.i32("To"))
+            if to >= nodes.len() { continue }
+            let e = read_edge(mut w, g, nodes[i], nodes[to], link.compound("EdgeData"), dims)
+            _ = put_edge(mut w, g, nodes[i], nodes[to], e)
+        }
+    }
+    w.trains.networks.insert(id, g)
+}
+
+// `TrackEdge.encode`, with `EdgeData.encode`.
+fn edge_nbt(w: World, e: EdgeH, dims: mut Palette) -> Nbt {
+    var n = Nbt.new()
+    let edge = w.trains.edges.find(e) else return n
+    if let c = edge.turn { n.put_compound("BezierConnection", c.nbt(Pos.zero())) }
+    var signals = Nbt.new()
+    if let id = edge.group {
+        if id == NIL { signals.put_bool("PassiveGroup", true) } else { signals.put_uuid("SignalGroup", id) }
+    }
+    if not edge.points.is_empty() {
+        var all = List<Nbt>()
+        for p in edge.points {
+            var one = Nbt.new()
+            one.put_uuid("Id", w.trains.points[p].id)
+            one.put_text("Type", String(POINT_KINDS[usize(w.trains.points[p].kind)]))
+            all.push(one)
+        }
+        signals.put_compounds("Points", all)
+    }
+    if not edge.crossings.is_empty() {
+        var all = List<Nbt>()
+        for c in edge.crossings {
+            var one = Nbt.new()
+            one.put_uuid("Id", c.id)
+            if let id = c.group { one.put_uuid("GroupId", id) }
+            one.put_f64("Location", c.at)
+            one.put_f64("TargetLocation", c.target_at)
+            one.put("TargetEdge", ends_tag(c.target, mut dims))
+            all.push(one)
+        }
+        signals.put_compounds("Intersections", all)
+    }
+    n.put_compound("Signals", signals)
+    n.put_text("Material", String(MATERIAL))
+    return n
+}
+
+// `TrackEdge.decode`. Where an edge crosses another is read as whole numbers.
+fn read_edge(w: mut World, g: GraphH, a: NodeH, b: NodeH, n: Nbt, dims: Palette) -> EdgeH {
+    let turn = if let c = n.find_compound("BezierConnection") { read_curve(c, Pos.zero()) } else { none }
+    let e = new_edge(mut w, a, b, turn)
+    let signals = n.compound("Signals")
+    if let id = signals.find_uuid("SignalGroup") {
+        w.trains.edges[e].group = some(id)
+    } else if not signals.bool("PassiveGroup") {
+        w.trains.edges[e].group = none
+    }
+    for one in signals.compounds("Points") {
+        let kind = kind_named(one.text("Type")) else continue
+        let id = one.find_uuid("Id") else continue
+        let p = w.trains.graphs[g].points[usize(kind)].get(id) else continue
+        w.trains.edges[e].points.push(p)
+    }
+    for one in signals.compounds("Intersections") {
+        let id = one.find_uuid("Id") else continue
+        let ends: (Loc, Loc) = read_ends(one.compounds("TargetEdge"), dims) else continue
+        w.trains.edges[e].crossings.push(Crossing {
+            id: id,
+            at: f64(i32.saturate(one.f64("Location"))),
+            target: ends,
+            target_at: f64(i32.saturate(one.f64("TargetLocation"))),
+            group: one.find_uuid("GroupId"),
+        })
+    }
+    return e
+}
+
+fn uuid_text(id: nbt.Uuid) -> String { return "{Uuid.new(id.most, id.least)}" }
+
+fn uuid_of(text: String) -> nbt.Uuid? {
+    let id = Uuid.parse(text) else return none
+    return some(nbt.Uuid { most: id.high, least: id.low })
+}
+
+// `SignalEdgeGroup.CODEC`.
+fn group_nbt(w: World, h: GroupH) -> Nbt {
+    var n = Nbt.new()
+    let group = w.trains.groups.find(h) else return n
+    n.put_text("Id", uuid_text(group.id))
+    n.put_text("Color", String(COLORS[usize.wrap(group.color)]))
+    var connected = Nbt.new()
+    for (id, other) in group.crossing { connected.tags.insert(uuid_text(id), Tag.String(uuid_text(other))) }
+    n.put_compound("Connected", connected)
+    n.put_bool("Fallback", group.fallback)
+    return n
+}
+
+fn read_group(w: mut World, n: Nbt) {
+    let id = uuid_of(n.text("Id")) else return
+    let h = add_group(mut w, id, n.bool("Fallback"))
+    let name = n.text("Color")
+    for i in 0..COLORS.len() {
+        if COLORS[i] == name { w.trains.groups[h].color = i32.wrap(i) }
+    }
+    for (key, t) in n.compound("Connected").tags {
+        let crossing = uuid_of(key) else continue
+        if let Tag.String(text) = t {
+            if let other = uuid_of(text) { w.trains.groups[h].crossing.insert(crossing, other) }
+        }
+    }
+}
+
+/// Lets go of nodes, edges, points, groups and graphs that nothing reaches any more.
+pub fn sweep(w: mut World) {
+    var graphs = Set<GraphH>()
+    var nodes = Set<NodeH>()
+    var edges = Set<EdgeH>()
+    var points = Set<PointH>()
+    var groups = Set<GroupH>()
+    for g in w.trains.networks.values() { graphs.insert(g) }
+    for t in w.trains.trains {
+        if let g = t.graph { graphs.insert(g) }
+        for p in t.points {
+            if let n = p.a { nodes.insert(n) }
+            if let n = p.b { nodes.insert(n) }
+            if let e = p.edge { edges.insert(e) }
+        }
+    }
+    for g in graphs {
+        let graph = w.trains.graphs.find(g) else continue
+        for n in graph.nodes.values() { nodes.insert(n) }
+        for (n, links) in graph.links {
+            nodes.insert(n)
+            for (to, e) in links {
+                nodes.insert(to)
+                edges.insert(e)
+            }
+        }
+        for e in graph.deferred { edges.insert(e) }
+        for kind in graph.points {
+            for p in kind.values() { points.insert(p) }
+        }
+    }
+    for h in w.trains.signal_groups.values() {
+        groups.insert(h)
+        for o in w.trains.groups[h].resolved { groups.insert(o) }
+    }
+    for h in groups {
+        if let p = w.trains.groups[h].reserved { points.insert(p) }
+    }
+    for a in w.trains.aims.at {
+        if let p = a.point { points.insert(p) }
+    }
+    for packet in w.trains.queued {
+        for p in packet.added_points { points.insert(p) }
+    }
+    if let packet = w.trains.packet {
+        for p in packet.added_points { points.insert(p) }
+    }
+    for h in w.trains.graphs.handles() {
+        if not graphs.contains(h) { _ = w.trains.graphs.remove(h) }
+    }
+    for h in w.trains.nodes.handles() {
+        if not nodes.contains(h) { _ = w.trains.nodes.remove(h) }
+    }
+    for h in w.trains.edges.handles() {
+        if not edges.contains(h) { _ = w.trains.edges.remove(h) }
+    }
+    for h in w.trains.groups.handles() {
+        if not groups.contains(h) { _ = w.trains.groups.remove(h) }
+    }
+    for h in w.trains.points.handles() {
+        if points.contains(h) { continue }
+        for port in w.trains.points[h].ports.values() { w.invs.give_back(port.inv) }
+        _ = w.trains.points.remove(h)
+    }
+}

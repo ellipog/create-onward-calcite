@@ -79,7 +79,7 @@ pub fn edge_along(w: World, g: GraphH, ends: (Loc, Loc)) -> EdgeH? { return edge
 
 /// `TrackEdge.getLength`.
 pub fn length_of(w: World, e: EdgeH) -> f64 {
-    let edge = w.trains.edges[e]
+    let edge = w.trains.edges.find(e) else return 0.0
     if edge.between { return 0.0 }
     if let c = edge.turn { return c.length }
     return loc_of(w, edge.a).vec().distance(loc_of(w, edge.b).vec())
@@ -90,7 +90,7 @@ pub fn is_turn(w: World, e: EdgeH) -> bool { return w.trains.edges[e].turn != no
 
 /// `getPosition`. With a graph, tracks between two curves that climb are smoothed.
 pub fn position_on(w: World, g: GraphH?, e: EdgeH, t: f64) -> Vec3 {
-    let edge = w.trains.edges[e]
+    let edge = w.trains.edges.find(e) else return Vec3.zero()
     if let c = edge.turn { return c.at(clamped(t)) }
     let (a, b) = (loc_of(w, edge.a), loc_of(w, edge.b))
     if let graph = g {
@@ -105,7 +105,7 @@ pub fn position_on(w: World, g: GraphH?, e: EdgeH, t: f64) -> Vec3 {
 
 /// `getNormal`.
 pub fn normal_on(w: World, g: GraphH?, e: EdgeH, t: f64) -> Vec3 {
-    let edge = w.trains.edges[e]
+    let edge = w.trains.edges.find(e) else return Vec3.zero()
     if let c = edge.turn { return c.normal(clamped(t)) }
     if let graph = g {
         if loc_of(w, edge.a).up != 0 or loc_of(w, edge.b).up != 0 {
@@ -163,7 +163,8 @@ pub fn onward(w: World, e: EdgeH, t: f64, distance: f64) -> f64 {
 
 /// `getIntersection`: how far along each of two edges they cross.
 pub fn crossings_of(w: World, e: EdgeH, other: EdgeH) -> List<(f64, f64)> {
-    let (one, two) = (w.trains.edges[e], w.trains.edges[other])
+    let one = w.trains.edges.find(e) else return []
+    let two = w.trains.edges.find(other) else return []
     let (v1, v2) = (loc_of(w, one.a).vec(), loc_of(w, one.b).vec())
     let (w1, w2) = (loc_of(w, two.a).vec(), loc_of(w, two.b).vec())
     if one.between or two.between or v1.y != v2.y or v1.y != w1.y or v1.y != w2.y { return [] }
@@ -252,7 +253,7 @@ pub fn group_id(w: World, g: GraphH, e: EdgeH) -> Uuid? {
 
 /// `getGroupAtPosition`.
 pub fn group_id_at(w: World, g: GraphH, e: EdgeH, at: f64) -> Uuid? {
-    let edge = w.trains.edges[e]
+    let edge = w.trains.edges.find(e) else return none
     if not has_signals(edge) { return group_id(w, g, e) }
     let first = next_point(w, e, 0.0, some(SIGNAL)) else return none
     var id = signal_group(w, first, edge.a)

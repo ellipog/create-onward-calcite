@@ -1,0 +1,454 @@
+/// The graphs of tracks and what changes them: `TrackGraph`, `EdgePointManager` and the parts of
+/// `GlobalRailwayManager` that keep them.
+module trains.network
+
+import core.level.{be_at, behaviour, send}
+import core.nbt.{NIL, Uuid}
+import core.pos.{Pos, Vec3}
+import core.types.{BEHAVIOUR_TRACK_TARGET}
+import core.world.{World}
+import data.curve.{Curve}
+import data.trains.{Edge, EdgeH, Graph, GraphH, Loc, Migration, Node, NodeH, OBSERVER, POINT_KINDS, Palette, Point, PointH, SIGNAL, Train, TrainH}
+import trains.graph.{crossings_of, edge_along, edge_to, graph_at, group_id_at, group_named, is_turn, length_of, level_in, links_from, loc_of, new_uuid, node_at, position_on}
+import trains.groups.{add_crossing, add_group, drop_group, put_crossing, put_on_edge, remove_crossing, signal_gone, signal_tick, take_off_edge}
+import trains.points.{palette_tag, point_nbt}
+import trains.sync.{edge_added, edge_changed, graph_removed, graph_split, group_created, node_added, point_added, point_removed}
+
+/// `new TrackGraph` with an ID, not yet one of the networks.
+pub fn new_graph(w: mut World, id: Uuid) -> GraphH {
+    w.trains.last_graph += 1
+    let net = w.trains.last_graph
+    var points = List<LinkedMap<Uuid, PointH>>()
+    for _ in 0..POINT_KINDS.len() { points.push(LinkedMap<Uuid, PointH>()) }
+    return w.trains.graphs.insert(Graph {
+        id: id,
+        net: net,
+        color: graph_color(id),
+        nodes: LinkedMap<Loc, NodeH>(),
+        by_net: LinkedMap<i32, NodeH>(),
+        links: LinkedMap<NodeH, LinkedMap<NodeH, EdgeH>>(),
+        points: points,
+        deferred: [],
+    })
+}
+
+// `Color.rainbowColor` of the first number `java.util.Random` gives for the ID.
+fn graph_color(id: Uuid) -> i32 {
+    let seed = (id.least ^ 0x5DEECE66D) & 0xFFFFFFFFFFFF
+    let first = i32.wrap(((seed * 0x5DEECE66D + 0xB) & 0xFFFFFFFFFFFF) >> 16)
+    let step = (if first < 0 { 0 - first } else { first }) % 1536
+    let (part, phase) = (step % 256, step / 256)
+    return i32.wrap(0xFF000000u32) | (in_phase(phase + 4, part) << 16) | (in_phase(phase + 2, part) << 8) | in_phase(phase, part)
+}
+
+fn in_phase(phase: i32, part: i32) -> i32 {
+    let p = phase % 6
+    return if p <= 1 { 0 } else if p == 2 { part } else if p <= 4 { 255 } else { 255 - part }
+}
+
+fn next_node(w: mut World) -> i32 {
+    w.trains.last_node += 1
+    return w.trains.last_node
+}
+
+/// `putGraph`.
+pub fn put_graph(w: mut World, g: GraphH) {
+    let id = w.trains.graphs[g].id
+    w.trains.networks.insert(id, g)
+    w.trains.changed = true
+}
+
+/// `putGraphWithDefaultGroup`.
+pub fn put_graph_with_group(w: mut World, g: GraphH) {
+    let id = w.trains.graphs[g].id
+    let h = add_group(mut w, id, true)
+    group_created(w, h)
+    put_graph(mut w, g)
+}
+
+/// `removeGraphAndGroup`, then `graphRemoved`.
+pub fn drop_graph(w: mut World, g: GraphH) {
+    let id = w.trains.graphs[g].id
+    drop_group(mut w, some(id))
+    _ = w.trains.networks.remove(id)
+    w.trains.changed = true
+    graph_removed(mut w, g)
+}
+
+/// `createNodeIfAbsent`: whether it's new.
+pub fn add_node(w: mut World, g: GraphH, at: Loc, normal: Vec3) -> bool {
+    let net = next_node(mut w)
+    if w.trains.graphs[g].nodes.contains(at) { return false }
+    let n = w.trains.nodes.insert(Node { net: net, loc: at, normal: normal })
+    enter(mut w, g, n)
+    node_added(mut w, g, n)
+    outdated(mut w, g)
+    w.trains.changed = true
+    return true
+}
+
+/// `loadNode`.
+pub fn load_node(w: mut World, g: GraphH, node: own Node) -> NodeH {
+    var n = node
+    n.net = next_node(mut w)
+    if w.trains.graphs[g].nodes.contains(n.loc) { _ = remove_node(mut w, none, g, n.loc) }
+    let h = w.trains.nodes.insert(n)
+    enter(mut w, g, h)
+    return h
+}
+
+fn enter(w: mut World, g: GraphH, n: NodeH) {
+    let (net, loc) = (w.trains.nodes[n].net, loc_of(w, n))
+    w.trains.graphs[g].nodes.insert(loc, n)
+    w.trains.graphs[g].by_net.insert(net, n)
+}
+
+// `invalidateBounds`.
+fn outdated(w: mut World, g: GraphH) { w.trains.graphs[g].checksum = 0 }
+
+/// `removeNode`. With a level, what was on its edges is told.
+pub fn remove_node(w: mut World, l: usize?, g: GraphH, at: Loc) -> bool {
+    let gone = w.trains.graphs[g].nodes.remove(at) else return false
+    for t in w.trains.trains.handles() {
+        if w.trains.trains[t].graph == some(g) and travels_on(w.trains.trains[t], gone) { detach(mut w, t) }
+    }
+    let net = w.trains.nodes[gone].net
+    _ = w.trains.graphs[g].by_net.remove(net)
+    outdated(mut w, g)
+    let links = w.trains.graphs[g].links.remove(gone) else return true
+    for e in links.values() {
+        for p in w.trains.edges[e].points.copy() {
+            if let level = l { let_go(mut w, level, p) }
+            let (kind, id) = (w.trains.points[p].kind, w.trains.points[p].id)
+            _ = w.trains.graphs[g].points[usize(kind)].remove(id)
+        }
+        if l == none { continue }
+        for c in w.trains.edges[e].crossings.map(|c| (c.id, c.target)) {
+            let other = graph_at(w, c.1.0) else continue
+            for ends in [c.1, (c.1.1, c.1.0)] {
+                if let edge = edge_along(w, other, ends) { remove_crossing(mut w, other, edge, c.0) }
+            }
+        }
+    }
+    for (n, _) in links {
+        if let back = mut w.trains.graphs[g].links.find(n) { _ = back.remove(gone) }
+    }
+    return true
+}
+
+/// `isTravellingOn`.
+pub fn travels_on(t: Train, n: NodeH) -> bool { return t.points.any(|p| p.a == some(n) or p.b == some(n)) }
+
+/// `detachFromTracks`: it's to find its way back onto the tracks where it is.
+pub fn detach(w: mut World, t: TrainH) {
+    var moved = List<Migration>()
+    for p in w.trains.trains[t].points {
+        let e = p.edge else continue
+        let edge = w.trains.edges.find(e) else continue
+        moved.push(Migration {
+            ends: (loc_of(w, edge.a), loc_of(w, edge.b)),
+            at: p.position,
+            curve: is_turn(w, e),
+            fallback: position_on(w, none, e, p.position / length_of(w, e)),
+        })
+    }
+    w.trains.trains[t].migrating = moved
+    w.trains.trains[t].graph = none
+}
+
+/// `transferAll`: puts all of a graph into another.
+pub fn move_all(w: mut World, g: GraphH, to: GraphH) {
+    let nodes = nodes_of(w, g)
+    for n in nodes {
+        if w.trains.graphs[to].nodes.contains(loc_of(w, n)) { continue }
+        enter(mut w, to, n)
+        node_added(mut w, to, n)
+    }
+    for (n, _) in w.trains.graphs[g].links.copy() {
+        for (other, e) in links_from(w, g, n) {
+            let a = node_at(w, to, loc_of(w, n)) else continue
+            let b = node_at(w, to, loc_of(w, other)) else continue
+            if put_edge(mut w, to, a, b, e) {
+                edge_added(mut w, to, a, b, e)
+                edge_changed(mut w, to, a, b, e)
+            }
+        }
+    }
+    for kind in 0..POINT_KINDS.len() {
+        for p in w.trains.graphs[g].points[kind].copy().values() {
+            let id = w.trains.points[p].id
+            w.trains.graphs[to].points[kind].insert(id, p)
+            point_added(mut w, to, p)
+        }
+        w.trains.graphs[g].points[kind].clear()
+    }
+    w.trains.graphs[g].nodes.clear()
+    w.trains.graphs[g].links.clear()
+    outdated(mut w, to)
+    for t in mut w.trains.trains {
+        if t.graph == some(g) { t.graph = some(to) }
+    }
+}
+
+/// The nodes of a graph.
+pub fn nodes_of(w: World, g: GraphH) -> List<NodeH> {
+    var out = List<NodeH>()
+    for n in w.trains.graphs[g].nodes.values() { out.push(n) }
+    return out
+}
+
+// `findDisconnectedGraphs`: leaves what's connected to its first node in it, and makes a new graph of
+// each part that isn't.
+fn split(w: mut World, g: GraphH) -> List<GraphH> {
+    var out = List<GraphH>()
+    var left = LinkedSet<Loc>()
+    for (at, _) in w.trains.graphs[g].nodes { left.insert(at) }
+    var target: GraphH? = none
+    while let start = left.pop_first() {
+        var frontier: List<NodeH> = [node_at(w, g, start)!]
+        var i = 0usize
+        while i < frontier.len() {
+            let n = frontier[i]
+            i += 1
+            for (to, _) in links_from(w, g, n) {
+                let at = loc_of(w, to)
+                if not left.contains(at) { continue }
+                left.remove(at)
+                frontier.push(to)
+            }
+            if let t = target { move_node(mut w, g, n, t) }
+        }
+        if let t = target { out.push(t) }
+        if not left.is_empty() {
+            let id = new_uuid(mut w)
+            target = some(new_graph(mut w, id))
+        }
+    }
+    return out
+}
+
+// `transfer` of a node to another graph, with its edges, what's on them and the trains there.
+fn move_node(w: mut World, g: GraphH, n: NodeH, to: GraphH) {
+    enter(mut w, to, n)
+    outdated(mut w, to)
+    if let links = w.trains.graphs[g].links.remove(n) {
+        for e in links.values() {
+            for p in w.trains.edges[e].points {
+                let (kind, id) = (usize(w.trains.points[p].kind), w.trains.points[p].id)
+                w.trains.graphs[to].points[kind].insert(id, p)
+                _ = w.trains.graphs[g].points[kind].remove(id)
+            }
+        }
+        if not links.is_empty() { w.trains.graphs[to].links.insert(n, links) }
+    }
+    for t in mut w.trains.trains {
+        if t.graph == some(g) and travels_on(t, n) { t.graph = some(to) }
+    }
+    let (net, loc) = (w.trains.nodes[n].net, loc_of(w, n))
+    _ = w.trains.graphs[g].nodes.remove(loc)
+    _ = w.trains.graphs[g].by_net.remove(net)
+    outdated(mut w, g)
+}
+
+/// `updateSplitGraph`.
+pub fn split_up(w: mut World, g: GraphH) {
+    let parts = split(mut w, g)
+    if parts.is_empty() { return }
+    for p in parts { put_graph_with_group(mut w, p) }
+    graph_split(mut w, g, parts)
+    w.trains.changed = true
+}
+
+/// `putConnection`: false where there's one already, which stays if anything's on it.
+pub fn put_edge(w: mut World, g: GraphH, a: NodeH, b: NodeH, e: EdgeH) -> bool {
+    let before = edge_to(w, g, some(a), some(b))
+    if let o = before {
+        if not w.trains.edges[o].points.is_empty() { return false }
+    }
+    if not w.trains.graphs[g].links.contains(a) { w.trains.graphs[g].links.insert(a, LinkedMap<NodeH, EdgeH>()) }
+    if let links = mut w.trains.graphs[g].links.find(a) { links.insert(b, e) }
+    return before == none
+}
+
+/// `disconnectNodes`.
+pub fn disconnect(w: mut World, g: GraphH, a: NodeH, b: NodeH) {
+    if let links = mut w.trains.graphs[g].links.find(a) { _ = links.remove(b) }
+    if let links = mut w.trains.graphs[g].links.find(b) { _ = links.remove(a) }
+}
+
+/// A new edge that isn't in any graph yet.
+pub fn new_edge(w: mut World, a: NodeH, b: NodeH, turn: own Curve?) -> EdgeH {
+    let between = loc_of(w, a).dim != loc_of(w, b).dim
+    return w.trains.edges.insert(Edge { a: a, b: b, turn: turn, between: between, points: [], crossings: [] })
+}
+
+// An edge another crosses.
+struct Crossed {
+    graph: GraphH
+    edge: EdgeH
+    a: NodeH
+    b: NodeH
+    at: List<(f64, f64)>
+}
+
+/// `connectNodes`: adds the edges both ways between two places, and finds what they cross.
+pub fn connect(w: mut World, g: GraphH, from: Loc, to: Loc, turn: Curve?) {
+    let a = node_at(w, g, from) else return
+    let b = node_at(w, g, to) else return
+    let bends = turn != none
+    let e = new_edge(mut w, a, b, turn.copy())
+    let back = new_edge(mut w, b, a, if let c = turn { some(c.flipped()) } else { none })
+    var hits = List<Crossed>()
+    for o in w.trains.networks.values() {
+        for (n, links) in w.trains.graphs[o].links {
+            if w.trains.edges[e].between or loc_of(w, n).dim != from.dim { continue }
+            if o == g and (n == a or n == b) { continue }
+            for (m, other) in links {
+                if o == g and (m == a or m == b) { continue }
+                let edge = w.trains.edges.find(other) else continue
+                if edge.between { continue }
+                if let c = edge.turn {
+                    if c.primary { continue }
+                } else if not bends { continue }
+                let at = crossings_of(w, e, other)
+                if not at.is_empty() { hits.push(Crossed { graph: o, edge: other, a: n, b: m, at: at }) }
+            }
+        }
+    }
+    let length = length_of(w, e)
+    for hit in hits {
+        let id = new_uuid(mut w)
+        let other_length = length_of(w, hit.edge)
+        let other_back = edge_to(w, hit.graph, some(hit.b), some(hit.a))
+        for (s, t) in hit.at {
+            add_crossing(mut w, g, e, id, s, hit.a, hit.b, t)
+            add_crossing(mut w, g, back, id, length - s, hit.a, hit.b, t)
+            add_crossing(mut w, hit.graph, hit.edge, id, t, a, b, s)
+            if let o = other_back { add_crossing(mut w, hit.graph, o, id, other_length - t, a, b, s) }
+        }
+    }
+    _ = put_edge(mut w, g, a, b, e)
+    _ = put_edge(mut w, g, b, a, back)
+    edge_added(mut w, g, a, b, e)
+    edge_added(mut w, g, b, a, back)
+    w.trains.changed = true
+}
+
+/// `resolveIntersectingEdgeGroups`.
+pub fn resolve_crossings(w: mut World, g: GraphH) {
+    let deferred = w.trains.graphs[g].deferred.copy()
+    w.trains.graphs[g].deferred.clear()
+    for e in deferred {
+        let (a, b) = (w.trains.edges[e].a, w.trains.edges[e].b)
+        if edge_to(w, g, some(a), some(b)) != some(e) { continue }
+        for i in 0..w.trains.edges[e].crossings.len() {
+            let (id, at) = (w.trains.edges[e].crossings[i].id, w.trains.edges[e].crossings[i].at)
+            let (target, target_at) = (w.trains.edges[e].crossings[i].target, w.trains.edges[e].crossings[i].target_at)
+            let group_id = group_id_at(w, g, e, at) else continue
+            let o = graph_at(w, target.0) else continue
+            let other = edge_along(w, o, target) else continue
+            let other_id = group_id_at(w, o, other, target_at) else continue
+            let group = group_named(w, some(group_id)) else continue
+            let other_group = group_named(w, some(other_id)) else continue
+            w.trains.edges[e].crossings[i].group = some(group_id)
+            put_crossing(mut w, group, id, other_id)
+            put_crossing(mut w, other_group, id, group_id)
+        }
+    }
+}
+
+/// `TrackGraph.addPoint`.
+pub fn add_point(w: mut World, g: GraphH, point: own Point) -> PointH {
+    let (kind, id, ends) = (usize(point.kind), point.id, point.edge)
+    let p = w.trains.points.insert(point)
+    w.trains.graphs[g].points[kind].insert(id, p)
+    let (a, b) = (node_at(w, g, ends.0)!, node_at(w, g, ends.1)!)
+    for (from, to) in [(a, b), (b, a)] {
+        let e = edge_to(w, g, some(from), some(to)) else continue
+        put_on_edge(mut w, g, e, p)
+        edge_changed(mut w, g, from, to, e)
+    }
+    point_added(mut w, g, p)
+    w.trains.changed = true
+    return p
+}
+
+/// `TrackGraph.removePoint`: whether it was there.
+pub fn remove_point(w: mut World, g: GraphH, kind: u32, id: Uuid) -> bool {
+    let p = w.trains.graphs[g].points[usize(kind)].remove(id) else return false
+    if kind == SIGNAL { signal_gone(mut w, g, p) }
+    let ends = w.trains.points[p].edge
+    for (from, to) in [ends, (ends.1, ends.0)] {
+        let a = node_at(w, g, from) else continue
+        let b = node_at(w, g, to) else continue
+        let e = edge_to(w, g, some(a), some(b)) else continue
+        take_off_edge(mut w, g, e, p)
+        edge_changed(mut w, g, a, b, e)
+    }
+    point_removed(mut w, g, p)
+    w.trains.changed = true
+    return true
+}
+
+/// `removeFromAllGraphs`.
+pub fn remove_everywhere(w: mut World, kind: u32, id: Uuid) {
+    var all = List<GraphH>()
+    for g in w.trains.networks.values() { all.push(g) }
+    for g in all {
+        if remove_point(mut w, g, kind, id) { return }
+    }
+}
+
+/// `TrackEdgePoint.invalidate`: the track under it went, so those it's of look for theirs again.
+pub fn let_go(w: mut World, l: usize, p: PointH) {
+    if w.trains.points[p].kind != SIGNAL {
+        if let at = w.trains.points[p].pos { let_go_at(mut w, l, at, p) }
+        return
+    }
+    for side in 0usize..2 {
+        for (at, _) in w.trains.points[p].sides[side].blocks.copy() { let_go_at(mut w, l, at, p) }
+    }
+    for side in 0usize..2 {
+        let group = w.trains.points[p].sides[side].group
+        drop_group(mut w, group)
+    }
+}
+
+// `invalidateAt`, with `TrackTargetingBehaviour.invalidateEdgePoint`.
+fn let_go_at(w: mut World, l: usize, at: Pos, p: PointH) {
+    let be = be_at(w, l, at) else return
+    let i = behaviour(w, be, BEHAVIOUR_TRACK_TARGET) else return
+    var dims = Palette.new()
+    var kept = point_nbt(w, p, mut dims)
+    kept.put("DimensionPalette", palette_tag(w, dims))
+    w.trains.aims.at[i].kept = some(kept)
+    w.trains.aims.at[i].point = none
+    send(mut w, be)
+}
+
+/// `tickPoints`.
+pub fn tick_points(w: mut World, g: GraphH, before_trains: bool) {
+    for p in w.trains.graphs[g].points[usize(SIGNAL)].copy().values() { signal_tick(mut w, g, p, before_trains) }
+    for p in w.trains.graphs[g].points[usize(OBSERVER)].copy().values() {
+        let point = mut w.trains.points.find(p) else continue
+        if point.activated > 0 { point.activated -= 1 }
+        if point.activated <= 0 { point.train = none }
+    }
+}
+
+/// The first graph that has a point.
+pub fn graph_with(w: World, kind: u32, id: Uuid) -> (GraphH, PointH)? {
+    for g in w.trains.networks.values() {
+        if let p = w.trains.graphs[g].points[usize(kind)].get(id) { return some((g, p)) }
+    }
+    return none
+}
+
+/// The level a point's block entity is in.
+pub fn level_of_point(w: mut World, p: PointH) -> usize? {
+    let dim = w.trains.points[p].dim
+    return level_in(mut w, dim)
+}
+
+/// Whether an edge is in its graph's own group.
+pub fn is_passive(w: World, e: EdgeH) -> bool { return w.trains.edges[e].group == some(NIL) }

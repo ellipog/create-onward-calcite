@@ -1,0 +1,237 @@
+/// What's on the edges of a graph as it's saved and sent: `write` and `read` of `TrackNodeLocation`,
+/// `TrackEdgePoint` and its kinds.
+module trains.points
+
+import core.bytes.{Writer}
+import core.inventory.{load_slots, new_inv, save_sized}
+import core.nbt.{NIL, Nbt, paired, pos_of, pos_tag}
+import core.pos.{Pos}
+import core.stack.{load_tag, save_tag}
+import core.world.{World}
+import data.trains.{CROSS_SIGNAL, ENTRY_SIGNAL, INVALID, Loc, OBSERVER, OVERWORLD, POINT_KINDS, Palette, Point, PointH, Port, RED, SIGNAL, STATION, SignalSide}
+import std.nbt.{Tag}
+
+const TYPES: [str; 2] = ["entry_signal", "cross_signal"]
+const STATES: [str; 4] = ["red", "yellow", "green", "invalid"]
+const TILES: [str; 2] = ["Tiles1", "Tiles2"]
+const GROUPS: [str; 2] = ["Group1", "Group2"]
+const UPDATES: [str; 2] = ["Update1", "Update2"]
+const KINDS: [str; 2] = ["Type1", "Type2"]
+const SHOWN: [str; 2] = ["State1", "State2"]
+
+/// `TrackEdgePoint` as `EdgePointType.create` makes one.
+pub fn new_point(kind: u32) -> Point {
+    return Point {
+        id: NIL,
+        kind: kind,
+        edge: (Loc { x: 0, y: 0, z: 0, dim: OVERWORLD }, Loc { x: 0, y: 0, z: 0, dim: OVERWORLD }),
+        sides: if kind == SIGNAL { [new_side(), new_side()] } else { [] },
+        name: String("Track Station"),
+        ports: LinkedMap<Pos, Port>(),
+    }
+}
+
+fn new_side() -> SignalSide { return SignalSide { blocks: LinkedMap<Pos, bool>(), state: INVALID } }
+
+/// Gives back what a point holds outside itself.
+pub fn drop_ports(w: mut World, ports: LinkedMap<Pos, Port>) {
+    for port in ports.values() { w.invs.give_back(port.inv) }
+}
+
+/// The number of the kind with an ID.
+pub fn kind_named(id: String) -> u32? {
+    for i in 0..POINT_KINDS.len() {
+        if POINT_KINDS[i] == id { return some(u32.wrap(i)) }
+    }
+    return none
+}
+
+/// `DimensionPalette.CODEC`.
+pub fn palette_tag(w: World, dims: Palette) -> Tag { return Tag.List(dims.dims.map(|d| Tag.String(w.trains.dims[usize(d)].copy()))) }
+
+pub fn read_palette(w: mut World, tags: List<Tag>) -> Palette {
+    var out = Palette.new()
+    for t in tags {
+        if let Tag.String(name) = t { out.dims.push(w.trains.dim(name)) }
+    }
+    return out
+}
+
+/// `TrackNodeLocation.write`.
+pub fn loc_nbt(at: Loc, dims: mut Palette) -> Nbt {
+    var n = Nbt.new()
+    n.put("Pos", Tag.IntArray([at.x, at.y, at.z]))
+    n.put_i32("D", dims.place(at.dim))
+    if at.up != 0 { n.put_i32("YO", at.up) }
+    return n
+}
+
+pub fn read_loc(n: Nbt, dims: Palette) -> Loc {
+    let at = n.pos("Pos")
+    return Loc { x: at.x, y: at.y, z: at.z, dim: dims.at(n.i32("D", -1)), up: n.i32("YO") }
+}
+
+/// Two of them, as edges are saved.
+pub fn ends_tag(ends: (Loc, Loc), dims: mut Palette) -> Tag {
+    let first = loc_nbt(ends.0, mut dims)
+    let second = loc_nbt(ends.1, mut dims)
+    return Tag.List([first.tag(), second.tag()])
+}
+
+pub fn read_ends(all: List<Nbt>, dims: Palette) -> (Loc, Loc)? { return if all.len() < 2 { none } else { some((read_loc(all[0], dims), read_loc(all[1], dims))) } }
+
+/// `TrackEdgePoint.write` to NBT, and `encode`.
+pub fn point_nbt(w: World, h: PointH, dims: mut Palette) -> Nbt {
+    var n = Nbt.new()
+    let p = w.trains.points.find(h) else return n
+    n.put_uuid("Id", p.id)
+    n.put_f64("Position", p.position)
+    n.put("Edge", ends_tag(p.edge, mut dims))
+    if p.kind == SIGNAL {
+        for i in 0usize..2 {
+            if not p.sides[i].blocks.is_empty() { n.put(TILES[i], powers_tag(p.sides[i].blocks)) }
+        }
+        for i in 0usize..2 {
+            if let id = p.sides[i].group { n.put_uuid(GROUPS[i], id) }
+        }
+        for i in 0usize..2 {
+            if p.sides[i].update { n.put_bool(UPDATES[i], true) }
+        }
+        for i in 0usize..2 { n.put_text(KINDS[i], String(TYPES[usize(p.sides[i].kind)])) }
+        for i in 0usize..2 { n.put_text(SHOWN[i], String(STATES[usize(p.sides[i].state)])) }
+        return n
+    }
+    if let at = p.pos { n.put_pos("BlockEntityPos", at) }
+    n.put_i32("BlockEntityDimension", dims.place(p.dim))
+    if p.kind == STATION {
+        n.put_text("Name", p.name.copy())
+        n.put_bool("Assembling", p.assembling)
+        n.put("Ports", ports_tag(w, p.ports))
+    }
+    if p.kind == OBSERVER {
+        n.put_i32("Activated", p.activated)
+        n.put("Filter", save_tag(w, p.filter))
+        if let id = p.train { n.put_uuid("TrainId", id) }
+    }
+    return n
+}
+
+fn powers_tag(blocks: LinkedMap<Pos, bool>) -> Tag {
+    var keys = List<Tag>()
+    var values = List<Tag>()
+    for (at, on) in blocks {
+        keys.push(pos_tag(at))
+        values.push(Tag.Byte(if on { 1 } else { 0 }))
+    }
+    return paired(keys, values)
+}
+
+fn ports_tag(w: World, ports: LinkedMap<Pos, Port>) -> Tag {
+    var keys = List<Tag>()
+    var values = List<Tag>()
+    for (at, port) in ports {
+        var n = Nbt.new()
+        n.put_text("address", port.address.copy())
+        n.put("offlineBuffer", save_sized(w, port.inv))
+        n.put_bool("primed", port.primed)
+        n.put_bool("restoring", port.restoring)
+        keys.push(pos_tag(at))
+        values.push(n.tag())
+    }
+    return paired(keys, values)
+}
+
+/// `decode`, what saved graphs are read with. None where a part it has to have is missing.
+pub fn read_point(w: mut World, kind: u32, n: Nbt, dims: Palette) -> Point? {
+    var p = new_point(kind)
+    let id = n.find_uuid("Id") else return none
+    p.id = id
+    p.position = n.f64("Position")
+    let ends = read_ends(n.compounds("Edge"), dims) else return none
+    p.edge = ends
+    if kind == SIGNAL {
+        for i in 0usize..2 {
+            var side = new_side()
+            let powers = n.compound(TILES[i])
+            let on = powers.list("Values")
+            for (k, t) in powers.list("Keys").enumerate() {
+                let at = pos_of(t) else continue
+                side.blocks.insert(at, k < on.len() and on[k] == Tag.Byte(1))
+            }
+            side.group = n.find_uuid(GROUPS[i])
+            side.update = n.bool(UPDATES[i])
+            side.kind = if n.text(KINDS[i]) == TYPES[1] { CROSS_SIGNAL } else { ENTRY_SIGNAL }
+            side.state = RED
+            let name = n.text(SHOWN[i])
+            for s in 0..STATES.len() {
+                if STATES[s] == name { side.state = u8.wrap(s) }
+            }
+            p.sides[i] = side
+        }
+        return some(p)
+    }
+    p.pos = some(n.pos("BlockEntityPos"))
+    p.dim = dims.at(n.i32("BlockEntityDimension", -1))
+    if kind == STATION {
+        p.name = n.text("Name")
+        p.assembling = n.bool("Assembling")
+    } else {
+        read_observer(mut w, mut p, n)
+    }
+    return some(p)
+}
+
+/// `read` with `migration`: what a point that's made anew keeps of the one before it.
+pub fn read_kept(w: mut World, p: mut Point, n: Nbt) {
+    if p.kind == OBSERVER { read_observer(mut w, mut p, n) }
+    if p.kind != STATION { return }
+    p.name = n.text("Name")
+    p.assembling = n.bool("Assembling")
+    let ports = n.compound("Ports")
+    let values = ports.compounds("Values")
+    for (i, t) in ports.list("Keys").enumerate() {
+        let at = pos_of(t) else continue
+        if i >= values.len() { break }
+        let kept = values[i].compound("offlineBuffer")
+        let inv = new_inv(mut w, usize.wrap(kept.i32("Size", 1)))
+        load_slots(mut w, inv, kept.get("Stacks"))
+        p.ports.insert(at, Port { address: values[i].text("address"), inv: inv, primed: values[i].bool("primed") })
+    }
+}
+
+fn read_observer(w: mut World, p: mut Point, n: Nbt) {
+    p.activated = n.i32("Activated")
+    if let t = n.get("Filter") { p.filter = load_tag(mut w, t) }
+    p.train = n.find_uuid("TrainId")
+}
+
+/// `TrackNodeLocation.send`.
+pub fn send_loc(at: Loc, dims: mut Palette, out: mut Writer) {
+    out.varint(at.x)
+    out.i16(at.y)
+    out.varint(at.z)
+    out.varint(at.up)
+    out.varint(dims.place(at.dim))
+}
+
+/// `TrackEdgePoint.write` to a buffer.
+pub fn send_point(w: World, h: PointH, dims: mut Palette, out: mut Writer) {
+    let p = w.trains.points.find(h) else return
+    out.text(String(POINT_KINDS[usize(p.kind)]))
+    out.uuid(p.id)
+    send_loc(p.edge.0, mut dims, mut out)
+    send_loc(p.edge.1, mut dims, mut out)
+    out.f64(p.position)
+    if p.kind == SIGNAL {
+        for side in p.sides {
+            out.bool(side.group != none)
+            if let id = side.group { out.uuid(id) }
+        }
+    }
+    if p.kind == STATION {
+        out.text(p.name)
+        out.bool(p.assembling)
+        out.bool(p.pos != none)
+        if let at = p.pos { out.pos(at) }
+    }
+}

@@ -1,0 +1,309 @@
+/// Telling clients of the graphs: `TrackGraphSync` and its packets.
+module trains.sync
+
+import core.bytes.{Writer}
+import core.nbt.{NIL, Uuid}
+import core.player.{players, send_payload}
+import core.pos.{Vec3}
+import core.world.{World}
+import data.curve.{Curve, MATERIAL}
+import data.trains.{EdgeH, GraphH, GraphPacket, GroupH, Loc, NodeH, Palette, PointH}
+import trains.graph.{has_signals, links_from}
+import trains.points.{palette_tag, send_loc, send_point}
+import std.nbt.{Tag}
+
+// `SyncEdgeData`'s kinds of groups.
+const NO_GROUP: i32 = 0
+const PASSIVE_GROUP: i32 = 1
+const GROUP: i32 = 2
+
+/// Sends a payload to every player.
+pub fn broadcast(w: World, channel: str, payload: List<u8>) {
+    for p in players(w) { send_payload(w, p, String(channel), payload) }
+}
+
+/// `TrackGraphSync.serverTick`.
+pub fn sync_tick(w: mut World) {
+    flush(mut w)
+    let queued = w.trains.queued.copy()
+    w.trains.queued.clear()
+    for packet in queued {
+        if not packet.deletes and not w.trains.networks.contains(packet.graph) { continue }
+        broadcast(w, "create:sync_rail_graph", packet_bytes(w, packet))
+        w.trains.roll_call_in = 3
+    }
+    if w.trains.roll_call_in <= 0 { return }
+    w.trains.roll_call_in -= 1
+    if w.trains.roll_call_in > 0 { return }
+    roll_call(mut w)
+}
+
+pub fn node_added(w: mut World, g: GraphH, n: NodeH) {
+    open(mut w, g)
+    let (net, loc, normal) = (w.trains.nodes[n].net, w.trains.nodes[n].loc, w.trains.nodes[n].normal)
+    if let p = mut w.trains.packet { p.added_nodes.insert(net, (loc, normal)) }
+    w.trains.payload += 1
+}
+
+pub fn edge_added(w: mut World, g: GraphH, a: NodeH, b: NodeH, e: EdgeH) {
+    open(mut w, g)
+    let (from, to) = (net_of(w, a), net_of(w, b))
+    let turn = w.trains.edges[e].turn.copy()
+    if let p = mut w.trains.packet { p.added_edges.push((from, to, turn)) }
+    w.trains.payload += 1
+}
+
+pub fn point_added(w: mut World, g: GraphH, h: PointH) {
+    open(mut w, g)
+    if let p = mut w.trains.packet { p.added_points.push(h) }
+    w.trains.payload += 1
+}
+
+pub fn point_removed(w: mut World, g: GraphH, h: PointH) {
+    open(mut w, g)
+    let id = w.trains.points[h].id
+    if let p = mut w.trains.packet { p.removed_points.push(id) }
+    w.trains.payload += 1
+}
+
+pub fn node_removed(w: mut World, g: GraphH, n: NodeH) {
+    open(mut w, g)
+    let net = net_of(w, n)
+    if let p = mut w.trains.packet {
+        if p.added_nodes.remove(net) == none { p.removed_nodes.push(net) }
+        p.added_edges.retain(|e| e.0 != net and e.1 != net)
+    }
+}
+
+pub fn graph_split(w: mut World, g: GraphH, others: List<GraphH>) {
+    open(mut w, g)
+    for o in others {
+        let first = w.trains.graphs[o].by_net.first() else continue
+        let ids = (w.trains.graphs[o].net, w.trains.graphs[o].id)
+        if let p = mut w.trains.packet { p.split.insert(first, ids) }
+    }
+}
+
+pub fn graph_removed(w: mut World, g: GraphH) {
+    open(mut w, g)
+    if let p = mut w.trains.packet { p.deletes = true }
+}
+
+/// `edgeDataChanged`, for an edge and with `back` for the one the other way too.
+pub fn edge_changed(w: mut World, g: GraphH, a: NodeH, b: NodeH, e: EdgeH, back: EdgeH? = none) {
+    open(mut w, g)
+    let (key, value) = edge_data(w, a, b, e)
+    if let p = mut w.trains.packet { p.edge_data.insert(key, value) }
+    if let o = back {
+        let (other_key, other) = edge_data(w, b, a, o)
+        if let p = mut w.trains.packet { p.edge_data.insert(other_key, other) }
+    }
+    w.trains.payload += 1
+}
+
+/// `edgeGroupCreated`, which also tells of a new color.
+pub fn group_created(w: World, h: GroupH) { broadcast(w, "create:sync_edge_group", groups_bytes([w.trains.groups[h].id], [w.trains.groups[h].color], true)) }
+
+pub fn group_removed(w: World, id: Uuid) { broadcast(w, "create:sync_edge_group", groups_bytes([id], [], false)) }
+
+/// `sendEdgeGroups`: all there are, to one player.
+pub fn send_groups(w: World, player: u64) {
+    var ids = List<Uuid>()
+    var colors = List<i32>()
+    for h in w.trains.signal_groups.values() {
+        ids.push(w.trains.groups[h].id)
+        colors.push(w.trains.groups[h].color)
+    }
+    send_payload(w, player, String("create:sync_edge_group"), groups_bytes(ids, colors, true))
+}
+
+/// `sendFullGraphTo` a player.
+pub fn send_graph(w: World, g: GraphH, player: u64) {
+    let graph = w.trains.graphs.find(g) else return
+    var packet = new_packet(graph.id, graph.net)
+    packet.wipe = true
+    var sent = 0
+    var points = LinkedSet<PointH>()
+    for n in graph.nodes.values() {
+        let node = w.trains.nodes.find(n) else continue
+        packet.added_nodes.insert(node.net, (node.loc, node.normal))
+        sent += 1
+        if sent <= 1000 { continue }
+        sent = 0
+        send_packet(w, player, packet)
+        packet = new_packet(graph.id, graph.net)
+    }
+    for n in graph.nodes.values() {
+        if not graph.links.contains(n) { continue }
+        for (to, e) in links_from(w, g, n) {
+            let edge = w.trains.edges.find(e) else continue
+            packet.added_edges.push((net_of(w, n), net_of(w, to), edge.turn.copy()))
+            let (key, value) = edge_data(w, n, to, e)
+            packet.edge_data.insert(key, value)
+            for p in edge.points {
+                if points.contains(p) { continue }
+                points.insert(p)
+                packet.added_points.push(p)
+                sent += 1
+            }
+        }
+        sent += 1
+        if sent <= 1000 { continue }
+        sent = 0
+        send_packet(w, player, packet)
+        packet = new_packet(graph.id, graph.net)
+    }
+    for kind in graph.points {
+        for p in kind.values() {
+            if points.contains(p) { continue }
+            points.insert(p)
+            packet.added_points.push(p)
+            sent += 1
+            if sent <= 1000 { continue }
+            sent = 0
+            send_packet(w, player, packet)
+            packet = new_packet(graph.id, graph.net)
+        }
+    }
+    if sent > 0 { send_packet(w, player, packet) }
+}
+
+fn send_packet(w: World, player: u64, packet: GraphPacket) { send_payload(w, player, String("create:sync_rail_graph"), packet_bytes(w, packet)) }
+
+fn net_of(w: World, n: NodeH) -> i32 { return w.trains.nodes[n].net }
+
+// `flushGraphPacket` for a graph: there's a packet for it after this.
+fn open(w: mut World, g: GraphH) {
+    let (id, net) = (w.trains.graphs[g].id, w.trains.graphs[g].net)
+    if let p = w.trains.packet {
+        if p.graph == id and w.trains.payload < 1000 { return }
+    }
+    flush(mut w)
+    w.trains.packet = some(new_packet(id, net))
+}
+
+fn flush(w: mut World) {
+    if let p = w.trains.packet.take() { w.trains.queued.push(p) }
+    w.trains.payload = 0
+}
+
+fn new_packet(id: Uuid, net: i32) -> GraphPacket {
+    return GraphPacket {
+        graph: id,
+        net: net,
+        removed_nodes: [],
+        added_nodes: LinkedMap<i32, (Loc, Vec3)>(),
+        added_edges: List<(i32, i32, Curve?)>(),
+        added_points: [],
+        removed_points: [],
+        edge_data: LinkedMap<(i32, i32), (i32, List<Uuid>)>(),
+        split: LinkedMap<i32, (i32, Uuid)>(),
+    }
+}
+
+// `syncEdgeData`.
+fn edge_data(w: World, a: NodeH, b: NodeH, e: EdgeH) -> ((i32, i32), (i32, List<Uuid>)) {
+    let key = (net_of(w, a), net_of(w, b))
+    var ids = List<Uuid>()
+    let edge = w.trains.edges.find(e) else return (key, (NO_GROUP, ids))
+    var kind = NO_GROUP
+    if let id = edge.group {
+        kind = if id == NIL { PASSIVE_GROUP } else { GROUP }
+        if kind == GROUP { ids.push(id) }
+    }
+    if has_signals(edge) { kind = NO_GROUP }
+    for p in edge.points { ids.push(w.trains.points[p].id) }
+    return (key, (kind, ids))
+}
+
+/// `TrackGraphSyncPacket.write`.
+pub fn packet_bytes(w: World, p: GraphPacket) -> List<u8> {
+    var out = Writer.new()
+    out.uuid(p.graph)
+    out.i32(p.net)
+    out.bool(p.deletes)
+    out.bool(p.wipe)
+    if p.deletes { return out.bytes }
+    var dims = Palette.new()
+    for (at, _) in p.added_nodes.values() { _ = dims.place(at.dim) }
+    for h in p.added_points {
+        let point = w.trains.points.find(h) else continue
+        _ = dims.place(point.edge.0.dim)
+        _ = dims.place(point.edge.1.dim)
+    }
+    out.varint(i32.wrap(dims.dims.len()))
+    if let Tag.List(names) = palette_tag(w, dims) {
+        for t in names {
+            if let Tag.String(name) = t { out.text(name) }
+        }
+    }
+    out.varint(i32.wrap(p.removed_nodes.len()))
+    for n in p.removed_nodes { out.varint(n) }
+    out.varint(i32.wrap(p.added_nodes.len()))
+    for (net, (at, normal)) in p.added_nodes {
+        out.varint(net)
+        send_loc(at, mut dims, mut out)
+        out.vec(normal)
+    }
+    out.varint(i32.wrap(p.added_edges.len()))
+    for (from, to, turn) in p.added_edges {
+        out.varint(from)
+        out.varint(to)
+        out.text(String(MATERIAL))
+        out.bool(turn != none)
+        if let c = turn { c.write(mut out) }
+    }
+    out.varint(i32.wrap(p.added_points.len()))
+    for h in p.added_points { send_point(w, h, mut dims, mut out) }
+    out.varint(i32.wrap(p.removed_points.len()))
+    for id in p.removed_points { out.uuid(id) }
+    out.varint(i32.wrap(p.edge_data.len()))
+    for ((a, b), (kind, ids)) in p.edge_data {
+        out.i32(a)
+        out.i32(b)
+        out.varint(kind)
+        out.varint(i32.wrap(ids.len()))
+        for id in ids { out.uuid(id) }
+    }
+    out.varint(i32.wrap(p.split.len()))
+    for (node, (net, id)) in p.split {
+        out.varint(node)
+        out.i32(net)
+        out.uuid(id)
+    }
+    return out.bytes
+}
+
+// `TrackGraphRollCallPacket.ofServer`.
+fn roll_call(w: mut World) {
+    var all = List<GraphH>()
+    for g in w.trains.networks.values() { all.push(g) }
+    var out = Writer.new()
+    out.varint(i32.wrap(all.len()))
+    for g in all {
+        let sum = checksum(mut w, g)
+        out.varint(w.trains.graphs[g].net)
+        out.i32(sum)
+    }
+    broadcast(w, "create:track_graph_roll_call", out.bytes)
+}
+
+/// `TrackGraph.getChecksum`.
+pub fn checksum(w: mut World, g: GraphH) -> i32 {
+    if w.trains.graphs[g].checksum == 0 {
+        var sum = 0
+        for n in w.trains.graphs[g].nodes.values() { sum = sum.wrapping_add(net_of(w, n)) }
+        w.trains.graphs[g].checksum = sum
+    }
+    return w.trains.graphs[g].checksum
+}
+
+fn groups_bytes(ids: List<Uuid>, colors: List<i32>, add: bool) -> List<u8> {
+    var out = Writer.new()
+    out.varint(i32.wrap(ids.len()))
+    for id in ids { out.uuid(id) }
+    out.varint(i32.wrap(colors.len()))
+    for c in colors { out.varint(c) }
+    out.bool(add)
+    return out.bytes
+}
