@@ -1,0 +1,99 @@
+# What clients shouldn't send does no harm: cut off, far too long, not numbers, out of reach.
+gamerule spawn_mobs false
+forceload add -16 -16 80 32
+tick 20
+join Ann
+tp Ann 16.5 -60 8.5
+fill 0 -60 3 59 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 40 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+tp Ann 38.5 -60 8.5
+tick 2
+payload create:configure_station 00000a0000005fc4000000000103456e64
+tp Ann 10.5 -60 8.5
+tick 2
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"End"}}}],Cyclic:0b}}},InDirection:"up"}}
+payload create:configure_station 0000010000005fc4000001010000
+tick 40
+payload create:c_configure_train 00
+payload create:c_configure_train 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:c_configure_train ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:c_train_hud 00
+payload create:c_train_hud 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:c_train_hud ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:c_train_honk 00
+payload create:c_train_honk 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:c_train_honk ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:train_collision 00
+payload create:train_collision 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:train_collision ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:relocate_train 00
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:relocate_train ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:track_graph_request 00
+payload create:track_graph_request 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:track_graph_request ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:train_map_request 00
+payload create:train_map_request 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:train_map_request ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:controls_input 00
+payload create:controls_input 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:controls_input ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:configure_schedule 00
+payload create:configure_schedule 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:configure_schedule ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:configure_station 00
+payload create:configure_station 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:configure_station ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:place_curved_track 00
+payload create:place_curved_track 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:place_curved_track ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:select_curved_track 00
+payload create:destroy_curved_track 00
+payload create:select_curved_track 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:destroy_curved_track 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:select_curved_track ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:destroy_curved_track ffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0fffffffff0f
+payload create:c_configure_train 9b26b6ce0f5c4d799941219d8c42a2f900056174657374ffffffff
+payload create:c_configure_train 9b26b6ce0f5c4d799941219d8c42a2f900000fffffffff
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f97fffffffffffffff7ff80000000000007ff80000000000007ff80000000000000000000301010000010000003fc47fffffff
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f90000018000003fc47ff80000000000007ff80000000000007ff8000000000000000000030100
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f90000018000003fc43ff0000000000000000000000000000000000000000000000000000301010000010000003fc47fffffff
+tick 5
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect -59.0d, 3.5d]
+payload create:c_train_hud 9b26b6ce0f5c4d799941219d8c42a2f9017ff8000000000000
+tick 5
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect -59.0d, 3.5d]
+payload create:c_train_hud 9b26b6ce0f5c4d799941219d8c42a2f9017fefffffffffffff
+tick 5
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect -59.0d, 3.5d]
+payload create:c_train_hud 9b26b6ce0f5c4d799941219d8c42a2f901ffefffffffffffff
+tick 5
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect -59.0d, 3.5d]
+payload create:c_train_hud 9b26b6ce0f5c4d799941219d8c42a2f9013ff0000000000000
+tick 200
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect -59.0d, 3.5d]
+item replace entity Ann weapon.mainhand with create:schedule
+payload create:configure_schedule ffffffff07
+payload create:configure_schedule 010affffff
+payload create:configure_schedule 010a08000249640001610a0004446174610000ffffffff070000
+tick 2
+data get entity Ann SelectedItem
+data get block 40 -60 5
+expect TrainPresent: 1b
