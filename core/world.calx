@@ -64,6 +64,8 @@ pub struct Virtual {
     pub data: LinkedMap<Pos, Nbt>
     /// The Y at which there's dirt everywhere: what a schematic stands on.
     pub floor: i32 = -2147483648
+    /// The mod's block entities in it while a schematic's blocks take their shape: `loose_entity`.
+    pub bes: Map<Pos, Be> = Map<Pos, Be>()
 }
 
 /// A file the server reads or writes for the mod, and who waits for it.

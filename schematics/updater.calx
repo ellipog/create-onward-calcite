@@ -46,8 +46,37 @@ pub fn update(structure: own Nbt, version: i32) -> Nbt {
     return n
 }
 
-// The server's data fixers for a type of data. They can't be asked yet, so what they'd change stays.
-fn fix(_kind: str, t: own Tag, _version: i32) -> Tag { return t }
+// The server's data fixers for a type of data. They can't be asked yet, so what they'd change stays,
+// all but how block states are written.
+fn fix(kind: str, t: own Tag, _version: i32) -> Tag {
+    if kind == "block_state" { return new_state(t) }
+    if kind != "structure" { return t }
+    var n = Nbt.of(t)
+    let palette = n.list("palette").map(|s| new_state(s))
+    if n.has("palette") { n.put_list("palette", palette) }
+    if n.has("palettes") {
+        let palettes = n.list("palettes").map(|all| {
+            match all {
+                List(states) => Tag.List(states.map(|s| new_state(s))),
+                _ => all.copy(),
+            }
+        })
+        n.put_list("palettes", palettes)
+    }
+    return n.tag()
+}
+
+// A block state saved with `Name` and `Properties` as it's saved now: its ID alone, or with its properties.
+fn new_state(t: Tag) -> Tag {
+    let old = Nbt.of(t.copy())
+    let id = old.find_text("Name") else return t.copy()
+    if not id.contains(":") { return t.copy() }
+    let given = old.get("Properties") else return Tag.String(id)
+    var n = Nbt.new()
+    n.put_text("id", id)
+    n.put("properties", given.copy())
+    return n.tag()
+}
 
 // Changes each compound of a list.
 fn change_all(n: mut Nbt, key: str, how: fn(Nbt) -> Nbt) {
