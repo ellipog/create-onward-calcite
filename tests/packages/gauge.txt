@@ -1,0 +1,121 @@
+# Factory gauges watch what's on a network, have parts sent to where they're made into more, and restock a chest.
+forceload add -16 -16 16 16
+join Bob
+tick 20
+payload minecraft:register 6372656174653a666163746f72795f70616e656c5f656666656374006372656174653a6f70656e5f73637265656e
+setblock -8 -60 0 minecraft:chest
+item replace block -8 -60 0 container.0 with minecraft:iron_ingot 40
+item replace block -8 -60 0 container.1 with minecraft:gold_ingot 9
+setblock -8 -59 0 create:packager[facing=up]
+setblock -8 -58 0 create:stock_link[face=floor,facing=south]{Freq:[I;1,2,3,4]}
+setblock 4 -60 0 create:factory_gauge[face=floor,facing=south]{bottom_left:{Filter:{id:"minecraft:iron_ingot",count:1},UpTo:1b,Freq:[I;1,2,3,4]}}
+setblock 4 -60 3 create:factory_gauge[face=floor,facing=south]{bottom_left:{Filter:{id:"minecraft:iron_block",count:1},UpTo:1b,Freq:[I;1,2,3,4]}}
+tick 45
+data get block 4 -60 0 bottom_left
+expect LastLevel: 40
+expect Satisfied: 1b
+# Iron goes into blocks of it, by nines.
+payload create:connect_factory_panel 0000010000000fc4020000010000003fc40200
+tick 1
+data get block 4 -60 3 bottom_left
+expect TargetedBy: [{amount: 1, arrow_bending: -1, position: {pos: [I; 4, -60, 0], slot: "bottom_left"}}]
+expect CraftingList: [{count: 1, item_stack: {count: 1, id: "minecraft:iron_block"}}, {count: 1, item_stack: {count: 1, id: "minecraft:iron_ingot"}}
+data get block 4 -60 0 bottom_left
+expect Targeting: [{pos: [I; 4, -60, 3], slot: "bottom_left"}]
+payload create:configure_factory_panel 0000010000003fc40204686f6d65010000010000000fc402000000090001ffffffff0f00000000
+tick 1
+data get block 4 -60 3 bottom_left
+expect RecipeAddress: "home"
+expect amount: 9
+got custom_payload
+# There should be two of them.
+payload create:value_settings 0000010000003fc400020000010004
+tick 55
+data get block 4 -60 3 bottom_left
+expect FilterAmount: 2
+expect Satisfied: 0b
+expect LastPromised: 1
+data get block -8 -59 0 HeldBox
+expect count: 9
+expect iron_ingot
+expect "create:package_address": "home"
+got custom_payload
+expect 6372656174653a666163746f72795f70616e656c5f6566666563740000010000000fc4020000010000003fc40201
+# Taken elsewhere, it stays connected.
+payload create:connect_factory_panel 0000010000005fc4010000010000003fc40201
+tick 1
+data get block 4 -60 5 top_right
+expect FilterAmount: 2
+expect pos: [I; 4, -60, 0]
+data get block 4 -60 0 bottom_left
+expect Targeting: [{pos: [I; 4, -60, 5], slot: "top_right"}]
+tick 12
+execute if block 4 -60 3 minecraft:air
+expect Test passed
+# Reset, it's connected to nothing and watches nothing.
+payload create:configure_factory_panel 0000010000005fc40104686f6d650000010100000100
+tick 1
+data get block 4 -60 5 top_right
+expect Filter: {}
+expect TargetedBy: []
+data get block 4 -60 0 bottom_left
+expect Targeting: []
+# One that isn't on a network can't be put down.
+item replace entity Bob weapon.mainhand with create:factory_gauge
+use 8 -61 0 up
+tick 1
+execute if block 8 -60 0 minecraft:air
+expect Test passed
+# Four fit in a block, each where it's put.
+item replace entity Bob weapon.mainhand with create:factory_gauge[block_entity_data={id:"create:factory_panel",Freq:[I;1,2,3,4]}] 4
+use 0 -61 -3 up
+tick 1
+execute if block 0 -60 -3 create:factory_gauge[face=floor,powered=false]
+expect Test passed
+use 0 -60 -3 up 0.2 0.1 0.2
+use 0 -60 -3 up 0.8 0.1 0.2
+use 0 -60 -3 up 0.2 0.1 0.8
+use 0 -60 -3 up 0.8 0.1 0.8
+tick 1
+data get block 0 -60 -3
+expect top_left: {
+expect top_right: {
+expect bottom_left: {
+expect bottom_right: {
+# Tapped with nothing, it asks what to watch, and with something it watches that.
+item replace entity Bob weapon.mainhand with minecraft:air
+got custom_payload
+payload create:value_settings 0000003fffffdfc40000010100010002
+tick 1
+got custom_payload
+expect 6372656174653a6f70656e5f73637265656e
+close
+item replace entity Bob weapon.mainhand with minecraft:apple 3
+payload create:value_settings 0000003fffffdfc40000010100010002
+tick 1
+data get block 0 -60 -3 top_left.Filter
+expect minecraft:apple
+# Broken, all of them drop.
+kill @e[type=item]
+setblock 0 -60 -3 minecraft:air destroy
+tick 1
+execute as @e[type=item] run data get entity @s Item
+expect count: 3
+# On a packager, one fills up what that's on.
+setblock 12 -60 0 minecraft:chest
+item replace block 12 -60 0 container.0 with minecraft:gold_ingot 2
+setblock 12 -59 0 create:packager[facing=up]
+setblock 12 -58 0 create:factory_gauge[face=floor,facing=south]{top_left:{Filter:{id:"minecraft:gold_ingot",count:1},FilterAmount:6,UpTo:1b,RecipeAddress:"shop",PromiseClearingInterval:-1,RecipeOutput:1,Freq:[I;1,2,3,4]}}
+data remove block -8 -59 0 HeldBox
+tick 130
+data get block 12 -58 0
+expect Restocker: 1b
+expect LastLevel: 2
+expect LastPromised: 4
+expect PromisedSatisfied: 1b
+expect ticks_existed
+data get block -8 -59 0 HeldBox
+expect gold_ingot
+expect count: 4
+expect "create:package_address": "shop"
+stop
