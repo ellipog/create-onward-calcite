@@ -149,7 +149,10 @@ pub fn set_motion(w: World, e: u64, v: Vec3, sync: bool = false) {
 
 /// Sets one number of it, a `LIVE_FIELD_...`.
 pub fn set_field(w: World, e: u64, field: u32, value: f64) {
-    if let err(x) = w.ctx.live_entity_set(Entity { raw: e }, field, value) { w.failed("live_entity_set", x) }
+    if let err(x) = w.ctx.live_entity_set(Entity { raw: e }, field, value) {
+        w.failed("live_entity_set", x)
+        w.say("live_entity_set: field {field}, {value}, {if let now = entity(w, e) { kind(now) } else { 0 }}")
+    }
 }
 
 /// Hurts it with a damage type, `create:crush`. `source` is who's behind it, `direct` what hit it.
