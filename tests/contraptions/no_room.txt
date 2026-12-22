@@ -1,0 +1,123 @@
+# A contraption is put down where bedrock is in the way: what its blocks hold drops, or stays in the ones that keep it.
+forceload add -16 -16 16 16
+tick 20
+gamerule spawn_mobs false
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+fill -6 81 0 6 81 0 minecraft:slime_block
+setblock -6 82 0 minecraft:chest{Items:[{Slot:3b,id:"minecraft:white_dye",count:5}]}
+setblock -5 82 0 minecraft:barrel{Items:[{Slot:3b,id:"minecraft:orange_dye",count:5}]}
+setblock -4 82 0 minecraft:dispenser{Items:[{Slot:3b,id:"minecraft:magenta_dye",count:5}]}
+setblock -3 82 0 minecraft:hopper{Items:[{Slot:3b,id:"minecraft:light_blue_dye",count:5}]}
+setblock -2 82 0 minecraft:red_shulker_box{CustomName:"Mine",Items:[{Slot:3b,id:"minecraft:yellow_dye",count:5}]}
+setblock -1 82 0 minecraft:lectern[has_book=true]{Book:{id:"minecraft:writable_book",count:1},Page:0}
+setblock 0 82 0 minecraft:jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_cat",count:1}}
+setblock 1 82 0 minecraft:decorated_pot{item:{id:"minecraft:lime_dye",count:5}}
+setblock 2 82 0 create:item_vault{Inventory:[{id:"minecraft:pink_dye",count:5}]}
+setblock 3 82 0 create:depot
+data merge block 3 82 0 {HeldItem:{Item:{id:"minecraft:gray_dye",count:5},Pos:0.5f,PrevPos:0.5f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"}}
+setblock 4 82 0 create:deployer[facing=up]{Inventory:{Inventory:[{Slot:0b,id:"minecraft:light_gray_dye",count:5}]}}
+setblock 5 82 0 create:brown_toolbox
+data merge block 5 82 0 {Inventory:{Items:{"0":{id:"minecraft:cyan_dye",count:5}},Compartments:[{id:"minecraft:cyan_dye",count:1}]}}
+setblock 6 82 0 create:millstone{Inventory:[{id:"minecraft:purple_dye",count:5}]}
+setblock -6 80 1 minecraft:stone
+setblock -6 81 1 create:chute{Item:{id:"minecraft:blue_dye",count:5}}
+setblock -4 81 1 create:packager[facing=up]{HeldBox:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:brown_dye",count:5}}]}}}
+setblock -2 81 1 create:mechanical_arm{HeldItem:{id:"minecraft:green_dye",count:5}}
+setblock 0 81 1 create:mechanical_crafter{Stack:{id:"minecraft:red_dye",count:1}}
+setblock 2 81 1 create:white_postbox{Inventory:[{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:black_dye",count:5}}]}}]}
+setblock 4 81 1 create:stock_ticker{Inventory:[{id:"minecraft:gold_ingot",count:5}]}
+setblock 6 81 1 create:item_drain
+data merge block 6 81 1 {HeldItem:{Item:{id:"minecraft:iron_ingot",count:5},Pos:0.5f,PrevPos:0.5f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"}}
+# These hold nothing that drops, and mind it no more than the others.
+setblock -6 81 -1 create:fluid_tank
+setblock -4 81 -1 create:chain_conveyor
+setblock -2 81 -1 create:package_frogport
+setblock 0 81 -1 create:mechanical_saw[facing=up]
+setblock 2 81 -1 create:schematicannon
+setblock 4 81 -1 create:creative_crate
+setblock 6 81 -1 create:smart_chute{Filter:{id:"create:filter",count:1}}
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 2
+execute if entity @e[type=create:stationary_contraption]
+expect Count: 1
+execute if block -6 82 0 minecraft:air
+expect Test passed
+execute if block 6 81 -1 minecraft:air
+expect Test passed
+fill -6 81 -1 6 82 1 minecraft:bedrock
+# Data that's in the way stays as it is.
+setblock 3 82 0 minecraft:command_block{Command:"say hi"}
+setblock 0 79 0 minecraft:air
+tick 5
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+data get block 3 82 0
+expect say hi
+execute if blocks -6 81 0 6 81 0 -6 81 1 all
+expect Test passed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:slime_ball"}}]
+expect Test failed
+data modify storage t:t all set value []
+execute as @e[type=item] run data modify storage t:t all append from entity @s Item
+data get storage t:t all
+expect {count: 5, id: "minecraft:white_dye"}
+expect {count: 5, id: "minecraft:orange_dye"}
+expect {count: 5, id: "minecraft:magenta_dye"}
+expect {count: 5, id: "minecraft:light_blue_dye"}
+expect {components: {"minecraft:container": [{item: {count: 5, id: "minecraft:yellow_dye"}, slot: 3}], "minecraft:custom_name": "Mine"}, count: 1, id: "minecraft:red_shulker_box"}
+expect minecraft:writable_book
+expect minecraft:music_disc_cat
+expect {count: 5, id: "minecraft:lime_dye"}
+expect {count: 5, id: "minecraft:pink_dye"}
+expect {count: 5, id: "minecraft:gray_dye"}
+expect {count: 5, id: "minecraft:light_gray_dye"}
+expect minecraft:cyan_dye
+expect {count: 5, id: "minecraft:purple_dye"}
+expect {count: 5, id: "minecraft:blue_dye"}
+expect minecraft:brown_dye
+expect {count: 5, id: "minecraft:green_dye"}
+expect {count: 1, id: "minecraft:red_dye"}
+expect minecraft:black_dye
+expect {count: 5, id: "minecraft:gold_ingot"}
+expect {count: 5, id: "minecraft:iron_ingot"}
+expect {count: 1, id: "create:filter"}
+# A vault without one of its blocks: the other is one of its own, with what was in it.
+kill @e[type=item]
+setblock 0 90 8 create:mechanical_bearing[facing=up]
+setblock 0 91 8 minecraft:slime_block
+setblock 0 92 8 create:item_vault[axis=x]
+setblock 1 92 8 create:item_vault[axis=x]
+setblock 0 90 12 create:mechanical_bearing[facing=up]
+setblock 0 91 12 minecraft:slime_block
+setblock 0 92 12 create:item_vault[axis=x]
+setblock 1 92 12 create:item_vault[axis=x]
+tick 10
+data get block 1 92 8
+expect Controller: [I; 0, 92, 8]
+data merge block 0 92 8 {Inventory:[{id:"minecraft:apple",count:3}]}
+data merge block 1 92 8 {Inventory:[{id:"minecraft:bread",count:4}]}
+data merge block 0 92 12 {Inventory:[{id:"minecraft:apple",count:3}]}
+data merge block 1 92 12 {Inventory:[{id:"minecraft:bread",count:4}]}
+tick 2
+setblock 0 89 8 create:creative_motor[facing=up]
+setblock 0 89 12 create:creative_motor[facing=up]
+tick 2
+execute if block 1 92 8 minecraft:air if block 1 92 12 minecraft:air
+expect Test passed
+setblock 0 92 8 minecraft:bedrock
+setblock 1 92 12 minecraft:bedrock
+setblock 0 89 8 minecraft:air
+setblock 0 89 12 minecraft:air
+tick 10
+data get block 1 92 8
+expect {count: 4, id: "minecraft:bread"}
+expect-not Controller
+expect Length: 1
+data get block 0 92 12
+expect {count: 3, id: "minecraft:apple"}
+expect Length: 1
+data modify storage t:t all set value []
+execute as @e[type=item] run data modify storage t:t all append from entity @s Item
+data get storage t:t all
+expect {count: 3, id: "minecraft:apple"}
+expect {count: 4, id: "minecraft:bread"}

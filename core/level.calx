@@ -449,6 +449,24 @@ pub fn free_loose(w: mut World, be: Be) {
     _ = w.bes.remove(be)
 }
 
+/// Has one of `loose_entity` found at its position in a level of the server's, where its block can't be placed. Gives the one
+/// it hides, for `spill_loose`, which has to come at once after.
+pub fn show_loose(w: mut World, be: Be) -> Be? {
+    let (l, p) = place_of(w, be)
+    let hidden = w.levels[l].at.get(p)
+    w.levels[l].at.insert(p, be)
+    return hidden
+}
+
+/// `preRemoveSideEffects` of one of `show_loose`, which drops what's in it, and frees it.
+pub fn spill_loose(w: mut World, be: Be, hidden: Be?) {
+    let (l, p) = place_of(w, be)
+    each(mut w, be, |c| c.destroyed)
+    if let f = w.kinds[usize(w.bes[be].kind)].destroyed { f(mut w, be) }
+    if let other = hidden { w.levels[l].at.insert(p, other) } else { _ = w.levels[l].at.remove(p) }
+    close(mut w, be)
+}
+
 // Calls one of the functions of each of its behaviours' kinds.
 fn each(w: mut World, be: Be, pick: fn(BehaviourClass) -> (fn(mut World, Be, usize))?) {
     var i = 0usize

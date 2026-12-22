@@ -6,21 +6,21 @@ import belts.shape.{next_segment}
 import contraptions.actors.{data_at, set_data}
 import contraptions.chassis.{add_attached, included}
 import contraptions.checks.{attached_toward, bogey_sticks, is_brittle, movement_allowed, movement_needed, not_supportive}
-import contraptions.contraption.{NOWHERE, add_block, block_count, blocks_in, capture, drop_block, has_block, to_local}
+import contraptions.contraption.{NOWHERE, add_block, block_count, block_in, blocks_in, capture, drop_block, has_block, to_local}
 import contraptions.glue.{add_glue, glued, remove_glue}
-import contraptions.storage.{unmount}
+import contraptions.storage.{found_items, store_of, unmount}
 import contraptions.traits.{BOGEY, CHASSIS, DOOR, PULLEY, ROPE, SLIDING_DOOR, has_trait, is_tracked}
 import contraptions.transform.{apply_entity, apply_point, apply_pos, apply_state, unapply_pos}
 import core.assist.{sides_on, with_water}
 import core.effects.{break_effects, conditions, drops}
-import core.entity.{OWN, entities_in, kind, pop, riders}
-import core.level.{UPDATE_ALL, be_at, be_of, break_block, loaded, remove_entity, restore, send_block, set_block, shaped, state, update_comparators, update_indirect, update_neighbors, update_shapes}
+import core.entity.{OWN, entities_in, kind, pop, riders, scatter_all}
+import core.level.{UPDATE_ALL, be_at, be_of, break_block, loaded, loose_entity, remove_entity, restore, send_block, set_block, shaped, show_loose, spill_loose, state, update_comparators, update_indirect, update_neighbors, update_shapes}
 import core.nbt.{Nbt}
 import core.pos.{Aabb, Pos, Y, axis_of, clockwise, counter_clockwise, opposite}
-import core.stack.{block_in_tag}
-import core.state.{AIR, ANALOG_OUTPUT, PUSH_ONLY, block_name, block_of, default_state, flag, get, hardness, has, is, no_collision, on, push_reaction, values}
+import core.stack.{block_in_tag, load, load_tag, save_tag, with_component}
+import core.state.{AIR, ANALOG_OUTPUT, PUSH_ONLY, block_name, block_of, default_state, flag, get, hardness, has, is, item_of, kind_of, no_collision, on, push_reaction, values}
 import core.text.{lang, number, translate}
-import core.types.{Be}
+import core.types.{EMPTY, Stack}
 import core.world.{World}
 import data.contraptions.{Con, Refusal, Transform, Tried}
 import gen.blocks
@@ -28,6 +28,7 @@ import gen.entity_types
 import gen.ids
 import gen.props
 import gen.vanilla_blocks
+import std.nbt.{Tag}
 
 // `Block.UPDATE_MOVE_BY_PISTON` with `UPDATE_ALL`, and what blocks leave with: nothing drops, and
 // nothing beside them hears of it yet.
@@ -356,6 +357,7 @@ pub fn put_blocks(w: mut World, c: Con, l: usize, t: Transform) {
     if w.contraptions.all[c].disassembled { return }
     w.contraptions.all[c].disassembled = true
     move_controllers(mut w, c, t)
+    part_multis(mut w, c, l, t)
     for brittle in [false, true] {
         for (p, s) in blocks_in(w, c) {
             if brittle == is_brittle(mut w, s) { put_block_back(mut w, c, l, t, p, s, brittle) }
@@ -385,13 +387,10 @@ fn put_block_back(w: mut World, c: Con, l: usize, t: Transform, p: Pos, from: u3
         for d in 0..6 { s = shaped(mut w, l, at, s, d) }
     }
     let drop = not w.config.no_drop_when_contraption_replace_blocks
-    let there = state(w, l, at)
-    if hardness(there) == -1.0 or (no_collision(s) and not no_collision(there)) {
-        if at.y == conditions(w, l).min_y { at = at.above() }
+    if not has_room(w, l, at, s) {
+        at.y = at.y.max(conditions(w, l).min_y + 1)
         break_effects(w, l, at, s)
-        if drop {
-            for one in drops(mut w, l, at, s) { pop(mut w, l, at, one) }
-        }
+        drop_unplaced(mut w, c, l, at, p, s, drop)
         return
     }
     s = with_water(w, l, at, s)
@@ -404,25 +403,88 @@ fn put_block_back(w: mut World, c: Con, l: usize, t: Transform, p: Pos, from: u3
     let tilted = (t.axis < 0 or t.axis != Y) and t.quarters != 0
     if tilted and has_trait(w, s, ROPE | DOOR) { _ = break_block(mut w, l, at, drop) }
     let be = be_at(w, l, at)
-    if let n = data_at(w, c, p) {
-        let safe = if let f = w.links.safe_data { f(mut w, s, n.copy()) } else { some(n.copy()) }
-        if let known = safe {
-            if not is(s, vanilla_blocks.SCULK_SENSOR) and not is(s, vanilla_blocks.SCULK_SHRIEKER) { load_back(mut w, c, l, at, be, known.copy(), tilted) }
-        }
-    }
+    if let n = saved_data(mut w, c, p, at, s, tilted) { restore(mut w, l, at, n) }
     unmount(mut w, c, p, s, l, at)
     if let b = be {
         if be_at(w, l, at) == some(b) { apply_entity(mut w, t, b) }
     }
 }
 
-fn load_back(w: mut World, c: Con, l: usize, at: Pos, be: Be?, saved: own Nbt, tilted: bool) {
-    var n = saved
+// Whether a block can be placed there, as nothing that can't be broken or that it would fall apart on is in the way.
+fn has_room(w: World, l: usize, at: Pos, s: u32) -> bool {
+    let now = conditions(w, l)
+    if at.y < now.min_y or at.y >= now.min_y + now.height { return false }
+    let there = state(w, l, at)
+    return hardness(there) != -1.0 and (not no_collision(s) or no_collision(there))
+}
+
+// Drops what breaking a block of the contraption would have, had it been placed.
+fn drop_unplaced(w: mut World, c: Con, l: usize, at: Pos, p: Pos, s: u32, drop: bool) {
+    let data = saved_data(mut w, c, p, at, s, false)
+    if let be = loose_entity(mut w, l, at, s, data) {
+        let hidden = show_loose(mut w, be)
+        unmount(mut w, c, p, s, l, at)
+        if drop {
+            for one in drops(mut w, l, at, s) { pop(mut w, l, at, one) }
+        }
+        spill_loose(mut w, be, hidden)
+        return
+    }
+    let known = data ?? Nbt.new()
+    let held = held_by(mut w, c, p, s, known)
+    let boxed = in_shulker_box(s)
+    if drop {
+        for one in drops(mut w, l, at, s) {
+            let full = if boxed and one.item == item_of(block_of(s)) { with_contents(mut w, one, held, known) } else { one }
+            pop(mut w, l, at, full)
+        }
+    }
+    if not boxed { scatter_all(mut w, l, at, held) }
+}
+
+// What one of the server's blocks holds on a contraption: slots, or the one item of a lectern, a jukebox or a pot.
+fn held_by(w: mut World, c: Con, p: Pos, s: u32, n: Nbt) -> List<Stack> {
+    let store = store_of(w, c)
+    if let m = found_items(w, store, p) { return w.invs.at[m.at].slots.copy() }
+    var all = List<Stack>()
+    for one in n.compounds("Items") {
+        let slot = usize.wrap(one.i32("Slot") & 255)
+        while all.len() <= slot { all.push(EMPTY) }
+        all[slot] = load(mut w, one)
+    }
+    for key in ["Book", "RecordItem"] { if let t = n.get(key) { all.push(load_tag(mut w, t)) } }
+    if is(s, vanilla_blocks.DECORATED_POT) { if let t = n.get("item") { all.push(load_tag(mut w, t)) } }
+    return all
+}
+
+fn in_shulker_box(s: u32) -> bool { return block_of(s) >= vanilla_blocks.SHULKER_BOX and block_of(s) <= vanilla_blocks.BLACK_SHULKER_BOX }
+
+// A shulker box keeps what's in it, and its name.
+fn with_contents(w: mut World, box: Stack, held: List<Stack>, n: Nbt) -> Stack {
+    var full = box
+    var slots = List<Tag>()
+    for i in 0..held.len() {
+        if held[i].is_empty() { continue }
+        var one = Nbt.new()
+        one.put_i32("slot", i32.wrap(i))
+        one.put("item", save_tag(w, held[i]))
+        slots.push(one.tag())
+    }
+    if not slots.is_empty() { full = with_component(mut w, full, "minecraft:container", Tag.List(slots)) }
+    if let name = n.get("CustomName") { full = with_component(mut w, full, "minecraft:custom_name", name) }
+    return full
+}
+
+// What a block of the contraption saved, as its block entity at `at` is to read it.
+fn saved_data(w: mut World, c: Con, p: Pos, at: Pos, s: u32, tilted: bool) -> Nbt? {
+    let saved = data_at(w, c, p) else return none
+    if is(s, vanilla_blocks.SCULK_SENSOR) or is(s, vanilla_blocks.SCULK_SHRIEKER) { return none }
+    let safe = if let f = w.links.safe_data { f(mut w, s, saved.copy()) } else { some(saved.copy()) }
+    var n = safe else return none
     n.put_i32("x", at.x)
     n.put_i32("y", at.y)
     n.put_i32("z", at.z)
-    if let b = be {
-        let kind_row = w.bes[b].kind
+    if let kind_row = kind_of(block_of(s)) {
         if tilted and kind_row == ids.BLOCK_ENTITY_ROPE_PULLEY {
             n.remove("Offset")
             n.remove("InitialOffset")
@@ -432,7 +494,16 @@ fn load_back(w: mut World, c: Con, l: usize, at: Pos, be: Be?, saved: own Nbt, t
             n.remove("Controller")
         }
     }
-    restore(mut w, l, at, n)
+    return some(n)
+}
+
+// The parts of a tank or vault that can be placed don't make up the whole without the others.
+fn part_multis(w: mut World, c: Con, l: usize, t: Transform) {
+    var all = List<List<Pos>>()
+    for (_, parts) in w.contraptions.all[c].multis {
+        if parts.any(|p| if let s = block_in(w, c, p) { not has_room(w, l, apply_pos(t, p), apply_state(w, t, s)) } else { false }) { all.push(parts.copy()) }
+    }
+    for parts in all { for p in parts { store_pos(mut w, c, p, "LastKnownPos", NOWHERE) } }
 }
 
 // `translateMultiblockControllers`: tanks and vaults have their first block in the lowest corner, which
