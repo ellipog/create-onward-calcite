@@ -34,6 +34,7 @@ pub fn new_contraption(w: mut World, kind: u32, l: usize) -> Con {
         updates: Map<Pos, Nbt>(),
         anchor: Pos.zero(),
         boxes: [],
+        cells: Map<Pos, List<usize>>(),
         actors: [],
         disabled: [],
         usable: LinkedSet<Pos>(),
@@ -237,12 +238,31 @@ pub fn find_boxes(w: mut World, c: Con) {
         }
         for box in collision(s) { boxes.push(box.moved(p.corner())) }
     }
+    var cells = Map<Pos, List<usize>>()
+    var widest = Vec3.zero()
+    for (i, box) in boxes.enumerate() {
+        let half = (box.max - box.min) * 0.5
+        widest = Vec3 { x: widest.x.max(half.x), y: widest.y.max(half.y), z: widest.z.max(half.z) }
+        let cell = cell_of((box.min + box.max) * 0.5)
+        if let list = mut cells.find(cell) { list.push(i) } else { cells.insert(cell, [i]) }
+    }
     w.contraptions.all[c].boxes = boxes
+    w.contraptions.all[c].cells = cells
+    w.contraptions.all[c].widest = widest
 }
+
+/// The cube of 4 blocks a place is in.
+pub fn cell_of(v: Vec3) -> Pos { return (v * 0.25).block() }
 
 /// `TranslatingContraption.getOrCreateColliders`: the blocks at the front as it goes toward a side.
 pub fn front_of(w: mut World, c: Con, d: i32) -> List<Pos> {
-    if w.contraptions.all[c].front_side == d { return w.contraptions.all[c].front.copy() }
+    find_front(mut w, c, d)
+    return w.contraptions.all[c].front.copy()
+}
+
+/// Sees to it that `front` has what's in front toward `d`.
+pub fn find_front(w: mut World, c: Con, d: i32) {
+    if w.contraptions.all[c].front_side == d { return }
     var out = List<Pos>()
     for (p, s) in w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks {
         if collision(s).is_empty() { continue }
@@ -251,9 +271,8 @@ pub fn front_of(w: mut World, c: Con, d: i32) -> List<Pos> {
         }
         out.push(p)
     }
-    w.contraptions.all[c].front = out.copy()
+    w.contraptions.all[c].front = out
     w.contraptions.all[c].front_side = d
-    return out
 }
 
 // Actors

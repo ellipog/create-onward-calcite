@@ -149,6 +149,9 @@ pub struct Contraption {
     pub bounds: Aabb? = none
     /// `simplifiedEntityColliders`.
     pub boxes: List<Aabb>
+    /// Which of them have their middle in each cube of 4 blocks, and half the size of the widest.
+    pub cells: Map<Pos, List<usize>>
+    pub widest: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     pub mover: Mover? = none
     pub stalled: bool = false
     /// `hasUniversalCreativeCrate`.
