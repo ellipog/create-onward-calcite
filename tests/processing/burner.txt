@@ -1,9 +1,10 @@
-# A blaze burner takes coal, blaze cakes and no more than it can hold, goes out again, and an empty one catches a blaze.
+# A blaze burner takes coal, one piece on top of another, and a blaze cake, and an empty one catches a blaze.
 forceload add -16 -16 16 16
 tick 20
 setblock 0 80 0 create:blaze_burner[blaze=smouldering]
 join Steve
 tp Steve 0 81 2
+gamemode survival Steve
 item replace entity Steve weapon.mainhand with minecraft:coal 4
 use 0 80 0 south
 tick 2
@@ -18,7 +19,9 @@ use 0 80 0 south
 use 0 80 0 south
 tick 2
 data get entity Steve SelectedItem
-expect minecraft:coal
+expect Found no elements
+data get block 0 80 0
+expect burnTimeRemaining: 6
 item replace entity Steve weapon.mainhand with create:blaze_cake 1
 use 0 80 0 south
 tick 2
