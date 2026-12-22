@@ -2,8 +2,10 @@
 module processing.area
 
 import core.world.{World}
+import processing.crusher
 import processing.millstone
 
 pub fn register(w: mut World) {
     millstone.register(mut w)
+    crusher.register(mut w)
 }

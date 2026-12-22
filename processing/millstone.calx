@@ -2,22 +2,20 @@
 module processing.millstone
 
 import core.awards.{award}
-import core.inventory.{insert, insert_all, limit, load_slots}
+import core.inventory.{insert, insert_all, limit, load_slots, new_inv}
 import core.level.{be_of, changed, send}
 import core.nbt.{Nbt}
 import core.player.{give}
 import core.pos.{DOWN, Pos, Y}
 import core.recipes.{RECIPE_MILLING, assemble}
-import core.stack.{remainder, save_tag}
+import core.stack.{remainder}
 import core.types.{Be, EMPTY, Stack}
-import core.inventory.{new_inv}
 import core.world.{BeltInputClass, BlockClass, Inv, InvKind, KindClass, SUCCESS, TRY_EMPTY, Use, World}
 import data.processing.{Mill}
 import gen.blocks
 import gen.ids
 import kinetics.network.{speed}
-import processing.common.{drop_all, recipe_again, take_landed}
-import std.nbt.{Tag}
+import processing.common.{drop_all, is_item, landed, owner, recipe_again, save_input, take_landed, under}
 
 const SLOTS: usize = 10
 const INV: u32 = 50
@@ -29,6 +27,7 @@ pub fn register(w: mut World) {
         shaft: some(shaft_down),
         axis: some(upright),
         impact: 4.0,
+        land: some(land),
         use_item: some(use_item),
         use_empty: some(use_empty),
     }
@@ -79,6 +78,15 @@ fn use_empty(w: mut World, u: Use) -> i32 {
     return SUCCESS
 }
 
+/// `onEntityMovement`.
+fn land(w: mut World, l: usize, _p: Pos, _s: u32, e: u64) {
+    w.processing.hears_landing = true
+    if not is_item(w, e) { return }
+    let be = under(w, l, e, ids.BLOCK_ENTITY_MILLSTONE) else return
+    let inv = Inv.Own(w.processing.mills.at[w.bes[be].data].inv)
+    take_landed(mut w, e, inv)
+}
+
 fn create(w: mut World, be: Be) {
     let inv = new_inv(mut w, SLOTS, INV, some(be))
     w.bes[be].data = w.processing.mills.add(Mill { inv: inv })
@@ -93,8 +101,6 @@ fn items(w: mut World, be: Be, _: i32) -> Inv {
     w.same()
     return Inv.Own(w.processing.mills.at[w.bes[be].data].inv)
 }
-
-fn owner(w: World, inv: Inv) -> Be? { return if let Inv.Own(i) = inv { w.invs.at[i].owner } else { none } }
 
 fn may_put(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
     let be = owner(w, inv) else return false
@@ -121,7 +127,7 @@ fn tick(w: mut World, be: Be) {
     let at = w.bes[be].data
     let i = w.processing.mills.at[at].inv
     let inv = Inv.Own(i)
-    take_landed(mut w, be, inv)
+    for e in landed(w, be) { take_landed(mut w, e, inv) }
     let turning = speed(w, be)
     if turning == 0.0 { return }
     for slot in 1..SLOTS {
@@ -168,10 +174,7 @@ fn destroyed(w: mut World, be: Be) {
 fn write(w: World, be: Be, n: mut Nbt, _: bool) {
     let m = w.processing.mills.at[w.bes[be].data]
     n.put_i32("Timer", m.timer)
-    let slots = w.invs.at[m.inv].slots.copy()
-    var list: List<Tag> = [save_tag(w, slots[0])]
-    for i in 1..SLOTS { if not slots[i].is_empty() { list.push(save_tag(w, slots[i])) } }
-    n.put_list("Inventory", list)
+    n.put_list("Inventory", save_input(w, m.inv))
 }
 
 fn read(w: mut World, be: Be, n: Nbt, _: bool) {

@@ -1,0 +1,438 @@
+/// Crushing wheels, and the block between two of them that does their work.
+module processing.crusher
+
+import calcite.{LIVE_FIELD_PICKUP_DELAY}
+import core.awards.{award}
+import core.effects.{conditions}
+import core.entity.{IS_ITEM, IS_LIVING, IS_PLAYER, ITEMS, ON_GROUND, SNEAKING, bounds, by_uuid, entities_in, entity, feet, hurt, is, item_of, keep, kept, motion, put_at, read as read_entity, remove, set_field, set_motion, spawn_item, uuid}
+import core.inventory.{new_inv}
+import core.level.{be_of, changed, place_of, send, set_block, set_lazy_rate, state}
+import core.nbt.{NIL, Nbt}
+import core.player.{creative, player_of}
+import core.pos.{Aabb, DOWN, Pos, UP, Vec3, X, Y, Z, axis_of, axis_step, direction_on, nearest_direction}
+import core.recipes.{RECIPE_CRUSHING, RECIPE_MILLING, apply_recipe, recipe_for}
+import core.state.{AIR, default_state, get, is as is_block, on, replaceable, with, with_flag}
+import core.transported.{belt_insert_stack, takes_belts, takes_from}
+import core.types.{Be, EMPTY, Stack}
+import core.world.{BeltInputClass, BlockClass, Inv, InvKind, KindClass, Use, World}
+import data.processing.{Crusher, Work}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{pillar, pillar_state}
+import kinetics.network.{speed}
+import processing.common.{drop_all, holds_nothing, load_work, owner, save_work}
+import std.math.{log}
+
+const SLOTS: usize = 32
+const INV: u32 = 51
+
+pub fn register(w: mut World) {
+    var wheel = pillar(place)
+    wheel.radius = (1.0, 1.125)
+    wheel.impact = 8.0
+    wheel.removed = some(wheel_removed)
+    wheel.survives = some(wheel_survives)
+    wheel.inside = some(wheel_inside)
+    w.blocks[usize(blocks.CRUSHING_WHEEL)] = wheel
+    w.kinds[usize(ids.BLOCK_ENTITY_CRUSHING_WHEEL)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create_wheel),
+        speed_changed: some(wheel_speed),
+        lazy_tick: some(fix_controllers),
+    }
+    w.blocks[usize(blocks.CRUSHING_WHEEL_CONTROLLER)] = BlockClass { shape: some(shape), inside: some(inside) }
+    w.kinds[usize(ids.BLOCK_ENTITY_CRUSHING_WHEEL_CONTROLLER)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        destroyed: some(destroyed),
+        write: some(write),
+        read: some(read),
+        items: some(items),
+        belt_input: some(BeltInputClass { from: some(from_belt) }),
+    }
+    w.inv_kinds[usize(INV)] = InvKind { may_put: some(may_put), may_take: some(may_take), changed: some(touched) }
+}
+
+// CrushingWheelBlock
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return pillar_state(w, u, default_state(blocks.CRUSHING_WHEEL))
+}
+
+fn wheel_removed(w: mut World, l: usize, p: Pos, was: u32, _: u32) {
+    for d in 0..6 {
+        if axis_of(d) == get(was, props.AXIS) { continue }
+        if is_block(state(w, l, p.to(d)), blocks.CRUSHING_WHEEL_CONTROLLER) { _ = set_block(mut w, l, p.to(d), AIR) }
+    }
+}
+
+fn wheel_survives(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    let along = get(s, props.AXIS)
+    for d in 0..6 {
+        let there = state(w, l, p.to(d))
+        if is_block(there, blocks.CRUSHING_WHEEL_CONTROLLER) and axis_of(d) != along { return false }
+        if not is_block(there, blocks.CRUSHING_WHEEL) { continue }
+        if get(there, props.AXIS) != along or along != axis_of(d) { return false }
+    }
+    return true
+}
+
+fn wheel_inside(w: mut World, l: usize, p: Pos, s: u32, e: u64) {
+    w.same()
+    let now = entity(w, e) else return
+    if now.y < f64(p.y) + 1.25 or not is(now, ON_GROUND) { return }
+    let turning = if let be = be_of(w, l, p, ids.BLOCK_ENTITY_CRUSHING_WHEEL) { f64(speed(w, be)) } else { 0.0 }
+    var by = Vec3.zero()
+    if get(s, props.AXIS) == X { by = Vec3 { x: (f64(p.x) + 0.5 - now.x) * 0.1, y: 0.0, z: turning / 20.0 } }
+    if get(s, props.AXIS) == Z { by = Vec3 { x: turning / -20.0, y: 0.0, z: (f64(p.z) + 0.5 - now.z) * 0.1 } }
+    set_motion(w, e, motion(now) + by)
+}
+
+// CrushingWheelBlockEntity
+
+fn create_wheel(w: mut World, be: Be) { set_lazy_rate(mut w, be, 20) }
+
+fn wheel_speed(w: mut World, be: Be, _: f32) { fix_controllers(mut w, be) }
+
+fn fix_controllers(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    for d in 0..6 { update_controller(mut w, l, p, s, d) }
+}
+
+fn update_controller(w: mut World, l: usize, p: Pos, s: u32, side: i32) {
+    let along = get(s, props.AXIS)
+    if axis_of(side) == along { return }
+    let at = p.to(side)
+    let there = state(w, l, at)
+    let exists = is_block(there, blocks.CRUSHING_WHEEL_CONTROLLER)
+    var should_exist = false
+    var valid = false
+    var facing = DOWN
+    let other_state = state(w, l, p.toward(side, 2))
+    if is_block(other_state, blocks.CRUSHING_WHEEL) {
+        should_exist = get(other_state, props.AXIS) == along
+        let mine = turning_at(w, l, p)
+        let others = turning_at(w, l, p.toward(side, 2))
+        if mine != 0.0 and others != 0.0 and (mine > 0.0) != (others > 0.0) {
+            let way = Vec3.unit(direction_on(along, true)).cross(Vec3.unit(direction_on(axis_of(side), true)))
+            facing = nearest_direction(way * f64((if mine > 0.0 { 1 } else { -1 }) * axis_step(side)))
+            valid = true
+        }
+    }
+    if not should_exist {
+        if exists { _ = set_block(mut w, l, at, AIR) }
+        return
+    }
+    if not exists {
+        if not replaceable(there) { return }
+        _ = set_block(mut w, l, at, with(with_flag(default_state(blocks.CRUSHING_WHEEL_CONTROLLER), props.VALID, valid), props.FACING, facing))
+    } else if on(there, props.VALID) != valid or get(there, props.FACING) != facing {
+        _ = set_block(mut w, l, at, with(with_flag(there, props.VALID, valid), props.FACING, facing))
+    }
+    let now = state(w, l, at)
+    if is_block(now, blocks.CRUSHING_WHEEL_CONTROLLER) { update_speed(mut w, l, at, now) }
+}
+
+fn turning_at(w: World, l: usize, p: Pos) -> f32 { return if let be = be_of(w, l, p, ids.BLOCK_ENTITY_CRUSHING_WHEEL) { speed(w, be) } else { 0.0 } }
+
+// CrushingWheelControllerBlock
+
+fn shape(w: mut World, l: usize, p: Pos, s: u32, _side: i32, _there: u32) -> u32 {
+    update_speed(mut w, l, p, s)
+    return s
+}
+
+fn update_speed(w: mut World, l: usize, p: Pos, s: u32) {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_CRUSHING_WHEEL_CONTROLLER) else return
+    let at = w.bes[be].data
+    if not on(s, props.VALID) {
+        if w.processing.crushers.at[at].speed != 0.0 {
+            w.processing.crushers.at[at].speed = 0.0
+            send(mut w, be)
+        }
+        return
+    }
+    for d in 0..6 {
+        let there = state(w, l, p.to(d))
+        if not is_block(there, blocks.CRUSHING_WHEEL) or get(there, props.AXIS) == axis_of(d) { continue }
+        let wheel = be_of(w, l, p.to(d), ids.BLOCK_ENTITY_CRUSHING_WHEEL) else continue
+        let turning = speed(w, wheel).abs()
+        w.processing.crushers.at[at].speed = turning / 50.0
+        send(mut w, be)
+        award(mut w, wheel, "crushing_wheel")
+        if turning > f32.nearest(w.config.max_rotation_speed - 1) { award(mut w, wheel, "crusher_maxed") }
+        break
+    }
+}
+
+/// `entityInside`.
+fn inside(w: mut World, l: usize, p: Pos, s: u32, e: u64) {
+    w.processing.hears_inside = true
+    if on(s, props.VALID) { consider(mut w, l, p, e) }
+}
+
+/// `checkEntityForProcessing`.
+fn consider(w: mut World, l: usize, p: Pos, e: u64) {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_CRUSHING_WHEEL_CONTROLLER) else return
+    let at = w.bes[be].data
+    if w.processing.crushers.at[at].speed == 0.0 { return }
+    let now = entity(w, e) else return
+    if is(now, IS_ITEM) and kept(w, e).find_pos(BYPASS) == some(p) { return }
+    if occupied(w, at) { return }
+    if is(now, IS_PLAYER) and (creative(w, player_of(w, e)) or conditions(w, l).difficulty == 0) { return }
+    w.processing.crushers.at[at].entity = e
+    w.processing.crushers.at[at].uuid = uuid(now)
+}
+
+/// `AllSynchedDatas.BYPASS_CRUSHING_WHEEL`: the crusher an item came out of, which leaves it alone.
+const BYPASS: str = "BypassCrushingWheel"
+
+// CrushingWheelControllerBlockEntity
+
+fn create(w: mut World, be: Be) {
+    let inv = new_inv(mut w, SLOTS, INV, some(be))
+    w.bes[be].data = w.processing.crushers.add(Crusher { inv: inv })
+}
+
+fn free(w: mut World, at: usize) {
+    w.invs.give_back(w.processing.crushers.at[at].inv)
+    w.processing.crushers.give_back(at)
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let inv = w.processing.crushers.at[w.bes[be].data].inv
+    drop_all(mut w, be, inv)
+}
+
+fn items(w: mut World, be: Be, _: i32) -> Inv {
+    w.same()
+    return Inv.Own(w.processing.crushers.at[w.bes[be].data].inv)
+}
+
+fn from_belt(w: World, be: Be, side: i32) -> bool {
+    let d = get(w.bes[be].state, props.FACING)
+    return d == DOWN or d == side
+}
+
+fn may_put(w: mut World, inv: Inv, slot: usize, _s: Stack) -> bool {
+    w.same()
+    let be = owner(w, inv) else return false
+    let at = w.bes[be].data
+    return slot == 0 and w.processing.crushers.at[at].entity == 0 and holds_nothing(w, w.processing.crushers.at[at].inv)
+}
+
+fn may_take(w: mut World, _inv: Inv, _slot: usize, _s: Stack) -> bool {
+    w.same()
+    return false
+}
+
+// Something was put in.
+fn touched(w: mut World, inv: Inv) {
+    let be = owner(w, inv) else return
+    let at = w.bes[be].data
+    started(mut w, at)
+    changed(mut w, be)
+}
+
+/// `itemInserted`.
+fn started(w: mut World, at: usize) {
+    let s = w.invs.at[w.processing.crushers.at[at].inv].slots[0]
+    if s.is_empty() { return }
+    w.processing.crushers.at[at].work.left = if let r = recipe_of(w, s) { f32.nearest(w.recipes.all[r].time) } else { 100.0 }
+    w.processing.crushers.at[at].work.applied = false
+}
+
+/// `findRecipe`.
+fn recipe_of(w: World, s: Stack) -> usize? { return recipe_for(w, RECIPE_CRUSHING, s) ?? recipe_for(w, RECIPE_MILLING, s) }
+
+// How many times one item doubles to so many: `Math.log(n) / Math.log(2)` in floats.
+fn doublings(n: i32) -> f32 { return f32.nearest(log(f64(n))) / f32.nearest(log(2.0)) }
+
+/// `isOccupied`.
+fn occupied(w: World, at: usize) -> bool { return w.processing.crushers.at[at].entity != 0 or not holds_nothing(w, w.processing.crushers.at[at].inv) }
+
+/// `clear`.
+fn let_go(w: mut World, at: usize) {
+    w.processing.crushers.at[at].entity = 0
+    w.processing.crushers.at[at].uuid = NIL
+}
+
+/// `ProcessingInventory.clearContent`.
+fn empty(w: mut World, at: usize) {
+    let inv = w.processing.crushers.at[at].inv
+    for i in 0..SLOTS { w.invs.at[inv].slots[i] = EMPTY }
+    w.processing.crushers.at[at].work = Work {}
+}
+
+fn tick(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    if w.processing.crushers.at[at].search {
+        w.processing.crushers.at[at].search = false
+        let e = by_uuid(w, w.processing.crushers.at[at].uuid)
+        let near = if let now = entity(w, e) { bounds(now).intersects(Aabb.block(p)) } else { false }
+        if near { w.processing.crushers.at[at].entity = e } else { let_go(mut w, at) }
+    }
+    let turning = w.processing.crushers.at[at].speed
+    if not occupied(w, at) {
+        if turning != 0.0 and not w.processing.hears_inside and on(w.bes[be].state, props.VALID) {
+            for e in entities_in(w, l, Aabb.block(p).grown(-0.0001)) { consider(mut w, l, p, e.entity) }
+        }
+        return
+    }
+    if turning == 0.0 { return }
+    let pace = turning * 4.0
+    let facing = get(w.bes[be].state, props.FACING)
+    let step = f64(axis_step(facing))
+    let out = p.center() + Vec3.unit(facing) * 0.55
+    if w.processing.crushers.at[at].entity != 0 {
+        press_in(mut w, be, pace, facing, out)
+        return
+    }
+    let inv = w.processing.crushers.at[at].inv
+    let k = w.processing.crushers.at[at].work
+    let many = if k.applied { 1.0f32 } else { doublings(w.invs.at[inv].slots[0].count) }
+    w.processing.crushers.at[at].work.left = k.left - (pace / many).max(0.25).min(20.0)
+    if w.processing.crushers.at[at].work.left < 20.0 and not k.applied {
+        apply(mut w, at)
+        w.processing.crushers.at[at].work.applied = true
+        send(mut w, be)
+        return
+    }
+    if w.processing.crushers.at[at].work.left > 0.0 { return }
+    w.processing.crushers.at[at].work.left = 0.0
+    if facing != UP {
+        let next = if facing == DOWN { p.below() } else { p.below().to(facing) }
+        if let on_to = be_at_belt(w, l, next) {
+            if not takes_from(w, on_to, facing) { return }
+            var moved = false
+            for i in 0..SLOTS {
+                let s = w.invs.at[inv].slots[i]
+                if s.is_empty() { continue }
+                let left = belt_insert_stack(mut w, on_to, s, facing, false)
+                if left == s { continue }
+                w.invs.at[inv].slots[i] = left
+                if i == 0 { started(mut w, at) }
+                moved = true
+            }
+            if moved {
+                changed(mut w, be)
+                send(mut w, be)
+            }
+            return
+        }
+    }
+    // Faster upward, so wheels that crush upward throw things out; downward they just fall.
+    let going = Vec3 {
+        x: if axis_of(facing) == X { 0.25 * step } else { 0.0 },
+        y: if facing == UP { 0.5 } else { 0.0 },
+        z: if axis_of(facing) == Z { 0.25 * step } else { 0.0 },
+    }
+    for i in 0..SLOTS {
+        let s = w.invs.at[inv].slots[i]
+        if s.is_empty() { continue }
+        let e = spawn_item(w, l, out, s, going, 0)
+        if e == 0 { continue }
+        var n = kept(w, e)
+        n.put_pos(BYPASS, p)
+        keep(w, e, n)
+    }
+    empty(mut w, at)
+    send(mut w, be)
+}
+
+fn be_at_belt(w: World, l: usize, p: Pos) -> Be? {
+    let be = w.levels[l].at.get(p) else return none
+    return if takes_belts(w, be) { some(be) } else { none }
+}
+
+/// Draws what it's crushing through itself, takes an item in, and hurts everyone else.
+fn press_in(w: mut World, be: Be, pace: f32, facing: i32, out: Vec3) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    let e = w.processing.crushers.at[at].entity
+    let now = entity(w, e) else {
+        let_go(mut w, at)
+        return
+    }
+    if not bounds(now).intersects(Aabb.block(p).grown(0.5)) {
+        let_go(mut w, at)
+        return
+    }
+    let along = axis_of(facing)
+    let step = f64(axis_step(facing))
+    var by = Vec3.zero()
+    if not is(now, SNEAKING) { by = Vec3 { x: (f64(p.x) + 0.5 - now.x) / 2.0, y: 0.0, z: (f64(p.z) + 0.5 - now.z) / 2.0 } }
+    by = by.with(along, f64((-pace / 4.0).max(-0.5)) * -step)
+    if not is(now, IS_PLAYER) and bounds(now).intersects(Aabb.block(p)) {
+        // What `makeStuckInBlock` leaves of it as it moves next, with an item's gravity before that.
+        let falls = if is(now, IS_ITEM) { 0.04 } else { 0.0 }
+        by = Vec3 {
+            x: by.x * if along == X { 0.05 } else { 0.25 },
+            y: (by.y - falls) * (if along == Y { 0.05 } else { 0.25 }) + falls,
+            z: by.z * if along == Z { 0.05 } else { 0.25 },
+        }
+    }
+    set_motion(w, e, by)
+    if is(now, IS_ITEM) {
+        set_field(w, e, LIVE_FIELD_PICKUP_DELAY, 20.0)
+        if feet(now).along(along) * -step < (p.center().along(along) - 0.25) * -step { take_in(mut w, be, e) }
+        return
+    }
+    let away = out + Vec3.unit(facing) * 0.5
+    let damage = w.config.crushing_damage
+    if is(now, IS_LIVING) and now.health - f32.nearest(damage) <= 0.0 and read_entity(w, e).i32("HurtTime") <= 0 { put_at(w, e, away) }
+    _ = hurt(w, e, "create:crush", f32.nearest(damage))
+    if entity(w, e) != none { return }
+    // `CRUSH_DROP`: what it drops doesn't scatter.
+    for one in entities_in(w, l, Aabb.around(away, 2.0, 3.0), ITEMS) { if one.age == 0 { set_motion(w, one.entity, Vec3.zero()) } }
+}
+
+/// `intakeItem`.
+fn take_in(w: mut World, be: Be, e: u64) {
+    let at = w.bes[be].data
+    let s = item_of(mut w, e)
+    empty(mut w, at)
+    w.invs.at[w.processing.crushers.at[at].inv].slots[0] = s
+    started(mut w, at)
+    remove(w, e)
+    send(mut w, be)
+}
+
+/// `applyRecipe`.
+fn apply(w: mut World, at: usize) {
+    let inv = w.processing.crushers.at[at].inv
+    let s = w.invs.at[inv].slots[0]
+    let found = recipe_of(w, s)
+    empty(mut w, at)
+    let r = found else return
+    let made = apply_recipe(mut w, s.count, r, [s])
+    for i in 0..made.len().min(SLOTS - 1) { w.invs.at[inv].slots[i + 1] = made[i] }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let c = w.processing.crushers.at[w.bes[be].data]
+    if c.entity != 0 { n.put_uuid("Entity", c.uuid) }
+    save_work(w, c.inv, c.work, mut n)
+    n.put_f32("Speed", c.speed)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    if let u = n.find_uuid("Entity") {
+        if not occupied(w, at) {
+            w.processing.crushers.at[at].uuid = u
+            w.processing.crushers.at[at].search = true
+        }
+    }
+    w.processing.crushers.at[at].speed = n.f32("Speed")
+    let inv = w.processing.crushers.at[at].inv
+    w.processing.crushers.at[at].work = load_work(mut w, inv, n)
+}

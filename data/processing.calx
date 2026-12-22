@@ -1,6 +1,7 @@
 /// What millstones, crushers, presses, mixers, basins, saws and burners keep.
 module data.processing
 
+import core.nbt.{NIL, Uuid}
 import core.types.{Slab}
 
 /// `MillstoneBlockEntity`.
@@ -14,10 +15,37 @@ pub struct Mill {
     pub output: bool = false
 }
 
+/// `ProcessingInventory` beside its slots: a place that works on one stack at a time.
+pub struct Work {
+    /// `remainingTime`, `recipeDuration` and `appliedRecipe`.
+    pub left: f32 = 0.0
+    pub time: f32 = 0.0
+    pub applied: bool = false
+    /// `outputFlag`: the machine itself puts its results in.
+    pub output: bool = false
+}
+
+/// `CrushingWheelControllerBlockEntity`.
+pub struct Crusher {
+    pub inv: usize
+    pub work: Work = Work {}
+    /// `crushingspeed`.
+    pub speed: f32 = 0.0
+    /// `processingEntity`, 0 for none, its UUID, and whether it's still to be looked for.
+    pub entity: u64 = 0
+    pub uuid: Uuid = NIL
+    pub search: bool = false
+}
+
 pub struct Processing {
     pub mills: Slab<Mill>
+    pub crushers: Slab<Crusher>
+    /// Whether the server tells of entities inside a block and of those that land on one. Till it
+    /// does, machines look for them each tick.
+    pub hears_inside: bool = false
+    pub hears_landing: bool = false
 }
 
 impl Processing {
-    pub fn new() -> Processing { return Processing { mills: Slab.new() } }
+    pub fn new() -> Processing { return Processing { mills: Slab.new(), crushers: Slab.new() } }
 }

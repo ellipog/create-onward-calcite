@@ -1,13 +1,17 @@
 /// What several of these machines share.
 module processing.common
 
-import core.entity.{ITEMS, ON_GROUND, block_pos, entities_in, is, item_of, remove, scatter_all, set_item}
-import core.inventory.{insert}
-import core.level.{place_of}
+import core.entity.{ITEMS, ON_GROUND, block_pos, entities_in, entity, is, item_of, remove, scatter_all, set_item}
+import core.inventory.{insert, load_slots}
+import core.level.{be_of, place_of}
+import core.nbt.{Nbt}
 import core.pos.{Aabb, Vec3}
 import core.recipes.{recipe_for, recipe_takes}
+import core.stack.{save_tag}
 import core.types.{Be, Stack}
 import core.world.{Inv, World}
+import data.processing.{Work}
+import std.nbt.{Tag}
 
 /// `BlockEntityRecipe`: the recipe used last where it still takes the stack, else the first that does.
 pub fn recipe_again(w: World, last: usize?, kind: u32, s: Stack) -> usize? {
@@ -17,6 +21,9 @@ pub fn recipe_again(w: World, last: usize?, kind: u32, s: Stack) -> usize? {
     return recipe_for(w, kind, s)
 }
 
+/// The block entity an inventory of its own belongs to.
+pub fn owner(w: World, inv: Inv) -> Be? { return if let Inv.Own(i) = inv { w.invs.at[i].owner } else { none } }
+
 /// `Containers.dropContents` of an inventory of the block entity's own.
 pub fn drop_all(w: mut World, be: Be, inv: usize) {
     let (l, p) = place_of(w, be)
@@ -24,9 +31,34 @@ pub fn drop_all(w: mut World, be: Be, inv: usize) {
     scatter_all(mut w, l, p, all)
 }
 
-/// `onEntityMovement` for something that takes in items that land on it: those that lie in or on the
-/// block, each with its handle.
+/// Whether nothing's in an inventory of a block entity's own.
+pub fn holds_nothing(w: World, inv: usize) -> bool { return w.invs.at[inv].slots.all(|s| s.is_empty()) }
+
+/// The first slot, empty or not, then those that hold something.
+pub fn save_input(w: World, inv: usize) -> List<Tag> {
+    let slots = w.invs.at[inv].slots.copy()
+    var list: List<Tag> = [save_tag(w, slots[0])]
+    for i in 1..slots.len() { if not slots[i].is_empty() { list.push(save_tag(w, slots[i])) } }
+    return list
+}
+
+/// `ProcessingInventory.write`.
+pub fn save_work(w: World, inv: usize, k: Work, n: mut Nbt) {
+    n.put_list("Inventory", save_input(w, inv))
+    n.put_f32("ProcessingTime", k.left)
+    n.put_f32("RecipeTime", k.time)
+    n.put_bool("AppliedRecipe", k.applied)
+}
+
+/// `ProcessingInventory.read`.
+pub fn load_work(w: mut World, inv: usize, n: Nbt) -> Work {
+    load_slots(mut w, inv, n.get("Inventory"))
+    return Work { left: n.f32("ProcessingTime"), time: n.f32("RecipeTime"), applied: n.bool("AppliedRecipe") and not holds_nothing(w, inv) }
+}
+
+/// Items that lie in or on a block entity's block, for a server that doesn't tell of them.
 pub fn landed(w: World, be: Be) -> List<u64> {
+    if w.processing.hears_landing { return [] }
     let (l, p) = place_of(w, be)
     var out = List<u64>()
     for e in entities_in(w, l, Aabb.block(p).expanded(Vec3 { x: 0.0, y: 0.25, z: 0.0 }), ITEMS) {
@@ -36,12 +68,20 @@ pub fn landed(w: World, be: Be) -> List<u64> {
     return out
 }
 
-/// Puts items that landed on a machine into it, as far as they fit.
-pub fn take_landed(w: mut World, be: Be, inv: Inv) {
-    for e in landed(w, be) {
-        let s = item_of(mut w, e)
-        if s.is_empty() { continue }
-        let n = insert(mut w, inv, s)
-        if n == s.count { remove(w, e) } else if n != 0 { set_item(w, e, s.less(n)) }
-    }
+/// The block entity of a kind that an entity is in or right above, as `onEntityMovement` looks for it.
+pub fn under(w: World, l: usize, e: u64, kind: u32) -> Be? {
+    let now = entity(w, e) else return none
+    let p = block_pos(now)
+    return be_of(w, l, p, kind) ?? be_of(w, l, p.below(), kind)
 }
+
+/// Puts an item entity into a machine as far as it fits.
+pub fn take_landed(w: mut World, e: u64, inv: Inv) {
+    let s = item_of(mut w, e)
+    if s.is_empty() { return }
+    let n = insert(mut w, inv, s)
+    if n == s.count { remove(w, e) } else if n != 0 { set_item(w, e, s.less(n)) }
+}
+
+/// Whether an entity's an item.
+pub fn is_item(w: World, e: u64) -> bool { return if let now = entity(w, e) { now.flags & 512 != 0 } else { false } }

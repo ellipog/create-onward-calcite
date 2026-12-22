@@ -1,0 +1,41 @@
+# Two wheels turning toward each other make a controller, crush what falls in, throw out the results, hurt a mob, and take the controller along as they go.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=south]
+setblock 0 80 1 create:crushing_wheel[axis=z]
+setblock 2 80 0 create:creative_motor[facing=south]
+setblock 2 80 1 create:crushing_wheel[axis=z]
+tick 25
+execute if block 1 80 1 create:crushing_wheel_controller[valid=false]
+expect passed
+data get block 1 80 1
+expect Speed: 0.0f
+setblock 2 80 0 minecraft:air
+setblock 2 80 2 create:creative_motor[facing=north]
+tick 25
+execute if block 1 80 1 create:crushing_wheel_controller[valid=true,facing=up]
+expect passed
+setblock 0 80 0 minecraft:air
+setblock 0 80 2 create:creative_motor[facing=north]
+setblock 2 80 2 minecraft:air
+setblock 2 80 0 create:creative_motor[facing=south]
+tick 25
+execute if block 1 80 1 create:crushing_wheel_controller[valid=true,facing=down]
+expect passed
+data get block 1 80 1
+expect Speed: 0.32f
+summon item 1.5 82 1.5 {Item:{id:"minecraft:gravel",count:4}}
+tick 20
+data get block 1 80 1
+expect minecraft:gravel
+tick 300
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:sand"}}]
+expect passed
+summon pig 1.5 81.5 1.5
+tick 100
+execute if entity @e[type=pig]
+expect failed
+setblock 0 80 1 minecraft:air
+tick 2
+execute if block 1 80 1 minecraft:air
+expect passed
