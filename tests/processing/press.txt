@@ -18,7 +18,10 @@ setblock 4 79 0 create:depot
 setblock 4 81 -1 create:creative_motor[facing=south]
 setblock 4 81 0 create:mechanical_press[facing=south]
 tick 2
-summon item 4.5 80.1 0.5 {Item:{id:"minecraft:copper_ingot",count:2}}
+join Steve
+tp Steve 4 81 2
+item replace entity Steve weapon.mainhand with minecraft:copper_ingot 2
+use 4 79 0 up
 tick 500
 data get block 4 79 0
 expect create:copper_sheet

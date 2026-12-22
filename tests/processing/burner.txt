@@ -29,10 +29,10 @@ expect fuelLevel: 2
 data get entity Steve SelectedItem
 expect-not create:blaze_cake
 item replace entity Steve weapon.mainhand with create:empty_blaze_burner 1
+# The blaze is the third entity there is.
 summon blaze 2.5 80 0.5 {NoAI:1b,Tags:["caught"]}
 tick 2
-attack @e[tag=caught]
-interact @e[tag=caught]
+interact 3
 tick 2
 execute if entity @e[type=blaze]
 expect failed

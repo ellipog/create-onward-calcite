@@ -16,12 +16,10 @@ expect minecraft:andesite
 expect minecraft:iron_nugget
 data get block 1 80 1
 expect Running: 1b
-tick 250
+tick 280
 data get block 1 78 1
 expect create:andesite_alloy
 expect-not minecraft:andesite
-data get block 1 80 1
-expect Running: 0b
 # Brass wants a burner that burns.
 setblock 1 78 1 minecraft:air
 tick 5

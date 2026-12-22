@@ -21,11 +21,11 @@ data get block 0 81 0
 expect-not minecraft:stick
 kill @e[type=item]
 setblock 3 80 0 minecraft:hopper
-setblock 3 81 0 create:millstone{Inventory:[{id:"minecraft:wheat",count:1},{id:"minecraft:sugar",count:3}]}
+setblock 3 81 0 create:millstone
+summon item 3.5 82.2 0.5 {Item:{id:"minecraft:wheat",count:1}}
 tick 40
 data get block 3 80 0
-expect minecraft:sugar
-expect-not minecraft:wheat
+expect []
 setblock 0 81 0 minecraft:air
 tick 2
 execute if entity @e[type=item,nbt={Item:{id:"create:wheat_flour"}}]

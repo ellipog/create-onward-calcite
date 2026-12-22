@@ -1,0 +1,30 @@
+# A mixer over a burning burner brews: water and nether wart to awkward potion, and that with sugar to swiftness.
+forceload add -16 -16 16 16
+tick 20
+setblock 1 77 1 create:blaze_burner[blaze=smouldering]
+setblock 1 78 1 create:basin
+setblock 0 79 0 create:creative_motor[facing=up]
+setblock 0 80 0 create:large_cogwheel[axis=y]
+setblock 1 80 1 create:mechanical_mixer
+join Steve
+tp Steve 0 81 3
+item replace entity Steve weapon.mainhand with minecraft:water_bucket
+use 1 78 1 south
+tick 2
+data get block 1 78 1
+expect minecraft:water
+item replace entity Steve weapon.mainhand with minecraft:coal 2
+use 1 77 1 south
+use 1 77 1 south
+tick 2
+summon item 1.5 78.8 1.5 {Item:{id:"minecraft:nether_wart",count:1}}
+tick 300
+data get block 1 78 1
+expect create:potion
+expect minecraft:awkward
+expect-not minecraft:nether_wart
+summon item 1.5 78.8 1.5 {Item:{id:"minecraft:sugar",count:1}}
+tick 300
+data get block 1 78 1
+expect minecraft:swiftness
+expect-not minecraft:sugar

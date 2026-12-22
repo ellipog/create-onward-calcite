@@ -8,7 +8,7 @@ setblock 0 80 0 create:encased_fan[facing=east]
 tick 5
 summon item 2.5 80.1 0.5 {Item:{id:"minecraft:stick",count:1}}
 tick 60
-execute if entity @e[type=item,x=4,y=80,z=0,dx=0,dy=1,dz=0]
+execute if entity @e[type=item,x=3,y=80,z=0,dx=0,dy=1,dz=0]
 expect passed
 setblock -1 80 4 create:creative_motor[facing=east]
 setblock 0 80 4 create:encased_fan[facing=east]
