@@ -34,7 +34,7 @@ pub fn rider_place(w: World, m: Mover, e: LiveEntity) -> Vec3? {
     }
     let p = seat_of(w, c, uuid(e)) else return none
     let tall = bounds(e).size().y
-    let on_it = p.corner() + Vec3 { x: 0.5, y: tall + 0.125 - held_by(e) - seat_height(kind(e)), z: 0.5 }
+    let on_it = p.corner() + Vec3 { x: 0.5, y: tall + 0.125 - held_by(w, e, w.contraptions.movers[m].entity) - seat_height(kind(e)), z: 0.5 }
     return some(to_world(w, m, on_it) + Vec3 { x: 0.0, y: 0.5 - tall, z: 0.0 })
 }
 

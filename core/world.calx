@@ -194,6 +194,8 @@ pub struct BlockClass {
     /// `onProjectileHit`: level, position, state, the projectile, the player who shot it or 0, where
     /// it hit, the side.
     pub projectile: fn(mut World, usize, Pos, u32, u64, u64, Vec3, i32)? = none
+    /// `DoorBlock.setOpen` of a mob or a wind charge: level, position, state, whether it opens, the mob or 0.
+    pub opened: fn(mut World, usize, Pos, u32, bool, u64)? = none
     /// `onNeighborChange`: level, position, state, where the container is that changed.
     pub beside_changed: fn(mut World, usize, Pos, u32, Pos)? = none
     /// `onDestroyedByPlayer`, after `before_break`: level, position, state, player. True where the
@@ -1297,6 +1299,8 @@ pub struct Hooks {
     pub living_drops: List<fn(mut World, LiveEntityCall, String, List<Stack>) -> List<Stack>?>
     /// `Projectile.onHit` of a block, any block.
     pub projectile_hit: List<fn(mut World, Thrown)>
+    /// An item entity with one of the mod's items came, and no client has it yet: level, entity.
+    pub item_come: List<fn(mut World, usize, u64)>
 }
 
 /// A projectile that hit a block. A thrown item is gone by then.
@@ -1317,6 +1321,8 @@ pub struct Thrown {
 
 pub struct World {
     pub ctx: LiveCtx
+    /// What `core.entity.watch` was given: an entity type, and what's asked for.
+    pub watched: List<(u32, u32)>
     /// What the server's answered with besides whether it's handled: stacks.
     pub answer: List<u8>
     pub ticks: i64
@@ -1414,6 +1420,7 @@ impl World {
     pub fn new() -> World {
         var w = World {
             ctx: LiveCtx { token: 0 },
+            watched: [],
             answer: [],
             ticks: 0,
             next_id: 0,
@@ -1433,7 +1440,7 @@ impl World {
             menus: [],
             open_counts: Slab.new(),
             behaviours: [],
-            hooks: Hooks { use_block: [], attack_block: [], item_first: [], block_first: [], item_placed: [], wrenched_up: [], use_item: [], use_entity: [], attack_entity: [], mined: [], broken: [], player_hit: [], level_tick: [], server_tick: [], started: [], saved: [], reloaded: [], recipes: [], joined: [], left: [], projectile_hit: [], living_drops: [] },
+            hooks: Hooks { use_block: [], attack_block: [], item_first: [], block_first: [], item_placed: [], wrenched_up: [], use_item: [], use_entity: [], attack_entity: [], mined: [], broken: [], player_hit: [], level_tick: [], server_tick: [], started: [], saved: [], reloaded: [], recipes: [], joined: [], left: [], projectile_hit: [], living_drops: [], item_come: [] },
             movements: [],
             interactions: [],
             contraption_kinds: [],

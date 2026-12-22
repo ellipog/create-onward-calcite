@@ -4,7 +4,7 @@ module processing.crusher
 import calcite.{LIVE_FIELD_PICKUP_DELAY}
 import core.awards.{award}
 import core.effects.{conditions}
-import core.entity.{IS_ITEM, IS_LIVING, IS_PLAYER, ITEMS, ON_GROUND, SNEAKING, bounds, by_uuid, entities_in, entity, feet, hurt, is, item_of, keep, kept, motion, put_at, read as read_entity, remove, set_field, set_motion, spawn_item, uuid}
+import core.entity.{IS_ITEM, IS_LIVING, IS_PLAYER, ITEMS, ON_GROUND, SNEAKING, bounds, by_uuid, entities_in, entity, feet, hurt, is, item_of, keep, kept, let_through, motion, put_at, read as read_entity, remove, set_field, set_motion, spawn_item, uuid}
 import core.inventory.{new_inv}
 import core.level.{be_of, changed, place_of, send, set_block, set_lazy_rate, state}
 import core.nbt.{NIL, Nbt}
@@ -182,9 +182,14 @@ fn consider(w: mut World, l: usize, p: Pos, e: u64) {
     if is(now, IS_ITEM) and kept(w, e).find_pos(BYPASS) == some(p) { return }
     if occupied(w, at) { return }
     if is(now, IS_PLAYER) and (creative(w, player_of(w, e)) or conditions(w, l).difficulty == 0) { return }
-    w.processing.crushers.at[at].entity = e
     w.processing.crushers.at[at].uuid = uuid(now)
-    w.processing.crushers.at[at].drawn = none
+    take_hold(mut w, at, p, e)
+}
+
+// `getCollisionShape` leaves the box out for what's being crushed.
+fn take_hold(w: mut World, at: usize, p: Pos, e: u64) {
+    w.processing.crushers.at[at].entity = e
+    let_through(w, e, p, true)
 }
 
 /// `AllSynchedDatas.BYPASS_CRUSHING_WHEEL`: the crusher an item came out of, which leaves it alone.
@@ -255,7 +260,9 @@ fn doublings(n: i32) -> f32 { return f32.nearest(log(f64(n))) / f32.nearest(log(
 fn occupied(w: World, at: usize) -> bool { return w.processing.crushers.at[at].entity != 0 or not holds_nothing(w, w.processing.crushers.at[at].inv) }
 
 /// `clear`.
-fn let_go(w: mut World, at: usize) {
+fn let_go(w: mut World, at: usize, p: Pos) {
+    let e = w.processing.crushers.at[at].entity
+    if e != 0 and entity(w, e) != none { let_through(w, e, p, false) }
     w.processing.crushers.at[at].entity = 0
     w.processing.crushers.at[at].uuid = NIL
 }
@@ -274,7 +281,7 @@ fn tick(w: mut World, be: Be) {
         w.processing.crushers.at[at].search = false
         let e = by_uuid(w, w.processing.crushers.at[at].uuid)
         let near = if let now = entity(w, e) { bounds(now).intersects(Aabb.block(p)) } else { false }
-        if near { w.processing.crushers.at[at].entity = e } else { let_go(mut w, at) }
+        if near { take_hold(mut w, at, p, e) } else { let_go(mut w, at, p) }
     }
     let turning = w.processing.crushers.at[at].speed
     if turning == 0.0 { return }
@@ -340,6 +347,8 @@ fn tick(w: mut World, be: Be) {
         var n = kept(w, e)
         n.put_pos(BYPASS, p)
         keep(w, e, n)
+        // It may land on top of the block, rather than in it.
+        if get(w.bes[be].state, props.FACING) != UP { let_through(w, e, p, true) }
     }
     empty(mut w, at)
     send(mut w, be)
@@ -350,14 +359,12 @@ fn press_in(w: mut World, be: Be, pace: f32, facing: i32, out: Vec3) {
     let (l, p) = place_of(w, be)
     let at = w.bes[be].data
     let e = w.processing.crushers.at[at].entity
-    // `getCollisionShape` leaves the box out for what's being crushed.
-    if let to = w.processing.crushers.at[at].drawn { put_at(w, e, to) }
     let now = entity(w, e) else {
-        let_go(mut w, at)
+        let_go(mut w, at, p)
         return
     }
     if not bounds(now).intersects(Aabb.block(p).grown(0.5)) {
-        let_go(mut w, at)
+        let_go(mut w, at, p)
         return
     }
     let along = axis_of(facing)
@@ -375,7 +382,6 @@ fn press_in(w: mut World, be: Be, pace: f32, facing: i32, out: Vec3) {
         }
     }
     set_motion(w, e, by)
-    if not is(now, IS_PLAYER) { w.processing.crushers.at[at].drawn = some(feet(now) + by - Vec3 { x: 0.0, y: if is(now, IS_ITEM) { 0.04 } else { 0.0 }, z: 0.0 }) }
     if is(now, IS_ITEM) {
         set_field(w, e, LIVE_FIELD_PICKUP_DELAY, 20.0)
         if feet(now).along(along) * -step < (p.center().along(along) - 0.25) * -step { take_in(mut w, be, e) }

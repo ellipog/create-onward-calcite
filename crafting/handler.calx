@@ -2,7 +2,7 @@
 /// is a stand-in of `core.player`.
 module crafting.handler
 
-import calcite.{LIVE_ACT_KIND_ATTACK_ENTITY, LIVE_ACT_KIND_HIT_BLOCK, LIVE_ACT_KIND_PLACE_ONLY, LIVE_ACT_KIND_USE_ENTITY, LIVE_ACT_KIND_USE_ITEM, LIVE_ACT_KIND_USE_ITEM_ON, LIVE_CLIP_OUTLINE, LiveAct, LiveEntity, LiveEntityCall, SOUND_SOURCE_BLOCKS, SOUND_SOURCE_NEUTRAL}
+import calcite.{LIVE_ACT_KIND_ATTACK_ENTITY, LIVE_ACT_KIND_EAT, LIVE_ACT_KIND_HIT_BLOCK, LIVE_ACT_KIND_PLACE_ONLY, LIVE_ACT_KIND_USE_BLOCK, LIVE_ACT_KIND_USE_ENTITY, LIVE_ACT_KIND_USE_ITEM, LIVE_ACT_KIND_USE_ITEM_ON, LIVE_CLIP_OUTLINE, LiveAct, LiveEntity, LiveEntityCall, SOUND_SOURCE_BLOCKS, SOUND_SOURCE_NEUTRAL}
 import core.breaking.{after_break, fluid_block, harvests, tool_on}
 import core.calls.{use_item_on, use_own_block}
 import core.effects.{break_effects, clip, destroy_progress, drops, game_event, level_event, loot, sound_at, sound_named, survives}
@@ -27,11 +27,6 @@ import gen.props
 import gen.vanilla_blocks
 import gen.vanilla_items
 import std.bytes.{u32_le}
-
-/// Kinds of `live_act` the server is still to get: using a block and nothing after it, and having a
-/// player eat or drink a stack, `finishUsingItem`.
-const ACT_USE_BLOCK: u32 = 7
-const ACT_FEED: u32 = 8
 
 /// How far above its feet the server has the eyes of who acts. A deployer's are at its feet.
 const EYES: f64 = 1.62
@@ -76,7 +71,7 @@ fn act(w: mut World, p: u64, d: Deed) -> bool {
     let i = stand_in(p)
     let who = w.stand_ins.at[i].copy()
     // A deployer is in no level, so it isn't in the way of what it places: it stands back for that.
-    let places = d.kind == LIVE_ACT_KIND_PLACE_ONLY or d.kind == LIVE_ACT_KIND_USE_ITEM_ON or d.kind == ACT_USE_BLOCK
+    let places = d.kind == LIVE_ACT_KIND_PLACE_ONLY or d.kind == LIVE_ACT_KIND_USE_ITEM_ON or d.kind == LIVE_ACT_KIND_USE_BLOCK
     let at = if places { who.at + (who.at - d.pos.center()).normalized() * 2.0 } else { who.at }
     let what = LiveAct {
         owner_most: who.uuid.most,
@@ -212,7 +207,7 @@ fn use_entity(w: mut World, p: u64, l: usize, e: LiveEntity, at: Pos) -> bool {
     if s.is_empty() or not is(e, IS_PLAYER) { return false }
     let food = full_component(mut w, s, "minecraft:food") != none
     if not food and not in_tag(mut w, s.item, "create:deployable_drink") { return false }
-    if not act(mut w, p, Deed { kind: ACT_FEED, entity: e.entity, pos: at, hit: feet(e) }) { return false }
+    if not act(mut w, p, Deed { kind: LIVE_ACT_KIND_EAT, entity: e.entity, pos: at, hit: feet(e) }) { return false }
     w.stand_ins.at[stand_in(p)].shown = s
     return true
 }
@@ -342,7 +337,7 @@ fn use_ahead(w: mut World, u: Use, from: Vec3, ahead: Vec3) {
         } else if not free and not placed_here(block_of(u.state)) {
             // Fire goes on top where it can't be on the side that was hit.
             let side = if lights and not burns_at(w, l, at) { UP } else { u.face }
-            let how = if both or s.is_empty() { LIVE_ACT_KIND_USE_ITEM_ON } else { ACT_USE_BLOCK }
+            let how = if both or s.is_empty() { LIVE_ACT_KIND_USE_ITEM_ON } else { LIVE_ACT_KIND_USE_BLOCK }
             done = act(mut w, p, Deed { kind: how, pos: at, side: side, hit: u.hit })
             item_used = both
         }

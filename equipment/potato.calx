@@ -6,7 +6,7 @@ import calcite.{LIVE_FIELD_FIRE_TICKS, LiveEntity, LiveHit, REGISTRY_DAMAGE_TYPE
 import contraptions.seats.{is_monster}
 import core.awards.{award_player}
 import core.effects.{clip, conditions, game_event, rains_at, sound_at, sound_named}
-import core.entity.{DAMAGE_COOLDOWN, IS_LIVING, IS_PLAYER, SPECTATOR, bounds, by_uuid, entities_in, entity, feet, hurt, is, keep, kept, kind, knock_back, motion, place, read, remove, riders, root_vehicle, set_field, set_motion, spawn, spawn_item, write}
+import core.entity.{DAMAGE_COOLDOWN, IS_LIVING, IS_PLAYER, SPECTATOR, attacked, bounds, by_uuid, entities_in, entity, feet, hurt, is, keep, kept, kind, knock_back, motion, place, read, remove, riders, root_vehicle, set_field, set_motion, spawn, spawn_item, struck, write}
 import core.flow.{fluid_height, fluid_over}
 import core.level.{loaded as is_loaded, state}
 import core.nbt.{NIL, Nbt}
@@ -360,6 +360,7 @@ fn strike(w: mut World, l: usize, e: u64, s: Shot, who: u64, owner: u64) {
         let away = motion(me).scaled(Vec3 { x: 1.0, y: 0.0, z: 1.0 }).normalized()
         if away.length_squared() > 0.0 { knock_back(mut w, who, f64(power) * 0.6, -away.x, -away.z) }
     }
+    if owner != 0 { attacked(w, who, "create:potato_cannon", owner, e) }
     let player = is(target, IS_PLAYER)
     if who != owner and player and shooter != 0 { hear_hit(w, shooter) }
     let after = entity(w, who)
@@ -399,14 +400,11 @@ fn land(w: mut World, l: usize, e: u64, hit: LiveHit) {
     let owner = by_uuid(w, s.owner)
     let shooter = if owner == 0 { 0u64 } else { player_of(w, owner) }
     let at = Vec3 { x: hit.x, y: hit.y, z: hit.z }
-    if let f = w.blocks[usize(block_of(now))].projectile { f(mut w, l, p, now, e, shooter, at, side) } else { struck(w, l, p, e, at, side) }
+    if let f = w.blocks[usize(block_of(now))].projectile { f(mut w, l, p, now, e, shooter, at, side) } else { struck(w, l, p, e, at, side, owner) }
     finish(mut w, e)
     game_event(w, l, p.center(), "minecraft:projectile_land")
 }
 
-// `BlockState.onProjectileHit` of a block of vanilla's: bells, targets, chorus flowers, pots, dripstone,
-// amethyst. The server has no call for it yet.
-fn struck(_w: World, _l: usize, _p: Pos, _e: u64, _at: Vec3, _side: i32) {}
 
 fn damages(w: mut World, damage: u32, tag: str) -> bool { return tagged(mut w, "minecraft:damage_type", String(tag), damage) }
 

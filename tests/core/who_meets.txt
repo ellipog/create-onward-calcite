@@ -1,0 +1,44 @@
+# Collisions that go by who's there, doors that mobs and wind open, and what a copycat counts as.
+forceload add -16 -16 31 31
+tick 20
+fill -8 78 -8 31 79 31 minecraft:stone
+# An item lies deeper in a basin than an armor stand stands.
+setblock 0 80 0 create:basin
+summon item 0.5 82 0.5 {Item:{id:"minecraft:stone",count:1},PickupDelay:200s}
+setblock 3 80 0 create:basin
+summon armor_stand 3.5 82 0.5 {Tags:["high"]}
+# A gauge's plate stops nobody, a burner stands as high as it looks.
+setblock 6 80 0 create:factory_gauge[face=floor]
+summon armor_stand 6.5 82 0.5 {Tags:["gauge"]}
+setblock 9 80 0 create:blaze_burner
+summon armor_stand 9.5 82 0.5 {Tags:["burner"]}
+# Scaffolding holds who's above it and lets who's inside it stand on the ground.
+setblock 12 80 0 create:brass_scaffolding
+summon armor_stand 12.5 82 0.5 {Tags:["above"]}
+setblock 15 80 0 create:brass_scaffolding
+summon armor_stand 15.5 80 0.5 {Tags:["inside"]}
+tick 40
+data get entity @e[tag=gauge,limit=1] Pos
+expect [6.5d, 80.0d, 0.5d]
+data get entity @e[tag=burner,limit=1] Pos
+expect [9.5d, 80.875d, 0.5d]
+data get entity @e[tag=above,limit=1] Pos
+expect [12.5d, 81.0d, 0.5d]
+data get entity @e[tag=inside,limit=1] Pos
+expect [15.5d, 80.0d, 0.5d]
+data get entity @e[tag=high,limit=1] Pos
+data get block 0 80 0
+expect minecraft:stone
+# Wind swings a door's both halves and a trapdoor, though not a powered one.
+setblock 0 80 8 create:andesite_door[half=lower,facing=north]
+setblock 0 81 8 create:andesite_door[half=upper,facing=north]
+setblock 6 80 8 create:train_trapdoor[half=bottom,facing=north]
+summon minecraft:wind_charge 0.5 80.5 6.5 {Motion:[0.0d,0.0d,0.5d],acceleration_power:0.1d}
+summon minecraft:wind_charge 6.5 82 8.5 {Motion:[0.0d,-0.5d,0.0d],acceleration_power:0.1d}
+tick 20
+execute if block 0 80 8 create:andesite_door[half=lower,open=true]
+expect Test passed
+execute if block 0 81 8 create:andesite_door[half=upper,open=true]
+expect Test passed
+execute if block 6 80 8 create:train_trapdoor[open=true]
+expect Test passed

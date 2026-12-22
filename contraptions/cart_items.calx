@@ -72,7 +72,7 @@ fn load(w: mut World, l: usize, s: Stack, cart: u64, facing: i32) {
         start_at_yaw(mut w, m, to_y_rot(facing))
         w.contraptions.movers[m].placed = true
     }
-    if add_to_level(mut w, m) { _ = ride(w, w.contraptions.movers[m].entity, cart) }
+    if add_to_level(mut w, m) { _ = ride(w, w.contraptions.movers[m].entity, cart, riders(w, cart).is_empty()) }
 }
 
 // `MinecartContraptionDispenseBehavior.execute`: the dispenser, the side it faces. False drops the item.

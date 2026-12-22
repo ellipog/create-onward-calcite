@@ -191,7 +191,8 @@ Each line is one of these; `#` starts a comment. The world is flat, its ground a
 | `look YAW PITCH`, `slot N`, `sneak on` | Turns them, picks a hotbar slot, sneaks |
 | `use X Y Z SIDE [HX HY HZ] [off]` | Uses what they hold on a block's side, `up` or 1; where it hits is the side's middle or given from 0 to 1 |
 | `use-item [YAW PITCH] [off]`, `release` | Uses what they hold in the air, and lets go |
-| `hit X Y Z SIDE`, `attack ID`, `interact ID` | Hits a block; hits or uses the entity with that network ID |
+| `hit X Y Z SIDE`, `mined X Y Z SIDE`, `release` | Hits a block, has mined it, lets go of it |
+| `attack ID`, `interact ID` | Hits or uses the entity with that network ID |
 | `click SLOT BUTTON INPUT`, `close` | Clicks in the plugin's open menu (inputs as in `ContainerInput`: 0 pickup, 1 quick move, ...) |
 | `payload CHANNEL HEX` | Sends one of the mod's packets |
 | `got NAME` | Everything they were sent since last asked by that packet name or payload channel, as hex |
