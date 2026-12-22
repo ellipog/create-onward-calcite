@@ -27,6 +27,8 @@ pub struct Belt {
     /// Those riding on it, by their handles, and whether it ever ran: no one rides before that.
     pub passengers: LinkedMap<u64, Passenger>
     pub ran: bool = false
+    /// Whether the blocks before and after it were seen since it was loaded.
+    pub whole: bool = false
 }
 
 /// `BeltInventory`: what lies on a whole belt, the furthest along first.

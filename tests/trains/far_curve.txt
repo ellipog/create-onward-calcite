@@ -1,0 +1,51 @@
+# One end of a curve goes while the other's chunk isn't loaded: the tracks in it drop, and the other end has no curve once it's loaded.
+gamerule spawn_mobs false
+forceload add 0 0
+tick 20
+join Ann
+gamemode survival Ann
+tp Ann 44.5 -60 2.5
+tick 5
+give Ann create:track 64
+tick 2
+look 0 60
+use 44 -61 0 1
+tick 2
+use 44 -60 0 1
+tick 2
+tp Ann 50.5 -60 5.5
+tick 2
+look -90 60
+use 52 -61 8 1
+tick 5
+execute if block 44 -60 0 create:track[shape=zo,turn=true]
+expect passed
+execute if block 52 -60 8 create:track[shape=xo,turn=true]
+expect passed
+data get block 52 -60 8
+expect Connections: [{
+tp Ann 1000.5 -60 5.5
+tick 100
+data get block 52 -60 8
+expect not loaded
+execute if block 44 -60 0 create:track[shape=zo,turn=true]
+expect passed
+execute if entity @e[type=item]
+expect failed
+setblock 44 -60 0 minecraft:air destroy
+tick 5
+execute if entity @e[type=item,nbt={Item:{id:"create:track"}}]
+expect passed
+execute if block 45 -60 5 create:fake_track
+expect failed
+tp Ann 50.5 -60 12.5
+tick 60
+execute if block 52 -60 8 create:track[shape=xo,turn=false]
+expect passed
+data get block 52 -60 8
+expect-not Connections: [{
+execute if block 51 -60 8 create:fake_track
+expect failed
+# A new one there takes a curve again.
+execute if block 52 -60 8 create:track
+expect passed

@@ -2,7 +2,7 @@
 module belts.lying
 
 import core.entity.{spawn_item}
-import core.level.{is_virtual, notify}
+import core.level.{is_virtual, loaded, notify}
 import core.nbt.{Nbt}
 import core.pos.{UP, Vec3, opposite}
 import core.transported.{encode_transported, load_transported, unchanged}
@@ -59,14 +59,15 @@ pub fn item_at(w: World, i: Handle<BeltInv>, segment: i32) -> Transported? {
     return v.items.find(|t| t.at > from and t.at <= from + 1.0 and not v.going.contains(t.id))
 }
 
-/// `eject`: throws one off the end.
+/// `eject`: throws one off the end. Where that isn't loaded, which the Java would do, it's thrown from the belt's first block.
 pub fn eject(w: World, i: Handle<BeltInv>, t: Transported) {
     let first = w.belts.invs[i].belt
     let l = w.bes[first].level
     if is_virtual(l) { return }
     let fast = belt_speed(w, first).abs().max(0.125)
     let going = movement(w, first, true, true).corner() * f64(fast) + Vec3 { x: 0.0, y: 0.125, z: 0.0 }
-    let at = place_on(w, first, t.at) + going.normalized() * 0.001
+    var at = place_on(w, first, t.at) + going.normalized() * 0.001
+    if not loaded(w, l, at.block()) { at = place_on(w, first, 0.5) }
     _ = spawn_item(w, l, Vec3 { x: at.x, y: at.y + 0.375, z: at.z }, t.stack, going)
 }
 
