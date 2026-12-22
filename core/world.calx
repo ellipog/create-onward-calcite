@@ -752,6 +752,29 @@ pub struct ControllerClass {
     pub stalled: fn(mut World, Be)
 }
 
+/// What each kind of `LinearActuatorBlockEntity` does of its own, `contraptions.linear`.
+pub struct LinearClass {
+    pub assemble: fn(mut World, Be) -> Tried
+    pub disassemble: fn(mut World, Be)
+    /// `getMovementSpeed`, `getExtensionRange` and `getInitialOffset`.
+    pub speed: fn(mut World, Be) -> f32
+    pub range: fn(World, Be) -> i32
+    pub start: fn(World, Be) -> i32
+    /// `toMotionVector` and `toPosition`.
+    pub toward: fn(World, Be, f32) -> Vec3
+    pub place: fn(World, Be, f32) -> Vec3
+    /// `visitNewPosition`.
+    pub visits: fn(mut World, Be)? = none
+    /// `collided`, after its own.
+    pub collided: fn(mut World, Be)? = none
+    /// Whether it isn't to be moved now, for one that nothing in its way stops.
+    pub stands: (fn(World, Be) -> bool)? = none
+    pub never_places: bool = false
+    /// `write` and `read`, after its own.
+    pub write: fn(World, Be, mut Nbt, bool)? = none
+    pub read: fn(mut World, Be, Nbt, bool)? = none
+}
+
 /// `MountedItemStorageType` and its storage. The places are in `w.invs`.
 pub struct MountedItemsClass {
     /// `mount`: level, position, state, the mod's block entity there. None where it can't be taken.
@@ -1182,6 +1205,7 @@ pub struct World {
     pub moving_kinds: List<MovingClass>
     /// By the block entity's kind.
     pub controllers: Map<u32, ControllerClass>
+    pub linears: Map<u32, LinearClass>
     pub mounted_items: List<MountedItemsClass>
     pub mounted_fluids: List<MountedFluidsClass>
     pub patches: Patches
@@ -1269,6 +1293,7 @@ impl World {
             contraption_kinds: [],
             moving_kinds: [],
             controllers: Map<u32, ControllerClass>(),
+            linears: Map<u32, LinearClass>(),
             mounted_items: [],
             mounted_fluids: [],
             patches: Patches { rows: [Patch { tags: LinkedMap<String, Tag>(), bytes: [] }], by_bytes: Map<List<u8>, u32>() },

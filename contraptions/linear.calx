@@ -1,0 +1,281 @@
+/// `LinearActuatorBlockEntity`: what mechanical pistons, rope pulleys and elevator pulleys have in
+/// common. What each does of its own is its row of `w.linears`.
+module contraptions.linear
+
+import contraptions.assembly.{read_refusal, write_refusal}
+import contraptions.collision.{collide_blocks}
+import contraptions.contraption.{stop}
+import contraptions.entity.{shift}
+import contraptions.mover.{go, move_to, moving}
+import core.level.{send, set_lazy_rate}
+import core.nbt.{Nbt}
+import core.pos.{Vec3}
+import core.types.{Be}
+import core.values.{add_scroll, scroll}
+import core.world.{ControllerClass, KindClass, World}
+import data.contraptions.{Linear, Mover, Tried}
+import kinetics.network.{TURN_DISTANCE, full_speed, linear, sequence_value, sign, speed}
+
+/// `IControlContraption.MovementMode`.
+pub const MOVE_PLACE: i32 = 0
+pub const MOVE_PLACE_RETURNED: i32 = 1
+pub const MOVE_NEVER_PLACE: i32 = 2
+
+/// What the block entity type of each has.
+pub fn linear_kind() -> KindClass {
+    return KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        before: some(before),
+        tick: some(tick),
+        lazy_tick: some(lazy_tick),
+        removed: some(removed),
+        write: some(write),
+        read: some(read),
+        speed_changed: some(speed_changed),
+        shows_sequence: true,
+        value_changed: some(mode_changed),
+    }
+}
+
+pub fn linear_controller() -> ControllerClass { return ControllerClass { holds: holds, attach: attach, stalled: stalled } }
+
+/// Its place in `w.contraptions.linears`.
+pub fn place_in(w: World, be: Be) -> usize { return w.bes[be].data }
+
+fn create(w: mut World, be: Be) {
+    let i = w.contraptions.linears.add(Linear {})
+    w.bes[be].data = i
+    set_lazy_rate(mut w, be, 3)
+    add_scroll(mut w, be, 0, 2)
+}
+
+fn free(w: mut World, i: usize) { w.contraptions.linears.give_back(i) }
+
+// What's sent says once that the contraption is to jump to where it is: `forceMove`.
+fn before(w: mut World, be: Be) {
+    if not w.bes[be].stale { w.contraptions.linears.at[w.bes[be].data].force = false }
+}
+
+fn mode_changed(w: mut World, be: Be, _which: u32) { w.contraptions.linears.at[w.bes[be].data].waiting = false }
+
+pub fn tick(w: mut World, be: Be) {
+    let (i, kind) = (w.bes[be].data, w.bes[be].kind)
+    if let m = w.contraptions.linears.at[i].mover {
+        if not moving(w, m) { w.contraptions.linears.at[i].mover = none }
+    }
+    if w.contraptions.linears.at[i].parent != none { return }
+    if w.contraptions.linears.at[i].waiting {
+        if let m = w.contraptions.linears.at[i].mover { go(mut w, m, Vec3.zero()) }
+        return
+    }
+    if w.contraptions.linears.at[i].assemble {
+        w.contraptions.linears.at[i].assemble = false
+        if w.contraptions.linears.at[i].running {
+            if speed(w, be) == 0.0 { try_disassemble(mut w, be) } else { send(mut w, be) }
+            return
+        }
+        if speed(w, be) != 0.0 {
+            let tried = (w.linears[kind].assemble)(mut w, be)
+            w.contraptions.linears.at[i].refusal = match tried {
+                Tried.Refused(why) => some(why),
+                _ => none,
+            }
+        }
+        send(mut w, be)
+        return
+    }
+    if not w.contraptions.linears.at[i].running { return }
+    let present = w.contraptions.linears.at[i].mover != none
+    if w.contraptions.linears.at[i].needs and not present { return }
+    let by = (w.linears[kind].speed)(mut w, be)
+    var locked = false
+    if w.contraptions.linears.at[i].limit > 0.0 {
+        let left = (w.contraptions.linears.at[i].limit - f64(by.abs())).max(0.0)
+        w.contraptions.linears.at[i].limit = left
+        locked = left == 0.0
+    }
+    let was = w.contraptions.linears.at[i].offset
+    let next = was + by
+    if whole(next) != whole(was) {
+        if let f = w.linears[kind].visits { f(mut w, be) }
+    }
+    if locked {
+        w.contraptions.linears.at[i].force = true
+        reset(mut w, be)
+        send(mut w, be)
+    }
+    if present and collides(mut w, be) {
+        if let m = w.contraptions.linears.at[i].mover { go(mut w, m, Vec3.zero()) }
+        w.contraptions.linears.at[i].offset = f32.nearest(grid_offset(w, be, w.contraptions.linears.at[i].offset))
+        reset(mut w, be)
+        collided(mut w, be)
+        return
+    }
+    if not present or not stands_still(w, be) { w.contraptions.linears.at[i].offset = next }
+    let range = f32.nearest((w.linears[kind].range)(w, be))
+    let now = w.contraptions.linears.at[i].offset
+    if now > 0.0 and now < range { return }
+    w.contraptions.linears.at[i].offset = if now <= 0.0 { 0.0 } else { range }
+    _ = collides(mut w, be)
+    reset(mut w, be)
+    try_disassemble(mut w, be)
+    if w.contraptions.linears.at[i].waiting {
+        w.contraptions.linears.at[i].force = true
+        send(mut w, be)
+    }
+}
+
+// Whether what it moves is stalled.
+fn stands_still(w: World, be: Be) -> bool {
+    let m = w.contraptions.linears.at[w.bes[be].data].mover else return false
+    return moving(w, m) and w.contraptions.movers[m].stalled
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    if w.contraptions.linears.at[w.bes[be].data].mover != none { send(mut w, be) }
+}
+
+/// A number without what's after its point.
+pub fn whole(v: f32) -> i32 { return i32.saturate(v) }
+
+/// `getGridOffset`: the nearest whole block.
+pub fn grid_offset(w: World, be: Be, offset: f32) -> i32 {
+    let range = (w.linears[w.bes[be].kind].range)(w, be)
+    return whole(offset + 0.5).min(range).max(0)
+}
+
+// `onSpeedChanged`.
+fn speed_changed(w: mut World, be: Be, was: f32) {
+    let i = w.bes[be].data
+    w.contraptions.linears.at[i].limit = -1.0
+    if w.contraptions.linears.at[i].parent != none { return }
+    w.contraptions.linears.at[i].assemble = true
+    w.contraptions.linears.at[i].waiting = false
+    if let m = w.contraptions.linears.at[i].mover {
+        if moving(w, m) and sign(was) != sign(speed(w, be)) and was != 0.0 {
+            if not w.contraptions.movers[m].stalled {
+                w.contraptions.linears.at[i].offset = f32.nearest(i32.saturate((w.contraptions.linears.at[i].offset * 16.0 + 0.5).floor()) / 16)
+                reset(mut w, be)
+            }
+            if let c = w.contraptions.movers[m].con { stop(mut w, c) }
+        }
+    }
+    let sequence = w.bes[be].kin.sequence else return
+    if sequence.instruction == TURN_DISTANCE { w.contraptions.linears.at[i].limit = sequence_value(sequence, full_speed(w, be)) }
+}
+
+// `remove`.
+fn removed(w: mut World, be: Be) {
+    w.contraptions.linears.at[w.bes[be].data].gone = true
+    (w.linears[w.bes[be].kind].disassemble)(mut w, be)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let i = w.bes[be].data
+    n.put_bool("Running", w.contraptions.linears.at[i].running)
+    n.put_bool("Waiting", w.contraptions.linears.at[i].waiting)
+    n.put_f32("Offset", w.contraptions.linears.at[i].offset)
+    if w.contraptions.linears.at[i].limit >= 0.0 { n.put_f64("SequencedOffsetLimit", w.contraptions.linears.at[i].limit) }
+    if let why = w.contraptions.linears.at[i].refusal { write_refusal(mut n, why) }
+    if client and w.contraptions.linears.at[i].force { n.put_bool("ForceMovement", true) }
+    if let f = w.linears[w.bes[be].kind].write { f(w, be, mut n, client) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, client: bool) {
+    let i = w.bes[be].data
+    w.contraptions.linears.at[i].running = n.bool("Running")
+    w.contraptions.linears.at[i].waiting = n.bool("Waiting")
+    w.contraptions.linears.at[i].offset = n.f32("Offset")
+    w.contraptions.linears.at[i].limit = n.f64("SequencedOffsetLimit", -1.0)
+    w.contraptions.linears.at[i].refusal = read_refusal(n)
+    if let f = w.linears[w.bes[be].kind].read { f(mut w, be, n, client) }
+}
+
+/// `tryDisassemble`: puts the blocks down, if its mode says so.
+pub fn try_disassemble(w: mut World, be: Be) {
+    let (i, kind) = (w.bes[be].data, w.bes[be].kind)
+    let away = whole(w.contraptions.linears.at[i].offset + 0.5) != (w.linears[kind].start)(w, be)
+    let mode = if w.linears[kind].never_places { MOVE_NEVER_PLACE } else { scroll(w, be) }
+    if not w.contraptions.linears.at[i].gone and (mode == MOVE_NEVER_PLACE or (away and mode == MOVE_PLACE_RETURNED)) {
+        w.contraptions.linears.at[i].waiting = true
+        return
+    }
+    (w.linears[kind].disassemble)(mut w, be)
+}
+
+// `moveAndCollideContraption`: moves it on. True where something stops it.
+fn collides(w: mut World, be: Be) -> bool {
+    let row = w.linears[w.bes[be].kind]
+    if let f = row.stands {
+        if f(w, be) { return false }
+    }
+    let m = w.contraptions.linears.at[w.bes[be].data].mover else return false
+    if not moving(w, m) { return false }
+    if w.contraptions.movers[m].stalled {
+        go(mut w, m, Vec3.zero())
+        return false
+    }
+    let first = (row.speed)(mut w, be)
+    let by = (row.toward)(w, be, first)
+    let second = (row.speed)(mut w, be)
+    let going = (row.toward)(w, be, second)
+    go(mut w, m, going)
+    shift(mut w, m, by)
+    return collide_blocks(mut w, m) and row.stands == none
+}
+
+fn collided(w: mut World, be: Be) {
+    let (i, row) = (w.bes[be].data, w.linears[w.bes[be].kind])
+    let by = (row.speed)(mut w, be)
+    w.contraptions.linears.at[i].offset = f32.nearest(grid_offset(w, be, w.contraptions.linears.at[i].offset - by))
+    reset(mut w, be)
+    try_disassemble(mut w, be)
+    if let f = row.collided { f(mut w, be) }
+}
+
+/// `resetContraptionToOffset`.
+pub fn reset(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let m = w.contraptions.linears.at[i].mover else return
+    if not moving(w, m) { return }
+    let at = (w.linears[w.bes[be].kind].place)(w, be, w.contraptions.linears.at[i].offset)
+    move_to(mut w, m, at)
+    if speed(w, be) == 0.0 or w.contraptions.linears.at[i].waiting { go(mut w, m, Vec3.zero()) }
+}
+
+/// `getMovementSpeed`: how far it goes in a tick.
+pub fn movement_speed(w: mut World, be: Be) -> f32 {
+    w.same()
+    return limited(linear(speed(w, be)).max(-0.49).min(0.49), w.contraptions.linears.at[w.bes[be].data].limit)
+}
+
+/// No further than what's left of a sequence, where there's one.
+pub fn limited(v: f32, limit: f64) -> f32 { return if limit < 0.0 { v } else { f32.nearest(f64(v).max(-limit).min(limit)) } }
+
+/// `onLengthBroken`.
+pub fn length_broken(w: mut World, be: Be) {
+    w.contraptions.linears.at[w.bes[be].data].offset = 0.0
+    send(mut w, be)
+}
+
+// `IControlContraption`
+
+pub fn holds(w: World, be: Be, m: Mover) -> bool { return w.contraptions.linears.at[w.bes[be].data].mover == some(m) }
+
+pub fn attach(w: mut World, be: Be, m: Mover) {
+    let i = w.bes[be].data
+    w.contraptions.linears.at[i].mover = some(m)
+    w.contraptions.linears.at[i].running = true
+    send(mut w, be)
+}
+
+pub fn stalled(w: mut World, be: Be) {
+    w.contraptions.linears.at[w.bes[be].data].force = true
+    send(mut w, be)
+}
+
+/// Whether the player asks for it with an empty hand: `assembleNextTick`.
+pub fn ask(w: mut World, be: Be) { w.contraptions.linears.at[w.bes[be].data].assemble = true }

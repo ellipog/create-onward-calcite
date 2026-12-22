@@ -1,0 +1,30 @@
+# A player who breaks an extended piston takes its poles and its head along, one who breaks a pole leaves a piston
+# that isn't extended, and slime makes a plain piston sticky. Needs the server's `before_break`.
+join Steve
+tp Steve 0 81 4
+setblock 0 80 0 create:mechanical_piston[facing=east,state=extended]
+setblock 1 80 0 create:piston_extension_pole[facing=east]
+setblock 2 80 0 create:mechanical_piston_head[facing=east]
+setblock -1 80 0 create:piston_extension_pole[facing=east]
+hit 0 80 0 up
+tick 2
+execute if block 2 80 0 minecraft:air
+expect passed
+execute if block 1 80 0 minecraft:air
+expect passed
+execute if block -1 80 0 minecraft:air
+expect passed
+setblock 0 80 0 create:mechanical_piston[facing=east,state=extended]
+setblock 1 80 0 create:piston_extension_pole[facing=east]
+setblock 2 80 0 create:mechanical_piston_head[facing=east]
+hit 1 80 0 up
+tick 2
+execute if block 2 80 0 minecraft:air
+expect passed
+execute if block 0 80 0 create:mechanical_piston[state=retracted]
+expect passed
+item replace entity Steve weapon.mainhand with minecraft:slime_ball
+use 0 80 0 east
+tick 2
+execute if block 0 80 0 create:sticky_mechanical_piston[facing=east]
+expect passed

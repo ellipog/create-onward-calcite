@@ -6,6 +6,7 @@ import contraptions.entity
 import contraptions.glue
 import contraptions.mover
 import contraptions.passengers
+import contraptions.piston
 import contraptions.seats
 import contraptions.storage
 import contraptions.traits.{find_traits}
@@ -20,4 +21,5 @@ pub fn register(w: mut World) {
     entity.register(mut w)
     seats.register(mut w)
     passengers.register(mut w)
+    piston.register(mut w)
 }

@@ -1,0 +1,59 @@
+# A mechanical piston pushes slime with a block on it out along its pole and leaves them there; turned back, a
+# sticky one pulls them in again.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock -1 80 0 create:piston_extension_pole[facing=east]
+setblock -2 80 0 create:piston_extension_pole[facing=east]
+setblock 1 80 0 minecraft:slime_block
+setblock 1 81 0 minecraft:gold_block
+setblock 0 80 1 create:creative_motor[facing=north]
+tick 3
+data get block 0 80 0
+expect Running: 1b
+execute if block 1 80 0 minecraft:air
+expect passed
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect Orientation
+tick 120
+data get block 0 80 0
+expect Running: 0b
+expect Offset: 2.0f
+execute if block 3 80 0 minecraft:slime_block
+expect passed
+execute if block 3 81 0 minecraft:gold_block
+expect passed
+execute if block 2 80 0 create:mechanical_piston_head
+expect passed
+execute if block 1 80 0 create:piston_extension_pole
+expect passed
+execute if block 0 80 0 create:sticky_mechanical_piston[state=extended]
+expect passed
+execute if block -1 80 0 minecraft:air
+expect passed
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+setblock 0 80 1 minecraft:air
+tick 2
+setblock 0 80 -1 create:creative_motor[facing=south]
+tick 100
+execute if block 1 80 0 minecraft:slime_block
+expect passed
+execute if block 1 81 0 minecraft:gold_block
+expect passed
+execute if block -2 80 0 create:piston_extension_pole
+expect passed
+execute if block 0 80 0 create:sticky_mechanical_piston[state=retracted]
+expect passed
+# Something in the way stops it a block early, and breaking it takes its poles along.
+setblock 3 80 0 minecraft:obsidian
+setblock 0 80 -1 minecraft:air
+tick 2
+setblock 0 80 1 create:creative_motor[facing=north]
+tick 100
+execute if block 2 80 0 minecraft:slime_block
+expect passed
+execute if block 1 80 0 create:mechanical_piston_head
+expect passed

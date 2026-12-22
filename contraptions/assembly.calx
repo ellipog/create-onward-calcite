@@ -50,6 +50,19 @@ pub fn not_loaded(p: Pos) -> Tried { return refuse("chunkNotLoaded", [number(p.x
 
 fn too_large(w: World) -> Tried { return refuse("structureTooLarge", [number(w.config.max_blocks_moved)]) }
 
+/// `AssemblyException.write` and `read`.
+pub fn write_refusal(n: mut Nbt, why: Refusal) {
+    var out = Nbt.new()
+    out.put_compound("Component", why.text.copy())
+    if let p = why.at { out.put_pos("Position", p) }
+    n.put_compound("LastException", out)
+}
+
+pub fn read_refusal(n: Nbt) -> Refusal? {
+    let known = n.find_compound("LastException") else return none
+    return some(Refusal { text: known.compound("Component"), at: known.find_pos("Position") })
+}
+
 /// Whether the build height ends before a position.
 pub fn outside(w: World, l: usize, p: Pos) -> bool {
     let now = conditions(w, l)

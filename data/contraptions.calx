@@ -286,8 +286,6 @@ pub struct Linear {
     pub refusal: Refusal? = none
     /// `sequencedOffsetLimit`.
     pub limit: f64 = -1.0
-    /// Its scroll behaviour, a place in `w.scrolls`: a `MOVE_...`.
-    pub mode: usize = 0
     /// It's being broken: `remove`.
     pub gone: bool = false
     /// `extensionLength` of a piston.
@@ -312,8 +310,6 @@ pub struct Bearing {
     pub refusal: Refusal? = none
     /// `sequencedAngleLimit`.
     pub limit: f64 = -1.0
-    /// Its scroll behaviour, a place in `w.scrolls`.
-    pub mode: usize = 0
     /// `lastGeneratedSpeed` and `queuedReassembly` of a windmill.
     pub last_speed: f32 = 0.0
     pub queued: bool = false

@@ -1,0 +1,448 @@
+/// `content/contraptions/piston`: the mechanical piston, its extension poles and its head.
+module contraptions.piston
+
+import contraptions.assembly.{is_piston, is_pole, not_loaded, outside, refuse, search, take_blocks, unmovable}
+import contraptions.checks.{is_brittle, movement_allowed, movement_needed, not_supportive}
+import contraptions.collision.{hits_world}
+import contraptions.contraption.{block_count, breaks_blocks, free_contraption, new_contraption, put_block, start_moving}
+import contraptions.entity.{add_to_level, disassemble, new_mover}
+import contraptions.linear.{ask, length_broken, limited, linear_controller, linear_kind, reset}
+import contraptions.mover.{con_of}
+import contraptions.traits.{CARPET, has_trait}
+import core.assist.{default_of, place_offer, pole_offer, with_water}
+import core.awards.{award}
+import core.effects.{sound_at}
+import core.level.{UPDATE_ALL, UPDATE_KNOWN, alive, be_at, be_of, break_block, loaded, place_of, schedule, send, set_block, state}
+import core.nbt.{Nbt}
+import core.player.{creative, may_build, use_up}
+import core.pos.{Aabb, Pos, Vec3, X, Z, axis_of, axis_step, clockwise_about, direction_on, opposite}
+import core.sounds.{CONTRAPTION_ASSEMBLE, CONTRAPTION_DISASSEMBLE, SLIME_ADDED}
+import core.stack.{in_tag}
+import core.state.{PUSH_ONLY, block_of, default_state, get, is, push_reaction, with}
+import core.text.{number}
+import core.types.{Be}
+import core.world.{BlockClass, ContraptionClass, LinearClass, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import data.contraptions.{CONTROLLED, Con, PISTON, Tried}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import kinetics.blocks.{axis_across, axis_faced, facing_axis_side, facing_axis_state, heading, looking, mirror, shaft_across, turn, turn_block}
+import kinetics.network.{linear, sign, speed}
+
+// `Block.UPDATE_MOVE_BY_PISTON` with clients told and shapes left alone.
+const QUIET: u32 = 66 | 16
+
+pub fn register(w: mut World) {
+    for b in [blocks.MECHANICAL_PISTON, blocks.STICKY_MECHANICAL_PISTON] {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(place),
+            neighbor: some(neighbor),
+            tick: some(tick),
+            use_item: some(use_piston),
+            wrenchable: true,
+            wrench: some(wrench),
+            turned: some(turn),
+            mirrored: some(mirror),
+            shaft: some(shaft_across),
+            axis: some(axis_across),
+            before_break: some(before_break),
+            impact: 4.0,
+        }
+    }
+    w.blocks[usize(blocks.MECHANICAL_PISTON_HEAD)] = BlockClass { placement: some(place_head), wrenchable: true, rotated: some(rotated), turned: some(turn), mirrored: some(mirror), before_break: some(break_head) }
+    w.blocks[usize(blocks.PISTON_EXTENSION_POLE)] = BlockClass { placement: some(place_pole), use_item: some(extend), wrenchable: true, rotated: some(rotated), turned: some(turn), mirrored: some(mirror), before_break: some(break_pole) }
+    w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_PISTON)] = linear_kind()
+    w.controllers.insert(ids.BLOCK_ENTITY_MECHANICAL_PISTON, linear_controller())
+    w.linears.insert(ids.BLOCK_ENTITY_MECHANICAL_PISTON, LinearClass {
+        assemble: assemble,
+        disassemble: take_apart,
+        speed: movement_speed,
+        range: range,
+        start: start,
+        toward: toward,
+        place: place_at,
+        collided: some(collided),
+        write: some(write),
+        read: some(read),
+    })
+    w.contraption_kinds[usize(PISTON)] = ContraptionClass {
+        stabilizes: some(stabilizes),
+        anchors: some(anchors),
+        frontier: some(frontier),
+        local: some(local),
+        places: some(puts_down),
+        removes: some(takes_up),
+        write: some(write_con),
+        read: some(read_con),
+    }
+}
+
+// `PistonContraption`
+
+fn build(w: mut World, c: Con, l: usize, p: Pos) -> Tried {
+    match collect_poles(mut w, c, l, p) {
+        Tried.Yes => {},
+        other => return other,
+    }
+    let count = block_count(w, c)
+    let (d, rod, at) = (w.contraptions.all[c].facing, w.contraptions.all[c].rod, w.contraptions.all[c].anchor)
+    let forced = if w.contraptions.all[c].retract { opposite(d) } else { d }
+    match search(mut w, c, l, at, forced) {
+        Tried.Yes => {},
+        other => return other,
+    }
+    let bounds = w.contraptions.all[c].bounds ?? rod
+    w.contraptions.all[c].bounds = some(if block_count(w, c) == count { rod } else { bounds.union(rod) })
+    start_moving(mut w, c)
+    return Tried.Yes
+}
+
+// `collectExtensions`: the poles before and behind the piston, and what there is in its place.
+fn collect_poles(w: mut World, c: Con, l: usize, p: Pos) -> Tried {
+    let (s, d) = (state(w, l, p), w.contraptions.all[c].facing)
+    if not is_piston(s) { return Tried.No }
+    let most = w.config.max_piston_poles
+    let axis = axis_of(d)
+    var poles = List<(Pos, u32)>()
+    var ahead = 0
+    if get(s, props.STATE) == props.STATE_EXTENDED {
+        for _ in 0..=most + 1 {
+            let q = p.toward(d, ahead + 1)
+            let there = state(w, l, q)
+            let head = is_head(there) and get(there, props.FACING) == d
+            if not is_pole(there, axis) and not head { break }
+            poles.push((q, with(there, props.FACING, d)))
+            ahead += 1
+            if head { break }
+            if ahead > most { return too_many_poles(w) }
+        }
+    }
+    let sticky = is(s, blocks.STICKY_MECHANICAL_PISTON)
+    let head = with(with(default_state(blocks.MECHANICAL_PISTON_HEAD), props.FACING, d), props.TYPE, if sticky { props.TYPE_STICKY } else { props.TYPE_NORMAL })
+    poles.push((p, if ahead == 0 { head } else { with(default_state(blocks.PISTON_EXTENSION_POLE), props.FACING, d) }))
+    var back = 0
+    while is_pole(state(w, l, p.toward(d, -back - 1)), axis) {
+        back += 1
+        let q = p.toward(d, -back)
+        poles.push((q, with(state(w, l, q), props.FACING, d)))
+        if ahead + back > most { return too_many_poles(w) }
+    }
+    let at = p.to(d)
+    let length = ahead + back
+    w.contraptions.all[c].anchor = at
+    w.contraptions.all[c].length = length
+    w.contraptions.all[c].start = ahead
+    let (near, far) = (Pos.zero().toward(d, -1).corner(), Pos.zero().toward(d, -length - 1).corner())
+    w.contraptions.all[c].rod = Aabb.new(near.x, near.y, near.z, far.x, far.y, far.z).expanded(Vec3 { x: 1.0, y: 1.0, z: 1.0 })
+    if length == 0 { return refuse("noPistonPoles") }
+    w.contraptions.all[c].bounds = some(Aabb { min: Vec3.zero(), max: Vec3.zero() })
+    for (q, pole) in poles { put_block(mut w, c, q.toward(d, -ahead).minus(at), pole) }
+    return Tried.Yes
+}
+
+fn too_many_poles(w: World) -> Tried { return refuse("tooManyPistonPoles", [number(w.config.max_piston_poles)]) }
+
+// `canBeStabilized` of a `TranslatingContraption`.
+fn stabilizes(w: World, _c: Con, _d: i32, _p: Pos) -> bool { return w.config.stabilise_stable_contraptions }
+
+fn anchors(w: World, c: Con, p: Pos) -> bool { return w.contraptions.all[c].rod.contains(p.minus(w.contraptions.all[c].anchor).center()) }
+
+fn local(w: World, c: Con, p: Pos) -> Pos { return p.minus(w.contraptions.all[c].anchor).toward(w.contraptions.all[c].facing, -w.contraptions.all[c].start) }
+
+// `addToInitialFrontier`: the blocks in front as far as they hold on to each other.
+fn frontier(w: mut World, c: Con, l: usize, p: Pos, forced: i32, out: mut LinkedSet<Pos>) -> Tried {
+    out.clear()
+    let (d, first) = (w.contraptions.all[c].facing, w.contraptions.all[c].start)
+    let retracting = forced != d
+    if retracting and not is(state(w, l, p.to(opposite(d))), blocks.STICKY_MECHANICAL_PISTON) { return Tried.Yes }
+    for i in 0..=w.config.max_chassis_range {
+        if i == 1 and retracting { return Tried.Yes }
+        let q = p.toward(d, i + first)
+        if retracting and outside(w, l, q) { return Tried.Yes }
+        if not loaded(w, l, q) { return not_loaded(q) }
+        let s = state(w, l, q)
+        if not movement_needed(mut w, s) { return Tried.Yes }
+        if is_brittle(mut w, s) and not has_trait(w, s, CARPET) { return Tried.Yes }
+        if is_head(s) and get(s, props.FACING) == opposite(forced) { return Tried.Yes }
+        if not movement_allowed(mut w, l, q, s) { return if retracting { Tried.Yes } else { unmovable(q, s) } }
+        if retracting and push_reaction(s) == PUSH_ONLY { return Tried.Yes }
+        out.insert(q)
+        if not_supportive(mut w, s, d) { return Tried.Yes }
+    }
+    return Tried.Yes
+}
+
+// `customBlockPlacement`: the piston itself takes the pole that's in it.
+fn puts_down(w: mut World, c: Con, l: usize, p: Pos, s: u32) -> bool {
+    if p != w.contraptions.all[c].anchor.to(opposite(w.contraptions.all[c].facing)) { return false }
+    let be = be_at(w, l, p) else return true
+    let there = state(w, l, p)
+    if alive(w, be) and not is(s, blocks.PISTON_EXTENSION_POLE) and is_piston(there) { _ = set_block(mut w, l, p, with(there, props.STATE, props.STATE_RETRACTED), UPDATE_KNOWN) }
+    return true
+}
+
+// `customBlockRemoval`.
+fn takes_up(w: mut World, c: Con, l: usize, p: Pos, _s: u32) -> bool {
+    let there = state(w, l, p)
+    if p != w.contraptions.all[c].anchor.to(opposite(w.contraptions.all[c].facing)) or not is_piston(there) { return false }
+    _ = set_block(mut w, l, p, with(there, props.STATE, props.STATE_MOVING), QUIET)
+    return true
+}
+
+fn write_con(w: World, c: Con, n: mut Nbt, _client: bool) {
+    n.put_i32("InitialLength", w.contraptions.all[c].start)
+    n.put_i32("ExtensionLength", w.contraptions.all[c].length)
+    n.put_direction("Orientation", w.contraptions.all[c].facing)
+}
+
+fn read_con(w: mut World, c: Con, n: Nbt, _client: bool) {
+    w.contraptions.all[c].start = n.i32("InitialLength")
+    w.contraptions.all[c].length = n.i32("ExtensionLength")
+    w.contraptions.all[c].facing = n.find_direction("Orientation") ?? 0
+}
+
+// `MechanicalPistonBlockEntity`
+
+// Which way it goes as it turns now.
+fn goes_toward(turning: f32, d: i32) -> i32 { return direction_on(axis_of(d), (turning > 0.0) != (axis_of(d) != Z)) }
+
+fn assemble(w: mut World, be: Be) -> Tried {
+    let (l, p) = place_of(w, be)
+    if not is_piston(state(w, l, p)) { return Tried.No }
+    let i = w.bes[be].data
+    let d = get(w.bes[be].state, props.FACING)
+    let by = movement_speed(mut w, be)
+    let c = new_contraption(mut w, PISTON, l)
+    w.contraptions.all[c].facing = d
+    w.contraptions.all[c].retract = by < 0.0
+    match build(mut w, c, l, p) {
+        Tried.Yes => {},
+        other => {
+            free_contraption(mut w, c)
+            return other
+        },
+    }
+    let toward_side = goes_toward(speed(w, be), d)
+    let first = w.contraptions.all[c].start
+    let at = w.contraptions.all[c].anchor.toward(d, first).to(toward_side)
+    if hits_world(mut w, c, l, at, toward_side) {
+        free_contraption(mut w, c)
+        return Tried.No
+    }
+    let length = w.contraptions.all[c].length
+    w.contraptions.linears.at[i].length = length
+    let then = f32.nearest(first) + f32.nearest(sign(movement_speed(mut w, be))) * 0.5
+    if then <= 0.0 or then >= f32.nearest(length) {
+        free_contraption(mut w, c)
+        return Tried.No
+    }
+    w.contraptions.linears.at[i].running = true
+    w.contraptions.linears.at[i].offset = f32.nearest(first)
+    send(mut w, be)
+    take_blocks(mut w, c, l, Pos.zero().toward(d, first))
+    let anchor = w.contraptions.all[c].anchor.corner()
+    let m = new_mover(mut w, CONTROLLED, l, c, anchor)
+    w.contraptions.movers[m].controller = some(p)
+    w.contraptions.linears.at[i].mover = some(m)
+    reset(mut w, be)
+    w.contraptions.linears.at[i].force = true
+    if not add_to_level(mut w, m) {
+        w.contraptions.linears.at[i].running = false
+        return Tried.No
+    }
+    sound_at(w, l, p, CONTRAPTION_ASSEMBLE)
+    if breaks_blocks(w, c) { award(mut w, be, "contraption_actors") }
+    return Tried.Yes
+}
+
+fn take_apart(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    let (gone, mover, s) = (w.contraptions.linears.at[i].gone, w.contraptions.linears.at[i].mover, w.bes[be].state)
+    if not w.contraptions.linears.at[i].running and mover == none { return }
+    if not gone { _ = set_block(mut w, l, p, with(s, props.STATE, props.STATE_EXTENDED), UPDATE_KNOWN) }
+    if let m = mover {
+        reset(mut w, be)
+        disassemble(mut w, m)
+        sound_at(w, l, p, CONTRAPTION_DISASSEMBLE)
+    }
+    w.contraptions.linears.at[i].running = false
+    w.contraptions.linears.at[i].mover = none
+    send(mut w, be)
+    if gone { before_break(mut w, l, p, s, 0) }
+}
+
+fn collided(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if not w.contraptions.linears.at[i].running and movement_speed(mut w, be) > 0.0 { w.contraptions.linears.at[i].assemble = true }
+}
+
+fn movement_speed(w: mut World, be: Be) -> f32 {
+    w.same()
+    let i = w.bes[be].data
+    let d = get(w.bes[be].state, props.FACING)
+    let way = axis_step(d) * (if axis_of(d) == Z { -1 } else { 1 })
+    let (offset, length) = (w.contraptions.linears.at[i].offset, f32.nearest(w.contraptions.linears.at[i].length))
+    let by = linear(speed(w, be)).max(-0.49).min(0.49) * f32.nearest(-way)
+    return limited(by.min(length - offset).max(0.0 - offset), w.contraptions.linears.at[i].limit)
+}
+
+fn range(w: World, be: Be) -> i32 { return w.contraptions.linears.at[w.bes[be].data].length }
+
+// `getInitialOffset`.
+fn start(w: World, be: Be) -> i32 {
+    let m = w.contraptions.linears.at[w.bes[be].data].mover else return 0
+    let c = con_of(w, m) else return 0
+    return w.contraptions.all[c].start
+}
+
+fn toward(w: World, be: Be, by: f32) -> Vec3 { return Vec3.unit(get(w.bes[be].state, props.FACING)) * f64(by) }
+
+fn place_at(w: World, be: Be, offset: f32) -> Vec3 {
+    let by = toward(w, be, offset)
+    let m = w.contraptions.linears.at[w.bes[be].data].mover else return by
+    let c = con_of(w, m) else return by
+    return by + w.contraptions.all[c].anchor.corner()
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) { n.put_i32("ExtensionLength", w.contraptions.linears.at[w.bes[be].data].length) }
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) { w.contraptions.linears.at[w.bes[be].data].length = n.i32("ExtensionLength") }
+
+// `MechanicalPistonBlock`
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return facing_axis_state(w, u, default_of(u), facing_axis_side(u), axis_of(heading(u)) == X)
+}
+
+fn use_piston(w: mut World, u: Use) -> i32 {
+    if not may_build(w, u.player) or u.sneaking { return TRY_EMPTY }
+    if u.stack.is_empty() {
+        if let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_MECHANICAL_PISTON) { ask(mut w, be) }
+        return SUCCESS
+    }
+    if not in_tag(mut w, u.stack.item, "c:slime_balls") or get(u.state, props.STATE) != props.STATE_RETRACTED { return TRY_EMPTY }
+    if u.face != get(u.state, props.FACING) or is(u.state, blocks.STICKY_MECHANICAL_PISTON) { return TRY_EMPTY }
+    sound_at(w, u.level, u.pos, SLIME_ADDED, 0.5, 1.0)
+    if not creative(w, u.player) { use_up(mut w, u.player, u.hand) }
+    let s = with(with(default_state(blocks.STICKY_MECHANICAL_PISTON), props.FACING, u.face), props.AXIS_ALONG_FIRST, get(u.state, props.AXIS_ALONG_FIRST))
+    _ = set_block(mut w, u.level, u.pos, s, UPDATE_ALL)
+    return SUCCESS
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, from: Pos) {
+    if from == p.to(opposite(get(s, props.FACING))) { schedule(w, l, p, 1) }
+    w.same()
+}
+
+fn tick(w: mut World, l: usize, p: Pos, s: u32) {
+    let d = get(s, props.FACING)
+    let pole = state(w, l, p.to(opposite(d)))
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_MECHANICAL_PISTON) else return
+    let i = w.bes[be].data
+    let (running, turning) = (w.contraptions.linears.at[i].running, speed(w, be))
+    if not is(pole, blocks.PISTON_EXTENSION_POLE) {
+        if is(pole, vanilla_blocks.AIR) and not running and turning != 0.0 and goes_toward(turning, d) == opposite(d) { ask(mut w, be) }
+        return
+    }
+    if axis_faced(pole) != axis_of(d) { return }
+    if not running and turning != 0.0 and goes_toward(turning, d) == d { ask(mut w, be) }
+    if w.contraptions.linears.at[i].refusal == none { return }
+    w.contraptions.linears.at[i].refusal = none
+    send(mut w, be)
+}
+
+fn wrench(w: mut World, u: Use) -> i32 { return if get(u.state, props.STATE) != props.STATE_RETRACTED { PASS } else { turn_block(mut w, u) } }
+
+// `playerWillDestroy`: its poles and its head go with it.
+fn before_break(w: mut World, l: usize, p: Pos, s: u32, player: u64) {
+    let d = get(s, props.FACING)
+    let drop = player == 0 or not creative(w, player)
+    for i in 1..w.config.max_piston_poles {
+        let there = state(w, l, p.toward(d, i))
+        if is_pole(there, axis_of(d)) { continue }
+        if is_head(there) and get(there, props.FACING) == d {
+            for k in 1..=i { _ = break_block(mut w, l, p.toward(d, k), drop) }
+        }
+        break
+    }
+    for i in 1..w.config.max_piston_poles {
+        let q = p.toward(d, -i)
+        if not is_pole(state(w, l, q), axis_of(d)) { break }
+        _ = break_block(mut w, l, q, drop)
+    }
+}
+
+// The head and the poles
+
+/// `MechanicalPistonBlock.isPistonHead`.
+fn is_head(s: u32) -> bool { return is(s, blocks.MECHANICAL_PISTON_HEAD) }
+
+fn place_head(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, with(default_of(u), props.FACING, looking(u)))
+}
+
+// `WrenchableDirectionalBlock.getRotatedBlockState`.
+fn rotated(s: u32, side: i32) -> u32 {
+    let d = get(s, props.FACING)
+    return if axis_of(d) == axis_of(side) { s } else { with(s, props.FACING, clockwise_about(d, axis_of(side))) }
+}
+
+fn break_head(w: mut World, l: usize, p: Pos, s: u32, player: u64) {
+    let d = get(s, props.FACING)
+    for i in 1..w.config.max_piston_poles {
+        let there = state(w, l, p.toward(d, -i))
+        if is_pole(there, axis_of(d)) { continue }
+        if is_piston(there) and get(there, props.FACING) == d { shorten(mut w, l, p, d, -i, 0, player) }
+        return
+    }
+}
+
+fn break_pole(w: mut World, l: usize, p: Pos, s: u32, player: u64) {
+    let up = direction_on(axis_faced(s), true)
+    // The piston and the head, by how far they are and which way they face.
+    var base: (i32, i32)? = none
+    var head: (i32, i32)? = none
+    for way in [1, -1] {
+        for i in 1..w.config.max_piston_poles {
+            let there = state(w, l, p.toward(up, way * i))
+            if is_pole(there, axis_of(up)) { continue }
+            if is_piston(there) and axis_faced(there) == axis_of(up) { base = some((way * i, get(there, props.FACING))) }
+            if is_head(there) and axis_faced(there) == axis_of(up) { head = some((way * i, get(there, props.FACING))) }
+            break
+        }
+    }
+    let (from, d) = base else return
+    let (to, faces) = head else return
+    if faces == d { shorten(mut w, l, p, up, from, to, player) }
+}
+
+// What's between the piston and its head goes, the head too, but for what's at `p`, which is broken
+// already. `from` and `to` say how far the piston and the head are from there toward `d`.
+fn shorten(w: mut World, l: usize, p: Pos, d: i32, from: i32, to: i32, player: u64) {
+    let drop = not creative(w, player)
+    for k in from.min(to)..=from.max(to) {
+        if k != 0 and k != from { _ = break_block(mut w, l, p.toward(d, k), drop) }
+    }
+    let base = p.toward(d, from)
+    let s = state(w, l, base)
+    _ = set_block(mut w, l, base, with(s, props.STATE, props.STATE_RETRACTED), UPDATE_ALL)
+    if let be = be_of(w, l, base, ids.BLOCK_ENTITY_MECHANICAL_PISTON) { length_broken(mut w, be) }
+}
+
+fn place_pole(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, with(default_state(blocks.PISTON_EXTENSION_POLE), props.FACING, opposite(u.face)))
+}
+
+fn extend(w: mut World, u: Use) -> i32 {
+    if u.stack.item != items.PISTON_EXTENSION_POLE or u.stack.is_empty() or u.sneaking { return TRY_EMPTY }
+    let offer = pole_offer(w, u, pole_axis, props.FACING)
+    return place_offer(mut w, u, offer)
+}
+
+fn pole_axis(s: u32) -> i32 { return if block_of(s) == blocks.PISTON_EXTENSION_POLE { axis_faced(s) } else { -1 } }
