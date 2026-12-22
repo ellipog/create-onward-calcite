@@ -1,0 +1,242 @@
+/// The hose pulley: `HosePulleyBlock`, its block entity and its `HosePulleyFluidHandler`.
+module fluids.hose
+
+import core.level.{changed, place_of, send, state}
+import core.nbt.{Nbt}
+import core.pos.{HORIZONTALS, Pos, axis_of, clockwise, counter_clockwise, opposite}
+import core.state.{default_state, get, replaceable, with}
+import core.tanks.{load_fluid, save_fluid}
+import core.types.{BEHAVIOUR_FLUID_DRAIN, BEHAVIOUR_FLUID_FILL, BUCKET, Be, Fluid, NO_FLUID}
+import core.world.{BlockClass, KindClass, TankKind, Tanks, Use, World}
+import core.lerp.{Lerped}
+import data.fluids.{Hose}
+import fluids.liquids.{has_block}
+import fluids.pipe_blocks.{can_connect}
+import fluids.tank.{TANKS_NONE}
+import fluids.world_fluids.{add_reaches, counterpart_acted, drainable_fluid, is_endless, pull_next, reset_reaches, try_deposit}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{heading, mirror, shaft_heading, turn}
+import kinetics.network.{linear, speed}
+
+const HALF_BUCKET: i32 = 40500
+const CAPACITY: i32 = 121500
+/// The row of `w.tank_kinds` for its handler.
+const TANKS_HOSE: u32 = 204
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.HOSE_PULLEY)] = BlockClass {
+        placement: some(place),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+        axis: some(axis),
+        shaft: some(shaft),
+        impact: 4.0,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_HOSE_PULLEY)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        lazy_tick: some(lazy_tick),
+        speed_changed: some(speed_changed),
+        write: some(write),
+        read: some(read),
+        fluids: some(tanks_of),
+    }
+    w.tank_kinds[usize(TANKS_HOSE)] = TankKind {
+        size: some(two),
+        may_fill: some(may_fill),
+        may_drain: some(may_drain),
+        get: some(get_fluid),
+        set: some(put_fluid),
+        capacity: some(most),
+        changed: some(fluid_changed),
+    }
+}
+
+// The block
+
+fn axis(s: u32) -> i32 { return axis_of(clockwise(get(s, props.FACING))) }
+
+fn shaft(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return clockwise(get(s, props.FACING)) == d }
+
+// With its shaft to one that's there, or else its pipe to a pipe.
+fn place(w: mut World, u: Use) -> u32 {
+    var side = shaft_heading(w, u)
+    if side == none {
+        for d in HORIZONTALS {
+            if not can_connect(mut w, u.level, u.pos.to(d), d) { continue }
+            if let other = side {
+                if axis_of(other) != axis_of(d) {
+                    side = none
+                    break
+                }
+            }
+            side = some(d)
+        }
+        if let d = side { side = some(opposite(d)) }
+    }
+    return with(default_state(blocks.HOSE_PULLEY), props.FACING, if let d = side { counter_clockwise(d) } else { opposite(heading(u)) })
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.fluids.hoses.add(Hose { offset: Lerped {} })
+    add_reaches(mut w, be)
+}
+
+fn free(w: mut World, i: usize) { w.fluids.hoses.give_back(i) }
+
+/// `getMovementSpeed`.
+fn pace(w: World, be: Be) -> f32 { return linear(speed(w, be)) }
+
+fn length(w: World, be: Be) -> f32 { return w.fluids.hoses.at[w.bes[be].data].offset.value }
+
+fn below(p: Pos, offset: f32) -> Pos { return p.offset(0, -i32.saturate(offset.ceil()), 0) }
+
+/// Where its end hangs.
+fn root(w: World, be: Be) -> Pos { return below(w.bes[be].pos, length(w, be)) }
+
+fn free_at(w: World, be: Be, offset: f32) -> bool {
+    let (l, p) = place_of(w, be)
+    return replaceable(state(w, l, below(p, offset)))
+}
+
+fn speed_changed(w: mut World, be: Be, _was: f32) {
+    let i = w.bes[be].data
+    var moving = true
+    if speed(w, be) == 0.0 {
+        let at = length(w, be)
+        w.fluids.hoses.at[i].offset.force()
+        w.fluids.hoses.at[i].offset.set((at + 0.5).floor())
+        moving = false
+    } else {
+        let next = length(w, be) + pace(w, be)
+        moving = next >= 0.0 and free_at(w, be, next)
+    }
+    w.fluids.hoses.at[i].moving = moving
+    if moving { reset_reaches(mut w, be) }
+}
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    var next = length(w, be) + pace(w, be)
+    if next < 0.0 {
+        next = 0.0
+        w.fluids.hoses.at[i].moving = false
+    }
+    if not free_at(w, be, next) {
+        next = f32.nearest(i32.saturate(next))
+        w.fluids.hoses.at[i].moving = false
+    }
+    if speed(w, be) == 0.0 { w.fluids.hoses.at[i].moving = false }
+    w.fluids.hoses.at[i].offset.set(next)
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.fluids.hoses.at[i].moving { return }
+    if pace(w, be) > 0.0 and free_at(w, be, length(w, be) + pace(w, be)) {
+        w.fluids.hoses.at[i].moving = true
+        reset_reaches(mut w, be)
+        return
+    }
+    send(mut w, be)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let h = w.fluids.hoses.at[w.bes[be].data]
+    var offset = h.offset
+    // Clients always jump to it.
+    offset.forced = if client { 2 } else { 0 }
+    n.put_compound("Offset", offset.nbt())
+    if not h.fluid.is_empty() { n.put("Fluid", save_fluid(w, h.fluid)) }
+    if client { n.put_bool("Infinite", is_endless(w, be)) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let i = w.bes[be].data
+    if let offset = n.find_compound("Offset") { w.fluids.hoses.at[i].offset.read(offset) }
+    let fluid = load_fluid(mut w, n.get("Fluid"))
+    w.fluids.hoses.at[i].fluid = fluid
+}
+
+// `HosePulleyFluidHandler`: what's in it, and as its second tank what it can take up out of the world.
+
+fn tanks_of(w: mut World, be: Be, side: i32) -> Tanks {
+    w.same()
+    let pipe = counter_clockwise(get(w.bes[be].state, props.FACING))
+    return Tanks.Made(if side == pipe { TANKS_HOSE } else { TANKS_NONE }, be, 0)
+}
+
+fn owner(t: Tanks) -> Be? { return if let Tanks.Made(_, be, _) = t { some(be) } else { none } }
+
+fn two(w: mut World, _t: Tanks) -> usize {
+    w.same()
+    return 2
+}
+
+fn most(w: mut World, _t: Tanks, _tank: usize) -> i32 {
+    w.same()
+    return CAPACITY
+}
+
+fn hangs_still(w: World, be: Be) -> bool { return not w.fluids.hoses.at[w.bes[be].data].moving }
+
+fn may_fill(w: mut World, t: Tanks, tank: usize, f: Fluid) -> bool {
+    let be = owner(t) else return false
+    if tank != 0 or not has_block(f.id) { return false }
+    if w.fluids.hoses.at[w.bes[be].data].fluid.amount < BUCKET { return true }
+    let end = root(w, be)
+    return hangs_still(w, be) and try_deposit(mut w, be, f.id, end, true)
+}
+
+fn may_drain(w: mut World, t: Tanks, tank: usize, _f: Fluid) -> bool {
+    w.same()
+    let be = owner(t) else return false
+    return tank != 1 or hangs_still(w, be)
+}
+
+fn get_fluid(w: mut World, t: Tanks, tank: usize) -> Fluid {
+    let be = owner(t) else return NO_FLUID
+    let i = w.bes[be].data
+    let has = w.fluids.hoses.at[i].fluid
+    if tank == 0 { return has }
+    let end = root(w, be)
+    if has.amount > HALF_BUCKET or not pull_next(mut w, be, end, true) { return NO_FLUID }
+    let found = drainable_fluid(mut w, be, end)
+    if found.is_empty() or (has.amount != 0 and not has.mixes_with(found)) { return NO_FLUID }
+    if not pull_next(mut w, be, end, false) { return NO_FLUID }
+    counterpart_acted(mut w, be, BEHAVIOUR_FLUID_FILL)
+    let now = found.of_amount(has.amount + BUCKET)
+    w.fluids.hoses.at[i].fluid = now
+    return now
+}
+
+fn put_fluid(w: mut World, t: Tanks, tank: usize, f: Fluid) {
+    let be = owner(t) else return
+    // Emptying the second does nothing: only what's left in it is kept.
+    if tank != 0 and f.is_empty() { return }
+    w.fluids.hoses.at[w.bes[be].data].fluid = f
+}
+
+fn fluid_changed(w: mut World, t: Tanks) {
+    let be = owner(t) else return
+    let i = w.bes[be].data
+    let has = w.fluids.hoses.at[i].fluid
+    let before = w.fluids.hoses.at[i].before
+    if has.amount > before and has.amount >= BUCKET and hangs_still(w, be) {
+        let end = root(w, be)
+        if try_deposit(mut w, be, has.id, end, false) {
+            counterpart_acted(mut w, be, BEHAVIOUR_FLUID_DRAIN)
+            w.fluids.hoses.at[i].fluid = has.of_amount(has.amount - BUCKET)
+        }
+    }
+    if has.amount != before { changed(mut w, be) }
+    w.fluids.hoses.at[i].before = w.fluids.hoses.at[i].fluid.amount
+}

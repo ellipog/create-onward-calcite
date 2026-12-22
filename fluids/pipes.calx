@@ -3,6 +3,7 @@
 /// from pipe to pipe along that, and once it reaches something that takes it a network carries it.
 module fluids.pipes
 
+import core.assist.{solid_side}
 import core.awards.{award}
 import core.level.{UPDATE_ALL, add_behaviour, be_at, behaviour, behaviour_at, break_block, loaded, notify, place_of, send, set_block, state}
 import core.nbt.{Nbt}
@@ -15,7 +16,7 @@ import core.values.{passes_fluid}
 import core.world.{BehaviourClass, Tanks, World}
 import data.fluids.{Face, FaceSource, Flow, FluidNetwork, OpenEnd, PHASE_FLIP, PHASE_IDLE, PHASE_WAIT, Pipe, PipeSide, SOURCE_BLOCKED, SOURCE_NONE, SOURCE_OPEN, SOURCE_PIPE, SOURCE_TANKS}
 import core.lerp.{CHASE_LINEAR, Lerped}
-import fluids.liquids.{gives_by_hand, is_liquid, solid_side}
+import fluids.liquids.{gives_by_hand, is_liquid}
 import fluids.open_ends.{end_count, end_fluid, end_give, end_take, mixed}
 import gen.blocks
 import gen.ids

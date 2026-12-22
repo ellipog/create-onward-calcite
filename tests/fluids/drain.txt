@@ -1,0 +1,54 @@
+# An item drain takes the water out of a bucket that crosses it, passes the bucket on to the next one, and gives its fluid to a pipe.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+setblock 0 80 0 create:item_drain
+setblock 1 80 0 create:item_drain
+setblock 0 80 1 minecraft:comparator[facing=north]
+setblock -1 80 0 minecraft:hopper[facing=east]{Items:[{Slot:0b,id:"minecraft:water_bucket",count:1}]}
+tick 14
+data get block 0 80 0
+expect HeldItem
+expect id: "minecraft:water_bucket"
+expect InDirection: "east"
+expect Pos: 0.5f
+expect ProcessedFluid: {amount: 81000, id: "minecraft:water"}
+tick 20
+data get block 0 80 0
+expect TankContent: {amount: 81000, id: "minecraft:water"}
+data get block 0 80 1
+expect OutputSignal: 10
+tick 30
+# Out at the far side of the second one.
+data get block 0 80 0
+expect-not HeldItem
+data get block 1 80 0
+expect-not HeldItem
+execute as @e[type=item] run data get entity @s Item
+expect id: "minecraft:bucket"
+kill @e[type=item]
+# Too full for another bucket: it waits.
+setblock -1 80 0 minecraft:air
+setblock -1 80 0 minecraft:hopper[facing=east]{Items:[{Slot:0b,id:"minecraft:water_bucket",count:1}]}
+tick 80
+data get block 0 80 0
+expect id: "minecraft:water_bucket"
+expect ProcessingTicks: 20
+expect TankContent: {amount: 81000, id: "minecraft:water"}
+# A pump below takes the fluid, and it goes on.
+setblock 0 79 0 create:mechanical_pump[facing=down]
+setblock 0 78 0 create:fluid_tank
+setblock 1 79 0 create:cogwheel[axis=y]
+setblock 1 78 0 create:creative_motor[facing=up]
+tick 300
+data get block 0 80 0
+expect-not water_bucket
+data get block 0 78 0
+expect minecraft:water
+# A potion leaves its bottle.
+setblock -1 80 0 minecraft:air
+setblock -1 80 0 minecraft:hopper[facing=east]{Items:[{Slot:0b,id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:swiftness"}}}]}
+kill @e[type=item]
+tick 300
+execute as @e[type=item] run data get entity @s Item
+expect id: "minecraft:glass_bottle"

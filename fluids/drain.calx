@@ -1,0 +1,324 @@
+/// The item drain, `ItemDrainBlock`: takes the fluid out of an item that crosses it.
+module fluids.drain
+
+import core.assist.{solid_side}
+import core.awards.{award}
+import core.entity.{IS_ITEM, block_pos, entity, is, item_in, motion, remove, scatter, set_item, spawn_item}
+import core.level.{be_at, notify, place_of, send, state}
+import core.nbt.{Nbt}
+import core.player.{give}
+import core.pos.{Pos, UP, Vec3, Y, axis_of, is_horizontal, nearest_direction, opposite}
+import core.smart_tanks.{add_tanks, allow, smart}
+import core.stack.{block_of_item}
+import core.state.{default_state}
+import core.tanks.{fill, fill_space, save_fluid}
+import core.transported.{another, belt_insert, belt_insert_stack, encode_transported, load_transported, takes_belts, takes_from, to_belt_funnel, transported}
+import core.types.{BEHAVIOUR_TANK, BUCKET, Be, EMPTY, NO_FLUID, Stack}
+import core.world.{BeltInputClass, BlockClass, Inv, InvKind, KindClass, SUCCESS, TRY_EMPTY, Tanks, Transported, Use, World}
+import data.fluids.{Drain}
+import fluids.items.{can_empty, emptied, holds_fluid, pour_in}
+import fluids.spout.{fullness}
+import fluids.tank.{TANKS_NONE}
+import gen.blocks
+import gen.ids
+
+const FILLING_TIME: i32 = 20
+/// When it's done.
+const DONE: i32 = 5
+/// `itemMovementPerTick`.
+const STEP: f32 = 0.125
+/// The row of `w.inv_kinds` for `ItemDrainItemHandler`.
+const KIND_DRAIN: u32 = 200
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.ITEM_DRAIN)] = BlockClass {
+        placement: some(place),
+        wrenchable: true,
+        use_item: some(use_drain),
+        land: some(landed),
+        analog: some(fullness),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_ITEM_DRAIN)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        destroyed: some(drop_held),
+        write: some(write),
+        read: some(read),
+        items: some(items_of),
+        fluids: some(tanks_of),
+        belt_input: some(BeltInputClass { insert: some(insert_from), funnels: some(yes) }),
+    }
+    w.inv_kinds[usize(KIND_DRAIN)] = InvKind {
+        size: some(one),
+        get: some(get_item),
+        set: some(put_item),
+        may_put: some(may_put),
+        limit_of: some(limit_of),
+        changed: some(touched),
+    }
+}
+
+fn place(w: mut World, _u: Use) -> u32 {
+    w.same()
+    return default_state(blocks.ITEM_DRAIN)
+}
+
+fn yes(_w: World, _be: Be) -> bool { return true }
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.fluids.drains.add(Drain {})
+    add_tanks(mut w, be, BEHAVIOUR_TANK, 1, BUCKET * 3 / 2, fills: false)
+}
+
+fn free(w: mut World, i: usize) { w.fluids.drains.give_back(i) }
+
+fn held(w: World, be: Be) -> Transported? { return w.fluids.drains.at[w.bes[be].data].held }
+
+/// `getHeldItemStack`.
+fn lying(w: World, be: Be) -> Stack { return if let t = held(w, be) { t.stack } else { EMPTY } }
+
+// What's there now, and the fluid clients are shown coming out of it.
+fn keep(w: mut World, be: Be, t: Transported?) {
+    let i = w.bes[be].data
+    if let now = t {
+        if now.stack != lying(w, be) { w.fluids.drains.at[i].shown = emptied(mut w, now.stack).0 }
+    } else {
+        w.fluids.drains.at[i].shown = NO_FLUID
+    }
+    w.fluids.drains.at[i].held = t
+}
+
+// Pipes get at it from anywhere but above.
+fn tanks_of(w: mut World, be: Be, side: i32) -> Tanks {
+    w.same()
+    return if side == UP { Tanks.Made(TANKS_NONE, be, 0) } else { smart(w, be) }
+}
+
+fn drop_held(w: mut World, be: Be) {
+    let s = lying(w, be)
+    if s.is_empty() { return }
+    let (l, p) = place_of(w, be)
+    scatter(mut w, l, p, s)
+}
+
+// The block
+
+fn use_drain(w: mut World, u: Use) -> i32 {
+    if block_of_item(u.stack.item) != 0 and not u.stack.is_empty() and not holds_fluid(mut w, u.stack) { return TRY_EMPTY }
+    let be = be_at(w, u.level, u.pos) else return TRY_EMPTY
+    if not u.stack.is_empty() {
+        allow(mut w, be, BEHAVIOUR_TANK, true, true)
+        let poured = pour_in(mut w, u.player, u.hand, u.stack, be)
+        allow(mut w, be, BEHAVIOUR_TANK, false, true)
+        if poured or can_empty(mut w, u.stack) { return SUCCESS }
+    }
+    let s = lying(w, be)
+    if not s.is_empty() {
+        give(mut w, u.player, s)
+        keep(mut w, be, none)
+        notify(mut w, be)
+    }
+    return SUCCESS
+}
+
+// `onEntityMovement`: an item that lies on it goes in, the way it was moving.
+fn landed(w: mut World, l: usize, _p: Pos, _s: u32, e: u64) {
+    let now = entity(w, e) else return
+    if not is(now, IS_ITEM) { return }
+    let be = be_at(w, l, block_pos(now)) else return
+    if not takes_belts(w, be) { return }
+    let going = motion(now)
+    let s = item_in(mut w, now)
+    let left = belt_insert_stack(mut w, be, s, nearest_direction(Vec3 { x: going.x, y: 0.0, z: going.z }.normalized()), false)
+    if left.is_empty() { remove(w, e) } else if left != s { set_item(w, e, left) }
+}
+
+// `DirectBeltInputBehaviour`
+
+// `tryInsertingFromSide`.
+fn insert_from(w: mut World, be: Be, t: Transported, side: i32, simulate: bool) -> Stack {
+    var s = t.stack
+    if not lying(w, be).is_empty() { return s }
+    var left = EMPTY
+    if s.count > 1 and can_empty(mut w, s) {
+        left = s.less(1)
+        s = s.of_count(1)
+    }
+    if simulate { return left }
+    var put = another(mut w, t, s)
+    put.at = if axis_of(side) == Y { 0.5 } else { 0.0 }
+    put.was_side = put.side
+    put.was_at = put.at
+    put.from = side
+    keep(mut w, be, some(put))
+    notify(mut w, be)
+    return left
+}
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    var t = held(w, be) else {
+        w.fluids.drains.at[i].ticks = 0
+        return
+    }
+    let ticks = w.fluids.drains.at[i].ticks
+    if ticks > 0 {
+        t.was_at = 0.5
+        w.fluids.drains.at[i].held = some(t)
+        w.fluids.drains.at[i].ticks = ticks - 1
+        if not goes_on(mut w, be, t) {
+            w.fluids.drains.at[i].ticks = 0
+            notify(mut w, be)
+            return
+        }
+        if (ticks == FILLING_TIME) != (w.fluids.drains.at[i].ticks == FILLING_TIME) { send(mut w, be) }
+        return
+    }
+    t.was_at = t.at
+    t.was_side = t.side
+    t.at += STEP
+    if t.at > 1.0 {
+        t.at = 1.0
+        w.fluids.drains.at[i].held = some(t)
+        leave(mut w, be, t)
+        return
+    }
+    if t.was_at < 0.5 and t.at >= 0.5 and can_empty(mut w, t.stack) {
+        t.at = 0.5
+        w.fluids.drains.at[i].ticks = FILLING_TIME
+        send(mut w, be)
+    }
+    w.fluids.drains.at[i].held = some(t)
+}
+
+// What reached the far side goes to a belt funnel, a belt or the like, or out into the open.
+fn leave(w: mut World, be: Be, t: Transported) {
+    let side = t.from
+    if let left = to_belt_funnel(mut w, be, t.stack, opposite(side), false) {
+        if left.count != t.stack.count {
+            shrink(mut w, be, t, left)
+            return
+        }
+        if not left.is_empty() { return }
+    }
+    let (l, p) = place_of(w, be)
+    let next = p.to(side)
+    if let other = be_at(w, l, next) {
+        if takes_belts(w, other) {
+            if not takes_from(w, other, side) { return }
+            let given = another(mut w, t, t.stack)
+            let left = belt_insert(mut w, other, given, side, false)
+            if left.count == t.stack.count { return }
+            if left.is_empty() and w.bes.contains(other) and w.bes[other].kind == ids.BLOCK_ENTITY_ITEM_DRAIN { award(mut w, be, "chained_drain") }
+            shrink(mut w, be, t, left)
+            return
+        }
+    }
+    let there = state(w, l, next)
+    if solid_side(mut w, there, opposite(side)) { return }
+    let way = Vec3.unit(side)
+    let at = p.center() + way * 0.75 + Vec3 { x: 0.0, y: 0.375, z: 0.0 }
+    _ = spawn_item(w, l, at, t.stack, way * f64(STEP) + Vec3 { x: 0.0, y: 0.125, z: 0.0 })
+    shrink(mut w, be, t, EMPTY)
+}
+
+fn shrink(w: mut World, be: Be, t: Transported, left: Stack) {
+    var now = t
+    now.stack = left
+    keep(mut w, be, if left.is_empty() { none } else { some(now) })
+    notify(mut w, be)
+}
+
+// `continueProcessing`.
+fn goes_on(w: mut World, be: Be, t: Transported) -> bool {
+    let i = w.bes[be].data
+    let ticks = w.fluids.drains.at[i].ticks
+    if ticks < DONE { return true }
+    if not can_empty(mut w, t.stack) { return false }
+    let (fluid, out) = emptied(mut w, t.stack)
+    let tanks = smart(w, be)
+    if ticks > DONE {
+        allow(mut w, be, BEHAVIOUR_TANK, true, true)
+        let space = fill_space(mut w, tanks, fluid)
+        allow(mut w, be, BEHAVIOUR_TANK, false, true)
+        if space != fluid.amount { w.fluids.drains.at[i].ticks = FILLING_TIME }
+        return true
+    }
+    award(mut w, be, "drain")
+    var now = t
+    now.stack = out
+    keep(mut w, be, if out.is_empty() { none } else { some(now) })
+    allow(mut w, be, BEHAVIOUR_TANK, true, true)
+    _ = fill(mut w, tanks, fluid)
+    allow(mut w, be, BEHAVIOUR_TANK, false, true)
+    notify(mut w, be)
+    return true
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let d = w.fluids.drains.at[w.bes[be].data]
+    n.put_i32("ProcessingTicks", d.ticks)
+    let t = d.held else return
+    n.put_compound("HeldItem", encode_transported(w, t))
+    if client and d.ticks > 0 { n.put("ProcessedFluid", save_fluid(w, d.shown)) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let i = w.bes[be].data
+    w.fluids.drains.at[i].ticks = n.i32("ProcessingTicks")
+    let there: Transported? = if let m = n.find_compound("HeldItem") { some(load_transported(mut w, m)) } else { none }
+    keep(mut w, be, there)
+}
+
+// `ItemDrainItemHandler`: from the sides only.
+
+fn items_of(w: mut World, be: Be, side: i32) -> Inv {
+    w.same()
+    return if side >= 0 and is_horizontal(side) { Inv.Made(KIND_DRAIN, be, side) } else { Inv.Nothing }
+}
+
+fn owner(inv: Inv) -> (Be, i32)? { return if let Inv.Made(_, be, side) = inv { some((be, side)) } else { none } }
+
+fn one(w: mut World, _inv: Inv) -> usize {
+    w.same()
+    return 1
+}
+
+fn get_item(w: mut World, inv: Inv, _slot: usize) -> Stack {
+    w.same()
+    let (be, _) = owner(inv) else return EMPTY
+    return lying(w, be)
+}
+
+fn put_item(w: mut World, inv: Inv, _slot: usize, s: Stack) {
+    let (be, side) = owner(inv) else return
+    if s.is_empty() {
+        keep(mut w, be, none)
+        return
+    }
+    if let t = held(w, be) {
+        // Some of what's there was taken.
+        if t.stack.stacks_with(s) {
+            var less = t
+            less.stack = s
+            keep(mut w, be, some(less))
+            return
+        }
+    }
+    var new = transported(mut w, s)
+    new.was_at = 0.0
+    new.from = opposite(side)
+    keep(mut w, be, some(new))
+}
+
+fn may_put(w: mut World, inv: Inv, _slot: usize, _s: Stack) -> bool {
+    w.same()
+    let (be, _) = owner(inv) else return false
+    return lying(w, be).is_empty()
+}
+
+fn limit_of(w: mut World, _inv: Inv, _slot: usize, s: Stack) -> i32 { return if can_empty(mut w, s) { 1 } else { 99 } }
+
+fn touched(w: mut World, inv: Inv) { if let (be, _) = owner(inv) { notify(mut w, be) } }

@@ -721,6 +721,8 @@ pub struct InvKind {
     pub may_put: (fn(mut World, Inv, usize, Stack) -> bool)? = none
     pub may_take: (fn(mut World, Inv, usize, Stack) -> bool)? = none
     pub limit: (fn(mut World, Inv, usize) -> i32)? = none
+    /// `getMaxStackSize(stack)`, where it goes by the stack.
+    pub limit_of: (fn(mut World, Inv, usize, Stack) -> i32)? = none
     /// `setChanged`.
     pub changed: fn(mut World, Inv)? = none
     /// `VersionedInventory`: its number, and one that grows with each change to it.

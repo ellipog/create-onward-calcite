@@ -229,6 +229,12 @@ pub fn may_take(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
 
 /// The most of a stack a slot takes: `getMaxStackSize(stack)`.
 pub fn limit(w: mut World, inv: Inv, slot: usize, s: Stack) -> i32 {
+    let row = match inv {
+        Inv.Own(i) => w.invs.at[i].kind,
+        Inv.Made(kind, _, _) => kind,
+        _ => 0,
+    }
+    if let f = w.inv_kinds[usize(row)].limit_of { return f(mut w, inv, slot, s).min(max_count(w, s)) }
     let most = match inv {
         Inv.Own(i) => if let f = w.inv_kinds[usize(w.invs.at[i].kind)].limit { f(mut w, inv, slot) } else { w.invs.at[i].limit },
         Inv.Joined(i) => {

@@ -1,0 +1,648 @@
+/// Taking fluids up out of the world and putting them down in it, as a hose pulley does:
+/// `FluidDrainingBehaviour` and `FluidFillingBehaviour`.
+module fluids.world_fluids
+
+import calcite.{BLOCK_UPDATE_SKIP_ON_PLACE}
+import core.awards.{award}
+import core.bytes.{Writer}
+import core.effects.{drops, sound_named}
+import core.entity.{pop}
+import core.level.{add_behaviour, behaviour, loaded, place_of, send, set_block, state, update_one, update_shapes}
+import core.nbt.{Nbt}
+import core.placing.{can_stay}
+import core.player.{feet_of, level_with, players, send_payload}
+import core.pos.{DOWN, Pos, UP}
+import core.stack.{block_in_tag, fluid_in_tag}
+import core.state.{AIR, block_of, fluid, get, has, is_air, no_collision, on, with, with_flag}
+import core.types.{BEHAVIOUR_FLUID_DRAIN, BEHAVIOUR_FLUID_FILL, BUCKET, Be, Fluid, NO_FLUID}
+import core.world.{BehaviourClass, World}
+import data.fluids.{Reach, Spread}
+import fluids.liquids.{evaporates, hiss, is_liquid, liquid}
+import gen.fluids
+import gen.props
+
+const SEARCHED_PER_TICK: i32 = 1024
+const VALIDATION_TIMER_MIN: i32 = 160
+/// Clients see it, and nothing around it takes notice.
+const QUIET: u32 = 18
+
+/// `FluidBlockType`.
+const PULLS_NONE: u8 = 0
+const PULLS_SOURCE: u8 = 1
+const PULLS_FLOWING: u8 = 2
+
+/// `SpaceType`.
+const SPACE_FILLABLE: u8 = 0
+const SPACE_FILLED: u8 = 1
+const SPACE_BLOCKING: u8 = 2
+
+pub fn register(w: mut World) {
+    w.behaviours[usize(BEHAVIOUR_FLUID_DRAIN)] = BehaviourClass { tick: some(tick_drain), destroyed: some(destroyed), free: some(free), write: some(write), read: some(read) }
+    w.behaviours[usize(BEHAVIOUR_FLUID_FILL)] = BehaviourClass { tick: some(tick_fill), destroyed: some(destroyed), free: some(free), write: some(write), read: some(read) }
+}
+
+/// Gives a block entity both in its `create`.
+pub fn add_reaches(w: mut World, be: Be) {
+    let timer = validation_timer(w)
+    let drains = w.fluids.reaches.add(new_reach(false, timer))
+    add_behaviour(mut w, be, BEHAVIOUR_FLUID_DRAIN, drains)
+    let fills = w.fluids.reaches.add(new_reach(true, 1))
+    add_behaviour(mut w, be, BEHAVIOUR_FLUID_FILL, fills)
+}
+
+fn new_reach(fills: bool, recheck: i32) -> Reach {
+    return Reach {
+        fills: fills,
+        recheck: recheck,
+        frontier: Deque<Spread>(),
+        visited: Set<Pos>(),
+        queue: [],
+        known: Set<Pos>(),
+        check_frontier: Deque<Spread>(),
+        check_visited: Set<Pos>(),
+        check_known: Set<Pos>(),
+    }
+}
+
+fn free(w: mut World, i: usize) { w.fluids.reaches.give_back(i) }
+
+/// `isInfinite` of either.
+pub fn is_endless(w: World, be: Be) -> bool {
+    for kind in [BEHAVIOUR_FLUID_DRAIN, BEHAVIOUR_FLUID_FILL] {
+        if let i = behaviour(w, be, kind) { if w.fluids.reaches.at[i].infinite { return true } }
+    }
+    return false
+}
+
+/// `counterpartActed` of the one of a kind.
+pub fn counterpart_acted(w: mut World, be: Be, kind: u32) { if let i = behaviour(w, be, kind) { w.fluids.reaches.at[i].acted = true } }
+
+/// `reset` of both.
+pub fn reset_reaches(w: mut World, be: Be) {
+    for kind in [BEHAVIOUR_FLUID_DRAIN, BEHAVIOUR_FLUID_FILL] { if let i = behaviour(w, be, kind) { reset(mut w, be, i) } }
+}
+
+// `FluidManipulationBehaviour`
+
+fn validation_timer(w: World) -> i32 {
+    let most = w.config.hose_pulley_block_threshold
+    return if most < 0 { VALIDATION_TIMER_MIN } else { VALIDATION_TIMER_MIN.max(most / SEARCHED_PER_TICK + 1) }
+}
+
+fn start(p: Pos) -> Spread { return Spread { pos: p, distance: 0, far: 0.0 } }
+
+fn reset(w: mut World, be: Be, i: usize) {
+    if let (from, to) = w.fluids.reaches.at[i].area {
+        let l = w.bes[be].level
+        flow_again(mut w, l, from, to)
+    }
+    let timer = validation_timer(w)
+    w.fluids.reaches.at[i].area = none
+    w.fluids.reaches.at[i].recheck = timer
+    w.fluids.reaches.at[i].frontier.clear()
+    w.fluids.reaches.at[i].visited.clear()
+    w.fluids.reaches.at[i].infinite = false
+    w.fluids.reaches.at[i].queue.clear()
+    w.fluids.reaches.at[i].check_frontier.clear()
+    w.fluids.reaches.at[i].check_visited.clear()
+    if w.fluids.reaches.at[i].fills { return }
+    w.fluids.reaches.at[i].fluid = none
+    w.fluids.reaches.at[i].root = none
+    w.fluids.reaches.at[i].known.clear()
+    w.fluids.reaches.at[i].check_known.clear()
+    send(mut w, be)
+}
+
+fn destroyed(w: mut World, be: Be, i: usize) { reset(mut w, be, i) }
+
+// `scheduleUpdatesInAffectedArea`: the fluids in and around it start to flow. Liquids do so as
+// their block hears of a change, and what's in other blocks as they take their shape again.
+fn flow_again(w: mut World, l: usize, from: Pos, to: Pos) {
+    for z in from.z - 1..=to.z + 1 {
+        for x in from.x - 1..=to.x + 1 {
+            if not loaded(w, l, Pos.new(x, from.y, z)) { continue }
+            for y in from.y - 1..=to.y + 1 {
+                let p = Pos.new(x, y, z)
+                let s = state(w, l, p)
+                if fluid(s) == fluids.EMPTY { continue }
+                if is_liquid(block_of(s)) { update_one(mut w, l, p, s) } else { update_shapes(mut w, l, p.above()) }
+            }
+        }
+    }
+}
+
+// `comparePositions`: below 0 where `a` goes before `b`. What's drained is taken from the top and
+// from far away first, and what's filled the other way around.
+fn compare(fills: bool, a: Spread, b: Spread) -> i32 {
+    let order = if a.pos.y != b.pos.y {
+        if a.pos.y > b.pos.y { -1 } else { 1 }
+    } else if a.distance != b.distance {
+        if a.distance > b.distance { -1 } else { 1 }
+    } else if a.far != b.far {
+        if a.far > b.far { -1 } else { 1 }
+    } else {
+        0
+    }
+    return if fills { -order } else { order }
+}
+
+// `ObjectHeapPriorityQueue`: those that are alike come out in the order its heap gives.
+fn enqueue(q: mut List<Spread>, fills: bool, e: Spread) {
+    q.push(e)
+    var i = q.len() - 1
+    while i != 0 {
+        let parent = (i - 1) / 2
+        if compare(fills, q[parent], e) <= 0 { break }
+        q[i] = q[parent]
+        i = parent
+    }
+    q[i] = e
+}
+
+fn dequeue(q: mut List<Spread>, fills: bool) {
+    let e = q.pop() else return
+    if q.is_empty() { return }
+    var i = 0usize
+    while i * 2 + 1 < q.len() {
+        var child = i * 2 + 1
+        if child + 1 < q.len() and compare(fills, q[child + 1], q[child]) < 0 { child += 1 }
+        if compare(fills, e, q[child]) <= 0 { break }
+        q[i] = q[child]
+        i = child
+    }
+    q[i] = e
+}
+
+fn queue_up(w: mut World, i: usize, e: Spread) {
+    let fills = w.fluids.reaches.at[i].fills
+    enqueue(mut w.fluids.reaches.at[i].queue, fills, e)
+}
+
+fn take_first(w: mut World, i: usize) {
+    let fills = w.fluids.reaches.at[i].fills
+    dequeue(mut w.fluids.reaches.at[i].queue, fills)
+}
+
+// `canDrainInfinitely`.
+fn is_bottomless(w: mut World, f: u32?) -> bool {
+    let id = f else return false
+    if w.config.hose_pulley_block_threshold == -1 { return false }
+    return match w.config.bottomless_fluid_mode {
+        0 => true,
+        1 => false,
+        2 => fluid_in_tag(mut w, id, "create:bottomless/allow"),
+        _ => not fluid_in_tag(mut w, id, "create:bottomless/deny"),
+    }
+}
+
+// `search`: goes on through what's joined to where it began, for a tick. Gives the fluid it's in,
+// and false where that isn't loaded. With `check` it's to see whether what's known still holds.
+fn search(w: mut World, l: usize, i: usize, given: u32?, check: bool, downward: bool) -> (u32?, bool) {
+    var what = given
+    let root = w.fluids.reaches.at[i].root ?? Pos.zero()
+    let range = f64(w.config.hose_pulley_range)
+    let most = w.config.hose_pulley_block_threshold
+    let bottomless = is_bottomless(mut w, given)
+    var known = given != none
+    var endless = bottomless
+    for _ in 0..SEARCHED_PER_TICK {
+        if (if check { w.fluids.reaches.at[i].check_frontier.is_empty() } else { w.fluids.reaches.at[i].frontier.is_empty() }) { break }
+        let seen = if check { w.fluids.reaches.at[i].check_visited.len() } else { w.fluids.reaches.at[i].visited.len() }
+        if endless and i64.wrap(seen) > i64(most) { break }
+        let e = (if check { w.fluids.reaches.at[i].check_frontier.pop_first() } else { w.fluids.reaches.at[i].frontier.pop_first() }) else break
+        let p = e.pos
+        if (if check { w.fluids.reaches.at[i].check_visited.contains(p) } else { w.fluids.reaches.at[i].visited.contains(p) }) { continue }
+        if check { w.fluids.reaches.at[i].check_visited.insert(p) } else { w.fluids.reaches.at[i].visited.insert(p) }
+        if not loaded(w, l, p) { return (given, false) }
+        let here = fluid(state(w, l, p))
+        if here == fluids.EMPTY { continue }
+        if not known {
+            what = some(here)
+            known = true
+            endless = is_bottomless(mut w, what)
+        }
+        if what != some(here) { continue }
+        found(mut w, i, e, check)
+        for side in 0..6 {
+            if side == DOWN and not downward { continue }
+            let next = p.to(side)
+            if not loaded(w, l, next) { return (given, false) }
+            let been = if check { w.fluids.reaches.at[i].check_visited.contains(next) } else { w.fluids.reaches.at[i].visited.contains(next) }
+            if been { continue }
+            let far = next.distance_squared(root)
+            if far > range * range { continue }
+            let s = state(w, l, next)
+            if fluid(s) == fluids.EMPTY { continue }
+            if side == UP and is_liquid(block_of(s)) and get(s, props.LEVEL) != 0 and (next.x != root.x or next.z != root.z) { continue }
+            let step = Spread { pos: next, distance: e.distance + 1, far: far }
+            if check { w.fluids.reaches.at[i].check_frontier.push_last(step) } else { w.fluids.reaches.at[i].frontier.push_last(step) }
+        }
+    }
+    return (what, true)
+}
+
+fn found(w: mut World, i: usize, e: Spread, check: bool) {
+    if not check {
+        w.fluids.reaches.at[i].known.insert(e.pos)
+        queue_up(mut w, i, e)
+    } else if w.fluids.reaches.at[i].fills { w.fluids.reaches.at[i].check_frontier.push_last(e) } else { w.fluids.reaches.at[i].check_known.insert(e.pos) }
+}
+
+// `playEffect`.
+fn splash(w: mut World, l: usize, p: Pos, id: u32, fills: bool) {
+    let hot = fluid_in_tag(mut w, id, "minecraft:lava")
+    let name = if fills { if hot { "minecraft:item.bucket.fill_lava" } else { "minecraft:item.bucket.fill" } } else { if hot { "minecraft:item.bucket.empty_lava" } else { "minecraft:item.bucket.empty" } }
+    sound_named(w, l, p.center(), name, volume: 0.3)
+    var out = Writer.new()
+    out.pos(p)
+    out.varint(i32.wrap(id))
+    for who in players(w) {
+        if level_with(mut w, who) == l and feet_of(w, who).close_to(p.corner(), 10.0) { send_payload(w, who, "create:fluid_splash", out.bytes) }
+    }
+}
+
+// `BBHelper.encapsulate`.
+fn cover(w: mut World, i: usize, p: Pos) {
+    let (from, to) = w.fluids.reaches.at[i].area ?? (p, p)
+    w.fluids.reaches.at[i].area = some((Pos.new(from.x.min(p.x), from.y.min(p.y), from.z.min(p.z)), Pos.new(to.x.max(p.x), to.y.max(p.y), to.z.max(p.z))))
+}
+
+// `FluidDrainingBehaviour`
+
+// `canPullFluidsFrom`.
+fn pulls(s: u32) -> u8 {
+    if on(s, props.WATERLOGGED) { return PULLS_SOURCE }
+    if is_liquid(block_of(s)) { return if get(s, props.LEVEL) == 0 { PULLS_SOURCE } else { PULLS_FLOWING } }
+    return if fluid(s) != fluids.EMPTY and no_collision(s) { PULLS_SOURCE } else { PULLS_NONE }
+}
+
+// `checkValid`: whether there's a source where the hose hangs, or beside what flows there.
+fn check_valid(w: World, l: usize, own_pos: Pos, root: Pos) -> bool {
+    if root == own_pos { return false }
+    var p = root
+    for _ in 0..1000 {
+        let what = pulls(state(w, l, p))
+        if what != PULLS_FLOWING { return what == PULLS_SOURCE }
+        for d in 0..6 { if pulls(state(w, l, p.to(d))) == PULLS_SOURCE { return true } }
+        p = p.above()
+    }
+    return false
+}
+
+fn rebuild(w: mut World, be: Be, i: usize, root: Pos) {
+    reset(mut w, be, i)
+    w.fluids.reaches.at[i].root = some(root)
+    w.fluids.reaches.at[i].area = some((root, root))
+    if w.fluids.reaches.at[i].valid { w.fluids.reaches.at[i].frontier.push_last(start(root)) }
+}
+
+// The last of what was found is gone.
+fn ran_out(w: mut World, be: Be, i: usize) {
+    let (l, own_pos) = place_of(w, be)
+    let root = w.fluids.reaches.at[i].root ?? own_pos
+    w.fluids.reaches.at[i].valid = check_valid(w, l, own_pos, root)
+    reset(mut w, be, i)
+}
+
+/// `pullNext`: takes the next block of fluid up out of the world, or with `simulate` only says
+/// whether there's one.
+pub fn pull_next(w: mut World, be: Be, root: Pos, simulate: bool) -> bool {
+    let i = behaviour(w, be, BEHAVIOUR_FLUID_DRAIN) else return false
+    let l = w.bes[be].level
+    if not w.fluids.reaches.at[i].frontier.is_empty() { return false }
+    if w.fluids.reaches.at[i].root != some(root) {
+        rebuild(mut w, be, i, root)
+        return false
+    }
+    if w.fluids.reaches.at[i].acted {
+        w.fluids.reaches.at[i].acted = false
+        soft_reset(mut w, be, i, root)
+        return false
+    }
+    if w.fluids.reaches.at[i].area == none { w.fluids.reaches.at[i].area = some((root, root)) }
+    let some_left = not w.fluids.reaches.at[i].queue.is_empty()
+    if some_left and not w.fluids.reaches.at[i].valid {
+        rebuild(mut w, be, i, root)
+        return false
+    }
+    if some_left and not simulate and w.fluids.reaches.at[i].check_frontier.is_empty() and w.fluids.reaches.at[i].recheck == 0 {
+        let timer = validation_timer(w)
+        w.fluids.reaches.at[i].check_visited.clear()
+        w.fluids.reaches.at[i].check_known.clear()
+        w.fluids.reaches.at[i].check_frontier.push_last(start(root))
+        w.fluids.reaches.at[i].recheck = timer
+    }
+    if not simulate and w.fluids.reaches.at[i].infinite {
+        let id = w.fluids.reaches.at[i].fluid ?? fluids.EMPTY
+        award(mut w, be, "hose_pulley")
+        if id == fluids.LAVA { award(mut w, be, "hose_pulley_lava") }
+        splash(mut w, l, root, id, true)
+        return true
+    }
+    while not w.fluids.reaches.at[i].queue.is_empty() {
+        let p = w.fluids.reaches.at[i].queue[0].pos
+        let s = state(w, l, p)
+        var emptied = s
+        var id = fluids.EMPTY
+        if on(s, props.WATERLOGGED) {
+            emptied = with_flag(s, props.WATERLOGGED, false)
+            id = fluids.WATER
+        } else if is_liquid(block_of(s)) {
+            emptied = AIR
+            if get(s, props.LEVEL) != 0 {
+                cover(mut w, i, p)
+                _ = set_block(mut w, l, p, AIR, QUIET)
+                take_first(mut w, i)
+                if w.fluids.reaches.at[i].queue.is_empty() { ran_out(mut w, be, i) }
+                continue
+            }
+            id = fluid(s)
+        } else if fluid(s) != fluids.EMPTY and no_collision(s) {
+            emptied = AIR
+            id = fluid(s)
+        }
+        if w.fluids.reaches.at[i].fluid == none { w.fluids.reaches.at[i].fluid = some(id) }
+        if w.fluids.reaches.at[i].fluid != some(id) {
+            take_first(mut w, i)
+            if w.fluids.reaches.at[i].queue.is_empty() { ran_out(mut w, be, i) }
+            continue
+        }
+        if simulate { return true }
+        splash(mut w, l, p, id, true)
+        award(mut w, be, "hose_pulley")
+        _ = set_block(mut w, l, p, emptied, QUIET)
+        let above = state(w, l, p.above())
+        if not is_air(above) and fluid(above) == fluids.EMPTY and not can_stay(mut w, l, p.above(), above) { _ = set_block(mut w, l, p.above(), AIR, QUIET) }
+        cover(mut w, i, p)
+        take_first(mut w, i)
+        if w.fluids.reaches.at[i].queue.is_empty() { ran_out(mut w, be, i) } else if not w.fluids.reaches.at[i].known.contains(p) { reset(mut w, be, i) }
+        return true
+    }
+    if w.fluids.reaches.at[i].root != none and w.fluids.reaches.at[i].valid { rebuild(mut w, be, i, root) }
+    return false
+}
+
+// `softReset`.
+fn soft_reset(w: mut World, be: Be, i: usize, root: Pos) {
+    let timer = validation_timer(w)
+    w.fluids.reaches.at[i].queue.clear()
+    w.fluids.reaches.at[i].visited.clear()
+    w.fluids.reaches.at[i].infinite = false
+    w.fluids.reaches.at[i].recheck = timer
+    if w.fluids.reaches.at[i].fills { w.fluids.reaches.at[i].queue.push(start(root)) } else {
+        w.fluids.reaches.at[i].known.clear()
+        w.fluids.reaches.at[i].check_known.clear()
+        w.fluids.reaches.at[i].check_frontier.clear()
+        w.fluids.reaches.at[i].check_visited.clear()
+        w.fluids.reaches.at[i].frontier.push_last(start(root))
+    }
+    send(mut w, be)
+}
+
+/// `getDrainableFluid`: a bucket of what there is to take.
+pub fn drainable_fluid(w: mut World, be: Be, root: Pos) -> Fluid {
+    let i = behaviour(w, be, BEHAVIOUR_FLUID_DRAIN) else return NO_FLUID
+    let id = w.fluids.reaches.at[i].fluid else return NO_FLUID
+    if not w.fluids.reaches.at[i].frontier.is_empty() or not pull_next(mut w, be, root, true) { return NO_FLUID }
+    return Fluid.new(id, BUCKET)
+}
+
+fn tick_drain(w: mut World, be: Be, i: usize) {
+    let (l, own_pos) = place_of(w, be)
+    if let root = w.fluids.reaches.at[i].root { w.fluids.reaches.at[i].valid = check_valid(w, l, own_pos, root) }
+    if not w.fluids.reaches.at[i].frontier.is_empty() {
+        go_on(mut w, be, i)
+    } else if not w.fluids.reaches.at[i].check_frontier.is_empty() {
+        validate(mut w, be, i)
+    } else if w.fluids.reaches.at[i].recheck > 0 { w.fluids.reaches.at[i].recheck -= 1 }
+}
+
+// Whether a search went through as many blocks as count for endless.
+fn is_vast(w: World, visited: usize) -> bool { return i64.wrap(visited) >= i64(w.config.hose_pulley_block_threshold) }
+
+// `continueSearch`.
+fn go_on(w: mut World, be: Be, i: usize) {
+    let l = w.bes[be].level
+    let given = w.fluids.reaches.at[i].fluid
+    let (what, there) = search(mut w, l, i, given, false, false)
+    if there { w.fluids.reaches.at[i].fluid = what } else {
+        send(mut w, be)
+        w.fluids.reaches.at[i].frontier.clear()
+        w.fluids.reaches.at[i].visited.clear()
+    }
+    let id = w.fluids.reaches.at[i].fluid
+    if is_vast(w, w.fluids.reaches.at[i].visited.len()) and is_bottomless(mut w, id) and not w.fluids.reaches.at[i].queue.is_empty() {
+        w.fluids.reaches.at[i].infinite = true
+        let first = w.fluids.reaches.at[i].queue[0].pos
+        w.fluids.reaches.at[i].frontier.clear()
+        w.fluids.reaches.at[i].visited.clear()
+        w.fluids.reaches.at[i].queue.clear()
+        w.fluids.reaches.at[i].queue.push(start(first))
+        send(mut w, be)
+        return
+    }
+    if not w.fluids.reaches.at[i].frontier.is_empty() { return }
+    send(mut w, be)
+    w.fluids.reaches.at[i].visited.clear()
+}
+
+// `continueValidation`.
+fn validate(w: mut World, be: Be, i: usize) {
+    let l = w.bes[be].level
+    let given = w.fluids.reaches.at[i].fluid
+    let long = validation_timer(w) * 2
+    let (_, there) = search(mut w, l, i, given, true, false)
+    if not there {
+        w.fluids.reaches.at[i].check_frontier.clear()
+        w.fluids.reaches.at[i].check_visited.clear()
+        w.fluids.reaches.at[i].recheck = long
+        return
+    }
+    if is_vast(w, w.fluids.reaches.at[i].check_visited.len()) and is_bottomless(mut w, given) {
+        if not w.fluids.reaches.at[i].infinite { reset(mut w, be, i) }
+        w.fluids.reaches.at[i].check_frontier.clear()
+        w.fluids.reaches.at[i].recheck = long
+        return
+    }
+    if not w.fluids.reaches.at[i].check_frontier.is_empty() { return }
+    if w.fluids.reaches.at[i].infinite {
+        reset(mut w, be, i)
+        return
+    }
+    w.fluids.reaches.at[i].known = w.fluids.reaches.at[i].check_known.copy()
+    w.fluids.reaches.at[i].check_known.clear()
+    w.fluids.reaches.at[i].check_visited.clear()
+}
+
+// `FluidFillingBehaviour`
+
+fn tick_fill(w: mut World, be: Be, i: usize) {
+    if not w.fluids.reaches.at[i].check_frontier.is_empty() {
+        if let root = w.fluids.reaches.at[i].root {
+            let l = w.bes[be].level
+            let id = fluid(state(w, l, root))
+            if id != fluids.EMPTY { check_space(mut w, be, i, id) }
+        }
+    }
+    if w.fluids.reaches.at[i].recheck > 0 { w.fluids.reaches.at[i].recheck -= 1 }
+}
+
+// Its `continueValidation`: whether what it fills has no end.
+fn check_space(w: mut World, be: Be, i: usize, id: u32) {
+    let l = w.bes[be].level
+    let long = validation_timer(w) * 2
+    let (_, there) = search(mut w, l, i, some(id), true, true)
+    if not there {
+        w.fluids.reaches.at[i].check_frontier.clear()
+        w.fluids.reaches.at[i].check_visited.clear()
+        w.fluids.reaches.at[i].recheck = long
+        return
+    }
+    if w.config.hose_pulley_block_threshold != -1 and not w.config.fill_infinite and is_vast(w, w.fluids.reaches.at[i].check_visited.len()) {
+        if not w.fluids.reaches.at[i].infinite {
+            reset(mut w, be, i)
+            w.fluids.reaches.at[i].infinite = true
+            send(mut w, be)
+        }
+        w.fluids.reaches.at[i].check_frontier.clear()
+        w.fluids.reaches.at[i].recheck = long
+        return
+    }
+    if not w.fluids.reaches.at[i].check_frontier.is_empty() { return }
+    if w.fluids.reaches.at[i].infinite {
+        reset(mut w, be, i)
+        return
+    }
+    w.fluids.reaches.at[i].check_visited.clear()
+}
+
+/// `tryDeposit`: puts a block of a fluid down in the world, or with `simulate` only says whether
+/// there's room.
+pub fn try_deposit(w: mut World, be: Be, id: u32, root: Pos, simulate: bool) -> bool {
+    let i = behaviour(w, be, BEHAVIOUR_FLUID_FILL) else return false
+    let l = w.bes[be].level
+    if w.fluids.reaches.at[i].root != some(root) {
+        reset(mut w, be, i)
+        w.fluids.reaches.at[i].root = some(root)
+        w.fluids.reaches.at[i].queue.push(start(root))
+        w.fluids.reaches.at[i].area = some((root, root))
+        return false
+    }
+    if w.fluids.reaches.at[i].acted {
+        w.fluids.reaches.at[i].acted = false
+        soft_reset(mut w, be, i, root)
+        return false
+    }
+    if w.fluids.reaches.at[i].area == none { w.fluids.reaches.at[i].area = some((root, root)) }
+    if w.fluids.reaches.at[i].recheck == 0 {
+        w.fluids.reaches.at[i].check_frontier.clear()
+        w.fluids.reaches.at[i].check_visited.clear()
+        w.fluids.reaches.at[i].check_frontier.push_last(start(root))
+        soft_reset(mut w, be, i, root)
+    }
+    let range = f64(w.config.hose_pulley_range)
+    let most = w.config.hose_pulley_block_threshold
+    let fill_endless = w.config.fill_infinite
+    let dries = evaporates(mut w, l, id)
+    let sources = w.config.fluid_fill_place_fluid_source_blocks
+    if (not fill_endless and w.fluids.reaches.at[i].infinite) or dries or not sources {
+        if not dries and sources and fluid(state(w, l, root)) != id { return false }
+        if simulate { return true }
+        splash(mut w, l, root, id, false)
+        if dries { hiss(mut w, l, root) } else if not sources { award(mut w, be, "hose_pulley") }
+        return true
+    }
+    var success = false
+    for _ in 0..SEARCHED_PER_TICK {
+        if success or w.fluids.reaches.at[i].queue.is_empty() { break }
+        let e = w.fluids.reaches.at[i].queue[0]
+        let p = e.pos
+        if w.fluids.reaches.at[i].visited.contains(p) {
+            take_first(mut w, i)
+            continue
+        }
+        if not simulate { w.fluids.reaches.at[i].visited.insert(p) }
+        if most != -1 and is_vast(w, w.fluids.reaches.at[i].visited.len()) {
+            w.fluids.reaches.at[i].infinite = true
+            if not fill_endless {
+                w.fluids.reaches.at[i].visited.clear()
+                w.fluids.reaches.at[i].queue.clear()
+                return false
+            }
+        }
+        let s = state(w, l, p)
+        let space = space_in(mut w, s, id)
+        if space == SPACE_BLOCKING { continue }
+        if space == SPACE_FILLABLE {
+            if simulate { return true }
+            success = true
+            splash(mut w, l, p, id, false)
+            put_down(mut w, l, p, s, id)
+            cover(mut w, i, p)
+        }
+        w.fluids.reaches.at[i].visited.insert(p)
+        take_first(mut w, i)
+        for side in 0..6 {
+            if side == UP { continue }
+            let next = p.to(side)
+            if w.fluids.reaches.at[i].visited.contains(next) { continue }
+            let far = next.distance_squared(root)
+            if far > range * range { continue }
+            let there = state(w, l, next)
+            if space_in(mut w, there, id) != SPACE_BLOCKING { queue_up(mut w, i, Spread { pos: next, distance: e.distance + 1, far: far }) }
+        }
+    }
+    if success { award(mut w, be, "hose_pulley") }
+    return success
+}
+
+// Fills one place. It's not to flow till the hose is done, so its block isn't told that it's placed.
+fn put_down(w: mut World, l: usize, p: Pos, s: u32, id: u32) {
+    if has(s, props.WATERLOGGED) and id == fluids.WATER {
+        let now = with_flag(s, props.WATERLOGGED, true)
+        _ = set_block(mut w, l, p, if has(s, props.LIT) { with(now, props.LIT, 0) } else { now }, QUIET)
+        return
+    }
+    if not is_air(s) and not is_liquid(block_of(s)) { for one in drops(mut w, l, p, s) { pop(mut w, l, p, one) } }
+    _ = set_block(mut w, l, p, liquid(id), QUIET | BLOCK_UPDATE_SKIP_ON_PLACE)
+    if id != fluids.LAVA { return }
+    // Lava that's put down beside water turns to stone all the same.
+    for d in 1..6 {
+        if fluid(state(w, l, p.to(d))) == fluids.WATER {
+            update_one(mut w, l, p, liquid(id))
+            return
+        }
+    }
+}
+
+// `getAtPos`.
+fn space_in(w: mut World, s: u32, id: u32) -> u8 {
+    if has(s, props.WATERLOGGED) {
+        if id != fluids.WATER { return SPACE_BLOCKING }
+        return if on(s, props.WATERLOGGED) { SPACE_FILLED } else { SPACE_FILLABLE }
+    }
+    let there = fluid(s)
+    if is_liquid(block_of(s)) {
+        if get(s, props.LEVEL) != 0 { return SPACE_FILLABLE }
+        return if there == id { SPACE_FILLED } else { SPACE_BLOCKING }
+    }
+    if there != fluids.EMPTY and no_collision(s) { return if there == id { SPACE_FILLED } else { SPACE_BLOCKING } }
+    return if block_in_tag(mut w, block_of(s), "minecraft:washed_away_by_fluids") { SPACE_FILLABLE } else { SPACE_BLOCKING }
+}
+
+fn write(w: World, _be: Be, i: usize, n: mut Nbt, _client: bool) {
+    if w.fluids.reaches.at[i].infinite { n.put_bool("Infinite", true) }
+    if let p = w.fluids.reaches.at[i].root { n.put_pos("LastPos", p) }
+    if let (from, to) = w.fluids.reaches.at[i].area {
+        n.put_pos("AffectedAreaFrom", from)
+        n.put_pos("AffectedAreaTo", to)
+    }
+}
+
+fn read(w: mut World, _be: Be, i: usize, n: Nbt, client: bool) {
+    w.fluids.reaches.at[i].infinite = n.bool("Infinite")
+    w.fluids.reaches.at[i].root = n.find_pos("LastPos")
+    if let from = n.find_pos("AffectedAreaFrom") { if let to = n.find_pos("AffectedAreaTo") { w.fluids.reaches.at[i].area = some((from, to)) } }
+    if client or w.fluids.reaches.at[i].fills or w.fluids.reaches.at[i].area == none { return }
+    if let root = w.fluids.reaches.at[i].root { w.fluids.reaches.at[i].frontier.push_last(start(root)) }
+}

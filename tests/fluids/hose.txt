@@ -1,0 +1,61 @@
+# A hose pulley lets its hose down into a pool and pumps it out, and another fills a basin.
+forceload add -16 -16 16 16
+tick 20
+fill -2 78 -2 2 80 2 minecraft:glass
+fill -1 79 -1 1 80 1 minecraft:water
+setblock 0 84 0 create:hose_pulley[facing=south]
+setblock -1 84 0 create:creative_motor[facing=east]
+tick 200
+data get block 0 84 0
+expect Speed: 16.0f
+expect Value: 5.0f
+# The pump runs at 16 RPM: a bucket each 125 ticks.
+setblock 1 84 0 create:mechanical_pump[facing=east]
+setblock 2 84 0 create:fluid_tank
+setblock 1 85 0 create:cogwheel[axis=x]
+setblock 0 85 0 create:creative_motor[facing=east]
+tick 400
+data get block 2 84 0
+expect minecraft:water
+execute if block 0 79 0 minecraft:water[level=0]
+expect Test passed
+data get block 0 84 0
+expect LastPos: [I; 0, 79, 0]
+expect Infinite: 0b
+# From the top and from far away first.
+execute if block 0 80 0 minecraft:water
+expect Test passed
+fill -1 80 -1 1 80 1 minecraft:glass replace minecraft:air
+expect Successfully filled
+fill -1 79 -1 1 79 1 minecraft:glass replace minecraft:air
+expect No blocks were filled
+# The other way: water without end goes into an empty basin.
+fill -2 78 6 2 80 10 minecraft:glass
+fill -1 79 7 1 80 9 minecraft:air
+fill 3 83 7 6 85 10 minecraft:glass
+fill 4 84 8 5 84 9 minecraft:water
+setblock 0 84 8 create:hose_pulley[facing=south]
+setblock -1 84 8 create:creative_motor[facing=east]
+setblock 3 84 8 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 2 84 8 create:mechanical_pump[facing=west]
+setblock 1 84 8 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 2 85 8 create:cogwheel[axis=x]
+setblock 1 85 8 create:creative_motor[facing=east]
+tick 700
+execute if block 0 79 8 minecraft:water[level=0]
+expect Test passed
+fill -1 80 7 1 80 9 minecraft:glass replace minecraft:water
+expect No blocks were filled
+fill -1 79 7 1 79 9 minecraft:glass replace minecraft:water[level=0]
+expect Successfully filled
+execute if block 4 84 8 minecraft:water[level=0]
+expect Test passed
+# Its shaft turns the other way: the hose comes up again.
+setblock -1 84 0 create:cogwheel[axis=x]
+setblock -1 85 0 create:cogwheel[axis=x]
+setblock -2 85 0 create:creative_motor[facing=east]
+tick 200
+data get block 0 84 0
+expect Speed: -16.0f
+expect Value: 0.0f
+expect minecraft:water

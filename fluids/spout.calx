@@ -1,0 +1,244 @@
+/// The spout, `SpoutBlock`: fills items on belts and depots two blocks below it, and blocks there.
+module fluids.spout
+
+import core.awards.{award}
+import core.effects.{sound_at}
+import core.level.{be_at, notify, set_block, state}
+import core.nbt.{Nbt}
+import core.pos.{DOWN, Pos}
+import core.recipes.{RECIPE_FILLING, junk, recipes_for, takes_fluid}
+import core.smart_tanks.{add_tanks, set_tank, smart}
+import core.sounds
+import core.state.{block_of, default_state, get, has, with}
+import core.tanks.{fluid_in}
+import core.transported.{FAN_NONE, WORK_HOLD, WORK_PASS, another, becomes, work_on}
+import core.types.{BEHAVIOUR_TANK, BUCKET, Be, EMPTY, Fluid, Stack}
+import core.world.{BeltWorkClass, BlockClass, KindClass, Tanks, Transported, Use, World}
+import data.fluids.{Spout}
+import fluids.items.{can_fill, filled, needed_for}
+import fluids.tank.{TANKS_NONE, signal_for}
+import gen.blocks
+import gen.fluids
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+
+const FILLING_TIME: i32 = 20
+/// When it's done.
+const DONE: i32 = 5
+
+/// `AllBlockSpoutingBehaviours`.
+const SPOUTS_NOTHING: u32 = 0
+const SPOUTS_MUD: u32 = 1
+const SPOUTS_FARMLAND: u32 = 2
+const SPOUTS_WATER_CAULDRON: u32 = 3
+const SPOUTS_CAULDRON: u32 = 4
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.SPOUT)] = BlockClass { placement: some(place), wrenchable: true, analog: some(fullness) }
+    w.kinds[usize(ids.BLOCK_ENTITY_SPOUT)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        write: some(write),
+        read: some(read),
+        fluids: some(tanks_of),
+        belt_work: some(BeltWorkClass { enters: item_enters, held: item_held }),
+    }
+}
+
+fn place(w: mut World, _u: Use) -> u32 {
+    w.same()
+    return default_state(blocks.SPOUT)
+}
+
+/// `ComparatorUtil.levelOfSmartFluidTank`.
+pub fn fullness(w: mut World, l: usize, p: Pos, _s: u32) -> i32 {
+    let be = be_at(w, l, p) else return 0
+    let tanks = smart(w, be)
+    let Tanks.Own(i) = tanks else return 0
+    return signal_for(f64(fluid_in(mut w, tanks).amount) / f64(w.tanks.at[i].capacity))
+}
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.fluids.spouts.add(Spout {})
+    add_tanks(mut w, be, BEHAVIOUR_TANK, 1, BUCKET)
+}
+
+fn free(w: mut World, i: usize) { w.fluids.spouts.give_back(i) }
+
+// Pipes get at it from anywhere but below.
+fn tanks_of(w: mut World, be: Be, side: i32) -> Tanks {
+    w.same()
+    return if side == DOWN { Tanks.Made(TANKS_NONE, be, 0) } else { smart(w, be) }
+}
+
+fn inside(w: mut World, be: Be) -> Fluid {
+    let tanks = smart(w, be)
+    return fluid_in(mut w, tanks)
+}
+
+// `FillingBySpout`
+
+fn filling(w: World, s: Stack, f: Fluid) -> usize? {
+    for i in recipes_for(w, RECIPE_FILLING, s) {
+        if not w.recipes.all[i].fluids.is_empty() and takes_fluid(w, w.recipes.all[i].fluids[0], f) { return some(i) }
+    }
+    return none
+}
+
+/// `canItemBeFilled`.
+pub fn takes_filling(w: World, s: Stack) -> bool { return not recipes_for(w, RECIPE_FILLING, s).is_empty() or can_fill(s) }
+
+/// `getRequiredAmountForItem`: -1 where the fluid is nothing for it.
+pub fn required(w: World, s: Stack, f: Fluid) -> i32 {
+    if let i = filling(w, s, f) { return w.recipes.all[i].fluids[0].amount }
+    return needed_for(s, f)
+}
+
+/// `fillItem`: one of a stack filled, and how much that took. Nothing comes of it where that's 0.
+pub fn fill_one(w: mut World, amount: i32, s: Stack, f: Fluid) -> (Stack, i32) {
+    if let i = filling(w, s, f) {
+        let used = w.recipes.all[i].fluids[0].amount
+        if let instead = junk(mut w, s) { return (instead, used) }
+        return (if w.recipes.all[i].results.is_empty() { EMPTY } else { w.recipes.all[i].results[0].stack }, used)
+    }
+    let out = filled(mut w, amount, s, f)
+    return (out, if out.is_empty() { 0 } else { amount })
+}
+
+// `BeltProcessingBehaviour`
+
+fn item_enters(w: mut World, be: Be, t: mut Transported, _on: Be) -> i32 {
+    let s = t.stack
+    t.stack = s
+    if not takes_filling(w, s) { return WORK_PASS }
+    let fluid = inside(mut w, be)
+    return if not fluid.is_empty() and required(w, s, fluid) == -1 { WORK_PASS } else { WORK_HOLD }
+}
+
+fn item_held(w: mut World, be: Be, t: mut Transported, on: Be) -> i32 {
+    let i = w.bes[be].data
+    let ticks = w.fluids.spouts.at[i].ticks
+    if ticks != -1 and ticks != DONE { return WORK_HOLD }
+    let s = t.stack
+    if not takes_filling(w, s) { return WORK_PASS }
+    let fluid = inside(mut w, be)
+    if fluid.is_empty() { return WORK_HOLD }
+    let amount = required(w, s, fluid)
+    if amount <= 0 { return WORK_PASS }
+    if amount > fluid.amount { return WORK_HOLD }
+    let p = w.bes[be].pos
+    let l = w.bes[be].level
+    if ticks == -1 {
+        w.fluids.spouts.at[i].ticks = FILLING_TIME
+        notify(mut w, be)
+        let pitch = 0.9 + 0.2 * w.random_f32()
+        sound_at(w, l, p, sounds.SPOUTING, 0.75, pitch)
+        return WORK_HOLD
+    }
+    let (out, used) = fill_one(mut w, amount, s, fluid)
+    if used > 0 { t.stack = s.less(1) }
+    if not out.is_empty() {
+        t.fan = FAN_NONE
+        t.fan_time = 0
+        let made = another(mut w, t, out)
+        let held: Transported? = if t.stack.is_empty() { none } else { some(another(mut w, t, t.stack)) }
+        work_on(mut w, on, t, becomes([made], held))
+    }
+    award(mut w, be, "spout")
+    if eats(w, be) {
+        if out.is(items.CHOCOLATE_GLAZED_BERRIES) { w.fluids.spouts.at[i].chocolate_berries = true }
+        if out.is(items.HONEYED_APPLE) { w.fluids.spouts.at[i].honey_apple = true }
+        if out.is(items.SWEET_ROLL) { w.fluids.spouts.at[i].sweet_roll = true }
+        let v = w.fluids.spouts.at[i]
+        if v.chocolate_berries and v.honey_apple and v.sweet_roll { award(mut w, be, "foods") }
+    }
+    set_tank(mut w, be, BEHAVIOUR_TANK, 0, fluid.of_amount(fluid.amount - used))
+    w.fluids.spouts.at[i].splash = true
+    notify(mut w, be)
+    return WORK_HOLD
+}
+
+// `trackFoods`.
+fn eats(w: World, be: Be) -> bool { return not w.bes[be].owner.is_nil() }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    // Clients were told of it.
+    if w.fluids.spouts.at[i].splash and not w.bes[be].stale { w.fluids.spouts.at[i].splash = false }
+    let ticks = w.fluids.spouts.at[i].ticks
+    let l = w.bes[be].level
+    let below = w.bes[be].pos.offset(0, -2, 0)
+    let fluid = inside(mut w, be)
+    if ticks == -1 and not fluid.is_empty() {
+        let what = spouts_on(state(w, l, below))
+        if what != SPOUTS_NOTHING and fill_block(mut w, l, below, what, fluid, false) > 0 {
+            w.fluids.spouts.at[i].ticks = FILLING_TIME
+            w.fluids.spouts.at[i].custom = what
+            notify(mut w, be)
+        }
+    }
+    if w.fluids.spouts.at[i].ticks < 0 { return }
+    w.fluids.spouts.at[i].ticks -= 1
+    let custom = w.fluids.spouts.at[i].custom
+    if w.fluids.spouts.at[i].ticks != DONE or custom == SPOUTS_NOTHING { return }
+    let used = fill_block(mut w, l, below, custom, fluid, true)
+    if not w.bes.contains(be) { return }
+    w.fluids.spouts.at[i].custom = SPOUTS_NOTHING
+    if used <= 0 { return }
+    set_tank(mut w, be, BEHAVIOUR_TANK, 0, fluid.of_amount(fluid.amount - used))
+    w.fluids.spouts.at[i].splash = true
+    notify(mut w, be)
+}
+
+// `BlockSpoutingBehaviour`
+
+fn spouts_on(s: u32) -> u32 {
+    let b = block_of(s)
+    if b == vanilla_blocks.DIRT or b == vanilla_blocks.COARSE_DIRT or b == vanilla_blocks.ROOTED_DIRT { return SPOUTS_MUD }
+    if b == vanilla_blocks.FARMLAND { return SPOUTS_FARMLAND }
+    if b == vanilla_blocks.WATER_CAULDRON { return SPOUTS_WATER_CAULDRON }
+    return if b == vanilla_blocks.CAULDRON { SPOUTS_CAULDRON } else { SPOUTS_NOTHING }
+}
+
+// `fillBlock`: how much of what's there goes into the block, and with `really` it does.
+fn fill_block(w: mut World, l: usize, p: Pos, what: u32, f: Fluid, really: bool) -> i32 {
+    if what == SPOUTS_CAULDRON {
+        let (amount, full) = if f.id == fluids.WATER { (BUCKET / 3, vanilla_blocks.WATER_CAULDRON) } else if f.id == fluids.LAVA { (BUCKET, vanilla_blocks.LAVA_CAULDRON) } else { return 0 }
+        if f.amount < amount { return 0 }
+        if really { _ = set_block(mut w, l, p, default_state(full)) }
+        return amount
+    }
+    let amount = if what == SPOUTS_MUD { BUCKET / 4 } else if what == SPOUTS_FARMLAND { BUCKET / 10 } else { BUCKET / 3 }
+    if f.amount < amount or f.id != fluids.WATER { return 0 }
+    if what == SPOUTS_MUD {
+        if really { _ = set_block(mut w, l, p, default_state(vanilla_blocks.MUD)) }
+        return amount
+    }
+    let (prop, most) = if what == SPOUTS_FARMLAND { (props.MOISTURE, 7) } else { (props.LEVEL, 3) }
+    let s = state(w, l, p)
+    if not has(s, prop) or get(s, prop) >= most { return 0 }
+    if really { _ = set_block(mut w, l, p, with(s, prop, get(s, prop) + 1)) }
+    return amount
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let v = w.fluids.spouts.at[w.bes[be].data]
+    n.put_i32("ProcessingTicks", v.ticks)
+    if v.splash and client { n.put_bool("Splash", true) }
+    if not eats(w, be) { return }
+    if v.chocolate_berries { n.put_bool("ChocolateBerries", true) }
+    if v.honey_apple { n.put_bool("HoneyApple", true) }
+    if v.sweet_roll { n.put_bool("SweetRoll", true) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let i = w.bes[be].data
+    w.fluids.spouts.at[i].ticks = n.i32("ProcessingTicks")
+    w.fluids.spouts.at[i].chocolate_berries = n.bool("ChocolateBerries")
+    w.fluids.spouts.at[i].honey_apple = n.bool("HoneyApple")
+    w.fluids.spouts.at[i].sweet_roll = n.bool("SweetRoll")
+}

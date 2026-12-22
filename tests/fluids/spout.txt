@@ -1,0 +1,63 @@
+# A spout that a pump fills turns dirt to mud, wets farmland and fills cauldrons below it, and fills bottles and buckets on a depot.
+forceload add -16 -16 16 16
+tick 20
+fill -8 76 -8 8 77 8 minecraft:stone
+# Water without end, a pump, and the spout at the end of a pipe.
+fill 3 81 -1 6 83 2 minecraft:glass
+fill 4 82 0 5 82 1 minecraft:water
+setblock 3 82 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 2 82 0 create:mechanical_pump[facing=west]
+setblock 1 82 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 2 83 1 create:large_cogwheel[axis=x]
+setblock 3 83 1 create:creative_motor[facing=west]
+setblock 0 82 0 create:spout
+setblock 0 80 0 minecraft:dirt
+setblock 0 81 1 minecraft:stone
+setblock 0 82 1 minecraft:comparator[facing=north]
+tick 80
+execute if block 0 80 0 minecraft:mud
+expect Test passed
+setblock 0 80 0 minecraft:farmland[moisture=0]
+tick 200
+execute if block 0 80 0 minecraft:farmland[moisture=7]
+expect Test passed
+setblock 0 80 0 minecraft:cauldron
+tick 200
+execute if block 0 80 0 minecraft:water_cauldron[level=3]
+expect Test passed
+# Full now, a comparator reads all of it.
+setblock 0 80 0 minecraft:air
+tick 130
+data get block 0 82 0
+expect TankContent: {amount: 81000, id: "minecraft:water"}
+expect ProcessingTicks: -1
+data get block 0 82 1
+expect OutputSignal: 15
+execute if block 4 82 0 minecraft:water[level=0]
+expect Test passed
+# Items on a depot that a hopper beside it fills.
+setblock 0 80 0 create:depot
+setblock 1 80 0 minecraft:hopper[facing=west]{Items:[{Slot:0b,id:"minecraft:glass_bottle",count:1}]}
+tick 80
+data get block 0 80 0
+expect id: "minecraft:potion"
+expect potion: "minecraft:water"
+setblock 0 80 0 minecraft:air
+setblock 1 80 0 minecraft:air
+setblock 0 80 0 create:depot
+setblock 1 80 0 minecraft:hopper[facing=west]{Items:[{Slot:0b,id:"minecraft:bucket",count:1}]}
+tick 200
+data get block 0 80 0
+expect id: "minecraft:water_bucket"
+data get block 0 82 0
+expect-not Splash
+# A stick is no use to it.
+setblock 0 80 0 minecraft:air
+setblock 1 80 0 minecraft:air
+setblock 0 80 0 create:depot
+setblock 1 80 0 minecraft:hopper[facing=west]{Items:[{Slot:0b,id:"minecraft:stick",count:1}]}
+tick 60
+data get block 0 80 0
+expect id: "minecraft:stick"
+data get block 0 82 0
+expect ProcessingTicks: -1

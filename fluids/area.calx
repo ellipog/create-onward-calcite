@@ -2,14 +2,18 @@
 module fluids.area
 
 import core.world.{World}
+import fluids.drain
+import fluids.hose
 import fluids.items
 import fluids.pipe_blocks
 import fluids.pipes
 import fluids.pump
+import fluids.spout
 import fluids.steam
 import fluids.tank
 import fluids.valve
 import fluids.whistle
+import fluids.world_fluids
 
 pub fn register(w: mut World) {
     items.register(mut w)
@@ -20,4 +24,8 @@ pub fn register(w: mut World) {
     tank.register(mut w)
     steam.register(mut w)
     whistle.register(mut w)
+    spout.register(mut w)
+    drain.register(mut w)
+    world_fluids.register(mut w)
+    hose.register(mut w)
 }

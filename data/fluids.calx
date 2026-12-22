@@ -3,7 +3,7 @@ module data.fluids
 
 import core.lerp.{Lerped}
 import core.pos.{Pos}
-import core.types.{Fluid, NO_FLUID, Slab, Stack}
+import core.types.{Fluid, NO_FLUID, Slab, Transported}
 
 /// `FluidTransportBehaviour.UpdatePhase`.
 pub const PHASE_WAIT: u8 = 0
@@ -155,12 +155,56 @@ pub struct PoweredShaft {
     pub block: u32 = 0
 }
 
-/// A stack that's in an item drain is a `Transported`; its place here says the rest.
+/// `ItemDrainBlockEntity`.
 pub struct Drain {
     pub ticks: i32 = 0
-    /// What clients are shown being drained.
+    /// `heldItem`, and the fluid it holds, `getProcessedFluid`.
+    pub held: Transported? = none
     pub shown: Fluid = NO_FLUID
-    pub held: Stack? = none
+}
+
+/// `FluidManipulationBehaviour.BlockPosEntry`.
+pub struct Spread {
+    pub pos: Pos
+    /// Blocks from where the search began, and the square of how far that is.
+    pub distance: i32
+    pub far: f64
+}
+
+/// `FluidDrainingBehaviour`, or with `fills` `FluidFillingBehaviour`: fluids in the world being
+/// taken up or put down.
+pub struct Reach {
+    pub fills: bool
+    /// `affectedArea`, its corners.
+    pub area: (Pos, Pos)? = none
+    pub root: Pos? = none
+    pub infinite: bool = false
+    /// `counterpartActed`.
+    pub acted: bool = false
+    /// `revalidateIn`.
+    pub recheck: i32
+    pub frontier: Deque<Spread>
+    pub visited: Set<Pos>
+    /// `queue`, a heap.
+    pub queue: List<Spread>
+    /// `fluid`, `isValid` and `validationSet`.
+    pub fluid: u32? = none
+    pub valid: bool = false
+    pub known: Set<Pos>
+    /// `validationFrontier`, `validationVisited` and `newValidationSet`; as it fills, the first two
+    /// are those of `infinityCheck`.
+    pub check_frontier: Deque<Spread>
+    pub check_visited: Set<Pos>
+    pub check_known: Set<Pos>
+}
+
+/// `HosePulleyBlockEntity` and its `HosePulleyFluidHandler`.
+pub struct Hose {
+    pub offset: Lerped
+    pub moving: bool = true
+    pub fluid: Fluid = NO_FLUID
+    /// `previousAmount`.
+    pub before: i32 = 0
 }
 
 pub struct Fluids {
@@ -171,6 +215,10 @@ pub struct Fluids {
     pub vessels: Slab<Vessel>
     pub whistles: Slab<Whistle>
     pub shafts: Slab<PoweredShaft>
+    pub spouts: Slab<Spout>
+    pub drains: Slab<Drain>
+    pub reaches: Slab<Reach>
+    pub hoses: Slab<Hose>
 }
 
 impl Fluids {
@@ -183,6 +231,10 @@ impl Fluids {
             vessels: Slab<Vessel>.new(),
             whistles: Slab<Whistle>.new(),
             shafts: Slab<PoweredShaft>.new(),
+            spouts: Slab<Spout>.new(),
+            drains: Slab<Drain>.new(),
+            reaches: Slab<Reach>.new(),
+            hoses: Slab<Hose>.new(),
         }
     }
 }
