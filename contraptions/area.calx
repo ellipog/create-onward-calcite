@@ -8,6 +8,7 @@ import contraptions.cart_items
 import contraptions.carts
 import contraptions.chassis
 import contraptions.column
+import contraptions.controls
 import contraptions.elevator
 import contraptions.entity
 import contraptions.gantry
@@ -50,4 +51,5 @@ pub fn register(w: mut World) {
     harvester.register(mut w)
     roller.register(mut w)
     interfaces.register(mut w)
+    controls.register(mut w)
 }
