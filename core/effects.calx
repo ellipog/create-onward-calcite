@@ -155,6 +155,9 @@ pub fn clip(w: World, l: usize, from: Vec3, to: Vec3, blocks: u32 = LIVE_CLIP_CO
     if l >= VIRTUAL { return missed }
     return match w.ctx.live_clip(host(w, l), host_vec(from), host_vec(to), blocks, fluids) {
         ok(hit) => hit,
-        err(_) => missed,
+        err(e) => {
+            w.failed("live_clip", e)
+            missed
+        },
     }
 }

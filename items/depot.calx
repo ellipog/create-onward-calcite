@@ -23,7 +23,7 @@ import gen.items
 import items.funnel_states.{funnel_facing}
 import std.nbt.{Tag}
 
-const OUTPUTS: usize = 8
+pub const OUTPUTS: usize = 8
 /// The rows of `w.inv_kinds` for `DepotOutputHandler` and `DepotItemHandler`.
 const KIND_OUTPUTS: u32 = 100
 const KIND_ITEMS: u32 = 101

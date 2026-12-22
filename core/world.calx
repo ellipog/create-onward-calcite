@@ -205,6 +205,10 @@ pub struct EntityClass {
     /// `hurtServer`: level, entity, the damage type's ID, how much, who's behind it. True where it
     /// was hurt.
     pub hurt: (fn(mut World, usize, u64, String, f32, u64) -> bool)? = none
+    /// What clients that know the type get after what `add_entity` has, and the channel of that
+    /// payload, `getAddEntityPacket`.
+    pub shown: (fn(mut World, usize, u64) -> List<u8>)? = none
+    pub channel: str = ""
 }
 
 /// What a menu of the mod's a player has open is told: the player, the slot or button, the mouse

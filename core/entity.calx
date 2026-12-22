@@ -37,6 +37,9 @@ pub const SPECTATOR: u32 = 65536
 pub const FIREPROOF: u32 = 131072
 pub const IGNORES_PISTONS: u32 = 262144
 
+/// `LIVE_FIELD_GLIDING`: flying with an elytra, `setSharedFlag(7)`.
+pub const GLIDING: u32 = 64
+
 /// A registry entry's handle by its number.
 pub fn entry(w: World, registry: u32, number: u32) -> RegistryEntry { return RegistryEntry { raw: w.handles[usize(registry)] | u64(number) } }
 

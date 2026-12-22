@@ -1,0 +1,90 @@
+# An ejector throws what's on it five blocks north into a depot, once there's enough of it, it's wound
+# up and has no signal, and not while the depot is full.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:weighted_ejector[facing=north]
+setblock 0 80 -5 create:depot
+setblock 0 81 0 create:chute
+tick 2
+data get block 0 80 0
+expect HorizontalDistance: 1
+expect VerticalDistance: 0
+expect State: "retracting"
+data merge block 0 80 0 {HorizontalDistance:5,ScrollValue:4}
+tick 2
+setblock 1 80 0 create:creative_motor[facing=west]
+tick 60
+data get block 0 80 0
+expect State: "retracting"
+expect Speed: -16.0f
+tick 40
+data get block 0 80 0
+expect State: "charged"
+expect HorizontalDistance: 5
+data merge block 0 81 0 {Item:{id:"minecraft:iron_ingot",count:3},ItemPosition:0.5f}
+tick 40
+data get block 0 80 0
+expect State: "charged"
+expect iron_ingot
+# One more, and off they go.
+data merge block 0 81 0 {Item:{id:"minecraft:iron_ingot",count:1},ItemPosition:0.5f}
+tick 32
+data get block 0 80 0
+expect-not iron_ingot
+tick 100
+data get block 0 80 -5
+expect iron_ingot
+expect count: 4
+data get block 0 80 0
+expect State: "charged"
+expect-not EarlyTarget
+# The depot has something, so it waits till that's gone.
+data merge block 0 81 0 {Item:{id:"minecraft:gold_ingot",count:4},ItemPosition:0.5f}
+tick 40
+data get block 0 80 0
+expect gold_ingot
+# With a signal it waits too.
+setblock 0 80 1 minecraft:redstone_block
+setblock 0 80 -5 minecraft:air
+setblock 0 80 -5 create:depot
+tick 20
+data get block 0 80 0
+expect Powered: 1b
+expect gold_ingot
+setblock 0 80 1 minecraft:air
+tick 60
+data get block 0 80 -5
+expect gold_ingot
+# A wall in the way: it falls there, and the ejector remembers the block it hit.
+setblock 0 80 -5 minecraft:air
+fill -1 79 -3 1 86 -3 minecraft:stone
+tick 100
+data merge block 0 81 0 {Item:{id:"minecraft:coal",count:4},ItemPosition:0.5f}
+tick 40
+data get block 0 80 0
+expect EarlyTargetPos
+expect -3]
+expect-not coal
+execute positioned 0 80 -2 run data get entity @e[type=item,distance=..3,limit=1,sort=nearest] Item
+expect coal
+# A belt funnel on top of it, that way, takes it instead.
+setblock 4 80 0 create:weighted_ejector[facing=north]
+setblock 4 81 -1 create:item_vault[axis=x]
+setblock 4 81 0 create:andesite_belt_funnel[facing=south,shape=pulling]
+setblock 5 80 0 create:creative_motor[facing=west]
+tick 40
+data merge block 4 80 0 {HeldItem:{Item:{id:"minecraft:flint",count:2},Pos:0.5f,PrevPos:0.5f}}
+tick 40
+data get block 4 81 -1 Inventory
+expect flint
+data get block 4 80 0
+expect-not flint
+# A mob on it is thrown.
+fill -1 79 -3 1 86 -3 minecraft:air
+setblock 0 81 0 minecraft:air
+fill -2 79 -8 2 79 -3 minecraft:stone
+tick 100
+summon minecraft:pig 0.5 80.9 0.5
+tick 60
+execute positioned 0.5 80 -4.5 if entity @e[type=minecraft:pig,distance=..4]
+expect Test passed

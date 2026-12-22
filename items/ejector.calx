@@ -1,0 +1,553 @@
+/// The weighted ejector: `EjectorBlock`, `EjectorItem`, `EjectorBlockEntity`, the items it has thrown,
+/// `EjectorItemEntity`, and its packets.
+module items.ejector
+
+import calcite.{LIVE_FIELD_ON_GROUND, SOUND_SOURCE_BLOCKS}
+import core.assist.{with_water}
+import core.awards.{award_player}
+import core.bytes.{Reader, Writer}
+import core.effects.{clip, conditions, sound_named}
+import core.entity.{GLIDING, IGNORES_PISTONS, IS_ITEM, IS_PLAYER, ON_GROUND, SNEAKING, entities_in, entity, feet, is, item_in, keep, kept, kind, put_at, remove, scatter, set_field, set_item, set_motion, spawn, spawn_item}
+import core.lerp.{CHASE_EXP}
+import core.level.{alive, be_at, be_of, behaviour, changed, loaded, notify, place_of, powered, schedule, send, set_block, state}
+import core.nbt.{Nbt}
+import core.placing.{place_item}
+import core.player.{body, held, level_with, send_payload, sneaking}
+import core.pos.{Aabb, Pos, UP, Vec3, axis_of, clockwise, opposite}
+import core.stack.{load, save}
+import core.state.{default_state, get, is as is_block, on, with}
+import core.transported.{belt_insert_stack, takes_belts, to_belt_funnel}
+import core.types.{BEHAVIOUR_DEPOT, Be, EMPTY, Stack}
+import core.values.{add_scroll, configured, scroll}
+import core.world.{BlockClass, DepotClass, EntityClass, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.items.{Ejector, Launcher, Thrown}
+import gen.blocks
+import gen.entity_types
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import items.depot.{OUTPUTS, create_depot, depot_input, depot_items, depot_transported, fullness, landed, lying, present, set_lying, use_depot}
+import items.funnel_states.{funnel_facing}
+import items.launcher.{aimed, aimed_within, flight_motion, flight_place, load_launcher, save_launcher, thrown_motion}
+import kinetics.blocks.{heading_state, mirror, turn}
+import kinetics.network.{speed}
+
+/// `EjectorBlockEntity.State`.
+const CHARGED: u8 = 0
+const LAUNCHING: u8 = 1
+const RETRACTING: u8 = 2
+const STATES: [str; 3] = ["charged", "launching", "retracting"]
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.WEIGHTED_EJECTOR)] = BlockClass {
+        placement: some(place),
+        placed_by: some(ask_target),
+        neighbor: some(around_changed),
+        use_item: some(use_item_on),
+        land: some(stepped_on),
+        analog: some(fullness),
+        wrenchable: true,
+        axis: some(shaft_axis),
+        shaft: some(shaft_at),
+        turned: some(turn),
+        mirrored: some(mirror),
+        impact: 2.0,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_WEIGHTED_EJECTOR)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        ready: some(look_at_signal),
+        tick: some(tick),
+        write: some(write),
+        read: some(read),
+        safe: some(write_target),
+        items: some(depot_items),
+        belt_input: some(depot_input()),
+        transported: some(depot_transported()),
+        depot: some(DepotClass { most: some(scroll), open: some(is_charged), pulls: some(may_pull), merges: true }),
+    }
+    w.items[usize(items.WEIGHTED_EJECTOR)].use_on = some(use_ejector)
+    w.hooks.attack_block.push(keeps_block)
+    w.entities[usize(entity_types.EJECTOR_ITEM)] = EntityClass { loaded: some(thrown_loaded), unloaded: some(thrown_unloaded), tick: some(fly), shown: some(thrown_shown), channel: "create:ejector_item_spawn" }
+    w.packets.insert("create:trigger_ejector", trigger_packet)
+    w.packets.insert("create:place_ejector", target_packet)
+    w.packets.insert("create:ejector_elytra", elytra_packet)
+    w.packets.insert("create:ejector_award", award_packet)
+}
+
+// The block and its item
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, heading_state(u, default_state(blocks.WEIGHTED_EJECTOR)))
+}
+
+// `setPlacedBy`: the client answers with where its player aimed.
+fn ask_target(w: mut World, u: Use) {
+    w.same()
+    if u.player == 0 { return }
+    var out = Writer.new()
+    out.pos(u.pos)
+    send_payload(w, u.player, "create:s_place_ejector", out.bytes)
+}
+
+fn shaft_axis(s: u32) -> i32 { return axis_of(clockwise(get(s, props.FACING))) }
+
+fn shaft_at(_w: World, _l: usize, _p: Pos, s: u32, d: i32) -> bool { return axis_of(d) == shaft_axis(s) }
+
+fn around_changed(w: mut World, l: usize, p: Pos, _s: u32, _source: u32, _from: Pos) {
+    if let be = ejector_at(w, l, p) { look_at_signal(mut w, be) }
+}
+
+fn use_item_on(w: mut World, u: Use) -> i32 { return if u.stack.is(items.WRENCH) { TRY_EMPTY } else { use_depot(mut w, u) } }
+
+// Sneaking with one in hand picks where it throws to, and does nothing to blocks.
+fn use_ejector(w: mut World, u: Use) -> i32 { return if u.player != 0 and u.sneaking { SUCCESS } else { place_item(mut w, u) } }
+
+// `canDestroyBlock`.
+fn keeps_block(w: mut World, u: Use) -> bool { return sneaking(w, u.player) and held(mut w, u.player).is(items.WEIGHTED_EJECTOR) }
+
+fn ejector_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_WEIGHTED_EJECTOR) }
+
+// `onEntityMovement`: items go in, and anything else is thrown.
+fn stepped_on(w: mut World, l: usize, p: Pos, s: u32, e: u64) {
+    let now = entity(w, e) else return
+    if is(now, SNEAKING) { return }
+    if not item_in(mut w, now).is_empty() {
+        landed(mut w, l, p, s, e)
+        return
+    }
+    let be = ejector_at(w, l, p) else return
+    let j = w.goods.ejectors.at[w.bes[be].data]
+    if j.state == RETRACTING or j.powered or j.launcher.across == 0 { return }
+    if is(now, ON_GROUND) {
+        set_field(w, e, LIVE_FIELD_ON_GROUND, 0.0)
+        let middle = p.center() + Vec3 { x: 0.0, y: 0.4375, z: 0.0 }
+        set_motion(w, e, Vec3 { x: 0.0, y: -0.125, z: 0.0 })
+        if middle.distance(feet(now)) > 0.25 {
+            put_at(w, e, (middle + feet(now)) * 0.5)
+            return
+        }
+    }
+    activate(mut w, be)
+    notify(mut w, be)
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let at = w.goods.ejectors.add(Ejector { launcher: aimed(1, 0) })
+    w.goods.ejectors.at[at].lid.start(1.0)
+    w.bes[be].data = at
+    create_depot(mut w, be)
+    add_scroll(mut w, be, 0, 99)
+}
+
+fn free(w: mut World, at: usize) { w.goods.ejectors.give_back(at) }
+
+fn is_charged(w: World, be: Be) -> bool { return w.goods.ejectors.at[w.bes[be].data].state == CHARGED }
+
+fn may_pull(w: World, be: Be, side: i32) -> bool { return side != facing(w, be) }
+
+// `getFacing`.
+fn facing(w: World, be: Be) -> i32 {
+    let s = w.bes[be].state
+    return if is_block(s, blocks.WEIGHTED_EJECTOR) { get(s, props.FACING) } else { UP }
+}
+
+fn look_at_signal(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    let now = powered(w, l, p)
+    if now == w.goods.ejectors.at[at].powered { return }
+    w.goods.ejectors.at[at].powered = now
+    send(mut w, be)
+}
+
+fn over(p: Pos) -> Aabb { return Aabb.block(p).inflated(Vec3 { x: -0.0625, y: 0.0, z: -0.0625 }) }
+
+/// `activate`: it throws what's on it in its next tick.
+pub fn activate(w: mut World, be: Be) {
+    w.goods.ejectors.at[w.bes[be].data].launch = true
+    // `nudgeEntities`.
+    let (l, p) = place_of(w, be)
+    for e in entities_in(w, l, over(p)) {
+        if is(e, IGNORES_PISTONS) or is(e, IS_PLAYER) or kind(e) == entity_types.EJECTOR_ITEM { continue }
+        put_at(w, e.entity, feet(e) + Vec3 { x: 0.0, y: 0.125, z: 0.0 })
+    }
+}
+
+// `activateDeferred`. Players are thrown by their own client.
+fn throw_all(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if w.goods.ejectors.at[at].state != CHARGED { return }
+    let (l, p) = place_of(w, be)
+    let side = facing(w, be)
+    let there = entities_in(w, l, over(p))
+    throw_items(mut w, be)
+    let going = thrown_motion(w.goods.ejectors.at[at].launcher, side)
+    for e in there {
+        if is(e, IS_ITEM) or is(e, IGNORES_PISTONS) or [entity_types.EJECTOR_ITEM, entity_types.PACKAGE].contains(kind(e)) { continue }
+        set_field(w, e.entity, LIVE_FIELD_ON_GROUND, 0.0)
+        if is(e, IS_PLAYER) { continue }
+        put_at(w, e.entity, p.corner() + Vec3 { x: 0.5, y: 1.0, z: 0.5 })
+        set_motion(w, e.entity, going)
+    }
+    w.goods.ejectors.at[at].lid.chase(1.0, 0.8, CHASE_EXP)
+    w.goods.ejectors.at[at].state = LAUNCHING
+    sound_named(w, l, p.center(), "minecraft:block.wooden_trapdoor.close", SOUND_SOURCE_BLOCKS, 0.35, 1.0)
+    sound_named(w, l, p.center(), "minecraft:block.chest.open", SOUND_SOURCE_BLOCKS, 0.1, 1.4)
+}
+
+// `launchItems`: into the belt funnel on top of it, where there's one that way, or off it goes.
+fn throw_items(w: mut World, be: Be) {
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return
+    let (l, p) = place_of(w, be)
+    let back = opposite(facing(w, be))
+    let outputs = w.depots.at[at].outputs
+    if funnel_facing(state(w, l, p.above())) == back {
+        let s = lying(w, at)
+        if not s.is_empty() {
+            if let left = to_belt_funnel(mut w, be, s, back, false) { set_lying(mut w, at, left) }
+        }
+        var i = 0usize
+        while i < w.depots.at[at].incoming.len() {
+            let one = w.depots.at[at].incoming[i].stack
+            if let left = to_belt_funnel(mut w, be, one, back, false) {
+                if left.is_empty() {
+                    _ = w.depots.at[at].incoming.remove(i)
+                    continue
+                }
+                w.depots.at[at].incoming[i].stack = left
+            }
+            i += 1
+        }
+        for n in 0..OUTPUTS {
+            let made = w.invs.at[outputs].slots[n]
+            if made.is_empty() { continue }
+            if let left = to_belt_funnel(mut w, be, made, back, false) { w.invs.at[outputs].slots[n] = left }
+        }
+        return
+    }
+    for d in 0..6 {
+        let there = state(w, l, p.to(d))
+        if is_block(there, vanilla_blocks.OBSERVER) and get(there, props.FACING) == opposite(d) and not on(there, props.POWERED) { schedule(w, l, p.to(d), 2) }
+    }
+    var all = List<Stack>()
+    if not lying(w, at).is_empty() { all.push(lying(w, at)) }
+    for t in w.depots.at[at].incoming { all.push(t.stack) }
+    for n in 0..OUTPUTS {
+        let made = w.invs.at[outputs].slots[n]
+        if not made.is_empty() { all.push(made) }
+        w.invs.at[outputs].slots[n] = EMPTY
+    }
+    w.depots.at[at].held = none
+    w.depots.at[at].incoming.clear()
+    for s in all { throw_one(mut w, be, s) }
+}
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let before = w.goods.ejectors.at[at].state
+    if w.goods.ejectors.at[at].launch {
+        w.goods.ejectors.at[at].launch = false
+        throw_all(mut w, be)
+        if not alive(w, be) { return }
+    }
+    if w.goods.ejectors.at[at].state == LAUNCHING {
+        w.goods.ejectors.at[at].lid.chase(1.0, 0.8, CHASE_EXP)
+        w.goods.ejectors.at[at].lid.tick()
+        if w.goods.ejectors.at[at].lid.value > 0.9375 {
+            w.goods.ejectors.at[at].state = RETRACTING
+            w.goods.ejectors.at[at].lid.set(1.0)
+        }
+    }
+    if w.goods.ejectors.at[at].state == CHARGED {
+        w.goods.ejectors.at[at].lid.set(0.0)
+        _ = w.goods.ejectors.at[at].lid.set_speed(0.0)
+        throw_if_ready(mut w, be)
+    }
+    if w.goods.ejectors.at[at].state == RETRACTING { wind_up(mut w, be) }
+    if w.goods.ejectors.at[at].state != before { notify(mut w, be) }
+}
+
+fn wind_up(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let lid = w.goods.ejectors.at[at].lid
+    if lid.target == 1.0 and not lid.settled() {
+        w.goods.ejectors.at[at].lid.tick()
+        return
+    }
+    w.goods.ejectors.at[at].lid.set_target(0.0)
+    _ = w.goods.ejectors.at[at].lid.set_speed(0.0)
+    if lid.value == 0.0 {
+        w.goods.ejectors.at[at].state = CHARGED
+        w.goods.ejectors.at[at].lid.set(0.0)
+        send(mut w, be)
+    }
+    let by = wind_up_speed(w, be)
+    let value = (w.goods.ejectors.at[at].lid.value - by).max(0.0).min(1.0)
+    w.goods.ejectors.at[at].lid.set(value)
+    if by == 0.0 { return }
+    let (l, p) = place_of(w, be)
+    let rate = i64.saturate((1.0 / (by * 5.0)).floor()) + 1
+    if conditions(w, l).game_time % rate == 0 { sound_named(w, l, p.center(), "minecraft:block.wooden_button.click_off", SOUND_SOURCE_BLOCKS, 0.125, 1.5 - value) }
+}
+
+/// `getWindUpSpeed`.
+fn wind_up_speed(w: World, be: Be) -> f32 {
+    let l = w.goods.ejectors.at[w.bes[be].data].launcher
+    let far = if l.across == 0 and l.up == 0 { 1.0 } else { f64(l.across * l.across + l.up * l.up).sqrt() }
+    return speed(w, be).abs() / 256.0 / f32.nearest(far)
+}
+
+// `ejectIfTriggered`.
+fn throw_if_ready(w: mut World, be: Be) {
+    if w.goods.ejectors.at[w.bes[be].data].powered { return }
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return
+    let n = present(w, at)
+    if n == 0 or n < scroll(w, be) { return }
+    let (l, p) = place_of(w, be)
+    if let t = w.depots.at[at].held {
+        if t.at < 0.49 { return }
+        let back = opposite(facing(w, be))
+        if funnel_facing(state(w, l, p.above())) == back {
+            let left = to_belt_funnel(mut w, be, t.stack, back, true) else return
+            if not left.is_empty() { return }
+        }
+        // Not at something that doesn't take it.
+        if let to = takes_thrown(w, l, target(w, be)) {
+            if belt_insert_stack(mut w, to, t.stack, UP, true).count == t.stack.count { return }
+        }
+    }
+    activate(mut w, be)
+    notify(mut w, be)
+}
+
+// Where what it throws goes, `getTargetOpenInv`.
+fn target(w: World, be: Be) -> Pos {
+    let j = w.goods.ejectors.at[w.bes[be].data]
+    return if let (_, p) = j.early { p } else { aim(j.launcher, w.bes[be].pos, facing(w, be)) }
+}
+
+fn aim(l: Launcher, from: Pos, side: i32) -> Pos { return from.offset(0, l.up, 0).toward(side, l.across.max(1)) }
+
+fn takes_thrown(w: World, l: usize, p: Pos) -> Be? {
+    let to = be_at(w, l, p) else return none
+    return if takes_belts(w, to) { some(to) } else { none }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    let j = w.goods.ejectors.at[w.bes[be].data]
+    write_target(w, be, mut n)
+    n.put_bool("Powered", j.powered)
+    n.put_text("State", String(STATES[usize(j.state)]))
+    n.put_compound("Lid", j.lid.nbt())
+    if let (at, p) = j.early {
+        n.put_vec("EarlyTarget", at)
+        n.put_pos("EarlyTargetPos", p)
+        n.put_f32("EarlyTargetTime", j.early_time)
+    }
+}
+
+// `writeSafe`.
+fn write_target(w: World, be: Be, n: mut Nbt) {
+    let j = w.goods.ejectors.at[w.bes[be].data]
+    n.put_i32("HorizontalDistance", j.launcher.across)
+    n.put_i32("VerticalDistance", j.launcher.up)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let at = w.bes[be].data
+    let (across, up) = (n.i32("HorizontalDistance"), n.i32("VerticalDistance"))
+    let l = w.goods.ejectors.at[at].launcher
+    if l.across != across or l.up != up { w.goods.ejectors.at[at].launcher = aimed_within(across, up, w.config.max_ejector_distance) }
+    w.goods.ejectors.at[at].powered = n.bool("Powered")
+    let name = n.text("State")
+    w.goods.ejectors.at[at].state = if name == STATES[0] { CHARGED } else if name == STATES[1] { LAUNCHING } else { RETRACTING }
+    w.goods.ejectors.at[at].lid.read(n.compound("Lid"))
+    w.goods.ejectors.at[at].early = none
+    w.goods.ejectors.at[at].early_time = 0.0
+    if let v = n.find_vec("EarlyTarget") {
+        w.goods.ejectors.at[at].early = some((v, n.pos("EarlyTargetPos")))
+        w.goods.ejectors.at[at].early_time = n.f32("EarlyTargetTime")
+    }
+    let angle = n.f32("ForceAngle", -1.0)
+    if angle != -1.0 { w.goods.ejectors.at[at].lid.start(angle) }
+}
+
+// What it has thrown. While it flies it stays where the ejector is, and clients work out where it's
+// seen. Once it's down it's an item like any other.
+
+fn throw_one(w: mut World, be: Be, s: Stack) {
+    let (l, p) = place_of(w, be)
+    let e = spawn(w, l, entity_types.EJECTOR_ITEM, p.center())
+    if e == 0 {
+        scatter(mut w, l, p.above(), s)
+        return
+    }
+    let t = Thrown { stack: s, launcher: w.goods.ejectors.at[w.bes[be].data].launcher, side: facing(w, be), from: p, progress: 0 }
+    w.goods.thrown.insert(e, t)
+    set_item(w, e, s)
+    keep_thrown(w, e, t)
+}
+
+fn keep_thrown(w: World, e: u64, t: Thrown) {
+    var n = Nbt.new()
+    n.put_compound("Item", save(w, t.stack))
+    n.put_i32("Progress", t.progress)
+    n.put_compound("Launcher", save_launcher(t.launcher))
+    n.put_direction("Direction", opposite(t.side))
+    keep(w, e, n)
+}
+
+fn thrown_loaded(w: mut World, l: usize, e: u64) {
+    if w.goods.thrown.contains(e) { return }
+    let now = entity(w, e) else return
+    let n = kept(w, e)
+    let s = load(mut w, n.compound("Item"))
+    if let launcher = n.find_compound("Launcher") {
+        if let back = n.find_direction("Direction") {
+            w.goods.thrown.insert(e, Thrown { stack: s, launcher: load_launcher(launcher), side: opposite(back), from: feet(now).block(), progress: n.i32("Progress") })
+            return
+        }
+    }
+    remove(w, e)
+    _ = spawn_item(w, l, feet(now), s)
+}
+
+fn thrown_unloaded(w: mut World, _l: usize, e: u64, _gone: bool) { _ = w.goods.thrown.remove(e) }
+
+// `EjectorItemSpawnPacket`, after what every entity has. Clients ask the ejector where it's still there.
+fn thrown_shown(w: mut World, l: usize, e: u64) -> List<u8> {
+    w.same()
+    var out = Writer.new()
+    let t = w.goods.thrown.get(e) else {
+        out.bool(true)
+        out.i32(0)
+        return out.bytes
+    }
+    let alone = ejector_at(w, l, t.from) == none
+    out.bool(false)
+    out.i32(if alone { t.progress } else { 0 })
+    out.bool(alone)
+    if alone {
+        out.i32(t.launcher.across)
+        out.i32(t.launcher.up)
+        out.f64(t.launcher.y_speed)
+        out.f64(t.launcher.x_speed)
+        out.f64(t.launcher.ticks)
+        out.varint(opposite(t.side))
+    }
+    return out.bytes
+}
+
+// `EjectorItemEntity.tick` until it's down.
+fn fly(w: mut World, l: usize, e: u64) {
+    var t = w.goods.thrown.get(e) else return
+    let ejector = ejector_at(w, l, t.from)
+    if let be = ejector { t.launcher = w.goods.ejectors.at[w.bes[be].data].launcher }
+    let total = f32.nearest(t.launcher.ticks).max(3.0)
+    if let (at, p, time) = in_the_way(mut w, l, t, ejector) {
+        come_down(mut w, l, e, t, some((at, p)), time.min(total))
+        return
+    }
+    if f32.nearest(t.progress + 2) >= total {
+        come_down(mut w, l, e, t, none, total)
+        return
+    }
+    t.progress += 1
+    w.goods.thrown.insert(e, t)
+    keep_thrown(w, e, t)
+}
+
+// `scanTrajectoryForObstacles`: where it hits something on its way this tick, which block, and when.
+fn in_the_way(w: mut World, l: usize, t: Thrown, ejector: Be?) -> (Vec3, Pos, f32)? {
+    let time = f32.nearest(t.progress + 1)
+    if time <= 2.0 { return none }
+    let from = flight_place(t.launcher, f64(time), t.side, t.from.center())
+    let to = flight_place(t.launcher, f64(time) + 1.0, t.side, t.from.center())
+    let hit = clip(w, l, from, to)
+    let p = Pos.new(hit.block_x, hit.block_y, hit.block_z)
+    let s = if hit.hit == 1 { state(w, l, p) } else { 0 }
+    // A funnel that puts items out lets it by.
+    if hit.hit != 1 or (funnel_facing(s) >= 0 and on(s, props.EXTRACTING)) {
+        if let be = ejector {
+            let at = w.bes[be].data
+            if w.goods.ejectors.at[at].early != none and w.goods.ejectors.at[at].early_time < time + 1.0 { set_early(mut w, be, none, 0.0) }
+        }
+        return none
+    }
+    let v = Vec3 { x: hit.x, y: hit.y, z: hit.z }
+    let spot = v + Vec3.unit(i32.wrap(hit.side)) * 0.25
+    let when = f32.nearest(f64(time) + from.distance(v) / from.distance(to))
+    if let be = ejector { set_early(mut w, be, some((spot, p)), when) }
+    return some((spot, p, when))
+}
+
+// `setEarlyTarget`: the block thrown items hit on their way, so nothing's thrown at it while it's full.
+fn set_early(w: mut World, be: Be, early: (Vec3, Pos)?, time: f32) {
+    let at = w.bes[be].data
+    w.goods.ejectors.at[at].early = early
+    w.goods.ejectors.at[at].early_time = time
+    changed(mut w, be)
+}
+
+// `placeItemAtTarget`: into what's there, or it lies there as an item.
+fn come_down(w: mut World, l: usize, e: u64, t: Thrown, early: (Vec3, Pos)?, time: f32) {
+    _ = w.goods.thrown.remove(e)
+    remove(w, e)
+    let p = if let (_, hit) = early { hit } else { aim(t.launcher, t.from, t.side) }
+    var s = t.stack
+    if let to = takes_thrown(w, l, p) {
+        s = belt_insert_stack(mut w, to, s, UP, false)
+        if s.is_empty() { return }
+    }
+    let at = if let (v, _) = early { v } else { flight_place(t.launcher, f64(time), t.side, t.from.center()) }
+    _ = spawn_item(w, l, at, s, flight_motion(t.launcher, f64(time), t.side) * 0.5)
+}
+
+// Packets
+
+fn trigger_packet(w: mut World, player: u64, data: List<u8>) {
+    let be = ejector_for(mut w, player, data) else return
+    activate(mut w, be)
+    changed(mut w, be)
+}
+
+fn award_packet(w: mut World, player: u64, data: List<u8>) { if ejector_for(mut w, player, data) != none { award_player(w, player, "ejector_maxed") } }
+
+fn ejector_for(w: mut World, player: u64, data: List<u8>) -> Be? {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    if r.short { return none }
+    let be = configured(mut w, player, p) else return none
+    return if w.bes[be].kind == ids.BLOCK_ENTITY_WEIGHTED_EJECTOR { some(be) } else { none }
+}
+
+fn target_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let (across, up) = (r.i32(), r.i32())
+    let p = r.pos()
+    let side = r.varint()
+    if r.short or side < 2 or side > 5 { return }
+    let l = level_with(mut w, player)
+    if not loaded(w, l, p) { return }
+    if let be = ejector_at(w, l, p) {
+        w.goods.ejectors.at[w.bes[be].data].launcher = aimed_within(across.max(1), up, w.config.max_ejector_distance)
+        send(mut w, be)
+    }
+    let s = state(w, l, p)
+    if is_block(s, blocks.WEIGHTED_EJECTOR) { _ = set_block(mut w, l, p, with(s, props.FACING, side)) }
+}
+
+fn elytra_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let l = level_with(mut w, player)
+    if r.short or not loaded(w, l, p) or ejector_at(w, l, p) == none { return }
+    set_field(w, body(w, player), GLIDING, 1.0)
+}

@@ -1,7 +1,8 @@
 /// What funnels, tunnels, chutes, depots, vaults, crates and filters keep.
 module data.items
 
-import core.pos.{Pos}
+import core.lerp.{Lerped}
+import core.pos.{Pos, Vec3}
 import core.types.{Be, EMPTY, Slab, Stack}
 import std.nbt.{Tag}
 import std.regex.{Regex}
@@ -100,6 +101,37 @@ pub struct Vault {
     pub signal: i32 = 0
 }
 
+/// `EntityLauncher`: how far across and up it throws, and the speeds and ticks that takes.
+pub struct Launcher {
+    pub across: i32
+    pub up: i32
+    pub y_speed: f64
+    pub x_speed: f64
+    pub ticks: f64
+}
+
+/// `EjectorBlockEntity`.
+pub struct Ejector {
+    pub launcher: Launcher
+    pub lid: Lerped = Lerped {}
+    /// A state of `items.ejector`: retracting.
+    pub state: u8 = 2
+    pub powered: bool = false
+    pub launch: bool = false
+    /// `earlyTarget`: where thrown items hit something, and the block they hit.
+    pub early: (Vec3, Pos)? = none
+    pub early_time: f32 = 0.0
+}
+
+/// `EjectorItemEntity` on its way: from which block, toward which side, and for how many ticks.
+pub struct Thrown {
+    pub stack: Stack
+    pub launcher: Launcher
+    pub side: i32
+    pub from: Pos
+    pub progress: i32
+}
+
 /// What an open filter menu keeps besides its slots.
 pub struct FilterMenu {
     pub respect: bool = false
@@ -120,6 +152,9 @@ pub struct Items {
     pub chutes: Slab<Chute>
     pub tunnels: Slab<Tunnel>
     pub vaults: Slab<Vault>
+    pub ejectors: Slab<Ejector>
+    /// By the entity's handle.
+    pub thrown: Map<u64, Thrown>
     /// `deniedByInsertion`, of the funnel that's looking for something to take.
     pub denied: bool
     /// `GlobCache`.
@@ -141,6 +176,8 @@ impl Items {
             chutes: Slab.new(),
             tunnels: Slab.new(),
             vaults: Slab.new(),
+            ejectors: Slab.new(),
+            thrown: Map<u64, Thrown>(),
             denied: false,
             globs: Map<String, Regex>(),
             most_levels: Map<String, i32>(),

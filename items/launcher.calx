@@ -1,0 +1,59 @@
+/// `EntityLauncher`: how something is thrown so that it comes down so far away and so high up.
+module items.launcher
+
+import core.nbt.{Nbt}
+import core.pos.{Vec3}
+import data.items.{Launcher}
+import std.math.{log, pow}
+
+/// `new EntityLauncher`, and `set`.
+pub fn aimed(across: i32, up: i32) -> Launcher {
+    let (x, y) = (f64(across), f64(up))
+    let error = -0.0007 * (x + 0.5) * (x + 0.5) + 0.484 - y.min(5.0) / 5.0 * (0.076 * x - 0.0014 * x * x).min(1.0)
+    let peak = (y + (x + 0.5) / 8.0).max(0.0) + (if across <= 1 { 1.0 } else { 4.0 })
+    let y_speed = (2.0 * peak / 13.0).sqrt() + 0.015 * peak
+    let peak_time = log(98.0 / (25.0 * y_speed + 98.0)) / (2.0 * log(7.0) - 2.0 * log(5.0) - log(2.0))
+    let ticks = (peak - y_speed).sqrt() * 4.87 + 0.115 * (peak - y_speed) + peak_time
+    return Launcher { across: across, up: up, y_speed: y_speed, x_speed: (x - error + 0.5) / (-10.6033 * (-1.0 + pow(0.91, ticks))), ticks: ticks }
+}
+
+/// `clamp`: no farther than `most` either way.
+pub fn aimed_within(across: i32, up: i32, most: i32) -> Launcher { return aimed(across.min(most), up.max(-most).min(most)) }
+
+/// `applyMotion`: how an entity goes that's thrown toward a side.
+pub fn thrown_motion(l: Launcher, side: i32) -> Vec3 { return Vec3.unit(side) * (l.x_speed * 0.91) + Vec3 { x: 0.0, y: l.y_speed * 0.98, z: 0.0 } }
+
+/// `getGlobalPos`: where an item thrown toward a side from `start` is after `t` ticks.
+pub fn flight_place(l: Launcher, t: f64, side: i32, start: Vec3) -> Vec3 {
+    let f = pow(0.98, t)
+    let x = f32.nearest(l.x_speed * -10.6033 * (-1.0 + pow(0.91, t)))
+    let y = f32.nearest(l.y_speed * -49.4983 * f + 49.4983 * l.y_speed - 194.033 * f - 3.92 * t + 194.033)
+    let part = (t / l.ticks).max(0.0).min(1.0)
+    let pull = part * part * part
+    let along = f64(x) + f64(f32.nearest(l.across) - x) * pull
+    let high = f64(y) + f64(f32.nearest(l.up) - y) * pull * 0.5
+    return start + Vec3.unit(side) * along + Vec3 { x: 0.0, y: high, z: 0.0 }
+}
+
+/// `getGlobalVelocity`.
+pub fn flight_motion(l: Launcher, t: f64, side: i32) -> Vec3 {
+    let f = pow(0.98, t)
+    let along = f64(f32.nearest(l.x_speed * pow(0.91, t)))
+    let high = f64(f32.nearest(l.y_speed * f + (f - 1.0) / (0.98 - 1.0) * -0.0784))
+    return Vec3.unit(side) * along + Vec3 { x: 0.0, y: high, z: 0.0 }
+}
+
+/// `EntityLauncher.CODEC`.
+pub fn save_launcher(l: Launcher) -> Nbt {
+    var n = Nbt.new()
+    n.put_i32("horizontalDistance", l.across)
+    n.put_i32("verticalDistance", l.up)
+    n.put_f64("yMotion", l.y_speed)
+    n.put_f64("xMotion", l.x_speed)
+    n.put_f64("totalFlyingTicks", l.ticks)
+    return n
+}
+
+pub fn load_launcher(n: Nbt) -> Launcher {
+    return Launcher { across: n.i32("horizontalDistance"), up: n.i32("verticalDistance"), y_speed: n.f64("yMotion"), x_speed: n.f64("xMotion"), ticks: n.f64("totalFlyingTicks") }
+}
