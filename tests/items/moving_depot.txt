@@ -1,0 +1,29 @@
+# A depot that turns on a bearing takes what's in hand, and gives what lay on it, without losing any.
+forceload add -16 -16 16 16
+tick 20
+setworldspawn 0 81 2
+join Ann
+gamemode survival Ann
+tp Ann 0 81 2
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+setblock 0 81 0 minecraft:slime_block
+setblock 0 82 0 create:depot
+data merge block 0 82 0 {HeldItem:{Item:{id:"minecraft:iron_ingot",count:40},Pos:0.5f,PrevPos:0.5f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"}}
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 5
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+item replace entity Ann weapon.mainhand with minecraft:iron_ingot 40
+tick 1
+# The contraption has number 2. A full stack goes on the depot, and the rest stays with the player.
+payload create:contraption_interact 0100000000020000000000000001
+tick 2
+data get entity Ann Inventory
+expect count: 16
+expect-not count: 64
+# It puts what lies on it now down with it.
+setblock 0 79 0 minecraft:air
+tick 5
+data get block 0 82 0 HeldItem
+expect iron_ingot
+expect count: 64

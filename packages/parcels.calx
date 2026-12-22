@@ -54,7 +54,8 @@ fn put_down(w: mut World, u: Use) -> i32 {
     let room = Aabb.new(at.x - r, at.y, at.z - r, at.x + r, at.y + h, at.z + r)
     if entities_in(w, u.level, room, OWN).any(|e| kind(e) == entity_types.PACKAGE) { return PASS }
     if put_box(mut w, u.level, at, u.stack.of_count(1)) == 0 { return PASS }
-    hold(mut w, u.player, u.hand, u.stack.less(1))
+    // `ServerPlayerGameMode.useItemOn` gives a creative player's stack its count back.
+    if not creative(w, u.player) { hold(mut w, u.player, u.hand, u.stack.less(1)) }
     return SUCCESS
 }
 

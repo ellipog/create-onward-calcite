@@ -193,7 +193,8 @@ fn turn_back(w: mut World, be: Be) {
             var back = h
             back.flipped = true
             back.at = length - h.at
-            _ = add_travelling(mut w, other, back, c.times(-1))
+            // The port loses it where the other one has no chain back.
+            if not add_travelling(mut w, other, back, c.times(-1)) { stay.push(h) }
         }
         w.packages.conveyors.at[i].travelling.insert(c, stay)
     }
@@ -475,8 +476,8 @@ fn take_chains(w: mut World, player: u64, cost: i32) -> bool {
     return true
 }
 
-// `onChainConveyorConnection`: a player puts chains between two, or takes them off again. Unlike the port, it takes chains
-// whatever the client says it pays with, and gives them back only where there were some.
+// `onChainConveyorConnection`: a player puts chains between two, or takes them off again. Connecting two that are connected
+// takes no chains, and taking off what isn't there gives none.
 fn connection_packet(w: mut World, player: u64, data: List<u8>) {
     var r = Reader.new(data.copy())
     let (p, to) = (r.pos(), r.pos())
@@ -490,13 +491,21 @@ fn connection_packet(w: mut World, player: u64, data: List<u8>) {
     if not p.closer_than(to, f64(longest + 1)) { return }
     let other = conveyor_at(w, l, to) else return
     let c = to.minus(p)
+    let connected = w.packages.conveyors.at[w.bes[be].data].connections.contains(c)
     if joins {
-        if not creative(w, player) and (not paid.is(vanilla_items.IRON_CHAIN) or not take_chains(mut w, player, chain_cost(c))) { return }
+        if connected or not paid.is(vanilla_items.IRON_CHAIN) { return }
+        let j = w.bes[other].data
+        if w.packages.conveyors.at[j].connections.contains(c.times(-1)) {
+            // Only the other one knows of chains here: it finds they're gone, and no one pays till then.
+            w.packages.conveyors.at[j].check = true
+            return
+        }
+        if not creative(w, player) and not take_chains(mut w, player, chain_cost(c)) { return }
         if not connect(mut w, other, p) or not alive(w, be) { return }
         if not connect(mut w, be, to) and alive(w, other) { _ = disconnect(mut w, other, p) }
         return
     }
-    if not w.packages.conveyors.at[w.bes[be].data].connections.contains(c) and not w.packages.conveyors.at[w.bes[other].data].connections.contains(c.times(-1)) { return }
+    if not connected { return }
     if not creative(w, player) { give_chains(mut w, player, chain_cost(c)) }
     chain_gone(mut w, be, c, false, true)
     sound_named(w, l, feet_of(w, player).block().center(), "minecraft:block.chain.break")
@@ -504,15 +513,15 @@ fn connection_packet(w: mut World, player: u64, data: List<u8>) {
     if alive(w, be) { _ = disconnect(mut w, be, to) }
 }
 
-// `onChainPackageInteraction`: a player takes a package off a chain or hangs one on it. Unlike the port, it hangs up only
-// packages, and one of them.
+// `onChainPackageInteraction`: a player takes a package off a chain or hangs one on it, only a package and one at a time.
 fn interaction_packet(w: mut World, player: u64, data: List<u8>) {
     var r = Reader.new(data.copy())
     let p = r.pos()
     let c = if r.bool() { r.pos() } else { return }
     let at = r.f32()
     let takes = r.bool()
-    if r.short or at != at { return }
+    // Before the chain's start a package might never come to its end.
+    if r.short or not at.is_finite() { return }
     let within = f64(w.config.max_chain_conveyor_length + 16)
     let be = configured(mut w, player, p, within) else return
     if w.bes[be].kind != ids.BLOCK_ENTITY_CHAIN_CONVEYOR { return }
@@ -522,7 +531,7 @@ fn interaction_packet(w: mut World, player: u64, data: List<u8>) {
         if not is_box(s) or not has_room_for(w, be, some(c)) { return }
         if not c.is_zero() and not w.packages.conveyors.at[i].connections.contains(c) { return }
         if not creative(w, player) { hold(mut w, player, 0, s.less(1)) }
-        let h = hang(mut w, at, s.of_count(1))
+        let h = hang(mut w, if c.is_zero() { at } else { at.max(0.0) }, s.of_count(1))
         if c.is_zero() { add_looping(mut w, be, h) } else { _ = add_travelling(mut w, be, h, c) }
         return
     }

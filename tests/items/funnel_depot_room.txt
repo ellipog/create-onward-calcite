@@ -1,0 +1,21 @@
+# A funnel that finds more than fits on an ejector, over several slots, loses nothing.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:weighted_ejector[facing=north]
+tick 2
+data merge block 0 80 0 {ScrollValue:10}
+setblock 1 80 0 create:creative_motor[facing=west]
+tick 110
+data get block 0 80 0
+expect State: "charged"
+# With a signal it keeps what's put on it.
+setblock 0 79 0 minecraft:redstone_block
+setblock 0 81 1 minecraft:chest[facing=north]{Items:[{Slot:0b,id:"minecraft:apple",count:5},{Slot:1b,id:"minecraft:apple",count:64}]}
+setblock 0 81 0 create:brass_belt_funnel[facing=north,shape=pushing]
+tick 60
+data get block 0 80 0
+expect apple
+expect count: 10
+data get block 0 81 1 Items
+expect count: 59
+expect-not count: 5,

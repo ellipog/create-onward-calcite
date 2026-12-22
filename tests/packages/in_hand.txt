@@ -1,0 +1,53 @@
+# Packages put down, picked up, opened and thrown by hand: a creative player keeps the one they put down.
+forceload add -16 -16 16 16
+tick 20
+setworldspawn 0 81 2
+fill -4 79 -4 4 79 4 minecraft:stone
+join Ann
+gamemode creative Ann
+tp Ann 0 80 2
+item replace entity Ann weapon.mainhand with create:cardboard_package_12x12[create:package_contents=[{slot:0,item:{id:"minecraft:apple",count:5}}]]
+tick 2
+use 0 79 0 up
+tick 5
+execute if entity @e[type=create:package]
+expect Test passed
+data get entity Ann Inventory
+expect create:cardboard_package_12x12
+# Not on top of another one.
+use 0 79 0 up
+tick 2
+execute if entity @e[type=create:package]
+expect Count: 1
+# Picked up twice in a tick, there's one.
+clear Ann
+interact 2
+slot 1
+interact 2
+slot 0
+tick 2
+execute if entity @e[type=create:package]
+expect Test failed
+data get entity Ann Inventory
+expect create:cardboard_package_12x12
+expect-not Slot: 1b
+# In survival it's used up.
+gamemode survival Ann
+use 0 79 0 up
+tick 5
+execute if entity @e[type=create:package]
+expect Test passed
+data get entity Ann Inventory
+expect []
+# Opened in hand, it gives what's in it, in creative too, and is gone.
+gamemode creative Ann
+item replace entity Ann weapon.mainhand with create:cardboard_package_12x12[create:package_contents=[{slot:0,item:{id:"minecraft:apple",count:5}},{slot:8,item:{id:"minecraft:dirt",count:64}}]]
+sneak on
+tick 1
+use-item
+tick 2
+sneak off
+data get entity Ann Inventory
+expect-not create:cardboard_package_12x12
+expect count: 5
+expect count: 64

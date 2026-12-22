@@ -395,11 +395,16 @@ fn put_on_belt(w: mut World, be: Be) {
     if not takes_from(w, below, side) or occupied(w, below, side) { return }
     let (most, exact) = asks(w, be)
     w.goods.denied = false
-    let s = target_extract(mut w, be, BEHAVIOUR_OBSERVE, most, exact, Pick.Test(fits_below, some(below), i64(side)))
-    if s.is_empty() {
+    let found = target_extract(mut w, be, BEHAVIOUR_OBSERVE, most, exact, Pick.Test(fits_below, some(below), i64(side)), true)
+    if found.is_empty() {
         if not w.goods.denied { await_version(mut w, be, inv) }
         return
     }
+    // `fits_below` was asked for the first slot only, and there may be more of it in others.
+    let over = belt_insert_stack(mut w, below, found, side, true).count
+    if over >= found.count or (exact and over > 0) { return }
+    let s = target_extract(mut w, be, BEHAVIOUR_OBSERVE, found.count - over, exact, Pick.Like(found))
+    if s.is_empty() { return }
     flap(mut w, be, false)
     moved(mut w, be, s)
     _ = belt_insert_stack(mut w, below, s, side, false)
