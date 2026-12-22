@@ -1,0 +1,76 @@
+/// The fluid that's in a block, as `FluidState` and `FlowingFluid` have it: how much of it, how high
+/// it stands and which way it flows.
+module core.flow
+
+import core.level.{state}
+import core.pos.{HORIZONTALS, Pos, Vec3, step_x, step_z}
+import core.stack.{block_in_tag}
+import core.state.{block_of, fluid, get, has, sturdy}
+import core.world.{World}
+import gen.props
+import gen.vanilla_blocks
+
+// `LiquidBlock.LEVEL`, 0 for a source and from 8 for what falls. Any other block holds a source.
+fn level_of(s: u32) -> i32 { return if has(s, props.WATERLOGGED) { 0 } else { get(s, props.LEVEL).max(0) } }
+
+/// `FluidState.isSource`.
+pub fn is_full_source(s: u32) -> bool { return fluid(s) != 0 and level_of(s) == 0 }
+
+/// `FluidState.isFalling`.
+pub fn is_falling(s: u32) -> bool { return fluid(s) != 0 and level_of(s) >= 8 }
+
+/// `FluidState.getAmount`: 0 without a fluid, 8 for a source or one that falls.
+pub fn fluid_amount(s: u32) -> i32 {
+    if fluid(s) == 0 { return 0 }
+    let n = level_of(s)
+    return if n == 0 or n >= 8 { 8 } else { 8 - n }
+}
+
+/// `FluidState.getOwnHeight`.
+pub fn own_height(s: u32) -> f32 { return f32.nearest(fluid_amount(s)) / 9.0 }
+
+/// `FluidState.getHeight`: 1 where the same fluid is above.
+pub fn fluid_height(w: World, l: usize, p: Pos) -> f32 {
+    let s = state(w, l, p)
+    if fluid(s) == 0 { return 0.0 }
+    return if fluid(state(w, l, p.above())) == fluid(s) { 1.0 } else { own_height(s) }
+}
+
+/// `FluidState.getFlow` at a position: which way the fluid there runs, of length 1 or 0.
+pub fn flow(w: mut World, l: usize, p: Pos) -> Vec3 {
+    let s = state(w, l, p)
+    let kind = fluid(s)
+    if kind == 0 { return Vec3.zero() }
+    let mine = own_height(s)
+    var (x, z) = (0.0, 0.0)
+    for d in HORIZONTALS {
+        let there = state(w, l, p.to(d))
+        if fluid(there) != 0 and fluid(there) != kind { continue }
+        var drop: f32 = 0.0
+        let height = own_height(there)
+        if height > 0.0 {
+            drop = mine - height
+        } else if not block_in_tag(mut w, block_of(there), "minecraft:blocks_fluid_flow") {
+            let under = state(w, l, p.to(d).below())
+            if fluid(under) == kind { drop = mine - (own_height(under) - 0.8888889) }
+        }
+        x += f64(f32.nearest(step_x(d)) * drop)
+        z += f64(f32.nearest(step_z(d)) * drop)
+    }
+    var out = Vec3 { x: x, y: 0.0, z: z }
+    if is_falling(s) {
+        for d in HORIZONTALS {
+            if solid_face(w, l, p.to(d), kind, d) or solid_face(w, l, p.to(d).above(), kind, d) {
+                out = out.normalized() + Vec3 { x: 0.0, y: -6.0, z: 0.0 }
+                break
+            }
+        }
+    }
+    return out.normalized()
+}
+
+fn solid_face(w: World, l: usize, p: Pos, kind: u32, d: i32) -> bool {
+    let s = state(w, l, p)
+    let b = block_of(s)
+    return fluid(s) != kind and b != vanilla_blocks.ICE and b != vanilla_blocks.FROSTED_ICE and sturdy(s, d)
+}

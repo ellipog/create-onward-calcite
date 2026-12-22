@@ -73,6 +73,7 @@ Good examples to read first: `kinetics/motor.calx` (small), `kinetics/relays.cal
 | `values` | `ScrollValueBehaviour`, `FilteringBehaviour`, their packets |
 | `player` | The player by handle: hands, inventory, `give`, `tell`, `hint`, stand-ins for deployers |
 | `entity` | Entities by handle: reading, spawning, moving, hurting, item entities |
+| `flow` | `FluidState` of the block at a place: `flow`, `fluid_height`, `own_height`, `fluid_amount` |
 | `effects` | Sounds, particles, level events, game events, explosions, loot, light, clipping |
 | `sounds` | `AllSoundEvents` and vanilla's sounds by number |
 | `awards` | `AllAdvancements`, `AdvancementBehaviour` |

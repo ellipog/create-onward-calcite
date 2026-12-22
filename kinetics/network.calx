@@ -159,11 +159,12 @@ fn join(w: mut World, n: usize, be: Be) {
 pub fn leave(w: mut World, be: Be) {
     let n = network(mut w, be) else return
     if not w.kinetics.networks.at[n].members.contains(be) { return }
+    let l = w.bes[be].level
     _ = w.kinetics.networks.at[n].sources.remove(be)
     _ = w.kinetics.networks.at[n].members.remove(be)
     network_told(mut w, be, 0.0, 0.0, 0)
     if w.kinetics.networks.at[n].members.is_empty() {
-        _ = w.kinetics.ids[w.bes[be].level].remove(w.kinetics.networks.at[n].id)
+        _ = w.kinetics.ids[l].remove(w.kinetics.networks.at[n].id)
         w.kinetics.networks.give_back(n)
         return
     }
@@ -332,8 +333,8 @@ pub fn reset(w: mut World, be: Be) {
 
 /// `areStatesKineticallyEquivalent`.
 pub fn same_kinetics(w: World, old: u32, new: u32) -> bool {
-    if let f = w.blocks[usize(block_of(new))].same_kinetics { return f(old, new) }
-    return block_of(old) == block_of(new) and axis(w, old) == axis(w, new)
+    if block_of(old) != block_of(new) or axis(w, old) != axis(w, new) { return false }
+    return if let f = w.blocks[usize(block_of(new))].same_kinetics { f(old, new) } else { true }
 }
 
 /// `switchToBlockState`: sets a kinetic block's state, letting go of what it's joined to where that

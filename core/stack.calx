@@ -239,8 +239,29 @@ pub fn block_in_tag(w: mut World, block: u32, tag: str) -> bool { return tagged(
 
 pub fn fluid_in_tag(w: mut World, fluid: u32, tag: str) -> bool { return tagged(mut w, "minecraft:fluid", tag, fluid) }
 
+/// `DyeColor`, by number.
+pub const COLORS: [str; 16] = [
+    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+    "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+]
+
+/// `AllItemTags.getDyeColor`: the color a stack dyes, a place in `COLORS`, or -1.
+pub fn dye_color(w: mut World, s: Stack) -> i32 {
+    if s.is_empty() { return -1 }
+    if let t = full_component(mut w, s, "minecraft:dye") {
+        let name = t.as_str() ?? String()
+        for i in 0..COLORS.len() {
+            if name == COLORS[i] { return i32.wrap(i) }
+        }
+    }
+    for i in 0..COLORS.len() {
+        if tagged(mut w, "minecraft:item", "c:dyes/{COLORS[i]}", s.item) { return i32.wrap(i) }
+    }
+    return -1
+}
+
 /// Whether the entry `id` of a registry is in a tag.
-pub fn tagged(w: mut World, registry: str, tag: str, id: u32) -> bool {
+pub fn tagged(w: mut World, registry: str, tag: String, id: u32) -> bool {
     let key = "{registry} {tag}"
     if let have = w.tags.find(key) { return have.contains(id) }
     let ids = tag_entries(w, registry, tag)
