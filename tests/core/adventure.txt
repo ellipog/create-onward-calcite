@@ -48,3 +48,25 @@ use 1 79 1 up
 tick 1
 execute if block 1 79 1 minecraft:weathered_copper
 expect Test passed
+# Nor are they helped to put one beside another.
+setblock 3 80 3 create:shaft[axis=x]
+setblock 3 80 1 create:cogwheel[axis=y]
+item replace entity Ada hotbar.6 with create:cogwheel 5
+slot 2
+tick 2
+use 3 80 3 up
+slot 6
+tick 2
+use 3 80 1 up
+use 3 80 1 north
+tick 1
+execute if block 2 80 3 minecraft:air
+expect Test passed
+execute if block 4 80 3 minecraft:air
+expect Test passed
+execute if block 2 80 0 create:andesite_casing
+expect Test passed
+execute if block 3 80 0 minecraft:air
+expect Test passed
+data get entity Ada SelectedItem
+expect count: 5
