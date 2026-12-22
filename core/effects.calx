@@ -113,6 +113,14 @@ pub fn drops(w: mut World, l: usize, p: Pos, s: u32, tool: Stack = EMPTY, who: u
     }
 }
 
+/// `DispenseBehavior.dispense` of what an item does in a dispenser of the server's: where it would
+/// stand and its state, which needn't be there, and the stack. Gives what's left of it.
+/// The server has no call for it yet, so the stack stays as it is.
+pub fn dispense(w: mut World, _l: usize, _p: Pos, _state: u32, s: Stack) -> Stack {
+    w.same()
+    return s
+}
+
 /// `minecraft:survives_explosion`: whether something a block drops outlasts what broke it, with
 /// `Broken.blast` for the explosion's radius.
 pub fn survives_blast(w: mut World, blast: f32) -> bool { return blast <= 0.0 or w.random_f32() <= 1.0 / blast }
