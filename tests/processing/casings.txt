@@ -1,0 +1,20 @@
+# Something used on a log makes a casing of it, and takes one from the hand.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 minecraft:stripped_oak_log[axis=x]
+setblock 2 80 0 minecraft:stone
+join Steve
+tp Steve 0 81 2
+item replace entity Steve weapon.mainhand with create:andesite_alloy 3
+use 2 80 0 south
+tick 2
+execute if block 2 80 0 minecraft:stone
+expect passed
+use 0 80 0 south
+tick 2
+execute if block 0 80 0 create:andesite_casing
+expect passed
+data get entity Steve SelectedItem
+expect count: 2
+execute if entity @a[name=Steve,advancements={create:andesite_casing=true}]
+expect passed

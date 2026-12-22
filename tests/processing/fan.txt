@@ -1,0 +1,45 @@
+# A fan blows items along, and past fire, water, lava and souls it does to them what those do.
+forceload add -16 -16 16 16
+tick 20
+fill 0 79 0 6 79 14 minecraft:stone
+fill 5 80 0 5 81 14 minecraft:glass
+setblock -1 80 0 create:creative_motor[facing=east]
+setblock 0 80 0 create:encased_fan[facing=east]
+tick 5
+summon item 2.5 80.1 0.5 {Item:{id:"minecraft:stick",count:1}}
+tick 60
+execute if entity @e[type=item,x=4,y=80,z=0,dx=0,dy=1,dz=0]
+expect passed
+setblock -1 80 4 create:creative_motor[facing=east]
+setblock 0 80 4 create:encased_fan[facing=east]
+setblock 1 80 4 minecraft:campfire[lit=true]
+tick 5
+summon item 3.5 80.1 4.5 {Item:{id:"minecraft:beef",count:1}}
+tick 300
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:cooked_beef"}}]
+expect passed
+setblock -1 80 8 create:creative_motor[facing=east]
+setblock 0 80 8 create:encased_fan[facing=east]
+setblock 1 80 8 minecraft:soul_campfire[lit=true]
+tick 5
+summon item 3.5 80.1 8.5 {Item:{id:"minecraft:torch",count:1}}
+tick 300
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:soul_torch"}}]
+expect passed
+fill 1 80 11 4 80 11 minecraft:glass
+fill 1 80 13 4 80 13 minecraft:glass
+setblock -1 80 12 create:creative_motor[facing=east]
+setblock 0 80 12 create:encased_fan[facing=east]
+setblock 1 80 12 minecraft:water
+tick 20
+summon item 3.5 80.5 12.5 {Item:{id:"minecraft:red_sand",count:1}}
+tick 400
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:red_sand"}}]
+expect failed
+# A nozzle blows to every side of itself.
+setblock 10 80 0 create:creative_motor[facing=east]
+setblock 11 80 0 create:encased_fan[facing=east]
+setblock 12 80 0 create:nozzle[facing=east]
+tick 20
+data get block 12 80 0
+expect Pushing: 1b

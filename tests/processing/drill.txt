@@ -1,0 +1,34 @@
+# A drill breaks what's before it, goes on with the next, leaves bedrock, and hurts who is in it.
+forceload add -16 -16 16 16
+tick 20
+setblock -1 80 0 create:creative_motor[facing=east]
+setblock 0 80 0 create:mechanical_drill[facing=east]
+setblock 1 80 0 minecraft:stone
+tick 300
+execute if block 1 80 0 minecraft:air
+expect passed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:cobblestone"}}]
+expect passed
+setblock 1 80 0 minecraft:dirt
+tick 100
+execute if block 1 80 0 minecraft:air
+expect passed
+setblock 1 80 0 minecraft:bedrock
+tick 100
+execute if block 1 80 0 minecraft:bedrock
+expect passed
+setblock 0 79 0 minecraft:stone
+summon pig 0.5 80 0.5 {NoAI:1b}
+tick 200
+execute if entity @e[type=pig]
+expect failed
+# Water beside lava makes cobblestone for it over and over.
+setblock 8 80 0 create:creative_motor[facing=east]
+setblock 9 80 0 create:mechanical_drill[facing=east]
+fill 9 79 -2 11 79 2 minecraft:stone
+setblock 10 80 0 minecraft:cobblestone
+setblock 10 80 -1 minecraft:lava
+setblock 10 80 1 minecraft:water
+tick 600
+execute if entity @e[type=item,x=8,y=70,z=-4,dx=8,dy=14,dz=8,nbt={Item:{id:"minecraft:cobblestone"}}]
+expect passed

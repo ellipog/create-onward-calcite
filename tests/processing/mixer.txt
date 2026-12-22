@@ -1,0 +1,48 @@
+# A mixer over a basin mixes what lies in it, needs heat for brass and potions, and stops as the basin goes.
+forceload add -16 -16 16 16
+tick 20
+setblock 1 78 1 create:basin
+setblock 0 79 0 create:creative_motor[facing=up]
+setblock 0 80 0 create:large_cogwheel[axis=y]
+setblock 1 80 1 create:mechanical_mixer
+tick 5
+data get block 1 80 1
+expect Speed: -32.0f
+summon item 1.5 78.8 1.5 {Item:{id:"minecraft:andesite",count:1}}
+summon item 1.5 78.8 1.5 {Item:{id:"minecraft:iron_nugget",count:1}}
+tick 20
+data get block 1 78 1
+expect minecraft:andesite
+expect minecraft:iron_nugget
+data get block 1 80 1
+expect Running: 1b
+tick 250
+data get block 1 78 1
+expect create:andesite_alloy
+expect-not minecraft:andesite
+data get block 1 80 1
+expect Running: 0b
+# Brass wants a burner that burns.
+setblock 1 78 1 minecraft:air
+tick 5
+kill @e[type=item]
+setblock 1 77 1 create:blaze_burner[blaze=smouldering]
+setblock 1 78 1 create:basin
+tick 5
+summon item 1.5 78.8 1.5 {Item:{id:"minecraft:copper_ingot",count:1}}
+summon item 1.5 78.8 1.5 {Item:{id:"create:zinc_ingot",count:1}}
+tick 200
+data get block 1 78 1
+expect create:zinc_ingot
+expect-not create:brass_ingot
+join Steve
+tp Steve 0 81 2
+item replace entity Steve weapon.mainhand with minecraft:coal 2
+use 1 77 1 south
+tick 2
+execute if block 1 77 1 create:blaze_burner[blaze=kindled]
+expect passed
+tick 300
+data get block 1 78 1
+expect create:brass_ingot
+expect-not create:zinc_ingot

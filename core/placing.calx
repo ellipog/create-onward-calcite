@@ -21,6 +21,10 @@ pub fn sounds_of(w: mut World, block: u32) -> usize {
     if w.sound_sets.is_empty() {
         for id in SOUND_SETS {
             var set = SoundSet { volume: 1.0, pitch: 1.0, breaks: "", steps: "", places: "", hits: "" }
+            if id == "" {
+                w.sound_sets.push(set)
+                continue
+            }
             let name = String(id)
             let path = name[(name.find(":") ?? 0) + 1..]
             if let ok(bytes) = w.ctx.live_resource("minecraft:block_sound_set/{path}.json") {

@@ -1,0 +1,38 @@
+# A press presses what lies under it, what's on a depot, and what a basin holds nine of, and takes a sequenced assembly on.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 79 0 minecraft:stone
+setblock 0 81 -1 create:creative_motor[facing=south]
+setblock 0 81 0 create:mechanical_press[facing=south]
+summon item 0.5 80.1 0.5 {Item:{id:"minecraft:iron_ingot",count:1}}
+tick 10
+data get block 0 81 0
+expect Running: 1b
+expect Mode: 0
+tick 200
+execute if entity @e[type=item,nbt={Item:{id:"create:iron_sheet"}}]
+expect passed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect failed
+setblock 4 79 0 create:depot
+setblock 4 81 -1 create:creative_motor[facing=south]
+setblock 4 81 0 create:mechanical_press[facing=south]
+tick 2
+summon item 4.5 80.1 0.5 {Item:{id:"minecraft:copper_ingot",count:2}}
+tick 500
+data get block 4 79 0
+expect create:copper_sheet
+expect-not minecraft:copper_ingot
+setblock 8 79 0 create:basin
+setblock 8 81 -1 create:creative_motor[facing=south]
+setblock 8 81 0 create:mechanical_press[facing=south]
+summon item 8.5 79.8 0.5 {Item:{id:"minecraft:iron_nugget",count:8}}
+tick 200
+data get block 8 79 0
+expect count: 8
+expect-not minecraft:iron_ingot
+summon item 8.5 79.8 0.5 {Item:{id:"minecraft:iron_nugget",count:1}}
+tick 250
+data get block 8 79 0
+expect minecraft:iron_ingot
+expect-not minecraft:iron_nugget

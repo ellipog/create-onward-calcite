@@ -1,0 +1,40 @@
+# A blaze burner takes coal, blaze cakes and no more than it can hold, goes out again, and an empty one catches a blaze.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:blaze_burner[blaze=smouldering]
+join Steve
+tp Steve 0 81 2
+item replace entity Steve weapon.mainhand with minecraft:coal 4
+use 0 80 0 south
+tick 2
+data get block 0 80 0
+expect fuelLevel: 1
+execute if block 0 80 0 create:blaze_burner[blaze=kindled]
+expect passed
+data get entity Steve SelectedItem
+expect count: 3
+use 0 80 0 south
+use 0 80 0 south
+use 0 80 0 south
+tick 2
+data get entity Steve SelectedItem
+expect minecraft:coal
+item replace entity Steve weapon.mainhand with create:blaze_cake 1
+use 0 80 0 south
+tick 2
+execute if block 0 80 0 create:blaze_burner[blaze=seething]
+expect passed
+data get block 0 80 0
+expect fuelLevel: 2
+data get entity Steve SelectedItem
+expect-not create:blaze_cake
+item replace entity Steve weapon.mainhand with create:empty_blaze_burner 1
+summon blaze 2.5 80 0.5 {NoAI:1b,Tags:["caught"]}
+tick 2
+attack @e[tag=caught]
+interact @e[tag=caught]
+tick 2
+execute if entity @e[type=blaze]
+expect failed
+data get entity Steve Inventory
+expect create:blaze_burner

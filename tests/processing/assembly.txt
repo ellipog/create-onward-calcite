@@ -1,0 +1,22 @@
+# A press takes a sturdy sheet through the last two steps of its sequenced assembly, and says how far it is.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 79 0 minecraft:stone
+setblock 0 81 -1 create:creative_motor[facing=south]
+setblock 0 81 0 create:mechanical_press[facing=south]
+# One that says nothing of how far it is isn't taken.
+summon item 0.5 80.1 0.5 {Item:{id:"create:unprocessed_obsidian_sheet",count:1}}
+tick 200
+execute if entity @e[type=item,nbt={Item:{id:"create:unprocessed_obsidian_sheet"}}]
+expect passed
+kill @e[type=item]
+summon item 0.5 80.1 0.5 {Item:{id:"create:unprocessed_obsidian_sheet",count:1,components:{"create:sequenced_assembly_progress":0.33333334f,"minecraft:lore":["",{translate:"create.recipe.sequenced_assembly",color:"gray",italic:0b},{translate:"create.recipe.assembly.progress",with:[1,3],color:"dark_gray",italic:0b},{translate:"create.recipe.assembly.next",with:[{translate:"create.recipe.assembly.pressing"}],color:"aqua",italic:0b},{text:"-> ",extra:[{translate:"create.recipe.assembly.pressing"}],color:"dark_aqua",italic:0b}]}}}
+tick 150
+data get entity @e[type=item,limit=1] Item
+expect create:sequenced_assembly_progress
+expect 0.6666667f
+expect create:sequenced_assembly_junk
+tick 200
+data get entity @e[type=item,limit=1] Item
+expect create:sturdy_sheet
+expect-not create:sequenced_assembly_progress
