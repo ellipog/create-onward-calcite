@@ -22,6 +22,24 @@ const BOTTLE_TYPE: str = "create:potion_fluid_bottle_type"
 pub fn register(w: mut World) {
     w.links.holds_fluid = some(holds_fluid)
     w.links.empty_item = some(emptied)
+    w.links.emptied = some(emptied_if)
+    w.links.fluids_held = some(fluids_held)
+    w.links.empty_into = some(pour_in)
+    w.links.fill_from = some(scoop_out)
+    w.links.can_fill = some(fillable)
+}
+
+fn emptied_if(w: mut World, s: Stack) -> (Fluid, Stack)? { return if can_empty(mut w, s) { some(emptied(mut w, s)) } else { none } }
+
+fn fluids_held(w: mut World, s: Stack) -> List<Fluid> {
+    if not holds_fluid(mut w, s) { return [] }
+    let id = bucket_fluid(s)
+    return [if id == 0 { NO_FLUID } else { Fluid.new(id, BUCKET) }]
+}
+
+fn fillable(w: mut World, s: Stack) -> bool {
+    w.same()
+    return can_fill(s)
 }
 
 /// `FluidHelper.hasFluidInventory` of a stack: the buckets.
