@@ -139,8 +139,8 @@ fn vanilla_update(n: Nbt) -> Nbt {
     if not id.starts_with("minecraft:") { return Nbt.new() }
     let name = id[10..].copy()
     var out = Nbt.new()
-    if name == "campfire" or name == "shelf" or name == "trial_spawner" or name == "brushable_block" {
-        for key in ["Items", "align_items_to_bottom", "spawn_data", "item"] {
+    if name == "campfire" or name == "shelf" or name == "trial_spawner" or name == "brushable_block" or name == "vault" {
+        for key in ["Items", "align_items_to_bottom", "spawn_data", "item", "shared_data"] {
             if let t = n.get(key) { out.put(key, t) }
         }
         return out
