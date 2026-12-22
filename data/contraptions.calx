@@ -263,6 +263,98 @@ pub struct Moving {
     pub carriage: usize = 0
 }
 
+/// `LinearActuatorBlockEntity`: a mechanical piston, a rope pulley or an elevator pulley.
+pub struct Linear {
+    pub offset: f32 = 0.0
+    pub running: bool = false
+    /// `assembleNextTick`, `needsContraption`, `forceMove` and `waitingForSpeedChange`.
+    pub assemble: bool = false
+    pub needs: bool = true
+    pub force: bool = true
+    pub waiting: bool = false
+    pub mover: Mover? = none
+    pub refusal: Refusal? = none
+    /// `sequencedOffsetLimit`.
+    pub limit: f64 = -1.0
+    /// Its scroll behaviour, a place in `w.scrolls`: a `MOVE_...`.
+    pub mode: usize = 0
+    /// It's being broken: `remove`.
+    pub gone: bool = false
+    /// `extensionLength` of a piston.
+    pub length: i32 = 0
+    /// `initialOffset`, `mirrorParent` and `mirrorChildren` of a pulley.
+    pub start: i32 = 0
+    pub parent: Pos? = none
+    pub children: List<Pos>? = none
+    /// `prevSpeed`, `arrived` and `clientOffsetTarget` of an elevator pulley.
+    pub was_speed: f32 = 0.0
+    pub arrived: bool = true
+    pub target: i32 = 0
+}
+
+/// `MechanicalBearingBlockEntity`, `WindmillBearingBlockEntity` and `ClockworkBearingBlockEntity`.
+pub struct Bearing {
+    pub angle: f32 = 0.0
+    pub running: bool = false
+    pub assemble: bool = false
+    /// `movedContraption`, or the hour hand.
+    pub mover: Mover? = none
+    pub refusal: Refusal? = none
+    /// `sequencedAngleLimit`.
+    pub limit: f64 = -1.0
+    /// Its scroll behaviour, a place in `w.scrolls`.
+    pub mode: usize = 0
+    /// `lastGeneratedSpeed` and `queuedReassembly` of a windmill.
+    pub last_speed: f32 = 0.0
+    pub queued: bool = false
+    /// `minuteHand` and `minuteAngle`; `angle` is `hourAngle`.
+    pub minutes: Mover? = none
+    pub minute_angle: f32 = 0.0
+}
+
+/// `ElevatorColumn.ColumnCoords` of a level.
+pub struct ColumnAt {
+    pub level: usize
+    pub x: i32
+    pub z: i32
+    pub side: i32
+}
+
+/// `ElevatorColumn`: the contacts of a shaft, from the lowest up.
+pub struct Column {
+    pub contacts: List<i32>
+    /// `targetedYLevel` and `targetAvailable`.
+    pub target: i32? = none
+    pub active: bool = false
+    /// `namesListVersion`.
+    pub version: i32 = 0
+}
+
+/// `ElevatorContactBlockEntity`.
+pub struct Contact {
+    pub column: ColumnAt? = none
+    /// `activateBlock`.
+    pub activate: bool = false
+    pub short: String
+    pub long: String
+    /// `lastReportedCurrentFloor`.
+    pub reported: String
+    /// `yTargetFromNBT` and `deferNameGenerator`.
+    pub saved_target: i32? = none
+    pub name_soon: bool = false
+}
+
+/// `GantryCarriageBlockEntity`.
+pub struct Carriage {
+    pub assemble: bool = false
+    pub refusal: Refusal? = none
+}
+
+/// `ContraptionMovementSetting`, one above its place there.
+pub const MOVABLE: u8 = 1
+pub const NO_PICKUP: u8 = 2
+pub const UNMOVABLE: u8 = 3
+
 pub struct Contraptions {
     pub all: SlotMap<Contraption>
     pub movers: SlotMap<Moving>
@@ -276,6 +368,14 @@ pub struct Contraptions {
     pub settings: List<u8>
     /// Super glue: its level and box, by the entity's handle.
     pub glue: LinkedMap<u64, (usize, Aabb)>
+    /// What `contraptions.traits` knows of each block.
+    pub traits: List<u32>
+    pub linears: Slab<Linear>
+    pub bearings: Slab<Bearing>
+    pub contacts: Slab<Contact>
+    pub carriages: Slab<Carriage>
+    /// `LOADED_COLUMNS`.
+    pub columns: Map<ColumnAt, Column>
 }
 
 impl Contraptions {
@@ -289,6 +389,12 @@ impl Contraptions {
             fluid_mounts: [],
             settings: [],
             glue: LinkedMap<u64, (usize, Aabb)>(),
+            traits: [],
+            linears: Slab.new(),
+            bearings: Slab.new(),
+            contacts: Slab.new(),
+            carriages: Slab.new(),
+            columns: Map<ColumnAt, Column>(),
         }
     }
 }

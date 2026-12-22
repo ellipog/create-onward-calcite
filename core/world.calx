@@ -347,6 +347,8 @@ pub struct KindClass {
     pub group: (fn(mut World, Be) -> List<Be>)? = none
     /// What it does as one block of several that make up one, `IMultiBlockEntityContainer`.
     pub multi: MultiClass? = none
+    /// `TransformableBlockEntity.transform`: a contraption or a schematic put it down turned.
+    pub transform: fn(mut World, Be, Transform)? = none
     /// What it does with items on belts and depots, `core.transported`.
     pub transported: TransportedClass? = none
     pub belt_work: BeltWorkClass? = none

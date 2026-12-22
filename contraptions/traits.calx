@@ -1,0 +1,115 @@
+/// Which of the classes that moving blocks is about each block has: the server's blocks have no
+/// class here, so it's worked out from their names and properties once.
+module contraptions.traits
+
+import core.state.{BLOCKS, block_has, block_name, block_of, get, values}
+import core.world.{World}
+import gen.blocks
+import gen.props
+
+pub const LADDER: u32 = 1
+/// `BaseTorchBlock`, and those of them on a wall.
+pub const TORCH: u32 = 2
+pub const WALL_TORCH: u32 = 4
+/// `SignBlock`, `WallSignBlock` and `StandingSignBlock`.
+pub const SIGN: u32 = 8
+pub const WALL_SIGN: u32 = 16
+pub const STANDING_SIGN: u32 = 32
+/// `BasePressurePlateBlock`, and `PressurePlateBlock` alone.
+pub const PLATE: u32 = 64
+pub const STEP_PLATE: u32 = 128
+/// `FaceAttachedHorizontalDirectionalBlock`.
+pub const FACED: u32 = 256
+pub const RAIL: u32 = 512
+pub const DIODE: u32 = 1024
+/// `WoolCarpetBlock`.
+pub const CARPET: u32 = 2048
+pub const DOOR: u32 = 4096
+pub const BED: u32 = 8192
+pub const POT: u32 = 16384
+pub const BELL: u32 = 32768
+pub const STAIRS: u32 = 65536
+pub const BUTTON: u32 = 1 << 17
+/// `AttachedActorBlock`.
+pub const ATTACHED_ACTOR: u32 = 1 << 18
+pub const SAIL: u32 = 1 << 19
+pub const CHASSIS: u32 = 1 << 20
+pub const BOGEY: u32 = 1 << 21
+pub const SLIDING_DOOR: u32 = 1 << 22
+/// `RopeBlock` and `MagnetBlock`.
+pub const ROPE: u32 = 1 << 23
+/// `ControlsBlock`.
+pub const CONTROLS: u32 = 1 << 24
+/// `PulleyBlock`.
+pub const PULLEY: u32 = 1 << 25
+/// Its `facing` can be any of the six sides, `BlockStateProperties.FACING`, and its `axis` any of
+/// the three, `AXIS`.
+pub const ANY_FACING: u32 = 1 << 26
+pub const ANY_AXIS: u32 = 1 << 27
+/// It has a `PoiTypes` entry; of beds, only the head's states do, see `is_tracked`.
+pub const TRACKED: u32 = 1 << 28
+
+/// Whether the state's block is of the class.
+pub fn has_trait(w: World, state: u32, which: u32) -> bool { return w.contraptions.traits[usize(block_of(state))] & which != 0 }
+
+/// `PoiTypes.forState`: whether villagers, bees and the like are told where the state is.
+pub fn is_tracked(w: World, state: u32) -> bool { return has_trait(w, state, TRACKED) and (not has_trait(w, state, BED) or get(state, props.PART) == props.PART_HEAD) }
+
+pub fn find_traits(w: mut World) {
+    w.contraptions.traits.clear()
+    for b in 0..BLOCKS { w.contraptions.traits.push(traits_of(b)) }
+}
+
+fn traits_of(b: u32) -> u32 {
+    let name = block_name(b)
+    var t = 0u32
+    if name == "minecraft:ladder" or (name.starts_with("create:") and name.ends_with("_ladder")) { t |= LADDER }
+    if name == "minecraft:torch" or name.ends_with("_torch") { t |= TORCH }
+    if name.ends_with("wall_torch") { t |= WALL_TORCH }
+    if name.ends_with("_sign") {
+        t |= SIGN
+        if not name.ends_with("_hanging_sign") { t |= if name.ends_with("_wall_sign") { WALL_SIGN } else { STANDING_SIGN } }
+    }
+    if name.ends_with("_pressure_plate") {
+        t |= PLATE
+        if block_has(b, props.POWERED) { t |= STEP_PLATE }
+    }
+    if block_has(b, props.FACE) { t |= FACED }
+    if ["minecraft:rail", "minecraft:powered_rail", "minecraft:detector_rail", "minecraft:activator_rail"].any(|n| name == n) or b == blocks.CONTROLLER_RAIL or b == blocks.CART_ASSEMBLER { t |= RAIL }
+    if name == "minecraft:repeater" or name == "minecraft:comparator" or [blocks.PULSE_REPEATER, blocks.PULSE_EXTENDER, blocks.PULSE_TIMER, blocks.POWERED_LATCH, blocks.POWERED_TOGGLE_LATCH].contains(b) { t |= DIODE }
+    if name.starts_with("minecraft:") and name.ends_with("_carpet") and not name.contains("moss") { t |= CARPET }
+    if block_has(b, props.HINGE) { t |= DOOR }
+    if is_bed(name) { t |= BED }
+    if name == "minecraft:flower_pot" or name.starts_with("minecraft:potted_") { t |= POT }
+    if values(b, props.ATTACHMENT).contains(props.ATTACHMENT_FLOOR) { t |= BELL }
+    if values(b, props.SHAPE).contains(props.SHAPE_INNER_LEFT) { t |= STAIRS }
+    if name.ends_with("_button") { t |= BUTTON }
+    if [blocks.MECHANICAL_HARVESTER, blocks.MECHANICAL_PLOUGH, blocks.MECHANICAL_ROLLER].contains(b) { t |= ATTACHED_ACTOR }
+    if b >= blocks.SAIL_FRAME and b <= blocks.BLACK_SAIL { t |= SAIL }
+    if [blocks.RADIAL_CHASSIS, blocks.LINEAR_CHASSIS, blocks.SECONDARY_LINEAR_CHASSIS].contains(b) { t |= CHASSIS }
+    if b == blocks.SMALL_BOGEY or b == blocks.LARGE_BOGEY { t |= BOGEY }
+    if name.starts_with("create:") and block_has(b, props.HINGE) { t |= SLIDING_DOOR }
+    if b == blocks.ROPE or b == blocks.PULLEY_MAGNET { t |= ROPE }
+    if b == blocks.CONTROLS or b == blocks.CONTRAPTION_CONTROLS { t |= CONTROLS }
+    if b == blocks.ROPE_PULLEY { t |= PULLEY }
+    if values(b, props.FACING).len() == 6 { t |= ANY_FACING }
+    if values(b, props.AXIS).len() == 3 { t |= ANY_AXIS }
+    if tracked(name) { t |= TRACKED }
+    return t
+}
+
+// `BedBlock`, which a straw bed isn't.
+fn is_bed(name: String) -> bool { return name.starts_with("minecraft:") and name.ends_with("_bed") and name != "minecraft:straw_bed" }
+
+// `PoiTypes.bootstrap`: the blocks villagers, bees, portals and lodestones are found by.
+fn tracked(name: String) -> bool {
+    for n in [
+        "blast_furnace", "smoker", "cartography_table", "brewing_stand", "composter", "barrel", "fletching_table", "cauldron", "water_cauldron",
+        "lava_cauldron", "powder_snow_cauldron", "lectern", "stonecutter", "loom", "smithing_table", "grindstone", "bell", "beehive", "bee_nest",
+        "nether_portal", "lodestone", "lightning_rod", "exposed_lightning_rod", "weathered_lightning_rod", "oxidized_lightning_rod", "waxed_lightning_rod",
+        "waxed_exposed_lightning_rod", "waxed_weathered_lightning_rod", "waxed_oxidized_lightning_rod", "test_instance_block",
+    ] {
+        if name == "minecraft:{n}" { return true }
+    }
+    return is_bed(name)
+}

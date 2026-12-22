@@ -1,0 +1,144 @@
+/// `StructureTransform`: how a contraption's blocks are turned and where they go as it's taken apart.
+module contraptions.transform
+
+import contraptions.traits.{ANY_AXIS, ANY_FACING, BELL, FACED, STAIRS, has_trait}
+import core.bytes.{Writer}
+import core.pos.{Pos, SOUTH, Vec3, WEST, X, Y, Z, axis_of, clockwise_about, direction_on, is_positive, opposite}
+import core.state.{block_of, cycled, get, has, with}
+import core.turning.{mirrored, rotated}
+import core.types.{Be}
+import core.world.{World}
+import data.contraptions.{Transform}
+import gen.props
+
+/// The constructor for quarter turns about an axis, -1 for none.
+pub fn by_quarters(offset: Pos, axis: i32, quarters: i32, mirror: i32 = 0) -> Transform {
+    return Transform { offset: offset, angle: if quarters == 0 { 0 } else { (4 - quarters) * 90 }, axis: axis, quarters: quarters, mirror: mirror }
+}
+
+/// The constructor for angles about X, Y and Z, of which the last that isn't 0 counts.
+pub fn by_angles(offset: Pos, x: f32, y: f32, z: f32) -> Transform {
+    var t = Transform { offset: offset }
+    for (axis, by) in [(X, x), (Y, y), (Z, z)] {
+        if by != 0.0 {
+            t.axis = axis
+            t.angle = nearest(by / 90.0) * 90
+        }
+    }
+    t.angle = t.angle % 360
+    if t.angle < -90 { t.angle += 360 }
+    t.quarters = if t.angle == -90 or t.angle == 270 { 1 } else if t.angle == 90 { 3 } else if t.angle == 180 { 2 } else { 0 }
+    return t
+}
+
+/// `Math.round` of a float.
+fn nearest(v: f32) -> i32 { return i32.saturate((f64(v) + 0.5).floor()) }
+
+fn mirror_centered(v: Vec3, how: i32) -> Vec3 {
+    return if how == 1 { Vec3 { x: v.x, y: v.y, z: 1.0 - v.z } } else if how == 2 { Vec3 { x: 1.0 - v.x, y: v.y, z: v.z } } else { v }
+}
+
+/// `applyWithoutOffsetUncentered`.
+pub fn apply_loose(t: Transform, v: Vec3) -> Vec3 {
+    let m = if t.mirror == 1 { Vec3 { x: v.x, y: v.y, z: -v.z } } else if t.mirror == 2 { Vec3 { x: -v.x, y: v.y, z: v.z } } else { v }
+    return if t.axis < 0 { m } else { m.rotated(f64(t.angle), t.axis) }
+}
+
+/// `applyWithoutOffset`.
+pub fn apply_in_place(t: Transform, v: Vec3) -> Vec3 {
+    let m = mirror_centered(v, t.mirror)
+    return if t.axis < 0 { m } else { m.rotated_centered(f64(t.angle), t.axis) }
+}
+
+/// `apply` of a point.
+pub fn apply_point(t: Transform, v: Vec3) -> Vec3 { return apply_in_place(t, v) + t.offset.corner() }
+
+/// `apply` of a block's position.
+pub fn apply_pos(t: Transform, p: Pos) -> Pos { return apply_in_place(t, p.center()).block().plus(t.offset) }
+
+/// `unapply`.
+pub fn unapply_pos(t: Transform, p: Pos) -> Pos {
+    let c = p.minus(t.offset).center()
+    let back = if t.axis < 0 { c } else { c.rotated_centered(-f64(t.angle), t.axis) }
+    return mirror_centered(back, t.mirror).block()
+}
+
+/// `rotateFacing`.
+pub fn turn_side(t: Transform, d: i32) -> i32 {
+    var out = d
+    for _ in 0..t.quarters { out = clockwise_about(out, t.axis) }
+    return out
+}
+
+/// `rotateAxis`.
+pub fn turn_axis(t: Transform, axis: i32) -> i32 { return axis_of(turn_side(t, direction_on(axis, true))) }
+
+/// `apply` of a block entity.
+pub fn apply_entity(w: mut World, t: Transform, be: Be) {
+    let kind = usize(w.bes[be].kind)
+    if let f = w.kinds[kind].transform { f(mut w, be, t) }
+}
+
+/// `apply` of a state.
+pub fn apply_state(w: World, t: Transform, state: u32) -> u32 {
+    if let f = w.blocks[usize(block_of(state))].transform { return f(state, t.quarters, t.axis, t.mirror) }
+    var s = mirrored(w, state, t.mirror)
+    if t.axis == Y {
+        if has_trait(w, s, BELL) {
+            if get(s, props.ATTACHMENT) == props.ATTACHMENT_DOUBLE_WALL { s = with(s, props.ATTACHMENT, props.ATTACHMENT_SINGLE_WALL) }
+            return with(s, props.FACING, turn_side(t, get(s, props.FACING)))
+        }
+        return rotated(w, s, t.quarters)
+    }
+    if has_trait(w, s, FACED) { return turned_faced(t, s) }
+    let half = t.quarters == 2
+    if has_trait(w, s, STAIRS) { return turned_stairs(t, s) }
+    if has_trait(w, s, ANY_FACING) { return with(s, props.FACING, turn_side(t, get(s, props.FACING))) }
+    if has_trait(w, s, ANY_AXIS) { return with(s, props.AXIS, turn_axis(t, get(s, props.AXIS))) }
+    if half {
+        if has(s, props.FACING) and axis_of(get(s, props.FACING)) == t.axis { return s }
+        s = rotated(w, s, t.quarters)
+        let part = get(s, props.TYPE)
+        if part == props.TYPE_BOTTOM { return with(s, props.TYPE, props.TYPE_TOP) }
+        if part == props.TYPE_TOP { return with(s, props.TYPE, props.TYPE_BOTTOM) }
+    }
+    return s
+}
+
+// FaceAttachedHorizontalDirectionalBlock: levers, buttons and the like go from floor to wall to ceiling.
+fn turned_faced(t: Transform, state: u32) -> u32 {
+    var s = state
+    let across = t.axis == Z
+    let forced = if across { WEST } else { SOUTH }
+    if axis_of(get(s, props.FACING)) == t.axis and get(s, props.FACE) == props.FACE_WALL { return s }
+    for _ in 0..t.quarters {
+        let (face, facing) = (get(s, props.FACE), get(s, props.FACING))
+        s = with(s, props.FACING, if face == props.FACE_CEILING { forced } else { opposite(forced) })
+        let to = if face != props.FACE_WALL { props.FACE_WALL } else if is_positive(facing) != across { props.FACE_FLOOR } else { props.FACE_CEILING }
+        s = with(s, props.FACE, to)
+    }
+    return s
+}
+
+fn turned_stairs(t: Transform, state: u32) -> u32 {
+    var s = state
+    if axis_of(get(s, props.FACING)) == t.axis { return if t.quarters == 2 { cycled(s, props.HALF) } else { s } }
+    for _ in 0..t.quarters {
+        let d = get(s, props.FACING)
+        let flips = (is_positive(d) != (get(s, props.HALF) == props.HALF_BOTTOM)) != (axis_of(d) == Z)
+        s = if flips { cycled(s, props.HALF) } else { with(s, props.FACING, opposite(d)) }
+    }
+    return s
+}
+
+/// `STREAM_CODEC`.
+pub fn write_transform(out: mut Writer, t: Transform) {
+    out.pos(t.offset)
+    out.i32(t.angle)
+    out.bool(t.axis >= 0)
+    if t.axis >= 0 { out.varint(t.axis) }
+    out.bool(true)
+    out.varint(t.quarters)
+    out.bool(true)
+    out.varint(t.mirror)
+}

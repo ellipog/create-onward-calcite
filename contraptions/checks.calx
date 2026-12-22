@@ -1,0 +1,128 @@
+/// `BlockMovementChecks`: which blocks a contraption can take along, and what they hold on to.
+module contraptions.checks
+
+import contraptions.traits.{ATTACHED_ACTOR, BED, BELL, BOGEY, CARPET, CHASSIS, DIODE, DOOR, FACED, LADDER, PLATE, POT, RAIL, SAIL, SIGN, SLIDING_DOOR, STANDING_SIGN, TORCH, WALL_SIGN, WALL_TORCH, has_trait}
+import core.level.{be_of, state}
+import core.multi.{connected}
+import core.pos.{DOWN, Pos, UP, axis_of, opposite}
+import core.stack.{block_in_tag}
+import core.state.{IMMOVEABLE, block_of, get, hardness, has, no_collision, on, push_reaction, replaceable}
+import core.world.{World}
+import data.contraptions.{UNMOVABLE}
+import gen.blocks
+import gen.ids
+import gen.props
+import gen.vanilla_blocks
+
+/// `ContraptionMovementSetting.get`: `MOVABLE`, `NO_PICKUP`, `UNMOVABLE`, or 0 for none.
+pub fn movement_setting(w: World, block: u32) -> u8 {
+    let c = if block == vanilla_blocks.SPAWNER or block == vanilla_blocks.TRIAL_SPAWNER {
+        w.config.spawner_movement
+    } else if block == vanilla_blocks.BUDDING_AMETHYST {
+        w.config.amethyst_movement
+    } else if block == vanilla_blocks.OBSIDIAN or block == vanilla_blocks.CRYING_OBSIDIAN or block == vanilla_blocks.RESPAWN_ANCHOR {
+        w.config.obsidian_movement
+    } else if block == vanilla_blocks.REINFORCED_DEEPSLATE {
+        w.config.reinforced_deepslate_movement
+    } else {
+        return w.contraptions.settings[usize(block)]
+    }
+    return u8.wrap(c + 1)
+}
+
+/// `isMovementNecessary`: whether it's anything to take along at all.
+pub fn movement_needed(w: mut World, s: u32) -> bool {
+    if is_brittle(mut w, s) { return true }
+    if block_in_tag(mut w, block_of(s), "create:movable_empty_collider") { return true }
+    if no_collision(s) { return false }
+    return not replaceable(s)
+}
+
+/// `isMovementAllowed`.
+pub fn movement_allowed(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    let b = block_of(s)
+    if has_trait(w, s, CHASSIS) { return true }
+    if hardness(s) == -1.0 { return false }
+    if block_in_tag(mut w, b, "c:relocation_not_supported") or block_in_tag(mut w, b, "create:non_movable") { return false }
+    if movement_setting(w, b) == UNMOVABLE { return false }
+    if (b == blocks.MECHANICAL_PISTON or b == blocks.STICKY_MECHANICAL_PISTON) and get(s, props.STATE) != props.STATE_MOVING { return true }
+    if b == blocks.MECHANICAL_BEARING {
+        if let be = be_of(w, l, p, ids.BLOCK_ENTITY_MECHANICAL_BEARING) { return not w.contraptions.bearings.at[w.bes[be].data].running }
+    }
+    if b == blocks.CLOCKWORK_BEARING {
+        if let be = be_of(w, l, p, ids.BLOCK_ENTITY_CLOCKWORK_BEARING) { return not w.contraptions.bearings.at[w.bes[be].data].running }
+    }
+    if b == blocks.ROPE_PULLEY {
+        if let be = be_of(w, l, p, ids.BLOCK_ENTITY_ROPE_PULLEY) { return not w.contraptions.linears.at[w.bes[be].data].running }
+    }
+    if b == blocks.BELT or b == vanilla_blocks.GRINDSTONE { return true }
+    if b == blocks.TRACK or b == blocks.TRACK_STATION { return false }
+    return push_reaction(s) != IMMOVEABLE
+}
+
+/// `isBrittle`: whether it's taken last and put back last, since it would fall off.
+pub fn is_brittle(w: mut World, s: u32) -> bool {
+    let b = block_of(s)
+    if has(s, props.HANGING) or has_trait(w, s, LADDER | TORCH | SIGN | PLATE) { return true }
+    if has_trait(w, s, FACED) and b != vanilla_blocks.GRINDSTONE and b != blocks.STOCK_LINK { return true }
+    if b == blocks.CART_ASSEMBLER { return false }
+    if has_trait(w, s, RAIL | DIODE | CARPET) { return true }
+    if [vanilla_blocks.REDSTONE_WIRE, blocks.STEAM_WHISTLE, blocks.STEAM_WHISTLE_EXTENSION, blocks.ANDESITE_BELT_FUNNEL, blocks.BRASS_BELT_FUNNEL].contains(b) { return true }
+    return block_in_tag(mut w, b, "create:brittle")
+}
+
+/// `isBlockAttachedTowards`: whether the block at `p` hangs on to the one at its side `d`, and so
+/// comes along with it.
+pub fn attached_toward(w: mut World, l: usize, p: Pos, s: u32, d: i32) -> bool {
+    let b = block_of(s)
+    let facing = get(s, props.FACING)
+    if has_trait(w, s, LADDER | WALL_TORCH | WALL_SIGN) { return facing == opposite(d) }
+    if has_trait(w, s, STANDING_SIGN | PLATE) { return d == DOWN }
+    if has_trait(w, s, DOOR) { return d == DOWN or (d == UP and get(s, props.HALF) == props.HALF_LOWER) }
+    if has_trait(w, s, BED) { return d == (if get(s, props.PART) == props.PART_HEAD { opposite(facing) } else { facing }) }
+    if b == blocks.REDSTONE_LINK { return facing == opposite(d) }
+    if has_trait(w, s, POT | DIODE | CARPET | TORCH) or b == vanilla_blocks.REDSTONE_WIRE { return d == DOWN }
+    if has_trait(w, s, FACED) {
+        let face = get(s, props.FACE)
+        return if face == props.FACE_CEILING { d == UP } else if face == props.FACE_FLOOR { d == DOWN } else { facing == opposite(d) }
+    }
+    if has(s, props.HANGING) { return d == (if on(s, props.HANGING) { UP } else { DOWN }) }
+    if has_trait(w, s, RAIL) { return d == DOWN }
+    if has_trait(w, s, ATTACHED_ACTOR) or b == blocks.HAND_CRANK or b == blocks.NOZZLE or is_valve_handle(b) { return facing == opposite(d) }
+    if has_trait(w, s, BELL) {
+        let how = get(s, props.ATTACHMENT)
+        return if how == props.ATTACHMENT_FLOOR { d == DOWN } else if how == props.ATTACHMENT_CEILING { d == UP } else { d == facing }
+    }
+    if has_trait(w, s, SAIL) { return axis_of(d) != axis_of(facing) }
+    if [blocks.FLUID_TANK, blocks.CREATIVE_FLUID_TANK, blocks.ITEM_VAULT].contains(b) { return connected(w, l, p, p.to(d)) }
+    if b == blocks.STICKER and on(s, props.EXTENDED) {
+        let there = state(w, l, p.to(d))
+        return d == facing and not not_supportive(mut w, there, opposite(d))
+    }
+    if has_trait(w, s, BOGEY) { return bogey_sticks(s, d) }
+    if b == blocks.STEAM_WHISTLE { return d == (if on(s, props.WALL) { facing } else { DOWN }) }
+    return b == blocks.STEAM_WHISTLE_EXTENSION and d == DOWN
+}
+
+/// `AbstractBogeyBlock.getStickySurfaces`.
+pub fn bogey_sticks(s: u32, d: i32) -> bool { return axis_of(d) == get(s, props.AXIS) }
+
+/// `ValveHandleBlock`, which is a `HandCrankBlock`.
+fn is_valve_handle(b: u32) -> bool { return b >= blocks.COPPER_VALVE_HANDLE and b <= blocks.BLACK_VALVE_HANDLE }
+
+/// `isNotSupportive`: whether nothing sticks to the block's side `d`.
+pub fn not_supportive(w: mut World, s: u32, d: i32) -> bool {
+    let b = block_of(s)
+    let facing = get(s, props.FACING)
+    if [blocks.MECHANICAL_DRILL, blocks.MECHANICAL_BEARING, blocks.MECHANICAL_SAW, blocks.PORTABLE_STORAGE_INTERFACE].contains(b) { return facing == d }
+    if b == blocks.CART_ASSEMBLER { return d == DOWN }
+    if has_trait(w, s, ATTACHED_ACTOR) and b != blocks.MECHANICAL_ROLLER { return facing == d }
+    if b == blocks.ROPE_PULLEY { return d == DOWN }
+    if has_trait(w, s, CARPET) { return d == UP }
+    if has_trait(w, s, SAIL) { return axis_of(d) == axis_of(facing) }
+    if b == blocks.PISTON_EXTENSION_POLE or b == blocks.MECHANICAL_PISTON_HEAD { return axis_of(d) != axis_of(facing) }
+    if b == blocks.STICKER and not on(s, props.EXTENDED) { return d == facing }
+    if has_trait(w, s, SLIDING_DOOR) { return false }
+    return is_brittle(mut w, s)
+}
+
