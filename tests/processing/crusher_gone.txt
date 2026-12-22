@@ -1,0 +1,23 @@
+# What crushing wheels held as they went doesn't fall through a block that's put in their place.
+forceload add -16 -16 16 16
+tick 20
+fill -2 77 -2 4 77 4 minecraft:stone
+setblock 0 80 1 create:crushing_wheel[axis=z]
+setblock 2 80 1 create:crushing_wheel[axis=z]
+setblock 0 80 2 create:creative_motor[facing=north]
+setblock 2 80 0 create:creative_motor[facing=south]
+tick 3
+execute if block 1 80 1 create:crushing_wheel_controller[facing=down,valid=true]
+expect passed
+summon minecraft:pig 1.5 81.5 1.5 {Tags:["held"],attributes:[{id:"minecraft:max_health",base:1000.0d}],Health:1000.0f}
+tick 12
+data get block 1 80 1
+expect Entity:
+setblock 0 80 1 minecraft:air
+execute if block 1 80 1 minecraft:air
+expect passed
+fill -1 80 -1 3 80 3 minecraft:stone
+tp @e[tag=held] 1.5 82 1.5
+tick 20
+data get entity @e[tag=held,limit=1] Pos
+expect 81.0d

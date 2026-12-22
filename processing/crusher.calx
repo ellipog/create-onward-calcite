@@ -210,6 +210,9 @@ fn free(w: mut World, at: usize) {
 fn destroyed(w: mut World, be: Be) {
     let inv = w.processing.crushers.at[w.bes[be].data].inv
     drop_all(mut w, be, inv)
+    let (_, p) = place_of(w, be)
+    let at = w.bes[be].data
+    let_go(mut w, at, p)
 }
 
 fn items(w: mut World, be: Be, _: i32) -> Inv {
