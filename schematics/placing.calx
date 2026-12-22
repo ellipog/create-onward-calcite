@@ -42,7 +42,7 @@ pub fn zero_age(w: mut World, s: u32) -> u32 {
 pub fn safe_part(w: mut World, s: u32, be: Be?, data: Nbt?) -> Nbt? {
     if kind_of(block_of(s)) == none { return none }
     if block_in_tag(mut w, block_of(s), "create:safe_nbt") {
-        var all = if let there = be { write(w, there, false) } else { data ?? Nbt.new() }
+        var all = if let there = be { write(w, there, false) } else { data.copy() ?? Nbt.new() }
         if be != none {
             if let more = data {
                 if let t = more.get("components") { all.put("components", t) }

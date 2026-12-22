@@ -1,0 +1,23 @@
+/// Writes `gen/english.calx`, the English names of the server's items, from its language file:
+/// `calx tools/english.calx EN_US_JSON`.
+import std.env
+import std.fs
+import std.json
+
+fn main() ! Error {
+    let args = env.args()
+    let all = try json.parse(try fs.read_text(args[0]) ?? panic("no file {args[0]}"))
+    var names: List<(String, String)> = []
+    for key in all.keys() {
+        // `item.minecraft.stone`, but not `item.minecraft.potion.effect.water`.
+        if not (key.starts_with("item.minecraft.") or key.starts_with("block.minecraft.")) or key.split(".").len() != 3 { continue }
+        let value = all.get(key) ?? json.Json.Null
+        names.push((key.copy(), value.as_str() ?? ""))
+    }
+    names.sort_by(|a, b| a.0.cmp(b.0))
+    var out = String("/// The English names of the server's items and blocks, by their translation keys in order.\n/// Written by `tools/english.calx`.\nmodule gen.english\n\n")
+    out.push_str("pub const NAMES: [(str, str); {names.len()}] = [\n")
+    for (key, name) in names { out.push_str("    (\"{key}\", \"{name.replace("\\", "\\\\").replace("\"", "\\\"")}\"),\n") }
+    out.push_str("]\n")
+    try fs.write_text("gen/english.calx", out)
+}

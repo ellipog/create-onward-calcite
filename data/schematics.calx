@@ -166,8 +166,8 @@ pub struct Schematics {
     pub uploads: LinkedMap<String, Upload>
     /// The files each player uploaded, by the player's name, the oldest first.
     pub folders: Map<String, List<String>>
-    /// Whose folder is being read.
-    pub asked: Set<String>
+    /// Whose folder is being read, with the order its files were last in.
+    pub asked: Map<String, List<String>>
     pub later: List<Later>
     /// What was read of a folder of backups, or is to be written there.
     pub backups: Map<i64, (String, List<u8>)>
@@ -183,7 +183,7 @@ impl Schematics {
             fetches: LinkedMap<String, Fetch>(),
             uploads: LinkedMap<String, Upload>(),
             folders: Map<String, List<String>>(),
-            asked: Set<String>(),
+            asked: Map<String, List<String>>(),
             later: [],
             backups: Map<i64, (String, List<u8>)>(),
         }

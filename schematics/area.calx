@@ -2,10 +2,16 @@
 module schematics.area
 
 import core.world.{World}
+import schematics.checklist
+import schematics.printer
 import schematics.requirement
 import schematics.safe
+import schematics.store
 
 pub fn register(w: mut World) {
     safe.register(mut w)
+    store.register(mut w)
     requirement.register(mut w)
+    _ = checklist.written_book
+    _ = printer.advance
 }

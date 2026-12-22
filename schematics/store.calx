@@ -1,0 +1,230 @@
+/// The files of uploaded schematics, a folder for each player, and reading them: `SchematicItem.loadSchematic`.
+/// The server reads files off the tick, so who asks for one gets it a tick or more later, and asks again
+/// till then.
+module schematics.store
+
+import core.files
+import core.nbt.{Nbt}
+import core.player.{name}
+import core.world.{World}
+import data.schematics.{Fetch, Fetched, Later, Template}
+import schematics.template.{read_template}
+import schematics.updater.{DATA_VERSION, update}
+import std.nbt.{NbtFile}
+
+const UPLOADED: str = "schematics/uploaded"
+const BACKUPS: str = "schematics/uploaded/backups"
+/// The names of each player's files, the oldest first, as a folder's listing doesn't tell their age.
+const ORDER: str = "schematics/order"
+/// For how many ticks a file that was read waits for who asked.
+const KEPT: i64 = 40
+
+pub fn register(w: mut World) {
+    w.hooks.joined.push(joined)
+    w.hooks.left.push(left)
+    w.hooks.server_tick.push(tick)
+}
+
+/// What a file of that name is called on disk. None where the name leads elsewhere.
+pub fn disk_name(given: String) -> String? {
+    if given.is_empty() or given == "." or given == ".." or given.contains("/") { return none }
+    return some(given.replace("\\", "%5C").replace(":", "%3A"))
+}
+
+/// `uploadPath`, within the folder of all players. None for path traversal.
+pub fn path_of(owner: String, file: String) -> String? {
+    let folder = disk_name(owner) else return none
+    let own_name = disk_name(file) else return none
+    return some("{folder}/{own_name}")
+}
+
+// Reading
+
+/// The schematic of an item, by its owner and its file. What was read is only given once.
+pub fn fetch(w: mut World, owner: String, file: String) -> Fetched {
+    if not file.ends_with(".nbt") { return Fetched.Missing }
+    let path = path_of(owner, file) else return Fetched.Missing
+    let done = if let there = w.schematics.fetches.find(path) { some(there.done) } else { none }
+    if let came_in = done {
+        if not came_in { return Fetched.Waiting }
+        let was = w.schematics.fetches.remove(path) else return Fetched.Missing
+        return if let t = was.found { Fetched.Ready(t.copy()) } else { Fetched.Missing }
+    }
+    w.schematics.fetches.insert(path.copy(), Fetch { done: false, found: none, tick: w.ticks })
+    files.read(mut w, "{UPLOADED}/{path}", 0, came)
+    return Fetched.Waiting
+}
+
+fn came(w: mut World, full: String, _n: i64, data: List<u8>?) {
+    let path = full.replace("{UPLOADED}/", "")
+    let found = if let bytes = data { parse(mut w, path, bytes) } else { none }
+    if data == none { w.say("Failed to read schematic {path}") }
+    w.schematics.fetches.insert(path, Fetch { done: true, found: found, tick: w.ticks })
+}
+
+/// Reads a schematic from its file's bytes. One of an older version is brought up to date, and kept as
+/// it was among the backups. `path` is as `path_of` gives it.
+pub fn parse(w: mut World, path: String, bytes: List<u8>) -> Template? {
+    if bytes.len() < 2 or bytes[0] != 0x1F or bytes[1] != 0x8B {
+        w.say("Failed to read schematic {path}: it isn't gzipped")
+        return none
+    }
+    let file = match NbtFile.decode(bytes) {
+        ok(f) => f,
+        err(e) => {
+            w.say("Failed to read schematic {path}: {e}")
+            return none
+        },
+    }
+    let n = Nbt.of(file.root.copy())
+    let version = n.i32("DataVersion", DATA_VERSION)
+    if version == DATA_VERSION { return some(read_template(n)) }
+    let now = update(n, version)
+    back_up(mut w, path, bytes)
+    save(mut w, path, now)
+    return some(read_template(now))
+}
+
+/// Writes a schematic to its file, which is then the player's newest.
+pub fn save(w: mut World, path: String, n: Nbt) { save_bytes(mut w, path, NbtFile.new(n.copy().tag()).encode()) }
+
+pub fn save_bytes(w: mut World, path: String, bytes: List<u8>) {
+    files.write(mut w, "{UPLOADED}/{path}", bytes)
+    let (folder, file) = parts(path)
+    keep_newest(mut w, folder, file)
+}
+
+fn parts(path: String) -> (String, String) {
+    let i = path.find("/") ?? 0
+    return (path[..i], path[i + 1..])
+}
+
+// Keeps a file as it is under the first name that's free.
+fn back_up(w: mut World, path: String, bytes: List<u8>) {
+    let number = w.schematics.next_backup
+    w.schematics.next_backup += 1
+    w.schematics.backups.insert(number, (path.copy(), bytes.copy()))
+    files.list(mut w, "{BACKUPS}/{parts(path).0}", number, find_backup)
+}
+
+fn find_backup(w: mut World, folder: String, number: i64, data: List<u8>?) {
+    let (path, bytes) = w.schematics.backups.remove(number) else return
+    let taken = lines(data)
+    let file = parts(path).1
+    let bare = file[..file.len() - 4]
+    var name_now = "{bare}.nbt"
+    var i = 1
+    while taken.contains(name_now) {
+        name_now = "{bare}_{i}.nbt"
+        i += 1
+    }
+    files.write(mut w, "{folder}/{name_now}", bytes)
+}
+
+fn lines(data: List<u8>?) -> List<String> {
+    let bytes = data else return []
+    let text = String.from_utf8(bytes.copy()) else return []
+    return text.split("\n").filter(|line| not line.is_empty())
+}
+
+// Folders
+
+/// The files in a player's folder, the oldest first, by their names on disk. None while it's read.
+pub fn files_of(w: mut World, owner: String) -> List<String>? {
+    let there = disk_name(owner) else return some([])
+    if let all = w.schematics.folders.find(there) { return some(all.copy()) }
+    ask(mut w, there)
+    return none
+}
+
+fn ask(w: mut World, owner: String) {
+    if w.schematics.asked.contains(owner) { return }
+    w.schematics.asked.insert(owner.copy(), [])
+    files.read(mut w, "{ORDER}/{owner}.txt", 0, ordered)
+}
+
+fn ordered(w: mut World, path: String, _n: i64, data: List<u8>?) {
+    let owner = path.replace("{ORDER}/", "").replace(".txt", "")
+    w.schematics.asked.insert(owner.copy(), lines(data))
+    files.list(mut w, "{UPLOADED}/{owner}", 0, listed)
+}
+
+fn listed(w: mut World, path: String, _n: i64, data: List<u8>?) {
+    let owner = path.replace("{UPLOADED}/", "")
+    let order = w.schematics.asked.remove(owner) ?? List<String>()
+    let there = lines(data)
+    var all = there.filter(|f| not order.contains(f))
+    all.extend(order.filter(|f| there.contains(f)))
+    // Those that are being uploaded aren't on disk yet.
+    if let before = w.schematics.folders.find(owner) {
+        for f in before {
+            if not all.contains(f) and w.schematics.uploads.contains("{owner}/{f}") { all.push(f.copy()) }
+        }
+    }
+    w.schematics.folders.insert(owner, all)
+}
+
+/// It's the newest in the folder from now on. Both names are those on disk.
+pub fn keep_newest(w: mut World, owner: String, file: String) {
+    forget(mut w, owner, file)
+    if let all = mut w.schematics.folders.find(owner) { all.push(file.copy()) }
+    write_order(mut w, owner)
+}
+
+fn forget(w: mut World, owner: String, file: String) {
+    if let all = mut w.schematics.folders.find(owner) { all.retain(|f| f != file) }
+}
+
+fn write_order(w: mut World, owner: String) {
+    let text = if let all = w.schematics.folders.find(owner) { all.join("\n") } else { return }
+    files.write(mut w, "{ORDER}/{owner}.txt", text.to_bytes())
+}
+
+/// Deletes a file, by its path.
+pub fn delete(w: mut World, path: String) {
+    let (owner, file) = parts(path)
+    let known = if let all = w.schematics.folders.find(owner) { all.contains(file) } else { false }
+    if not known { return }
+    forget(mut w, owner, file)
+    files.delete(mut w, "{UPLOADED}/{path}")
+    write_order(mut w, owner)
+}
+
+fn joined(w: mut World, p: u64) {
+    if let owner = disk_name(name(w, p)) { ask(mut w, owner) }
+}
+
+fn left(w: mut World, p: u64) {
+    if let owner = disk_name(name(w, p)) { _ = w.schematics.folders.remove(owner) }
+    w.schematics.later.retain(|one| one.player != p)
+}
+
+/// Looks at a player's folder anew, for what someone else changed in it.
+pub fn look_again(w: mut World, owner: String) {
+    if let there = disk_name(owner) { ask(mut w, there) }
+}
+
+// Payloads
+
+/// Handles a payload of a player again next tick, before those that come after it.
+pub fn later(w: mut World, p: u64, channel: str, data: List<u8>) { w.schematics.later.push(Later { player: p, channel: channel, data: data.copy() }) }
+
+/// Whether an earlier payload of theirs waits, so this one waits after it.
+pub fn in_line(w: mut World, p: u64, channel: str, data: List<u8>) -> bool {
+    if not w.schematics.later.any(|one| one.player == p) { return false }
+    later(mut w, p, channel, data)
+    return true
+}
+
+fn tick(w: mut World) {
+    let waiting = w.schematics.later.copy()
+    w.schematics.later.clear()
+    for one in waiting {
+        if let f = w.packets.get(String(one.channel)) { f(mut w, one.player, one.data) }
+    }
+    var old: List<String> = []
+    for (path, f) in w.schematics.fetches {
+        if f.done and w.ticks - f.tick > KEPT { old.push(path.copy()) }
+    }
+    for path in old { _ = w.schematics.fetches.remove(path) }
+}
