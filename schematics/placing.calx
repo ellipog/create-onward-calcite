@@ -30,7 +30,9 @@ const RAIL: u32 = 83
 
 /// `BlockHelper.setZeroAge`.
 pub fn zero_age(w: mut World, s: u32) -> u32 {
+    let keeps_age = [vanilla_blocks.PITCHER_CROP, vanilla_blocks.MANGROVE_PROPAGULE].contains(block_of(s))
     for prop in [props.AGE, props.HONEY_LEVEL, props.HATCH, props.STAGE] {
+        if prop == props.AGE and keeps_age { continue }
         if has(s, prop) { return with(s, prop, 0) }
     }
     if block_in_tag(mut w, block_of(s), "minecraft:cauldrons") { return default_state(vanilla_blocks.CAULDRON) }

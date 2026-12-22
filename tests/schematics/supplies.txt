@@ -1,0 +1,75 @@
+# With a chest and gunpowder: it writes down what it needs, waits for what's missing, wears its fuel and takes no more than it needs.
+forceload add -16 -16 47 47
+tick 20
+fill 20 80 0 26 80 0 oak_planks
+setblock 20 81 0 oak_door[facing=east,half=lower]
+setblock 20 82 0 oak_door[facing=east,half=upper]
+setblock 21 81 0 torch
+setblock 22 81 0 cobblestone_slab[type=double]
+setblock 23 81 0 create:shaft[axis=x]
+setblock 24 81 0 oak_wall_sign[facing=south]{front_text:{messages:["Hello","","",""]}}
+setblock 26 81 0 lever[face=floor]
+tick 5
+setblock 8 80 6 create:schematicannon
+setblock 9 80 6 chest{Items:[{Slot:0b,id:"minecraft:oak_planks",count:5},{Slot:1b,id:"minecraft:oak_door",count:3},{Slot:2b,id:"minecraft:cobblestone_slab",count:9},{Slot:3b,id:"minecraft:gunpowder",count:2},{Slot:4b,id:"create:shaft",count:1}]}
+setblock 7 80 6 stone
+# In the way: stone gives way to whole blocks only, unless it's set to anything.
+setblock 1 80 0 stone
+join Ann
+tp Ann 8 82 8
+give Ann create:schematic_and_quill
+give Ann book
+give Ann create:clipboard
+tick 5
+payload create:instant_schematic 086d696c6c2e6e62740000050000000050000001c000003003
+tick 10
+payload create:sync_schematic ffffffff0f0100000000000000500000
+tick 2
+use 8 80 6 up
+click 32 0 1
+click 33 0 1
+tick 60
+data get block 8 80 6
+expect AmountToPlace: 13
+expect Status: "ready"
+expect State: "paused"
+expect RemainingFuel: 400
+expect minecraft:written_book
+expect-not minecraft:book"
+expect Oak Planks
+expect x7
+payload create:configure_schematicannon 0601
+tick 200
+data get block 8 80 6
+expect Status: "missingBlock"
+expect State: "paused"
+expect MissingItem: {count: 1, id: "minecraft:oak_planks"}
+expect RemainingFuel: 395
+item replace block 9 80 6 container.0 with minecraft:oak_planks 20
+tick 200
+data get block 8 80 6
+expect MissingItem: {count: 1, id: "minecraft:torch"}
+data get block 9 80 6
+expect count: 18, Slot: 0b, id: "minecraft:oak_planks"
+expect count: 2, Slot: 1b, id: "minecraft:oak_door"
+# What isn't there is skipped once they say so.
+payload create:configure_schematicannon 0401
+tick 400
+data get block 8 80 6
+expect Status: "finished"
+data get block 9 80 6
+expect count: 7, Slot: 2b, id: "minecraft:cobblestone_slab"
+expect-not create:shaft
+expect count: 1, Slot: 3b, id: "minecraft:gunpowder"
+execute if block 21 81 0 torch
+expect passed
+execute if block 1 81 0 air
+expect passed
+execute if block 1 80 0 oak_planks
+expect passed
+execute if block 0 82 0 oak_door[facing=east,half=upper]
+expect passed
+execute if block 2 81 0 cobblestone_slab[type=double]
+expect passed
+execute if block 3 81 0 create:shaft[axis=x]
+expect passed

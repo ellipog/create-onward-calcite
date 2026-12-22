@@ -1,0 +1,91 @@
+# A quill saves what's in the world, and the schematic it gives prints it again, turned and mirrored too.
+forceload add -16 -16 47 47
+tick 20
+fill 0 80 0 4 80 2 stone
+setblock 0 81 0 oak_stairs[facing=east]
+setblock 1 81 0 chest[facing=north]{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+setblock 2 81 0 oak_door[facing=east,half=lower]
+setblock 2 82 0 oak_door[facing=east,half=upper]
+setblock 0 81 1 red_bed[facing=east,part=foot]
+setblock 1 81 1 red_bed[facing=east,part=head]
+setblock 3 81 0 create:shaft[axis=x]
+setblock 4 81 0 create:creative_motor[facing=west]
+setblock 0 81 2 oak_sign[rotation=4]{front_text:{messages:["Hello","","",""]}}
+setblock 4 81 2 create:andesite_casing
+setblock 3 81 2 wheat[age=5]
+setblock 3 80 2 farmland
+
+summon armor_stand 2.5 81 1.5 {NoGravity:1b}
+tick 20
+join Ann
+tp Ann 2 84 6
+tick 2
+payload create:glue_in_area 00000100000020500000010000002051
+tick 2
+execute if entity @e[type=create:super_glue]
+expect Count: 1
+give Ann create:schematic_and_quill
+tick 5
+payload create:instant_schematic 09686f7573652e6e627400000000000000500000014000003003
+tick 20
+data get entity Ann SelectedItem
+expect create:schematic"
+expect house.nbt
+expect "create:schematic_owner": "Ann"
+expect "create:schematic_bounds": [I; 5, 3, 3]
+# As it is, ten blocks on.
+payload create:sync_schematic ffffffff0f01000000000000a0500000
+tick 2
+data get entity Ann SelectedItem
+expect "create:schematic_anchor": [I; 0, 80, 10]
+expect "create:schematic_deployed": 1b
+payload create:place_schematic 00
+tick 40
+execute if block 3 81 12 wheat[age=0]
+expect passed
+setblock 3 81 12 wheat[age=5]
+execute if blocks 0 80 0 4 82 2 0 80 10 all
+expect-not passed
+# What's in a chest stays behind; without it both are the same, but for the shaft's network.
+data get block 1 81 10
+expect Items: []
+data merge block 1 81 0 {Items:[]}
+execute if blocks 0 80 0 2 82 2 0 80 10 all
+expect Count: 27
+execute if block 3 81 10 create:shaft[axis=x]
+expect passed
+execute if block 4 81 10 create:creative_motor[facing=west]
+expect passed
+execute if block 4 81 12 create:andesite_casing
+expect passed
+data get block 0 81 12
+expect Hello
+execute if entity @e[type=create:super_glue,x=4,y=80,z=12,distance=..2]
+expect passed
+execute if entity @e[type=armor_stand,x=2,y=81,z=11,distance=..2]
+expect passed
+# A quarter around its anchor.
+payload create:sync_schematic ffffffff0f01000005000000a0500100
+tick 2
+payload create:place_schematic 00
+tick 40
+execute if block 20 81 10 oak_stairs[facing=south]
+expect passed
+execute if block 20 81 11 chest[facing=east]
+expect passed
+execute if block 20 81 12 oak_door[facing=south,half=lower]
+expect passed
+execute if block 20 82 12 oak_door[facing=south,half=upper]
+expect passed
+execute if block 19 81 10 red_bed[facing=south,part=foot]
+expect passed
+execute if block 19 81 11 red_bed[facing=south,part=head]
+expect passed
+execute if block 20 81 13 create:shaft[axis=z]
+expect passed
+execute if block 20 81 14 create:creative_motor[facing=north]
+expect passed
+execute if block 18 81 10 oak_sign[rotation=8]
+expect passed
+execute if block 18 81 13 wheat[age=0]
+expect passed
