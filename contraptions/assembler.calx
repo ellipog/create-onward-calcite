@@ -326,7 +326,8 @@ fn assemble(w: mut World, be: Be, cart: u64) {
     face(mut w, m, d)
     if other != 0 { set_coupling(mut w, m, some(who)) }
     if not add_to_level(mut w, m) { return }
-    _ = ride(w, w.contraptions.movers[m].entity, cart)
+    // A cart that's joined through this one is closed to everyone else.
+    _ = ride(w, w.contraptions.movers[m].entity, cart, riders(w, cart).is_empty())
     if let now = entity(w, cart) {
         if kind(now) == entity_types.FURNACE_MINECART { write_entity(w, cart, push_tag(0.0, 0.0)) }
     }
