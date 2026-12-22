@@ -1,0 +1,31 @@
+# What the mod changes in vanilla's data: honeycombs wax its copper, axes take the wax off and scrape it, and some enchantments go on its items.
+forceload add -16 -16 16 16
+tick 20
+join Pat
+tick 5
+setblock 1 -60 1 create:exposed_copper_shingles
+setblock 1 -60 2 create:weathered_copper_tile_stairs[facing=east,half=top]
+item replace entity Pat weapon.mainhand with minecraft:honeycomb 2
+use 1 -60 1 up
+execute if block 1 -60 1 create:waxed_exposed_copper_shingles
+expect Test passed
+use 1 -60 2 up
+execute if block 1 -60 2 create:waxed_weathered_copper_tile_stairs[facing=east,half=top]
+expect Test passed
+item replace entity Pat weapon.mainhand with minecraft:iron_axe
+use 1 -60 1 up
+execute if block 1 -60 1 create:exposed_copper_shingles
+expect Test passed
+use 1 -60 1 up
+execute if block 1 -60 1 create:copper_shingles
+expect Test passed
+# Knockback goes on a cardboard sword, mending not on a potato cannon, and flame does.
+item replace entity Pat weapon.mainhand with create:cardboard_sword
+enchant Pat minecraft:knockback
+expect Applied enchantment
+item replace entity Pat weapon.mainhand with create:potato_cannon
+enchant Pat minecraft:infinity
+expect-not Applied enchantment
+item replace entity Pat weapon.mainhand with minecraft:bow
+enchant Pat minecraft:infinity
+expect Applied enchantment

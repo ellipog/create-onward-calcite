@@ -1,5 +1,9 @@
-/// Writes `pack/`, the plugin's data pack, from the Fabric port's data folder:
-/// `calx tools/pack.calx <port>/src/main/resources/data`.
+/// Writes `pack/`, the plugin's data pack, from the Fabric port's data folder and vanilla's:
+/// `calx tools/pack.calx <port>/src/main/resources/data <vanilla's data/minecraft>`.
+///
+/// What the port changes in vanilla's own data as it loads, `AllResourceModifies`, is written out: axes
+/// and honeycombs for the mod's copper, and the items six enchantments go on. So are tags the port takes
+/// entries out of.
 ///
 /// The recipes of the mod's own types go to `machine_recipe/`, which the server passes over and the
 /// plugin reads through it, so another data pack can replace them. In `recipe/` they'd stop the
@@ -17,8 +21,17 @@ import std.json.{Json, parse}
 const FOLDERS: [str; 7] = ["context_int_provider", "damage_type", "enchantment", "loot_table", "tags/block", "tags/item", "trim_pattern"]
 const MORE_TAGS: [str; 2] = ["tags/entity_type", "tags/fluid"]
 
+/// How the names of the mod's copper blocks begin as they weather.
+const AGES: [str; 4] = ["", "exposed_", "weathered_", "oxidized_"]
+/// `EnchantmentModify`: the enchantment, the port's tag, and whether that adds items or takes them out.
+const ENCHANTMENTS: [(str, str, bool); 6] = [
+    ("knockback", "knockback", true), ("looting", "looting", true), ("mending", "deny_mending", false), ("unbreaking", "deny_unbreaking", false),
+    ("infinity", "deny_infinity", false), ("aqua_affinity", "deny_aqua_affinity", false),
+]
+
 struct Pack {
     from: String
+    vanilla: String
     files: Map<String, Json>
 }
 
@@ -50,10 +63,150 @@ impl Pack {
     }
 }
 
+fn read(path: String) -> Json ! Error {
+    return match parse((try fs.read_text(path))!) {
+        ok(json) => json,
+        err(e) => panic("{path}: {e}"),
+    }
+}
+
+/// Adds every item a tag has, with those of the tags in it, vanilla's first.
+fn members(p: Pack, tag: String, out: mut List<String>) ! Error {
+    let colon = tag.find(":") ?? panic("{tag} has no namespace")
+    let (space, name) = (tag[..colon].copy(), tag[colon + 1..].copy())
+    var parts = List<Json>()
+    let theirs = "{p.vanilla}/tags/item/{name}.json"
+    if space == "minecraft" and fs.is_file(theirs) { parts.push(try read(theirs)) }
+    if let ours = p.files.find("{space}/tags/item/{name}.json") { parts.push(ours.copy()) }
+    if parts.is_empty() { panic("there's no tag {tag}") }
+    for part in parts {
+        let Json.Array(values) = part.get("values")! else panic("{tag} has no values")
+        for v in values {
+            let id = (v.as_str() ?? v.get("id")!.as_str()!).copy()
+            if id.starts_with("#") {
+                try members(p, id[1..].copy(), mut out)
+            } else if out.position(|x| x == id) == none {
+                out.push(id)
+            }
+        }
+    }
+}
+
+/// A tag that has these items but those that go, and nothing else, whatever other packs say.
+fn exactly(items: List<String>, gone: List<String>) -> Json {
+    var values = List<Json>()
+    for i in items {
+        if gone.position(|g| g == i) == none { values.push(Json.Str(i.copy())) }
+    }
+    var m = LinkedMap<String, Json>()
+    m.insert("replace", Json.Bool(true))
+    m.insert("values", Json.Array(values))
+    return Json.Object(m)
+}
+
+/// A rule of a block transformer: this block turns to that one and keeps its state.
+fn rule(from: String, to: String, state: List<str>) -> Json {
+    var source = LinkedMap<String, Json>()
+    source.insert("id", Json.Str("create:{to}"))
+    if not state.is_empty() {
+        var properties = LinkedMap<String, Json>()
+        for i in 0..state.len() / 2 { properties.insert(String(state[i * 2]), Json.Str(String(state[i * 2 + 1]))) }
+        source.insert("properties", Json.Object(properties))
+    }
+    var test = LinkedMap<String, Json>()
+    test.insert("type", Json.Str(String("minecraft:matching_blocks")))
+    test.insert("blocks", Json.Str("create:{from}"))
+    var then = LinkedMap<String, Json>()
+    then.insert("type", Json.Str(String("minecraft:copy_properties")))
+    then.insert("source", Json.Object(source))
+    var m = LinkedMap<String, Json>()
+    m.insert("if_true", Json.Object(test))
+    m.insert("then", Json.Object(then))
+    return Json.Object(m)
+}
+
+/// A step of a block transformer, as `BlockTransformerModify.transform` makes it.
+fn step(rules: own List<Json>, particle: str, sound: str) -> Json {
+    var provider = LinkedMap<String, Json>()
+    provider.insert("type", Json.Str(String("minecraft:rule_based")))
+    provider.insert("rules", Json.Array(rules))
+    var m = LinkedMap<String, Json>()
+    m.insert("block_state_provider", Json.Object(provider))
+    m.insert("item_damage_per_use", Json.Int(1))
+    m.insert("particle", Json.Str(String(particle)))
+    m.insert("sound", Json.Str(String(sound)))
+    return Json.Object(m)
+}
+
+/// Axes scrape the mod's copper and take its wax off, and honeycombs wax it: `AxeModify` and
+/// `HoneycombItemMixin`.
+fn copper(p: mut Pack) ! Error {
+    var scrape = List<Json>()
+    var off = List<Json>()
+    var on = List<Json>()
+    for (block, slab, stairs) in [("copper_shingles", "copper_shingle_slab", "copper_shingle_stairs"), ("copper_tiles", "copper_tile_slab", "copper_tile_stairs")] {
+        for (name, state) in [(block, List<str>()), (slab, ["type", "bottom", "waterlogged", "false"]), (stairs, ["facing", "north", "half", "bottom", "shape", "straight", "waterlogged", "false"])] {
+            for i in 0..AGES.len() {
+                if i > 0 { scrape.push(rule("{AGES[i]}{name}", "{AGES[i - 1]}{name}", state)) }
+                off.push(rule("waxed_{AGES[i]}{name}", "{AGES[i]}{name}", state))
+                on.push(rule("{AGES[i]}{name}", "waxed_{AGES[i]}{name}", state))
+            }
+        }
+    }
+    let Json.Array(axe) = try read("{p.vanilla}/block_transformer/axe.json") else panic("axe.json isn't a list")
+    var steps = axe.copy()
+    steps.push(step(scrape, "scrape", "minecraft:item.axe.scrape"))
+    steps.push(step(off, "wax_off", "minecraft:item.axe.wax_off"))
+    p.files.insert("minecraft/block_transformer/axe.json", Json.Array(steps))
+    let Json.Array(comb) = try read("{p.vanilla}/block_transformer/honeycomb.json") else panic("honeycomb.json isn't a list")
+    var waxing = comb.copy()
+    waxing.push(step(on, "wax_on", "minecraft:item.honeycomb.wax_on"))
+    p.files.insert("minecraft/block_transformer/honeycomb.json", Json.Array(waxing))
+}
+
+/// The six enchantments that go on some of the mod's items or on fewer than their tag says.
+fn enchantments(p: mut Pack) ! Error {
+    for (name, tag, adds) in ENCHANTMENTS {
+        let Json.Object(given) = try read("{p.vanilla}/enchantment/{name}.json") else panic("{name} isn't an object")
+        if given.contains("primary_items") { panic("{name} has primary items, which this doesn't change yet") }
+        var items = List<String>()
+        try members(p, given["supported_items"].as_str()![1..].copy(), mut items)
+        var theirs = List<String>()
+        try members(p, "create:enchantment/{tag}", mut theirs)
+        if adds {
+            for t in theirs {
+                if items.position(|i| i == t) == none { items.push(t.copy()) }
+            }
+            theirs.clear()
+        }
+        p.files.insert("create/tags/item/enchantable/{name}.json", exactly(items, theirs))
+        var out = given.copy()
+        out.insert("supported_items", Json.Str("#create:enchantable/{name}"))
+        p.files.insert("minecraft/enchantment/{name}.json", Json.Object(out))
+    }
+}
+
+/// Tags with Fabric's `fabric:remove`, written as what's left of them.
+fn removals(p: mut Pack) ! Error {
+    var done = List<(String, Json)>()
+    for (name, file) in p.files {
+        let gone = file.get("fabric:remove") else continue
+        if not name.contains("/tags/item/") { panic("{name} takes entries out, which this only does for items") }
+        let Json.Array(list) = gone else panic("{name} takes out something that isn't a list")
+        let slash = name.find("/")!
+        var items = List<String>()
+        try members(p, "{name[..slash]}:{name[slash + "/tags/item/".len()..name.len() - ".json".len()]}", mut items)
+        var out = List<String>()
+        for g in list { out.push(g.as_str()!.copy()) }
+        done.push((name.copy(), exactly(items, out)))
+    }
+    for (name, file) in done { p.files.insert(name.copy(), file.copy()) }
+}
+
 fn main() ! Error {
     let args = env.args()
-    if args.len() != 1 { panic("usage: calx tools/pack.calx <the port's data folder>") }
-    var p = Pack { from: args[0].copy(), files: Map<String, Json>() }
+    if args.len() != 2 { panic("usage: calx tools/pack.calx <the port's data folder> <vanilla's data/minecraft>") }
+    var p = Pack { from: args[0].copy(), vanilla: args[1].copy(), files: Map<String, Json>() }
     for folder in FOLDERS { try p.add("create/{folder}", "create/{folder}") }
     for folder in MORE_TAGS { try p.add("create/{folder}", "create/{folder}") }
     try p.add(String("create/dispense_behavior"), String("create/dispense_behavior"))
@@ -102,6 +255,10 @@ fn main() ! Error {
     }
     for name in gone { _ = p.files.remove(name) }
     for (name, file) in changed { p.files.insert(name.copy(), file.copy()) }
+
+    try copper(mut p)
+    try enchantments(mut p)
+    try removals(mut p)
 
     if fs.is_dir("pack") { panic("pack/ is there already: remove it first") }
     for (name, file) in p.files {
