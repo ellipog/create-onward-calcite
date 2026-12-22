@@ -550,7 +550,8 @@ pub fn show(w: World, be: Be, now: bool) {
     if let err(x) = w.ctx.live_block_entity_write(host(w, l), p.x, p.y, p.z, [], bytes, now) { w.failed("live_block_entity_write", x) }
 }
 
-fn save(w: mut World, be: Be) {
+/// `saveWithoutMetadata` where the server keeps it.
+pub fn save(w: mut World, be: Be) {
     let (l, p) = place_of(w, be)
     w.bes[be].changed = false
     let bytes = write(w, be, false).bytes()

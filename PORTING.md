@@ -120,7 +120,7 @@ What else the server does for the plugin, and the function to use:
 
 | For | Use |
 | --- | --- |
-| A stack in a payload, with its components | `core.stack.stream` to write it, `read_stream` to read it |
+| A stack in a payload, with its components | `core.stack.stream` to write it, `unstream` to read it |
 | Everything a player carries | `core.player.stacks_of`, one call for all 41 slots |
 | `Level.mayInteract` | `core.player.may_change` |
 | The game's own crafting, special recipes too | `core.recipes.crafted` |

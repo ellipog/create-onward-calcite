@@ -2,7 +2,7 @@
 forceload add -16 -16 16 16
 tick 20
 # A vault set with what it holds, and a hopper below that empties it.
-setblock 0 80 0 create:item_vault[axis=x]{Inventory:[{id:"minecraft:emerald",count:5}]}
+setblock 0 80 0 create:item_vault[axis=x]{Size:1,Length:1,Inventory:[{id:"minecraft:emerald",count:5}]}
 setblock 0 79 0 minecraft:hopper[facing=down]
 tick 100
 data get block 0 79 0 Items
@@ -12,12 +12,13 @@ expect count: 5
 setblock 4 80 0 create:item_vault[axis=x]
 setblock 4 81 0 minecraft:hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:diamond",count:3,components:{"minecraft:custom_name":"Mine"}}]}
 setblock 3 80 0 minecraft:dropper[facing=east]{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}
-setblock 3 81 0 minecraft:redstone_block
+setblock 3 79 0 minecraft:redstone_block
 tick 60
 data get block 4 81 0 Items
 expect-not minecraft:diamond
 data get block 3 80 0 Items
 expect-not minecraft:apple
+setblock 3 79 0 air
 setblock 4 79 0 minecraft:hopper[facing=down]
 tick 100
 data get block 4 79 0 Items
@@ -25,7 +26,7 @@ expect minecraft:diamond
 expect Mine
 expect minecraft:apple
 # A clone holds the same.
-setblock 8 80 0 create:item_vault[axis=x]{Inventory:[{id:"minecraft:gold_ingot",count:7}]}
+setblock 8 80 0 create:item_vault[axis=x]{Size:1,Length:1,Inventory:[{id:"minecraft:gold_ingot",count:7}]}
 clone 8 80 0 8 80 0 8 80 4
 setblock 8 79 4 minecraft:hopper[facing=down]
 tick 120

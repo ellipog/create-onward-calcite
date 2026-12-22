@@ -17,7 +17,8 @@ block projectile: peculiar_bell haunted_bell
 block minecart: cart_assembler controller_rail
 block neighbor_changed_entity: packager repackager
 block before_break: mechanical_piston sticky_mechanical_piston mechanical_piston_head piston_extension_pole
-    copycat_step copycat_panel clipboard chain_conveyor water_wheel_structure track factory_gauge
+    copycat_step copycat_panel clipboard chain_conveyor water_wheel_structure track factory_gauge andesite_door
+    brass_door copper_door train_door framed_glass_door
 block drops: white_table_cloth orange_table_cloth magenta_table_cloth light_blue_table_cloth yellow_table_cloth
     lime_table_cloth pink_table_cloth gray_table_cloth light_gray_table_cloth cyan_table_cloth purple_table_cloth
     blue_table_cloth brown_table_cloth green_table_cloth red_table_cloth black_table_cloth andesite_table_cloth
