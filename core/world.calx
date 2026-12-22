@@ -1340,6 +1340,8 @@ pub struct World {
     /// What the server's answered with besides whether it's handled: stacks.
     pub answer: List<u8>
     pub ticks: i64
+    /// `/tick freeze`: nothing turns, also in the ticks `/tick step` lets go by.
+    pub frozen: bool = false
     pub seed: u64
     /// The last number given to something that needs one of its own till the server stops.
     pub next_id: u64

@@ -71,7 +71,7 @@ pub fn kinetic_at(w: World, l: usize, p: Pos) -> Be? {
 }
 
 /// `getSpeed`: how fast it turns, 0 while there's too much stress on it.
-pub fn speed(w: World, be: Be) -> f32 { return if w.bes[be].kin.overstressed { 0.0 } else { w.bes[be].kin.speed } }
+pub fn speed(w: World, be: Be) -> f32 { return if w.bes[be].kin.overstressed or w.frozen { 0.0 } else { w.bes[be].kin.speed } }
 
 /// `getTheoreticalSpeed`: how fast it would turn.
 pub fn full_speed(w: World, be: Be) -> f32 { return w.bes[be].kin.speed }

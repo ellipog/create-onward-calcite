@@ -167,7 +167,8 @@ Docs are in `/home/elliot/Documents/Github/calx/docs`; start with `guide/from-py
 
 - One worktree and branch an area: `git -C /home/elliot/Documents/Github/gearwright-calcite worktree add /home/elliot/.t3/worktrees/gearwright-calcite/AREA -b AREA main`.
 - `bash /home/elliot/.cache/gearwright-sw/j.sh NAME...` prints classes of the port without imports.
-- `bash /home/elliot/.cache/gearwright-sw/build.sh` in your worktree builds the plugin to `run/plugins/create.so`.
+- `bash /home/elliot/.cache/gearwright-sw/build.sh` in your worktree builds the plugin to `run/plugins/create.so`, a debug build. What
+  a server runs and what's timed is built with `calx build --plugin --release create.calx -o create.so`: it's five times as fast.
 - `bash /home/elliot/.cache/gearwright-sw/try.sh tests/AREA/*.txt` runs test scripts on a real Calcite server in one process, with the
   log of each in `run/logs/`.
 - Commit small, on your branch, with a plain message ("Add the mechanical press"). To land: rebase on `main`, build, run your tests and

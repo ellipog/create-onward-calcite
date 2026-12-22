@@ -232,6 +232,9 @@ pub fn conditions(w: World, l: usize) -> LiveWorld {
     }
 }
 
+/// `TickRateManager.isFrozen`, which is the same in every level.
+pub fn frozen(w: World, l: usize) -> bool { return conditions(w, l).flags & 64 != 0 }
+
 /// `Level.clip`: what a line meets first, with `LIVE_CLIP_...` for the shapes and `LIVE_CLIP_FLUID_...`.
 pub fn clip(w: World, l: usize, from: Vec3, to: Vec3, blocks: u32 = LIVE_CLIP_COLLIDER, fluids: u32 = LIVE_CLIP_FLUID_NONE) -> LiveHit {
     let missed = LiveHit { x: to.x, y: to.y, z: to.z }
