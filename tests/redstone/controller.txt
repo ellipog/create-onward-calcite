@@ -5,8 +5,26 @@ fill 0 79 0 8 79 8 minecraft:stone
 setblock 2 80 0 create:redstone_link[facing=up,receiver=true]
 setblock 1 80 4 minecraft:lectern[facing=north]
 join Ada
-tp Ada 1 80 2
+tp Ada 1 80 3
 tick 5
+# Without frequencies a button is on that of a link without them.
+give Ada create:linked_controller
+payload create:linked_controller_input 01000000000100
+tick 2
+execute if block 2 80 0 create:redstone_link[powered=true]
+expect Test passed
+payload create:linked_controller_input 01000000000000
+tick 3
+execute if block 2 80 0 create:redstone_link[powered=false]
+expect Test passed
+payload create:linked_controller_input 01000000000100
+tick 20
+execute if block 2 80 0 create:redstone_link[powered=true]
+expect Test passed
+tick 20
+execute if block 2 80 0 create:redstone_link[powered=false]
+expect Test passed
+clear Ada
 # The link's first frequency is an apple, bound to the first button.
 give Ada minecraft:apple
 payload create:link_settings 00000080000000500101
@@ -44,7 +62,7 @@ expect Test passed
 sneak on
 use-item
 sneak off
-got open_screen
+got create:open_screen
 expect 0
 close
 tick 2

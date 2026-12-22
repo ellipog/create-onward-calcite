@@ -329,7 +329,14 @@ fn at_once(w: mut World, bit: u32, e: List<u8>, quiet: bool) {
     if bit == BLOCK_CALLBACK_REMOVE {
         if let be = be_at(w, l, p) {
             let kept = w.blocks[usize(block_of(c.state))].keeps_entity and kind_of(block_of(c.old)) == some(w.bes[be].kind)
-            if kept { w.bes[be].state = c.old } else { destroy(mut w, be, quiet) }
+            if kept {
+                w.bes[be].state = c.old
+                // The server has made a new one there, without what this one holds.
+                w.bes[be].changed = true
+                send(mut w, be)
+            } else {
+                destroy(mut w, be, quiet)
+            }
         }
         if let f = w.blocks[usize(block_of(c.state))].removed { f(mut w, l, p, c.state, c.old) }
         return

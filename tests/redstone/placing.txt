@@ -1,0 +1,111 @@
+# How the blocks are put down by hand, looking south and a little down from a place among them.
+forceload add -16 -16 16 16
+tick 20
+fill -6 79 -6 6 79 6 minecraft:stone
+setblock 2 80 2 minecraft:chest
+setblock -2 80 2 minecraft:oak_sign
+setblock -1 80 3 minecraft:target
+join Ada
+tp Ada 0 80 0
+look 0 20
+# A display link takes its target with the first click, and is put down with the second.
+give Ada create:display_link
+use -2 80 2 north
+tick 1
+data get entity Ada SelectedItem
+expect click_to_link_data
+use -1 80 3 up
+tick 2
+execute if block -1 81 3 create:display_link[facing=up]
+expect Test passed
+save-all
+tick 1
+data get block -1 81 3
+expect TargetOffset: [I; -1, -1, -1]
+data get entity Ada SelectedItem
+expect-not click_to_link_data
+clear Ada
+# A smart observer and a threshold switch turn to what they can watch.
+give Ada create:content_observer
+use 1 79 2 up
+tick 1
+execute if block 1 80 2 create:content_observer[target=wall,facing=east]
+expect Test passed
+clear Ada
+give Ada create:stockpile_switch
+sneak on
+use 2 80 2 up
+sneak off
+tick 1
+execute if block 2 81 2 create:stockpile_switch[target=floor]
+expect Test passed
+clear Ada
+# A link sits on the side that's clicked.
+give Ada create:redstone_link
+use 3 79 1 up
+tick 1
+execute if block 3 80 1 create:redstone_link[facing=up,receiver=false]
+expect Test passed
+clear Ada
+# A contact faces who places it, and one put down by one that faces it is powered with it.
+give Ada create:redstone_contact
+use 0 79 3 up
+tick 1
+execute if block 0 80 3 create:redstone_contact[facing=up]
+expect Test failed
+execute if block 0 80 3 create:redstone_contact[facing=north,powered=false]
+expect Test passed
+clear Ada
+setblock -4 80 1 minecraft:stone
+give Ada create:nixie_tube
+use -3 79 1 up
+tick 1
+execute if block -3 80 1 create:nixie_tube[double_face=floor]
+expect Test passed
+# A name tag's name is shown by the row, a dye colors it.
+clear Ada
+give Ada minecraft:name_tag[minecraft:custom_name="Hi"]
+use -3 80 1 up
+tick 1
+save-all
+tick 1
+data get block -3 80 1
+expect Hi
+clear Ada
+give Ada minecraft:red_dye
+use -3 80 1 up
+tick 1
+execute if block -3 80 1 create:red_nixie_tube
+expect Test passed
+save-all
+tick 1
+data get block -3 80 1
+expect Hi
+clear Ada
+give Ada create:analog_lever
+use -4 80 1 east
+tick 1
+execute if block -3 80 1 create:red_nixie_tube
+expect Test passed
+use -1 79 1 up
+tick 1
+execute if block -1 80 1 create:analog_lever[face=floor]
+expect Test passed
+clear Ada
+give Ada create:rose_quartz_lamp
+use 1 79 1 up
+tick 1
+execute if block 1 80 1 create:rose_quartz_lamp
+expect Test passed
+clear Ada
+give Ada create:controller_rail
+use 2 79 0 up
+tick 1
+execute if block 2 80 0 create:controller_rail[shape=north_south,backwards=true]
+expect Test passed
+clear Ada
+give Ada create:pulse_repeater
+use -1 79 2 up
+tick 1
+execute if block -1 80 2 create:pulse_repeater[facing=north]
+expect Test passed
