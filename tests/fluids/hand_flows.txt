@@ -1,0 +1,62 @@
+# A player sets a smart pipe's filter, and potions and milk out of a pipe do to a husk what drinking them does.
+forceload add -16 -16 31 16
+execute run time set midnight
+tick 20
+fill -8 78 -8 30 79 8 minecraft:stone
+join Bob
+item replace entity Bob hotbar.0 with minecraft:lava_bucket
+item replace entity Bob hotbar.1 with minecraft:water_bucket
+item replace entity Bob hotbar.2 with minecraft:potion[minecraft:potion_contents={potion:"minecraft:swiftness"}]
+item replace entity Bob hotbar.3 with minecraft:milk_bucket
+# Set to lava it lets no water through, and set to water it does.
+fill 20 80 -1 23 80 2 minecraft:glass
+fill 21 80 0 22 80 1 minecraft:water
+setblock 20 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 19 80 0 create:mechanical_pump[facing=west]
+setblock 18 80 0 create:smart_fluid_pipe[face=floor,facing=east]
+setblock 17 80 0 create:fluid_tank
+setblock 19 81 0 create:cogwheel[axis=x]
+slot 0
+payload create:value_settings 00000480000000500000010100010001
+tick 2
+data get block 18 80 0
+expect id: "minecraft:lava_bucket"
+setblock 20 81 0 create:creative_motor[facing=west]
+tick 60
+data get block 17 80 0
+expect-not Fluid:
+slot 1
+payload create:value_settings 00000480000000500000010100010001
+tick 2
+data get block 18 80 0
+expect id: "minecraft:water_bucket"
+tick 60
+data get block 17 80 0
+expect Fluid:
+# A bottle's worth of a potion.
+setblock 2 80 0 create:fluid_tank
+setblock 3 80 0 create:mechanical_pump[facing=east]
+setblock 4 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 3 81 0 create:cogwheel[axis=x]
+summon minecraft:husk 5.5 80 0.5 {NoAI:1b,Tags:["quick"]}
+slot 2
+use 2 80 0 south
+tick 12
+data get block 2 80 0
+expect id: "create:potion"
+expect amount: 27000
+setblock 4 81 0 create:creative_motor[facing=west]
+tick 60
+data get entity @e[tag=quick,limit=1] active_effects
+expect id: "minecraft:speed"
+tick 320
+data get block 2 80 0
+expect-not Fluid:
+slot 3
+use 2 80 0 south
+tick 12
+data get block 2 80 0
+expect id: "create:milk"
+tick 60
+data get entity @e[tag=quick,limit=1]
+expect-not minecraft:speed

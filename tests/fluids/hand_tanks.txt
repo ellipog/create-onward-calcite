@@ -1,0 +1,60 @@
+# A player places a layer of tanks, turns their windows, fills a creative tank, and empties a bucket into a drain.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+join Bob
+gamemode survival Bob
+item replace entity Bob hotbar.0 with create:fluid_tank 32
+item replace entity Bob hotbar.1 with create:wrench
+fill 2 80 0 3 80 1 create:fluid_tank
+tick 12
+# On one that's two wide it places four.
+slot 0
+use 2 80 0 up
+execute if block 3 81 1 create:fluid_tank
+expect Test passed
+data get entity Bob SelectedItem
+expect count: 28
+tick 12
+data get block 2 80 0
+expect Size: 2
+expect Height: 2
+expect Window: 1b
+slot 1
+use 2 80 1 west
+execute if block 3 81 0 create:fluid_tank[shape=plain]
+expect Test passed
+use 2 80 1 west
+execute if block 3 81 0 create:fluid_tank[shape=window_ne]
+expect Test passed
+# A creative tank has no end of what's put in it.
+item replace entity Bob hotbar.0 with create:creative_fluid_tank
+item replace entity Bob hotbar.2 with minecraft:lava_bucket
+item replace entity Bob hotbar.3 with minecraft:bucket
+slot 0
+use -2 79 0 up
+slot 2
+use -2 80 0 east
+data get entity Bob SelectedItem
+expect id: "minecraft:lava_bucket"
+tick 12
+data get block -2 80 0
+expect Fluid: {amount: 648000, id: "minecraft:lava"}
+# One that's filled from it empties it.
+slot 3
+use -2 80 0 east
+tick 12
+data get block -2 80 0
+expect-not Fluid:
+data get entity Bob Inventory
+expect id: "minecraft:lava_bucket"
+# A drain takes a bucket's water.
+item replace entity Bob hotbar.2 with minecraft:water_bucket
+setblock 0 80 2 create:item_drain
+slot 2
+use 0 80 2 up
+data get entity Bob SelectedItem
+expect id: "minecraft:bucket"
+tick 12
+data get block 0 80 2
+expect TankContent: {amount: 81000, id: "minecraft:water"}

@@ -35,27 +35,46 @@ data get block 0 82 1
 expect OutputSignal: 15
 execute if block 4 82 0 minecraft:water[level=0]
 expect Test passed
-# Items on a depot that a hopper beside it fills.
+# Items on a depot, which a funnel put there. It has to go, as nothing may be between the two.
+setblock -1 81 0 minecraft:chest[facing=north]{Items:[{Slot:0b,id:"minecraft:glass_bottle",count:1}]}
+setblock 0 81 0 create:andesite_funnel[facing=east,extracting=true]
 setblock 0 80 0 create:depot
-setblock 1 80 0 minecraft:hopper[facing=west]{Items:[{Slot:0b,id:"minecraft:glass_bottle",count:1}]}
-tick 80
+tick 12
+data get block 0 80 0
+expect id: "minecraft:glass_bottle"
+setblock 0 81 0 minecraft:air
+tick 60
 data get block 0 80 0
 expect id: "minecraft:potion"
 expect potion: "minecraft:water"
 setblock 0 80 0 minecraft:air
-setblock 1 80 0 minecraft:air
+item replace block -1 81 0 container.0 with minecraft:bucket
+setblock 0 81 0 create:andesite_funnel[facing=east,extracting=true]
 setblock 0 80 0 create:depot
-setblock 1 80 0 minecraft:hopper[facing=west]{Items:[{Slot:0b,id:"minecraft:bucket",count:1}]}
+tick 12
+setblock 0 81 0 minecraft:air
 tick 200
 data get block 0 80 0
 expect id: "minecraft:water_bucket"
 data get block 0 82 0
 expect-not Splash
+# By a recipe: dirt turns to a grass block.
+setblock 0 80 0 minecraft:air
+item replace block -1 81 0 container.0 with minecraft:dirt
+setblock 0 81 0 create:andesite_funnel[facing=east,extracting=true]
+setblock 0 80 0 create:depot
+tick 12
+setblock 0 81 0 minecraft:air
+tick 200
+data get block 0 80 0
+expect id: "minecraft:grass_block"
 # A stick is no use to it.
 setblock 0 80 0 minecraft:air
-setblock 1 80 0 minecraft:air
+item replace block -1 81 0 container.0 with minecraft:stick
+setblock 0 81 0 create:andesite_funnel[facing=east,extracting=true]
 setblock 0 80 0 create:depot
-setblock 1 80 0 minecraft:hopper[facing=west]{Items:[{Slot:0b,id:"minecraft:stick",count:1}]}
+tick 12
+setblock 0 81 0 minecraft:air
 tick 60
 data get block 0 80 0
 expect id: "minecraft:stick"

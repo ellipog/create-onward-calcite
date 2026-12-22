@@ -1,0 +1,62 @@
+# A player places a tank and pipes on it, pours into the tank, and uses the wrench and copper casings on the pipes.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+join Bob
+gamemode survival Bob
+item replace entity Bob hotbar.0 with create:fluid_tank 32
+item replace entity Bob hotbar.1 with minecraft:water_bucket
+item replace entity Bob hotbar.2 with minecraft:glass_bottle 3
+item replace entity Bob hotbar.3 with create:fluid_pipe 16
+item replace entity Bob hotbar.4 with create:wrench
+item replace entity Bob hotbar.5 with create:copper_casing 4
+slot 0
+use 2 79 0 up
+execute if block 2 80 0 create:fluid_tank
+expect Test passed
+data get entity Bob SelectedItem
+expect count: 31
+# Only in creative mode can tanks be filled by hand.
+slot 1
+use 2 80 0 south
+data get block 2 80 0
+expect-not Fluid:
+setblock 2 80 1 minecraft:air
+gamemode creative Bob
+item replace entity Bob hotbar.1 with minecraft:water_bucket
+tick 12
+use 2 80 0 south
+data get block 2 80 0
+expect Fluid: {amount: 81000, id: "minecraft:water"}
+slot 2
+use 2 80 0 south
+data get block 2 80 0
+expect Fluid: {amount: 54000, id: "minecraft:water"}
+gamemode survival Bob
+# Pipes join to the tank and to each other.
+slot 3
+use 2 80 0 east
+execute if block 3 80 0 create:fluid_pipe[east=true,west=true,up=false,north=false]
+expect Test passed
+use 3 80 0 east
+use 3 80 0 up
+execute if block 3 80 0 create:fluid_pipe[east=true,west=true,up=true,north=false]
+expect Test passed
+execute if block 4 80 0 create:fluid_pipe[east=true,west=true]
+expect Test passed
+# The wrench makes a window in the straight one and takes it out again; a casing goes around it.
+slot 4
+use 4 80 0 up
+execute if block 4 80 0 create:glass_fluid_pipe[axis=x]
+expect Test passed
+use 4 80 0 up
+execute if block 4 80 0 create:fluid_pipe[east=true,west=true]
+expect Test passed
+slot 5
+use 4 80 0 up
+execute if block 4 80 0 create:encased_fluid_pipe[east=true,west=true,up=false]
+expect Test passed
+slot 4
+use 4 80 0 up
+execute if block 4 80 0 create:fluid_pipe[east=true,west=true]
+expect Test passed
