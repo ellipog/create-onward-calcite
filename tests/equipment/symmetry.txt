@@ -75,6 +75,28 @@ expect Test passed
 execute if block -1 80 -2 minecraft:air
 expect Test passed
 sneak off
+# What the player breaks goes on the other side too, and drops where theirs was.
+setblock 2 80 1 minecraft:slime_block
+setblock 2 80 -1 minecraft:slime_block
+kill @e[type=item]
+tick 2
+hit 2 80 1 up
+tick 2
+execute if block 2 80 1 minecraft:air
+expect Test passed
+execute if block 2 80 -1 minecraft:air
+expect Test passed
+execute positioned 2.5 80.5 1.5 if entity @e[type=item,distance=..1.5,nbt={Item:{id:"minecraft:slime_block"}}]
+expect Test passed
+execute positioned 2.5 80.5 -0.5 if entity @e[type=item,distance=..0.9]
+expect Test failed
+# Only blocks like theirs.
+setblock 2 80 1 minecraft:slime_block
+setblock 2 80 -1 minecraft:honey_block
+hit 2 80 1 up
+tick 2
+execute if block 2 80 -1 minecraft:honey_block
+expect Test passed
 # In creative mode it needs no items, and the screen of the wand can turn it.
 fill -8 80 -8 8 82 8 minecraft:air
 gamemode creative Ada
@@ -102,6 +124,12 @@ expect Test passed
 execute if block -3 80 1 minecraft:furnace[facing=west]
 expect Test passed
 execute if block -3 80 -1 minecraft:furnace[facing=west]
+expect Test passed
+# In creative mode whatever's there goes.
+setblock -1 80 -3 minecraft:stone
+hit 1 80 3 up
+tick 2
+execute if blocks -8 80 -8 8 80 8 -8 90 -8 all
 expect Test passed
 # In the air it's turned off.
 slot 0
