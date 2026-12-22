@@ -1,4 +1,4 @@
 id = "create"
 version = "6.0.9"
-api_version = "1.8"
+api_version = "1.16"
 capabilities = ["live", "modded_clients", "registries", "events", "commands", "world_write", "player_admin", "persistence", "messaging", "files", "raw_packets", "providers"]
