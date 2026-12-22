@@ -1,0 +1,745 @@
+/// One factory gauge of the up to four on a block, `ServerFactoryPanelBehaviour`: what it watches and asks for, and what it's
+/// connected to. A gauge is told by its block entity and its `PanelSlot`. `packages.board` has the block.
+module packages.gauges
+
+import core.awards.{award}
+import core.bytes.{Writer}
+import core.effects.{sound_at, sound_named}
+import core.entity.{spawn_item}
+import core.level.{UPDATE_ALL, be_of, behaviour_at, be_at, changed, loaded, notify, place_of, send, set_block, state}
+import core.nbt.{Nbt, Uuid, text_tag}
+import core.player.{held, hint, hold, send_near}
+import core.pos.{Pos, opposite}
+import core.recipes.{RECIPE_SHAPED, RECIPE_SHAPELESS, recipes_of, takes}
+import core.sounds.{CONFIRM, CONFIRM_2}
+import core.stack.{in_tag, load_all, load_tag, max_count, save_all, save_tag}
+import core.state.{block_of, is_air}
+import core.targets.{has_target}
+import core.text.{colored, lang, literal}
+import core.types.{BEHAVIOUR_OBSERVE, BEHAVIOUR_PANEL_SUPPORT, Be, EMPTY, Stack}
+import core.values.{feedback, is_filter_item, refuse_filter}
+import core.world.{World}
+import data.packages.{Asked, Big, Craft, Feed, Panel, Wanted}
+import gen.blocks
+import gen.ids
+import packages.identity.{identified}
+import packages.manager.{any_too_busy, find_packagers, network_count, request, send_all, stock_of}
+import packages.network.{is_linked, may_interact_told, new_network, tuned, unloaded_links}
+import packages.orders.{big, load_bigs, save_bigs}
+import packages.packager.{FOR_RESTOCK, available}
+import packages.promises.{age_promises, forget_promises, load_promises, new_promises, promise, promised, save_promises}
+import redstone.blocks.{away}
+import redstone.panels.{PANEL_SLOTS, connect_panel, disconnect_panel, is_output, notify_link, powers_panel}
+
+/// How many gauges one may take from.
+const MOST_FEEDS: usize = 9
+
+/// How far a gauge may be moved from what it's connected to.
+const MOST_AWAY: f64 = 24.0
+
+pub fn new_panel(w: mut World) -> Panel {
+    return Panel { feeds: [], links: [], feeding: [], arrangement: [], address: String(), network: new_network(mut w), promises: new_promises() }
+}
+
+/// The block with gauges at a position.
+pub fn board_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_FACTORY_PANEL) }
+
+/// `at`: the block of the gauge at a position and slot, where there is one.
+pub fn gauge_at(w: World, l: usize, p: Pos, slot: i32) -> Be? {
+    if slot < 0 or slot > 3 or not loaded(w, l, p) { return none }
+    let be = board_at(w, l, p) else return none
+    return if w.packages.boards.at[w.bes[be].data].panels[usize.wrap(slot)].active { some(be) } else { none }
+}
+
+// `linkAt`.
+fn link_at(w: World, l: usize, p: Pos) -> Be? {
+    if not loaded(w, l, p) or behaviour_at(w, l, p, BEHAVIOUR_PANEL_SUPPORT) == none { return none }
+    return be_at(w, l, p)
+}
+
+/// `getRestockedPackager`: the packager it's on, where it's a restocker.
+pub fn restocked(w: World, be: Be) -> Be? {
+    if not w.packages.boards.at[w.bes[be].data].restocker or block_of(w.bes[be].state) != blocks.FACTORY_GAUGE { return none }
+    let (l, p) = place_of(w, be)
+    let at = p.to(opposite(away(w.bes[be].state)))
+    return if loaded(w, l, at) { be_of(w, l, at, ids.BLOCK_ENTITY_PACKAGER) } else { none }
+}
+
+// Each tick
+
+/// `tick`.
+pub fn tick_gauge(w: mut World, be: Be, slot: usize) {
+    let i = w.bes[be].data
+    w.packages.boards.at[i].panels[slot].lazy -= 1
+    if w.packages.boards.at[i].panels[slot].lazy < 0 {
+        w.packages.boards.at[i].panels[slot].lazy = 40
+        check_redstone(mut w, be, slot)
+    }
+    watch_stock(mut w, be, slot)
+    if not w.bes.contains(be) { return }
+    tick_requests(mut w, be, slot)
+    if w.packages.boards.at[i].panels[slot].promises.changed {
+        w.packages.boards.at[i].panels[slot].promises.changed = false
+        changed(mut w, be)
+    }
+}
+
+/// `checkForRedstoneInput`.
+pub fn check_redstone(w: mut World, be: Be, slot: usize) {
+    let i = w.bes[be].data
+    if not w.packages.boards.at[i].panels[slot].active { return }
+    let l = w.bes[be].level
+    var power = false
+    for c in w.packages.boards.at[i].panels[slot].links {
+        let link = link_at(w, l, c.from) else return
+        if powers_panel(w, link) { power = true }
+    }
+    if power == w.packages.boards.at[i].panels[slot].powered { return }
+    w.packages.boards.at[i].panels[slot].powered = power
+    notify(mut w, be)
+    w.packages.boards.at[i].panels[slot].timer = 1
+}
+
+/// `notifyRedstoneOutputs`.
+pub fn notify_outputs(w: mut World, be: Be, slot: usize) {
+    let l = w.bes[be].level
+    for c in w.packages.boards.at[w.bes[be].data].panels[slot].links.copy() {
+        let link = link_at(w, l, c.from) else return
+        if is_output(w, link) { return }
+        notify_link(mut w, link)
+    }
+}
+
+// `getUnloadedLinks`.
+fn count_unloaded(w: World, be: Be, slot: usize) -> i32 {
+    let i = w.bes[be].data
+    if w.packages.boards.at[i].restocker { return if restocked(w, be) == none { 1 } else { 0 } }
+    return unloaded_links(w, w.packages.boards.at[i].panels[slot].network)
+}
+
+// `getLevelInStorage`.
+fn count_stored(w: mut World, be: Be, slot: usize) -> i32 {
+    let i = w.bes[be].data
+    let s = w.packages.boards.at[i].panels[slot].filter
+    if s.is_empty() { return 0 }
+    if w.packages.boards.at[i].restocker { return if let packager = restocked(w, be) { available(mut w, packager, s) } else { 0 } }
+    let freq = w.packages.boards.at[i].panels[slot].network
+    return network_count(mut w, freq, false, s)
+}
+
+// `getPromised`.
+fn count_promised(w: mut World, be: Be, slot: usize) -> i32 {
+    let i = w.bes[be].data
+    let s = w.packages.boards.at[i].panels[slot].filter
+    if s.is_empty() { return 0 }
+    let clear = w.packages.boards.at[i].panels[slot].clear
+    // `getPromiseExpiryTimeInTicks`
+    let minutes = w.packages.boards.at[i].panels[slot].clearing
+    let expiry = if minutes == -1 { -1 } else if minutes == 0 { 600 } else { minutes.wrapping_mul(1200) }
+    if w.packages.boards.at[i].restocker {
+        if clear {
+            forget_promises(mut w.packages.boards.at[i].panels[slot].promises, s)
+            reset_slightly(mut w, i, slot)
+        }
+        w.packages.boards.at[i].panels[slot].clear = false
+        return promised(mut w.packages.boards.at[i].panels[slot].promises, s, expiry)
+    }
+    let freq = w.packages.boards.at[i].panels[slot].network
+    if not w.packages.networks.contains(freq) { return 0 }
+    if clear {
+        forget_promises(mut w.packages.networks[freq].promises, s)
+        reset_slightly(mut w, i, slot)
+    }
+    w.packages.boards.at[i].panels[slot].clear = false
+    return promised(mut w.packages.networks[freq].promises, s, expiry)
+}
+
+// `resetTimerSlightly`.
+fn reset_slightly(w: mut World, i: usize, slot: usize) { w.packages.boards.at[i].panels[slot].timer = w.config.factory_gauge_timer / 2 }
+
+// `getAmount`, in items.
+fn demanded(w: World, e: Panel) -> i32 { return if e.up_to { e.count } else { e.count.wrapping_mul(max_count(w, e.filter)) } }
+
+// Whether that's what it said last.
+fn says(e: Panel, stored: i32, coming: i32, unloaded: i32, satisfied: bool, promised_satisfied: bool) -> bool {
+    return e.stored == stored and e.promised == coming and e.unloaded == unloaded and e.satisfied == satisfied and e.promised_satisfied == promised_satisfied and e.waiting == (unloaded > 0)
+}
+
+// `tickStorageMonitor`.
+fn watch_stock(w: mut World, be: Be, slot: usize) {
+    let i = w.bes[be].data
+    let filter = w.packages.boards.at[i].panels[slot].filter
+    let unloaded = count_unloaded(w, be, slot)
+    if not w.packages.boards.at[i].restocker and unloaded == 0 and w.packages.boards.at[i].panels[slot].unloaded != 0 {
+        // All of them are loaded, so what was counted without some isn't good any more.
+        _ = w.packages.counted.remove(w.packages.boards.at[i].panels[slot].network)
+    }
+    let stored = count_stored(mut w, be, slot)
+    let coming = count_promised(mut w, be, slot)
+    let demand = demanded(w, w.packages.boards.at[i].panels[slot])
+    let satisfied = filter.is_empty() or stored >= demand
+    let promised_satisfied = filter.is_empty() or stored.wrapping_add(coming) >= demand
+    if says(w.packages.boards.at[i].panels[slot], stored, coming, unloaded, satisfied, promised_satisfied) { return }
+    let was = w.packages.boards.at[i].panels[slot].satisfied
+    if not was and satisfied and demand > 0 {
+        let (l, p) = place_of(w, be)
+        sound_at(w, l, p, CONFIRM, 0.075, 1.0)
+        sound_at(w, l, p, CONFIRM_2, 0.125, 0.575)
+    }
+    w.packages.boards.at[i].panels[slot].stored = stored
+    w.packages.boards.at[i].panels[slot].satisfied = satisfied
+    w.packages.boards.at[i].panels[slot].promised = coming
+    w.packages.boards.at[i].panels[slot].promised_satisfied = promised_satisfied
+    w.packages.boards.at[i].panels[slot].unloaded = unloaded
+    w.packages.boards.at[i].panels[slot].waiting = unloaded > 0
+    send(mut w, be)
+    if was != satisfied { notify_outputs(mut w, be, slot) }
+}
+
+/// `ItemStackConnections`: gauges it takes the same item of the same network from.
+struct Joined {
+    stack: Stack
+    from: List<(Pos, i32)>
+    total: i32
+}
+
+fn is_content(e: Panel) -> bool { return e.satisfied or e.promised_satisfied or e.waiting or e.powered }
+
+// `tickRequests`.
+fn tick_requests(w: mut World, be: Be, slot: usize) {
+    let i = w.bes[be].data
+    let restocks = w.packages.boards.at[i].restocker
+    if w.packages.boards.at[i].panels[slot].feeds.is_empty() and not restocks { return }
+    if restocks { age_promises(mut w.packages.boards.at[i].panels[slot].promises) }
+    if is_content(w.packages.boards.at[i].panels[slot]) { return }
+    let timer = w.packages.boards.at[i].panels[slot].timer
+    if timer > 0 {
+        w.packages.boards.at[i].panels[slot].timer = timer.min(w.config.factory_gauge_timer) - 1
+        return
+    }
+    w.packages.boards.at[i].panels[slot].timer = w.config.factory_gauge_timer
+    if w.packages.boards.at[i].panels[slot].address.trim().is_empty() { return }
+    if restocks { restock(mut w, be, slot) } else { order_parts(mut w, be, slot) }
+}
+
+// The rest of `tickRequests`: asks for what the gauges it takes from watch.
+fn order_parts(w: mut World, be: Be, slot: usize) {
+    let i = w.bes[be].data
+    let l = w.bes[be].level
+    var all = LinkedMap<Uuid, List<Joined>>()
+    for c in w.packages.boards.at[i].panels[slot].feeds {
+        let source = gauge_at(w, l, c.from, c.slot) else return
+        let from = w.packages.boards.at[w.bes[source].data].panels[usize.wrap(c.slot)].copy()
+        if not all.contains(from.network) { all.insert(from.network, []) }
+        var known = false
+        for k in 0..all[from.network].len() {
+            if not all[from.network][k].stack.stacks_with(from.filter) { continue }
+            all[from.network][k].from.push((c.from, c.slot))
+            all[from.network][k].total = all[from.network][k].total.wrapping_add(c.amount)
+            known = true
+            break
+        }
+        if not known { all[from.network].push(Joined { stack: from.filter, from: [(c.from, c.slot)], total: c.amount }) }
+    }
+    var failed = false
+    var wanted = LinkedMap<Uuid, List<Big>>()
+    for (freq, parts) in all {
+        for part in parts {
+            let enough = part.total != 0 and not part.stack.is_empty() and network_count(mut w, freq, true, part.stack) >= part.total
+            for at in part.from { show(w, be, slot, at, enough) }
+            if not enough {
+                failed = true
+                continue
+            }
+            if not wanted.contains(freq) { wanted.insert(freq, []) }
+            wanted[freq].push(big(part.stack, part.total))
+        }
+    }
+    if failed { return }
+    // What it's put together of may have to lie in a certain way.
+    let arrangement = w.packages.boards.at[i].panels[slot].arrangement.copy()
+    let crafts = if arrangement.is_empty() { List<Craft>() } else { Wanted.recipe(arrangement.map(|s| big(s.of_count(1)))).crafts }
+    let address = w.packages.boards.at[i].panels[slot].address.copy()
+    var asked = List<List<(Be, List<Asked>)>>()
+    for (freq, stacks) in wanted {
+        let order = Wanted { stacks: stacks.copy(), crafts: crafts.copy() }
+        asked.push(find_packagers(mut w, freq, order, none, address))
+    }
+    if asked.any(|x| any_too_busy(w, x, FOR_RESTOCK)) { return }
+    for x in asked { send_all(mut w, x) }
+    if not w.bes.contains(be) { return }
+    let freq = w.packages.boards.at[i].panels[slot].network
+    let made = big(w.packages.boards.at[i].panels[slot].filter, w.packages.boards.at[i].panels[slot].output)
+    if w.packages.networks.contains(freq) { promise(mut w.packages.networks[freq].promises, made) }
+    award(mut w, be, "factory_gauge")
+}
+
+// `tryRestock`: asks the rest of the network for what's missing in the inventory of its packager.
+fn restock(w: mut World, be: Be, slot: usize) {
+    let i = w.bes[be].data
+    let e = w.packages.boards.at[i].panels[slot].copy()
+    if e.filter.is_empty() { return }
+    let packager = restocked(w, be) else return
+    if not has_target(w, packager, BEHAVIOUR_OBSERVE) { return }
+    let here = identified(mut w, packager, BEHAVIOUR_OBSERVE)
+    let me = (w.bes[be].pos, i32.wrap(slot))
+    let there = stock_of(mut w, e.network, e.filter, here)
+    if there == 0 {
+        show(w, be, slot, me, false)
+        return
+    }
+    let stored = count_stored(mut w, be, slot)
+    let coming = count_promised(mut w, be, slot)
+    let n = demanded(w, e).wrapping_sub(coming).wrapping_sub(stored).max(0).min(max_count(w, e.filter) * 9)
+    let ordered = big(e.filter, n.min(there))
+    show(w, be, slot, me, true)
+    if not request(mut w, e.network, FOR_RESTOCK, Wanted.of([ordered]), here, e.address) { return }
+    if w.bes.contains(be) { promise(mut w.packages.boards.at[i].panels[slot].promises, ordered) }
+}
+
+// `sendEffect`: `FactoryPanelEffectPacket`.
+fn show(w: World, be: Be, slot: usize, from: (Pos, i32), done: bool) {
+    let (l, p) = place_of(w, be)
+    var out = Writer.new()
+    out.pos(from.0)
+    out.varint(from.1)
+    out.pos(p)
+    out.varint(i32.wrap(slot))
+    out.bool(done)
+    send_near(w, l, p, 64.0, "create:factory_panel_effect", out.bytes)
+}
+
+// What it's connected to
+
+fn put_feed(all: mut List<Feed>, one: Feed) {
+    for i in 0..all.len() {
+        if all[i].from == one.from and all[i].slot == one.slot {
+            all[i] = one
+            return
+        }
+    }
+    all.push(one)
+}
+
+fn put_link(all: mut List<Feed>, one: Feed) {
+    for i in 0..all.len() {
+        if all[i].from == one.from {
+            all[i] = one
+            return
+        }
+    }
+    all.push(one)
+}
+
+// Takes a gauge out of what one feeds: `targeting.remove`.
+fn stop_feeding(w: mut World, be: Be, slot: usize, panel: (Pos, i32)) {
+    let i = w.bes[be].data
+    w.packages.boards.at[i].panels[slot].feeding = w.packages.boards.at[i].panels[slot].feeding.filter(|x| x != panel)
+}
+
+// Takes a gauge out of what one takes from: `targetedBy.remove`.
+fn stop_taking(w: mut World, be: Be, slot: usize, from: (Pos, i32)) {
+    let i = w.bes[be].data
+    w.packages.boards.at[i].panels[slot].feeds = w.packages.boards.at[i].panels[slot].feeds.filter(|c| (c.from, c.slot) != from)
+}
+
+/// `addConnection`: takes from the gauge at a position and slot, or is linked to the link there.
+pub fn connect(w: mut World, be: Be, slot: usize, from: Pos, from_slot: i32) {
+    let (l, p) = place_of(w, be)
+    let i = w.bes[be].data
+    let one = Feed { from: from, slot: from_slot, amount: 1 }
+    if let link = link_at(w, l, from) {
+        put_link(mut w.packages.boards.at[i].panels[slot].links, one)
+        connect_panel(mut w, link, p, i32.wrap(slot))
+        notify(mut w, be)
+        return
+    }
+    if w.packages.boards.at[i].restocker or w.packages.boards.at[i].panels[slot].feeds.len() >= MOST_FEEDS { return }
+    let source = gauge_at(w, l, from, from_slot) else return
+    let k = w.bes[source].data
+    let me = (p, i32.wrap(slot))
+    if not w.packages.boards.at[k].panels[usize.wrap(from_slot)].feeding.contains(me) { w.packages.boards.at[k].panels[usize.wrap(from_slot)].feeding.push(me) }
+    put_feed(mut w.packages.boards.at[i].panels[slot].feeds, one)
+    find_recipe(mut w, be, slot)
+    notify(mut w, be)
+}
+
+/// Stops taking from a gauge, `removeConnection` of a `FactoryPanelConfigurationPacket`.
+pub fn disconnect_one(w: mut World, be: Be, slot: usize, from: Pos, from_slot: i32) {
+    let (l, p) = place_of(w, be)
+    stop_taking(mut w, be, slot, (from, from_slot))
+    find_recipe(mut w, be, slot)
+    if let source = gauge_at(w, l, from, from_slot) {
+        stop_feeding(mut w, source, usize.wrap(from_slot), (p, i32.wrap(slot)))
+        send(mut w, source)
+    }
+}
+
+/// `disconnectAll`.
+pub fn disconnect(w: mut World, be: Be, slot: usize) {
+    let (l, p) = place_of(w, be)
+    let i = w.bes[be].data
+    let me = (p, i32.wrap(slot))
+    disconnect_links(mut w, be, slot)
+    for c in w.packages.boards.at[i].panels[slot].feeds.copy() {
+        let source = gauge_at(w, l, c.from, c.slot) else continue
+        stop_feeding(mut w, source, usize.wrap(c.slot), me)
+        send(mut w, source)
+    }
+    for (at, to) in w.packages.boards.at[i].panels[slot].feeding.copy() {
+        let target = gauge_at(w, l, at, to) else continue
+        stop_taking(mut w, target, usize.wrap(to), me)
+        find_recipe(mut w, target, usize.wrap(to))
+        send(mut w, target)
+    }
+    w.packages.boards.at[i].panels[slot].feeds = []
+    w.packages.boards.at[i].panels[slot].feeding = []
+}
+
+/// `disconnectAllLinks`.
+pub fn disconnect_links(w: mut World, be: Be, slot: usize) {
+    let (l, p) = place_of(w, be)
+    let i = w.bes[be].data
+    for c in w.packages.boards.at[i].panels[slot].links.copy() {
+        if let link = link_at(w, l, c.from) { disconnect_panel(mut w, link, p, i32.wrap(slot)) }
+    }
+    w.packages.boards.at[i].panels[slot].links = []
+}
+
+/// A link it's on is gone.
+pub fn unlink(w: mut World, be: Be, slot: usize, link: Pos) {
+    let i = w.bes[be].data
+    w.packages.boards.at[i].panels[slot].links = w.packages.boards.at[i].panels[slot].links.filter(|c| c.from != link)
+    notify(mut w, be)
+}
+
+/// `moveTo`: takes the gauge to another place, with all it's connected to.
+pub fn move_gauge(w: mut World, be: Be, slot: usize, to: Pos, to_slot: i32, player: u64) {
+    let (l, p) = place_of(w, be)
+    let mine = w.bes[be].state
+    if to_slot < 0 or to_slot > 3 or gauge_at(w, l, to, to_slot) != none { return }
+    let there = state(w, l, to)
+    let joins = block_of(there) == blocks.FACTORY_GAUGE
+    if (not is_air(there) and not joins) or (joins and there != mine) { return }
+    if not joins { _ = set_block(mut w, l, to, mine, UPDATE_ALL) }
+    let e = w.packages.boards.at[w.bes[be].data].panels[slot].copy()
+    for c in e.links { if not c.from.closer_than(to, MOST_AWAY) { return } }
+    for c in e.feeds { if not c.from.closer_than(to, MOST_AWAY) { return } }
+    for (at, _) in e.feeding { if not at.closer_than(to, MOST_AWAY) { return } }
+    for c in e.links { if let link = link_at(w, l, c.from) { disconnect_panel(mut w, link, p, i32.wrap(slot)) } }
+    if let new = board_at(w, l, to) {
+        let i = w.bes[new].data
+        w.packages.boards.at[i].panels[usize.wrap(to_slot)] = e.copy()
+        w.packages.boards.at[i].redraw = true
+        notify(mut w, new)
+    }
+    let i = w.bes[be].data
+    w.packages.boards.at[i].panels[slot] = new_panel(mut w)
+    w.packages.boards.at[i].redraw = true
+    notify(mut w, be)
+    let (from, now) = ((p, i32.wrap(slot)), (to, to_slot))
+    for (at, k) in e.feeding {
+        let target = gauge_at(w, l, at, k) else continue
+        let n = w.bes[target].data
+        for c in w.packages.boards.at[n].panels[usize.wrap(k)].feeds.copy() {
+            if (c.from, c.slot) != from { continue }
+            stop_taking(mut w, target, usize.wrap(k), from)
+            var moved = c
+            moved.from = to
+            moved.slot = to_slot
+            put_feed(mut w.packages.boards.at[n].panels[usize.wrap(k)].feeds, moved)
+        }
+        send(mut w, target)
+    }
+    for c in e.feeds {
+        let source = gauge_at(w, l, c.from, c.slot) else continue
+        stop_feeding(mut w, source, usize.wrap(c.slot), from)
+        w.packages.boards.at[w.bes[source].data].panels[usize.wrap(c.slot)].feeding.push(now)
+    }
+    for c in e.links { if let link = link_at(w, l, c.from) { connect_panel(mut w, link, to, to_slot) } }
+    hint(w, player, colored(lang("factory_panel.relocated"), "green"))
+    sound_named(w, l, to.center(), "minecraft:block.copper.break")
+}
+
+// What it's set to
+
+/// `disable`.
+pub fn disable(w: mut World, be: Be, slot: usize) {
+    destroy_gauge(mut w, be, slot)
+    let i = w.bes[be].data
+    w.packages.boards.at[i].panels[slot].active = false
+    w.packages.boards.at[i].panels[slot].count = 0
+    w.packages.boards.at[i].panels[slot].satisfied = false
+    w.packages.boards.at[i].panels[slot].promised_satisfied = false
+    w.packages.boards.at[i].panels[slot].address = String()
+    w.packages.boards.at[i].panels[slot].output = 1
+    _ = watch(mut w, be, slot, EMPTY)
+    notify(mut w, be)
+}
+
+/// `destroy`.
+pub fn destroy_gauge(w: mut World, be: Be, slot: usize) {
+    disconnect(mut w, be, slot)
+    let s = w.packages.boards.at[w.bes[be].data].panels[slot].filter
+    let (l, p) = place_of(w, be)
+    if is_filter_item(s.item) { _ = spawn_item(w, l, p.center(), s) }
+}
+
+/// `setFilter`: what it watches. False where that's a filter.
+pub fn watch(w: mut World, be: Be, slot: usize, s: Stack) -> bool {
+    if is_filter_item(s.item) { return false }
+    w.packages.boards.at[w.bes[be].data].panels[slot].filter = s
+    find_recipe(mut w, be, slot)
+    notify(mut w, be)
+    return true
+}
+
+/// `setValueSettings`: how much there should be. Row 0 counts items, row 1 stacks.
+pub fn set_amount(w: mut World, be: Be, slot: usize, row: i32, value: i32) {
+    let i = w.bes[be].data
+    let was = (if w.packages.boards.at[i].panels[slot].up_to { 0 } else { 1 }, w.packages.boards.at[i].panels[slot].count)
+    if was == (row, value) { return }
+    w.packages.boards.at[i].panels[slot].count = value.max(0)
+    w.packages.boards.at[i].panels[slot].up_to = row == 0
+    w.packages.boards.at[i].redraw = true
+    notify(mut w, be)
+    feedback(w, be)
+    reset_slightly(mut w, i, slot)
+    notify_outputs(mut w, be, slot)
+}
+
+/// `onShortInteract`: a player taps it with what's in a hand. True where they're to choose what it watches from a menu.
+pub fn tap(w: mut World, be: Be, slot: usize, player: u64, hand: i32) -> bool {
+    let i = w.bes[be].data
+    let freq = w.packages.boards.at[i].panels[slot].network
+    if not may_interact_told(w, freq, player) { return false }
+    let s = held(mut w, player, hand)
+    let links = w.packages.boards.at[i].panels[slot].links.len()
+    if links + w.packages.boards.at[i].panels[slot].feeding.len() > 0 and in_tag(mut w, s.item, "c:tools/wrench") {
+        bend(mut w, be, slot, player)
+        return false
+    }
+    if w.packages.boards.at[i].panels[slot].filter.is_empty() {
+        if s.is_empty() { return true }
+        if not watch(mut w, be, slot, s) {
+            refuse_filter(mut w, player)
+            return false
+        }
+        let (l, p) = place_of(w, be)
+        sound_named(w, l, p.center(), "minecraft:entity.item_frame.add_item", volume: 0.25, pitch: 0.1)
+        return false
+    }
+    if is_linked(s.item) {
+        let out = tuned(mut w, player, s, freq)
+        hold(mut w, player, hand, out)
+    }
+    return false
+}
+
+// Leads the arrows from it and those to its links another way.
+fn bend(w: mut World, be: Be, slot: usize, player: u64) {
+    let i = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    var mode = -1
+    for (at, k) in w.packages.boards.at[i].panels[slot].feeding.copy() {
+        let target = gauge_at(w, l, at, k) else continue
+        let n = w.bes[target].data
+        var any = false
+        for c in 0..w.packages.boards.at[n].panels[usize.wrap(k)].feeds.len() {
+            let one = w.packages.boards.at[n].panels[usize.wrap(k)].feeds[c]
+            if one.from != p or one.slot != i32.wrap(slot) { continue }
+            if mode == -1 { mode = (one.bend + 1) % 4 }
+            w.packages.boards.at[n].panels[usize.wrap(k)].feeds[c].bend = mode
+            any = true
+        }
+        if any { notify(mut w, target) }
+    }
+    for c in 0..w.packages.boards.at[i].panels[slot].links.len() {
+        if mode == -1 { mode = (w.packages.boards.at[i].panels[slot].links[c].bend + 1) % 4 }
+        w.packages.boards.at[i].panels[slot].links[c].bend = mode
+    }
+    if mode == -1 { return }
+    var boxes = String()
+    for k in 0i32..4 { boxes.push_str(if k == mode { "■" } else { "□" }) }
+    hint(w, player, lang("factory_panel.cycled_arrow_path", [literal(boxes)]))
+    if not w.packages.boards.at[i].panels[slot].links.is_empty() { notify(mut w, be) }
+}
+
+// Recipes
+
+/// `searchForCraftingRecipe`: a crafting recipe for what it watches that takes all of what it's given.
+pub fn find_recipe(w: mut World, be: Be, slot: usize) {
+    let i = w.bes[be].data
+    let l = w.bes[be].level
+    let made = w.packages.boards.at[i].panels[slot].filter
+    var given = List<Big>()
+    if not made.is_empty() {
+        for c in w.packages.boards.at[i].panels[slot].feeds {
+            given.push(if let b = gauge_at(w, l, c.from, c.slot) { big(w.packages.boards.at[w.bes[b].data].panels[usize.wrap(c.slot)].filter, c.amount) } else { big(EMPTY, 0) })
+        }
+    }
+    w.packages.boards.at[i].panels[slot].recipe = if given.is_empty() { none } else { recipe_from(w, made, given) }
+}
+
+fn recipe_from(w: World, made: Stack, given: List<Big>) -> List<Big>? {
+    var kinds = Set<u32>()
+    for b in given { if not b.stack.is_empty() { kinds.insert(b.stack.item) } }
+    for kind in [RECIPE_SHAPED, RECIPE_SHAPELESS] {
+        for r in recipes_of(w, kind) {
+            if w.recipes.all[r].ignored or w.recipes.all[r].results.is_empty() or w.recipes.all[r].results[0].stack.item != made.item { continue }
+            var used = Set<u32>()
+            var all = true
+            for need in w.recipes.all[r].needs {
+                let i = given.position(|b| not b.stack.is_empty() and takes(w, need, b.stack)) else {
+                    all = false
+                    break
+                }
+                used.insert(given[i].stack.item)
+            }
+            if all and used.len() >= kinds.len() { return some(laid_out(w, r, given)) }
+        }
+    }
+    return none
+}
+
+// `convertRecipeToPackageOrderContext`: what it makes, then what lies where in rows of three.
+fn laid_out(w: World, r: usize, given: List<Big>) -> List<Big> {
+    let recipe = w.recipes.all[r].copy()
+    let shaped = recipe.kind == RECIPE_SHAPED
+    var cells = List<i32>()
+    if shaped { cells = recipe.shape.copy() } else { for i in 0..recipe.needs.len() { cells.push(i32.wrap(i)) } }
+    let made = recipe.results[0].stack
+    let nothing = big(EMPTY)
+    var out: List<Big> = [big(made.of_count(1), made.count)]
+    let width = if shaped { recipe.width } else { cells.len().min(3) }
+    let height = if shaped { recipe.height } else { (cells.len() / 3 + 1).min(3) }
+    if height == 1 { for _ in 0..3 { out.push(nothing) } }
+    if width == 1 { out.push(nothing) }
+    for i in 0..cells.len() {
+        var part = nothing
+        if cells[i] >= 0 {
+            let need = recipe.needs[usize.wrap(cells[i])].copy()
+            if let k = given.position(|b| b.count > 0 and takes(w, need, b.stack)) { part = big(given[k].stack) }
+        }
+        out.push(part)
+        if width < 3 and (i + 1) % width == 0 {
+            for _ in 0..3 - width { if out.len() < 10 { out.push(nothing) } }
+        }
+    }
+    while out.len() < 10 { out.push(nothing) }
+    return out
+}
+
+// Saving
+
+// `FactoryPanelPosition.CODEC`.
+fn save_place(p: Pos, slot: i32) -> Nbt {
+    var n = Nbt.new()
+    n.put_pos("pos", p)
+    n.put("slot", text_tag(PANEL_SLOTS[usize.wrap(slot)]))
+    return n
+}
+
+fn load_place(n: Nbt) -> (Pos, i32)? {
+    let p = n.find_pos("pos") else return none
+    let name = n.text("slot")
+    for k in 0..4usize { if name == PANEL_SLOTS[k] { return some((p, i32.wrap(k))) } }
+    return none
+}
+
+// `FactoryPanelConnection.CODEC`.
+fn save_feed(c: Feed) -> Nbt {
+    var n = Nbt.new()
+    n.put_compound("position", save_place(c.from, c.slot))
+    n.put_i32("amount", c.amount)
+    n.put_i32("arrow_bending", c.bend)
+    return n
+}
+
+fn load_feed(n: Nbt) -> Feed? {
+    let (p, slot) = load_place(n.compound("position")) else return none
+    return some(Feed { from: p, slot: slot, amount: n.i32("amount"), bend: n.i32("arrow_bending") })
+}
+
+/// `writeSafe`.
+pub fn write_gauge_safe(w: World, be: Be, slot: usize, all: mut Nbt) {
+    let i = w.bes[be].data
+    if not w.packages.boards.at[i].panels[slot].active { return }
+    let e = w.packages.boards.at[i].panels[slot].copy()
+    var n = Nbt.new()
+    n.put("Filter", save_tag(w, e.filter))
+    n.put_bool("UpTo", e.up_to)
+    n.put_i32("FilterAmount", e.count)
+    n.put("Freq", e.network.tag())
+    n.put_text("RecipeAddress", e.address.copy())
+    n.put_i32("PromiseClearingInterval", -1)
+    n.put_i32("RecipeOutput", 1)
+    if w.packages.boards.at[i].restocker { n.put_compound("Promises", save_promises(w, e.promises)) }
+    all.put_compound(PANEL_SLOTS[slot], n)
+}
+
+/// `write`.
+pub fn write_gauge(w: World, be: Be, slot: usize, all: mut Nbt, client: bool) {
+    let i = w.bes[be].data
+    if not w.packages.boards.at[i].panels[slot].active { return }
+    let e = w.packages.boards.at[i].panels[slot].copy()
+    var n = Nbt.new()
+    n.put("Filter", save_tag(w, e.filter))
+    n.put_i32("FilterAmount", e.count)
+    n.put_bool("UpTo", e.up_to)
+    n.put_i32("Timer", e.timer)
+    n.put_i32("LastLevel", e.stored)
+    n.put_i32("LastPromised", e.promised)
+    n.put_i32("LastUnloadedLinks", e.unloaded)
+    n.put_bool("Satisfied", e.satisfied)
+    n.put_bool("PromisedSatisfied", e.promised_satisfied)
+    n.put_bool("Waiting", e.waiting)
+    n.put_bool("RedstonePowered", e.powered)
+    n.put_compounds("Targeting", e.feeding.map(|x| save_place(x.0, x.1)))
+    n.put_compounds("TargetedBy", e.feeds.map(|c| save_feed(c)))
+    n.put_compounds("TargetedByLinks", e.links.map(|c| save_feed(c)))
+    n.put_text("RecipeAddress", e.address.copy())
+    n.put_i32("RecipeOutput", e.output)
+    n.put_i32("PromiseClearingInterval", e.clearing)
+    n.put("Freq", e.network.tag())
+    n.put("Craft", save_all(w, e.arrangement))
+    if let recipe = e.recipe { n.put("CraftingList", save_bigs(w, recipe)) }
+    if w.packages.boards.at[i].restocker and not client { n.put_compound("Promises", save_promises(w, e.promises)) }
+    all.put_compound(PANEL_SLOTS[slot], n)
+}
+
+/// `read`.
+pub fn read_gauge(w: mut World, be: Be, slot: usize, all: Nbt, client: bool) {
+    let i = w.bes[be].data
+    let n = all.find_compound(PANEL_SLOTS[slot]) else {
+        w.packages.boards.at[i].panels[slot].active = false
+        return
+    }
+    var e = w.packages.boards.at[i].panels[slot].copy()
+    e.active = true
+    e.filter = if let t = n.get("Filter") { load_tag(mut w, t) } else { EMPTY }
+    e.count = n.i32("FilterAmount")
+    e.up_to = n.bool("UpTo")
+    e.timer = n.i32("Timer")
+    e.stored = n.i32("LastLevel")
+    e.promised = n.i32("LastPromised")
+    e.unloaded = n.i32("LastUnloadedLinks")
+    e.satisfied = n.bool("Satisfied")
+    e.promised_satisfied = n.bool("PromisedSatisfied")
+    e.waiting = n.bool("Waiting")
+    e.powered = n.bool("RedstonePowered")
+    e.clearing = n.i32("PromiseClearingInterval")
+    if let freq = n.find_uuid("Freq") { e.network = freq }
+    e.feeding = []
+    for x in n.compounds("Targeting") { if let at = load_place(x) { if not e.feeding.contains(at) { e.feeding.push(at) } } }
+    e.feeds = []
+    for x in n.compounds("TargetedBy") { if let c = load_feed(x) { put_feed(mut e.feeds, c) } }
+    e.links = []
+    for x in n.compounds("TargetedByLinks") { if let c = load_feed(x) { put_link(mut e.links, c) } }
+    e.arrangement = load_all(mut w, n.get("Craft"))
+    e.address = n.text("RecipeAddress")
+    e.output = n.i32("RecipeOutput")
+    if all.bool("Restocker") and not client { e.promises = load_promises(mut w, n.compound("Promises")) }
+    e.recipe = if n.has("CraftingList") { some(load_bigs(mut w, n.get("CraftingList"))) } else { none }
+    w.packages.boards.at[i].panels[slot] = e
+}

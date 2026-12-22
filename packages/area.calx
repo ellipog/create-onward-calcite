@@ -2,6 +2,7 @@
 module packages.area
 
 import core.world.{World}
+import packages.board
 import packages.links
 import packages.network
 import packages.packager
@@ -20,4 +21,5 @@ pub fn register(w: mut World) {
     requester.register(mut w)
     shopping.register(mut w)
     cloths.register(mut w)
+    board.register(mut w)
 }

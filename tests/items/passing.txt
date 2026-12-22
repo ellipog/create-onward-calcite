@@ -88,5 +88,8 @@ execute as @e[type=item,x=4,y=78,z=8,distance=..3] run data get entity @s Item
 expect coal
 expect count: 1
 tick 60
+# The first lies on the depot below and the second on top of that, in the funnel's way, so the third stays.
 data get block 4 80 8
-expect-not coal
+expect count: 1
+data get block 4 77 8
+expect count: 1

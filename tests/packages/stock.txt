@@ -14,14 +14,14 @@ data get block -8 -58 0
 expect Freq: [I; 1, 2, 3, 4]
 data get block 0 -60 3
 expect Freq: [I; 1, 2, 3, 4]
-payload create:logistics_stock_request 0000000000003FC4
+payload create:logistics_stock_request 0000000000003fc4
 tick 2
-got create:logistics_stock_response
+got custom_payload
 expect 010000000000003fc402
 expect 910800
 expect 28
 data get block 0 -60 3
-payload create:logistics_package_request 0000000000003FC401059108000005000004686f6d6500
+payload create:logistics_package_request 0000000000003fc4010591080000050004686f6d6500
 tick 2
 data get block -8 -59 0
 expect count: 5
@@ -32,23 +32,22 @@ expect PreviousAddress: "home"
 # Nobody keeps it, so its categories don't open.
 use 0 -60 3 north
 tick 2
-got create:open_screen
+got custom_payload
 expect-not 06
 setblock 1 -60 3 create:blaze_burner[blaze=kindled]
 tick 25
 use 0 -60 3 north
 tick 2
-got create:open_screen
+got custom_payload
 expect 0000000000003fc4
 click 28 0 0
 close
 # Its keeper takes orders.
 use 1 -60 3 north
 tick 2
-got create:open_screen
-expect 0000000000003fc4
-got create:logistics_stock_response
-expect 0000000000003fc4
+got custom_payload
+expect 6f70656e5f73637265656e
+expect 73746f636b5f726573706f6e7365010000000000003fc4
 close
 # A redstone requester sends its order once it's powered.
 setblock 4 -60 0 create:redstone_requester[axis=x]{Freq:[I;1,2,3,4],EncodedAddress:"shed",EncodedRequest:{ordered_stacks:{entries:[{item_stack:{id:"minecraft:gold_ingot",count:1},count:4}]},ordered_crafts:[]}}
@@ -63,12 +62,12 @@ expect Success: 1b
 data get block -8 -59 0
 expect minecraft:gold_ingot
 expect "create:package_address": "shed"
-got create:redstone_requester_effect
+got custom_payload
 expect 01
 # Its menu.
 use 4 -60 0 north
 tick 2
-got create:open_screen
+got custom_payload
 expect 05
 click 37 1 0
 close

@@ -56,8 +56,9 @@ expect iron_ingot
 expect count: 5
 # A filter at a side keeps the rest out of it, and what fits it goes there first.
 setblock 3 80 1 minecraft:air
-setblock 3 80 1 create:depot
 setblock 3 80 -1 minecraft:air
+kill @e[type=item]
+setblock 3 80 1 create:depot
 setblock 3 80 -1 create:depot
 tick 2
 data merge block 3 81 0 {Filters:[{Side:"south",Filter:{id:"minecraft:diamond",count:1},FilterAmount:64,UpTo:1b}]}

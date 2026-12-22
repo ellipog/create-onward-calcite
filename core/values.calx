@@ -9,7 +9,7 @@ import core.entity.{spawn_item}
 import core.inventory.{picks}
 import core.level.{add_behaviour, be_at, behaviour, changed, loaded, place_of, send}
 import core.nbt.{Nbt}
-import core.player.{creative, find_in, give, held, hold, may_build, reaches, spectator, level_with, hint, take_from}
+import core.player.{creative, feet_of, find_in, give, held, hold, may_build, reaches, spectator, level_with, hint, take_from}
 import core.pos.{Pos, Vec3}
 import core.sounds
 import core.stack.{item_name, load_tag, max_count, save_tag}
@@ -85,7 +85,7 @@ fn set_scroll_settings(w: mut World, be: Be, at: usize, row: i32, value: i32, co
     let style = w.scrolls.at[at].style
     let same = scroll_settings(w, at) == (row, value)
     if same and (style == SCROLL_PLAIN or (style == SCROLL_BULK and not control)) { return }
-    if not same { click(w, be) }
+    if not same { feedback(w, be) }
     if style == SCROLL_BULK and control {
         if let f = w.kinds[usize(w.bes[be].kind)].group {
             for other in f(mut w, be) { set_scroll(mut w, other, value) }
@@ -127,8 +127,8 @@ fn settings_in(n: Nbt, key: str) -> (i32, i32)? {
     return some((mine.i32("Row"), mine.i32("Value")))
 }
 
-// `playFeedbackSound`.
-fn click(w: World, be: Be) {
+/// `playFeedbackSound`.
+pub fn feedback(w: World, be: Be) {
     let (l, p) = place_of(w, be)
     sound_named(w, l, p.center(), "minecraft:entity.item_frame.add_item", SOUND_SOURCE_BLOCKS, 0.25, 2.0)
     sound_named(w, l, p.center(), "minecraft:block.note_block.iron_xylophone", SOUND_SOURCE_BLOCKS, 0.03, 1.125)
@@ -310,7 +310,14 @@ fn set_filter_settings(w: mut World, be: Be, i: usize, row: i32, value: i32) {
     }
     changed(mut w, be)
     send(mut w, be)
-    click(w, be)
+    feedback(w, be)
+}
+
+/// Tells a player that what they hold can't be a filter there.
+pub fn refuse_filter(w: mut World, player: u64) {
+    let l = level_with(mut w, player)
+    hint(w, player, translate("create.logistics.filter.invalid_item"))
+    sound_at(w, l, feet_of(w, player).block(), sounds.DENY)
 }
 
 fn copy_filter(w: mut World, be: Be, at: usize, n: mut Nbt, side: i32) -> bool {
@@ -359,8 +366,7 @@ pub fn tap_filter(w: mut World, be: Be, player: u64, hand: i32, side: i32) {
     let before = filter_item(w, be, side)
     if is_filter_item(before.item) and (not creative(w, player) or find_in(mut w, player, before.item) == none) { give(mut w, player, before) }
     if not set_filter(mut w, be, if is_filter_item(s.item) { s.of_count(1) } else { s }, side) {
-        hint(w, player, translate("create.logistics.filter.invalid_item"))
-        sound_at(w, l, p, sounds.DENY)
+        refuse_filter(mut w, player)
         return
     }
     if is_filter_item(s.item) and not creative(w, player) { hold(mut w, player, hand, s.less(1)) }
