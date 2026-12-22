@@ -7,6 +7,7 @@ import calcite.{AbiError, LOG_LEVEL_ERROR, LiveCtx, STATUS_NOT_FOUND}
 import core.config.{Config}
 import core.nbt.{Nbt, Uuid}
 import core.pos.{Pos, Vec3}
+import core.types
 import core.types.{BEHAVIOURS, Be, BlockEntity, EMPTY, Fluid, Slab, Stack}
 import data.belts.{Belts}
 import data.contraptions.{Contraptions}
@@ -364,26 +365,8 @@ pub struct BehaviourClass {
     pub pastes: (fn(mut World, Be, usize, Nbt, u64, i32) -> bool)? = none
 }
 
-/// `TransportedItemStack`: an item on a belt or a depot.
-pub struct Transported {
-    /// Which one it is, as long as it lies there.
-    pub id: u64
-    pub stack: Stack
-    /// `beltPosition` and `sideOffset`, now and a tick ago.
-    pub at: f32 = 0.0
-    pub was_at: f32 = 0.0
-    pub side: f32 = 0.0
-    pub was_side: f32 = 0.0
-    pub angle: i32 = 0
-    /// `insertedAt`, and the side it came from.
-    pub segment: i32 = 0
-    pub from: i32 = 1
-    pub locked: bool = false
-    pub locked_outside: bool = false
-    /// `processedBy`, a `FAN_...` of `core.transported`, and for how long.
-    pub fan: u32 = 0
-    pub fan_time: i32 = 0
-}
+/// `TransportedItemStack`.
+pub type Transported = types.Transported
 
 /// `TransportedResult`: what becomes of one.
 pub struct Moved {

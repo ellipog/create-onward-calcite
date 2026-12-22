@@ -186,3 +186,24 @@ pub struct Sequence {
     pub instruction: i32
     pub ratio: f64
 }
+
+/// `TransportedItemStack`: an item on a belt or a depot.
+pub struct Transported {
+    /// Which one it is, as long as it lies there.
+    pub id: u64
+    pub stack: Stack
+    /// `beltPosition` and `sideOffset`, now and a tick ago.
+    pub at: f32 = 0.0
+    pub was_at: f32 = 0.0
+    pub side: f32 = 0.0
+    pub was_side: f32 = 0.0
+    pub angle: i32 = 0
+    /// `insertedAt`, and the side it came from.
+    pub segment: i32 = 0
+    pub from: i32 = 1
+    pub locked: bool = false
+    pub locked_outside: bool = false
+    /// `processedBy`, a `FAN_...` of `core.transported`, and for how long.
+    pub fan: u32 = 0
+    pub fan_time: i32 = 0
+}

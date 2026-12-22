@@ -1,10 +1,56 @@
 /// What belts keep.
 module data.belts
 
+import core.pos.{Pos}
+import core.types.{Be, Slab, Transported}
+
+/// `BeltBlockEntity.CasingType`, by number.
+pub const NO_CASING: i32 = 0
+pub const ANDESITE: i32 = 1
+pub const BRASS: i32 = 2
+
+/// `BeltBlockEntity`.
+pub struct Belt {
+    /// The dye's number, a place in `core.stack.COLORS`, or -1.
+    pub color: i32 = -1
+    pub length: i32 = 0
+    pub index: i32 = 0
+    pub casing: i32 = 0
+    pub covered: bool = false
+    pub controller: Pos? = none
+    /// `inventory`: only the controller has one.
+    pub inv: Handle<BeltInv>? = none
+    /// `itemHandler`: the inventory of the controller and this belt's place on it.
+    pub handler: (Handle<BeltInv>, i32)? = none
+    /// Those riding on it, by their handles; none until it ran.
+    pub passengers: LinkedMap<u64, Passenger>? = none
+}
+
+/// `BeltInventory`: what lies on a whole belt, the furthest along first.
+pub struct BeltInv {
+    pub belt: Be
+    pub items: List<Transported>
+    /// `toInsert`, and the numbers of those in `toRemove`.
+    pub coming: List<Transported>
+    pub going: List<u64>
+    /// `beltMovementPositive`.
+    pub positive: bool = false
+    /// `lazyClientItem`: the last that left, for as long as its way out shows.
+    pub last: Transported? = none
+}
+
+/// `TransportedEntityInfo`: how long ago someone last touched the belt, and where.
+pub struct Passenger {
+    pub ticks: i32 = 0
+    pub pos: Pos
+    pub state: u32
+}
+
 pub struct Belts {
-    pub any: bool = false
+    pub all: Slab<Belt>
+    pub invs: SlotMap<BeltInv>
 }
 
 impl Belts {
-    pub fn new() -> Belts { return Belts {} }
+    pub fn new() -> Belts { return Belts { all: Slab.new(), invs: SlotMap<BeltInv>() } }
 }
