@@ -25,7 +25,7 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | Area | Java | State |
 | --- | --- | --- |
 | core | `foundation`, `infrastructure` | done, not all of it tried |
-| kinetics | base, relays, cranks, water wheels, gauges, gantry shaft, flywheel, clocks, turntable | all of it; turning entities, water on wheels and wheels broken by hand wait for the server |
+| kinetics | base, relays, cranks, water wheels, gauges, gantry shaft, flywheel, clocks, turntable | all of it; wheels broken by hand wait for the server |
 | belts | belt | all of it; `entityInside`, `onEntityMovement` and the drops wait for the server's callbacks |
 | processing | basin, burner, mixer, press, millstone, crusher, saw, fan, drill, recipes made of others | |
 | crafting | crafter, deployer, mechanical arm | |
@@ -35,10 +35,10 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | contraptions | assembly, collision, actors, pistons, bearings, pulleys, gantries, elevators, carts, glue | |
 | trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | |
 | packages | packager, links, factory gauges, stock, requesters, table cloths, ports, chain conveyors | |
-| equipment | wrench, toolbox, armor, potato cannon, blueprint, clipboard, symmetry wand, bells, zappers | wrench done |
+| equipment | wrench, toolbox, armor, potato cannon, blueprint, clipboard, symmetry wand, bells, zappers | wrench, symmetry wand and worldshaper done; the wand waits for the server to say when a player broke a block |
 | schematics | table, cannon, uploads, quill, printing | all of it; vanilla blocks that were renamed since an old schematic was saved wait for the server's data fixers |
 | decoration | copycats, doors, girders, placards, ladders, slabs, encasing | all of it; doors on contraptions and in elevators not run yet; what a copycat counts as, burning cardboard, girder supports, scaffolding by who climbs it and mobs at doors wait for the server |
-| worlds | world generation, commands, what the mixins change | |
+| worlds | world generation; the port has no commands of its own | zinc, from the pack alone; the layered ores (striated overworld and nether ores) are written and wait for feature types of plugins in the server |
 
 Behaviour is checked with test scripts in `tests/`, with what the port's own game tests expect, and with the Fabric client joining the
 server.
