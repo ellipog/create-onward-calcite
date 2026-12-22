@@ -1,8 +1,15 @@
 /// `content/contraptions`: assembly, moving and what works while it moves.
 module contraptions.area
 
+import contraptions.chassis
+import contraptions.glue
+import contraptions.storage
+import contraptions.traits.{find_traits}
 import core.world.{World}
 
 pub fn register(w: mut World) {
-    w.same()
+    find_traits(mut w)
+    chassis.register(mut w)
+    glue.register(mut w)
+    storage.register(mut w)
 }

@@ -3,7 +3,7 @@
 /// `open_menu`. The server only passes clicks on, so everything a click does is here.
 module core.menu
 
-import calcite.{LIVE_MENU_INPUT_CLONE, LIVE_MENU_INPUT_PICKUP, LIVE_MENU_INPUT_PICKUP_ALL, LIVE_MENU_INPUT_QUICK_CRAFT, LIVE_MENU_INPUT_QUICK_MOVE, LIVE_MENU_INPUT_SWAP, LIVE_MENU_INPUT_THROW, Player, RegistryEntry}
+import calcite.{LIVE_MENU_INPUT_CLONE, LIVE_MENU_INPUT_PICKUP, LIVE_MENU_INPUT_PICKUP_ALL, LIVE_MENU_INPUT_QUICK_CRAFT, LIVE_MENU_INPUT_QUICK_MOVE, LIVE_MENU_INPUT_SWAP, LIVE_MENU_INPUT_THROW, Player, REGISTRY_MENU, RegistryEntry}
 import core.bytes.{Writer}
 import core.inventory.{get, limit, may_put, new_inv, set}
 import core.level.{add_behaviour, alive, behaviour, send}
@@ -28,6 +28,8 @@ pub const MENU_CRAFTING_BLUEPRINT: u32 = 10
 pub const MENU_TOOLBOX: u32 = 11
 pub const MENU_SCHEMATIC_TABLE: u32 = 12
 pub const MENU_SCHEMATICANNON: u32 = 13
+/// One of vanilla's, with what a contraption carries.
+pub const MENU_MOUNTED: u32 = 14
 
 /// The slot number of a click beside the menu.
 pub const OUTSIDE: i32 = -999
@@ -111,6 +113,29 @@ pub fn open_menu(w: mut World, m: own OpenMenu, title: Nbt, data: List<u8>) -> b
     var open = m
     open.window = window
     if let be = open.be { container_opened(mut w, be, p) }
+    w.menus.push(open)
+    let last = w.menus.len() - 1
+    send_menu(mut w, last)
+    return true
+}
+
+/// Opens a menu whose type is vanilla's, such as `minecraft:generic_9x3`.
+pub fn open_plain_menu(w: mut World, m: own OpenMenu, menu_type: str, title: Nbt) -> bool {
+    let p = m.player
+    close_menu(mut w, p)
+    let type_id = match w.ctx.id_resolve(REGISTRY_MENU, menu_type) {
+        ok(id) => id,
+        err(_) => return false,
+    }
+    let window = match w.ctx.live_menu_open(Player { raw: p }, type_id, title.bytes()) {
+        ok(n) => n,
+        err(e) => {
+            w.failed("live_menu_open", e)
+            return false
+        },
+    }
+    var open = m
+    open.window = window
     w.menus.push(open)
     let last = w.menus.len() - 1
     send_menu(mut w, last)

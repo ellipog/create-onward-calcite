@@ -294,3 +294,26 @@ pub fn add_effect(w: World, e: u64, effect: String, ticks: i32, level: i32 = 0, 
         if x.code != STATUS_WRONG_SCOPE { w.failed("entity_add_effect", x) }
     }
 }
+
+/// `setBoundingBox` of an entity of the mod's, which then moves along with it. The server has no
+/// call for it yet, so it stays the size of its type there.
+pub fn set_box(_w: World, _e: u64, _box: Aabb) {}
+
+/// `Level.getEntity` by the number packets name it with, 0 where there's none.
+pub fn numbered(w: World, l: usize, id: i32) -> u64 {
+    let far = 30000000.0
+    for e in entities_in(w, l, Aabb.new(-far, -4096.0, -far, far, 4096.0, far)) {
+        if e.id == id { return e.entity }
+    }
+    return 0
+}
+
+/// `getVehicleAttachmentPoint`: how high above its feet it's held by what it rides.
+pub fn held_by(e: LiveEntity) -> f64 { return if is(e, IS_PLAYER) { 0.6 } else { 0.0 } }
+
+/// Puts a rider of one of the mod's entities where that is to have it: `positionRider`. `offset` is
+/// from what it rides.
+pub fn seat(w: World, vehicle: u64, rider: u64, offset: Vec3) {
+    let on = entity(w, vehicle) else return
+    put_at(w, rider, feet(on) + offset)
+}

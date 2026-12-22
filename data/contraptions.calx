@@ -112,8 +112,6 @@ pub enum Extra {
 pub struct Mounted {
     pub kind: u8
     pub at: usize
-    /// `isDirty`, for those that are synced.
-    pub dirty: bool = false
     /// What its type keeps beside that.
     pub data: Nbt
 }
@@ -124,6 +122,12 @@ pub struct Storage {
     pub fluids: LinkedMap<Pos, Mounted>
     /// `externalHandlers`: the chests of the carts that carry it, by entity.
     pub carts: List<u64>
+    /// `items`, `allItems`, `fuelItems` and `fluids`, places in `w.joined` and `w.joined_tanks`, once
+    /// they were asked for.
+    pub exposed: usize? = none
+    pub all: usize? = none
+    pub fuel: usize? = none
+    pub tanks: usize? = none
     pub sync_in: i32 = 0
     /// `TrainCargoManager`: its version, ticks since something was put in or taken, and whether it's one.
     pub cargo: bool = false
@@ -355,12 +359,22 @@ pub const MOVABLE: u8 = 1
 pub const NO_PICKUP: u8 = 2
 pub const UNMOVABLE: u8 = 3
 
+/// The rows of `w.inv_kinds` and `w.tank_kinds` that are this area's. What's in one of `SYNCED` is
+/// sent to clients as it changes: `SyncedMountedStorage.isDirty`.
+pub const SYNCED: u32 = 250
+pub const CREATIVE_CRATE_INV: u32 = 251
+
 pub struct Contraptions {
     pub all: SlotMap<Contraption>
     pub movers: SlotMap<Moving>
     /// The mover of each entity's handle.
     pub by_entity: LinkedMap<u64, Mover>
     pub stores: Slab<Storage>
+    /// The places in `w.invs` and `w.tanks` of synced storage that changed since it was sent.
+    pub dirty_items: Set<usize>
+    pub dirty_fluids: Set<usize>
+    /// What each creative crate on a contraption gives, by its place in `w.invs`.
+    pub crates: Map<usize, Stack>
     /// Which `MOUNT_...` a block is as storage of items and of fluids, by the block's number.
     pub item_mounts: List<u8>
     pub fluid_mounts: List<u8>
@@ -385,6 +399,9 @@ impl Contraptions {
             movers: SlotMap<Moving>(),
             by_entity: LinkedMap<u64, Mover>(),
             stores: Slab.new(),
+            dirty_items: Set<usize>(),
+            dirty_fluids: Set<usize>(),
+            crates: Map<usize, Stack>(),
             item_mounts: [],
             fluid_mounts: [],
             settings: [],

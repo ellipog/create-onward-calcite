@@ -1,0 +1,511 @@
+/// `MountedStorageManager`, `api/contraption/storage`: what chests, tanks and the like hold while
+/// they're part of a contraption. Those that are a block of another area's have their rows of
+/// `w.mounted_items` and `w.mounted_fluids` filled in there.
+module contraptions.storage
+
+import core.bytes.{Writer}
+import core.effects.{sound_named}
+import core.entity.{entity, watchers}
+import core.inventory.{container_at, is_nothing, mark, new_inv, set, size, stacks}
+import core.menu.{MENU_MOUNTED, add_player_slots, add_slots, new_menu, open_plain_menu, quick_between}
+import core.nbt.{Nbt}
+import core.player.{feet_of, send_payload}
+import core.pos.{Pos, Vec3, clockwise, counter_clockwise}
+import core.stack.{block_in_tag, load, max_count, save}
+import core.state.{block_has, block_name, block_of, get}
+import core.text.{translate}
+import core.types.{Be, EMPTY, Stack}
+import core.values.{filter_item}
+import core.world.{Inv, InvKind, MenuKind, MountedItemsClass, TankKind, Tanks, VIRTUAL, World}
+import data.contraptions.{CREATIVE_CRATE_INV, Con, MOUNTED_FLUIDS, MOUNTED_ITEMS, MOUNT_CHEST, MOUNT_CREATIVE_CRATE, MOUNT_CREATIVE_FLUID_TANK, MOUNT_DEPOT, MOUNT_DISPENSER, MOUNT_FALLBACK, MOUNT_FLUID_TANK, MOUNT_SIMPLE, MOUNT_TOOLBOX, MOUNT_VAULT, Mounted, Mover, NO_MOUNT, SYNCED, Storage}
+import gen.blocks
+import gen.props
+import gen.vanilla_blocks
+
+pub fn register(w: mut World) {
+    for (b, kind) in [
+        (blocks.DEPOT, MOUNT_DEPOT), (blocks.CREATIVE_CRATE, MOUNT_CREATIVE_CRATE), (blocks.ITEM_VAULT, MOUNT_VAULT), (vanilla_blocks.CHEST, MOUNT_CHEST),
+        (vanilla_blocks.TRAPPED_CHEST, MOUNT_CHEST), (vanilla_blocks.DISPENSER, MOUNT_DISPENSER), (vanilla_blocks.DROPPER, MOUNT_DISPENSER),
+    ] { w.contraptions.item_mounts[usize(b)] = kind }
+    for b in blocks.WHITE_TOOLBOX..=blocks.BLACK_TOOLBOX { w.contraptions.item_mounts[usize(b)] = MOUNT_TOOLBOX }
+    w.contraptions.fluid_mounts[usize(blocks.FLUID_TANK)] = MOUNT_FLUID_TANK
+    w.contraptions.fluid_mounts[usize(blocks.CREATIVE_FLUID_TANK)] = MOUNT_CREATIVE_FLUID_TANK
+    w.mounted_items[usize(MOUNT_CHEST)] = MountedItemsClass { mount: some(mount_chest), unmount: some(unmount_chest), write: some(write_slots), read: some(read_slots) }
+    w.mounted_items[usize(MOUNT_DISPENSER)] = MountedItemsClass { mount: some(mount_plain), unmount: some(unmount_plain), write: some(write_slots), read: some(read_slots), internal: true }
+    w.mounted_items[usize(MOUNT_SIMPLE)] = MountedItemsClass { mount: some(mount_plain), unmount: some(unmount_plain), write: some(write_slots), read: some(read_slots) }
+    w.mounted_items[usize(MOUNT_FALLBACK)] = MountedItemsClass { mount: some(mount_fallback), unmount: some(unmount_fallback), write: some(write_slots), read: some(read_slots) }
+    w.mounted_items[usize(MOUNT_CREATIVE_CRATE)] = MountedItemsClass { mount: some(mount_crate), write: some(write_crate), read: some(read_crate) }
+    w.mounted_items[usize(MOUNT_VAULT)].no_fuel = true
+    w.inv_kinds[usize(SYNCED)] = InvKind { changed: some(items_changed) }
+    w.tank_kinds[usize(SYNCED)] = TankKind { changed: some(fluids_changed) }
+    w.inv_kinds[usize(CREATIVE_CRATE_INV)] = InvKind { changed: some(refill_crate) }
+    w.menu_kinds[usize(MENU_MOUNTED)] = MenuKind { quick: some(quick), valid: some(near_enough), closed: some(closed) }
+}
+
+fn items_changed(w: mut World, inv: Inv) {
+    if let Inv.Own(i) = inv { w.contraptions.dirty_items.insert(i) }
+}
+
+fn fluids_changed(w: mut World, t: Tanks) {
+    if let Tanks.Own(i) = t { w.contraptions.dirty_fluids.insert(i) }
+}
+
+/// An empty storage, a place in `w.contraptions.stores`.
+pub fn new_store(w: mut World) -> usize { return w.contraptions.stores.add(Storage { items: LinkedMap<Pos, Mounted>(), fluids: LinkedMap<Pos, Mounted>(), carts: [] }) }
+
+/// `Contraption.getStorage`.
+pub fn store_of(w: World, c: Con) -> usize {
+    if let f = w.contraption_kinds[usize(w.contraptions.all[c].kind)].store { return f(w, c) }
+    return w.contraptions.all[c].store
+}
+
+/// Empties a storage, and gives back the places of all in it.
+pub fn clear_store(w: mut World, s: usize) {
+    unjoin(mut w, s)
+    while let (_, m) = w.contraptions.stores.at[s].items.pop_first() { drop_items(mut w, m.at) }
+    while let (_, m) = w.contraptions.stores.at[s].fluids.pop_first() {
+        w.contraptions.dirty_fluids.remove(m.at)
+        w.tanks.give_back(m.at)
+    }
+    w.contraptions.stores.at[s].carts.clear()
+}
+
+fn drop_items(w: mut World, i: usize) {
+    w.contraptions.dirty_items.remove(i)
+    _ = w.contraptions.crates.remove(i)
+    w.invs.give_back(i)
+}
+
+// What's joined of it is worked out again when it's next asked for.
+fn unjoin(w: mut World, s: usize) {
+    if let i = w.contraptions.stores.at[s].exposed { w.joined.give_back(i) }
+    if let i = w.contraptions.stores.at[s].all { w.joined.give_back(i) }
+    if let i = w.contraptions.stores.at[s].fuel { w.joined.give_back(i) }
+    if let i = w.contraptions.stores.at[s].tanks { w.joined_tanks.give_back(i) }
+    w.contraptions.stores.at[s].exposed = none
+    w.contraptions.stores.at[s].all = none
+    w.contraptions.stores.at[s].fuel = none
+    w.contraptions.stores.at[s].tanks = none
+}
+
+/// `getMountedItems`: all that others can reach.
+pub fn mounted_items(w: mut World, s: usize) -> Inv {
+    if let i = w.contraptions.stores.at[s].exposed { return Inv.Joined(i) }
+    var all = List<Inv>()
+    for (_, m) in w.contraptions.stores.at[s].items {
+        if not w.mounted_items[usize(m.kind)].internal { all.push(Inv.Own(m.at)) }
+    }
+    let i = w.joined.add(all)
+    w.contraptions.stores.at[s].exposed = some(i)
+    return Inv.Joined(i)
+}
+
+/// `getAllItems`: with the chests of the carts that carry it.
+pub fn all_items(w: mut World, s: usize) -> Inv {
+    if w.contraptions.stores.at[s].carts.is_empty() { return mounted_items(mut w, s) }
+    if let i = w.contraptions.stores.at[s].all { return Inv.Joined(i) }
+    var all = List<Inv>()
+    all.push(mounted_items(mut w, s))
+    for e in w.contraptions.stores.at[s].carts { all.push(Inv.Entity(e)) }
+    let i = w.joined.add(all)
+    w.contraptions.stores.at[s].all = some(i)
+    return Inv.Joined(i)
+}
+
+/// `getFuelItems`: what a train burns, or none without any.
+pub fn fuel_items(w: mut World, s: usize) -> Inv? {
+    if let i = w.contraptions.stores.at[s].fuel { return some(Inv.Joined(i)) }
+    var all = List<Inv>()
+    for (_, m) in w.contraptions.stores.at[s].items {
+        let row = w.mounted_items[usize(m.kind)]
+        if not row.internal and not row.no_fuel { all.push(Inv.Own(m.at)) }
+    }
+    if all.is_empty() { return none }
+    let i = w.joined.add(all)
+    w.contraptions.stores.at[s].fuel = some(i)
+    return some(Inv.Joined(i))
+}
+
+/// `getFluids`.
+pub fn mounted_fluids(w: mut World, s: usize) -> Tanks {
+    if let i = w.contraptions.stores.at[s].tanks { return Tanks.Joined(i) }
+    var all = List<Tanks>()
+    for (_, m) in w.contraptions.stores.at[s].fluids { all.push(Tanks.Own(m.at)) }
+    let i = w.joined_tanks.add(all)
+    w.contraptions.stores.at[s].tanks = some(i)
+    return Tanks.Joined(i)
+}
+
+/// `attachExternal`: the chest of a cart that carries it.
+pub fn attach_cart(w: mut World, s: usize, cart: u64) {
+    unjoin(mut w, s)
+    w.contraptions.stores.at[s].carts.push(cart)
+}
+
+/// `MountedItemStorageType.REGISTRY.get`: a block's `MOUNT_...` as storage of items.
+pub fn item_mount(w: mut World, block: u32) -> u8 {
+    let own_kind = w.contraptions.item_mounts[usize(block)]
+    if own_kind != NO_MOUNT { return own_kind }
+    if block_in_tag(mut w, block, "create:simple_mounted_storage") { return MOUNT_SIMPLE }
+    return if block_in_tag(mut w, block, "create:fallback_mounted_storage_blacklist") { MOUNT_FALLBACK } else { NO_MOUNT }
+}
+
+/// `addBlock`: takes over what the block at `p` holds, for the contraption's block at `to`.
+pub fn mount(w: mut World, c: Con, l: usize, p: Pos, s: u32, to: Pos, be: Be?) {
+    let store = w.contraptions.all[c].store
+    let items = item_mount(mut w, block_of(s))
+    if items != NO_MOUNT {
+        if let f = w.mounted_items[usize(items)].mount {
+            if let m = f(mut w, l, p, s, be) { w.contraptions.stores.at[store].items.insert(to, m) }
+        }
+    }
+    let fluids = w.contraptions.fluid_mounts[usize(block_of(s))]
+    if fluids != NO_MOUNT {
+        if let f = w.mounted_fluids[usize(fluids)].mount {
+            if let m = f(mut w, l, p, s, be) { w.contraptions.stores.at[store].fluids.insert(to, m) }
+        }
+    }
+    unjoin(mut w, store)
+}
+
+/// `unmount`: gives what the contraption's block at `from` holds back to the block at `p`.
+pub fn unmount(w: mut World, c: Con, from: Pos, s: u32, l: usize, p: Pos) {
+    let store = store_of(w, c)
+    if let m = found_items(w, store, from) {
+        if m.kind == item_mount(mut w, block_of(s)) {
+            if let f = w.mounted_items[usize(m.kind)].unmount { f(mut w, m, l, p, s) }
+        }
+    }
+    if let m = found_fluids(w, store, from) {
+        if m.kind == w.contraptions.fluid_mounts[usize(block_of(s))] {
+            if let f = w.mounted_fluids[usize(m.kind)].unmount { f(mut w, m, l, p, s) }
+        }
+    }
+}
+
+/// `getAllItemStorages().get`: the storage of items at a place on a contraption.
+pub fn found_items(w: World, store: usize, p: Pos) -> Mounted? {
+    if let m = w.contraptions.stores.at[store].items.find(p) { return some(m.copy()) }
+    return none
+}
+
+/// The same for fluids: `getFluids().storages.get`.
+pub fn found_fluids(w: World, store: usize, p: Pos) -> Mounted? {
+    if let m = w.contraptions.stores.at[store].fluids.find(p) { return some(m.copy()) }
+    return none
+}
+
+// Saving and sending
+
+fn item_nbt(w: World, m: Mounted) -> Nbt {
+    var n = Nbt.new()
+    n.put_text("type", "create:{MOUNTED_ITEMS[usize(m.kind)]}")
+    if let f = w.mounted_items[usize(m.kind)].write { f(w, m, mut n) }
+    return n
+}
+
+fn fluid_nbt(w: World, m: Mounted) -> Nbt {
+    var n = Nbt.new()
+    n.put_text("type", "create:{MOUNTED_FLUIDS[usize(m.kind)]}")
+    if let f = w.mounted_fluids[usize(m.kind)].write { f(w, m, mut n) }
+    return n
+}
+
+fn at_place(p: Pos, storage: own Nbt) -> Nbt {
+    var n = Nbt.new()
+    n.put_pos("pos", p)
+    n.put_compound("storage", storage)
+    return n
+}
+
+/// `write`. Clients get only what's synced, and where there's any.
+pub fn write_store(w: World, s: usize, n: mut Nbt, client: bool) {
+    var (items, fluids, places) = (List<Nbt>(), List<Nbt>(), List<Pos>())
+    for (p, m) in w.contraptions.stores.at[s].items {
+        places.push(p)
+        if not client or w.mounted_items[usize(m.kind)].synced { items.push(at_place(p, item_nbt(w, m))) }
+    }
+    for (p, m) in w.contraptions.stores.at[s].fluids {
+        if not places.contains(p) { places.push(p) }
+        if not client or w.mounted_fluids[usize(m.kind)].synced { fluids.push(at_place(p, fluid_nbt(w, m))) }
+    }
+    n.put_compounds("items", items)
+    n.put_compounds("fluids", fluids)
+    if client { n.put_positions("interactable_positions", places) }
+}
+
+// Which of `names` a storage's type is.
+fn kind_named(names: List<str>, n: Nbt) -> usize? {
+    let id = n.text("type")
+    return names.position(|name| id == "create:{name}")
+}
+
+/// `read`.
+pub fn read_store(w: mut World, s: usize, n: Nbt) {
+    clear_store(mut w, s)
+    for each in n.compounds("items") {
+        let storage = each.compound("storage")
+        let kind = kind_named(MOUNTED_ITEMS.to_list(), storage) else continue
+        let f = w.mounted_items[kind].read else continue
+        if let m = f(mut w, storage) { w.contraptions.stores.at[s].items.insert(each.pos("pos"), m) }
+    }
+    for each in n.compounds("fluids") {
+        let storage = each.compound("storage")
+        let kind = kind_named(MOUNTED_FLUIDS.to_list(), storage) else continue
+        let f = w.mounted_fluids[kind].read else continue
+        if let m = f(mut w, storage) { w.contraptions.stores.at[s].fluids.insert(each.pos("pos"), m) }
+    }
+}
+
+/// `tick`: sends what changed of what's synced to those who see the entity, at most every nine ticks.
+pub fn tick_store(w: mut World, s: usize, e: u64) {
+    if w.contraptions.stores.at[s].sync_in > 0 {
+        w.contraptions.stores.at[s].sync_in -= 1
+        return
+    }
+    if w.contraptions.dirty_items.is_empty() and w.contraptions.dirty_fluids.is_empty() { return }
+    var (items, fluids) = (List<(Pos, Nbt)>(), List<(Pos, Nbt)>())
+    for (p, m) in w.contraptions.stores.at[s].items.copy() {
+        if not w.contraptions.dirty_items.contains(m.at) { continue }
+        w.contraptions.dirty_items.remove(m.at)
+        items.push((p, item_nbt(w, m)))
+    }
+    for (p, m) in w.contraptions.stores.at[s].fluids.copy() {
+        if not w.contraptions.dirty_fluids.contains(m.at) { continue }
+        w.contraptions.dirty_fluids.remove(m.at)
+        fluids.push((p, fluid_nbt(w, m)))
+    }
+    if items.is_empty() and fluids.is_empty() { return }
+    w.contraptions.stores.at[s].sync_in = 8
+    let now = entity(w, e) else return
+    var out = Writer.new()
+    out.i32(now.id)
+    for all in [items, fluids] {
+        out.varint(i32.wrap(all.len()))
+        for (p, n) in all {
+            out.pos(p)
+            out.nbt(n)
+        }
+    }
+    for player in watchers(w, e) { send_payload(w, player, "create:mounted_storage_sync", out.bytes) }
+}
+
+// `SimpleMountedStorage` and those like it
+
+/// A new storage with a copy of these stacks: `copyToItemStackHandler`.
+pub fn holding(w: mut World, kind: u8, all: List<Stack>, rules: u32 = 0) -> Mounted {
+    let i = new_inv(mut w, all.len(), rules)
+    for slot in 0..all.len() { w.invs.at[i].slots[slot] = all[slot] }
+    return Mounted { kind: kind, at: i, data: Nbt.new() }
+}
+
+/// Its codec, `CreateCodecs.ITEM_STACK_HANDLER` as `value`.
+pub fn write_slots(w: World, m: Mounted, n: mut Nbt) {
+    var items = Nbt.new()
+    for slot in 0..w.invs.at[m.at].slots.len() {
+        let s = w.invs.at[m.at].slots[slot]
+        if not s.is_empty() { items.tags.insert("{slot}", save(w, s).tag()) }
+    }
+    var value = Nbt.new()
+    value.put_compound("items", items)
+    value.put_i32("size", i32.wrap(w.invs.at[m.at].slots.len()))
+    n.put_compound("value", value)
+}
+
+/// What `write_slots` wrote: the stacks.
+pub fn slots_read(w: mut World, n: Nbt) -> List<Stack> {
+    let value = n.compound("value")
+    var all: List<Stack> = [EMPTY; usize.wrap(value.i32("size").max(0))]
+    for (key, tag) in value.compound("items").tags {
+        let slot = i32.parse(key) ?? -1
+        if slot >= 0 and usize.wrap(slot) < all.len() { all[usize.wrap(slot)] = load(mut w, Nbt.of(tag.copy())) }
+    }
+    return all
+}
+
+fn read_slots(w: mut World, n: Nbt) -> Mounted? {
+    let kind = kind_named(MOUNTED_ITEMS.to_list(), n) else return none
+    let all = slots_read(mut w, n)
+    return some(holding(mut w, u8.wrap(kind), all))
+}
+
+fn mount_plain(w: mut World, l: usize, p: Pos, s: u32, _: Be?) -> Mounted? {
+    let inv = container_at(mut w, l, p)
+    if is_nothing(inv) { return none }
+    let all = stacks(mut w, inv)
+    let kind = item_mount(mut w, block_of(s))
+    return some(holding(mut w, kind, all))
+}
+
+fn unmount_plain(w: mut World, m: Mounted, l: usize, p: Pos, _: u32) {
+    let inv = container_at(mut w, l, p)
+    if is_nothing(inv) or size(mut w, inv) != w.invs.at[m.at].slots.len() { return }
+    put_all(mut w, m, inv, 0)
+}
+
+fn put_all(w: mut World, m: Mounted, inv: Inv, from: usize) {
+    let all = w.invs.at[m.at].slots.copy()
+    for slot in 0..all.len() { set(mut w, inv, from + slot, all[slot]) }
+    mark(mut w, inv)
+}
+
+// `FallbackMountedStorage.isValid`: slots with no rules of their own.
+fn plain_slots(w: World, inv: Inv) -> bool { return if let Inv.Own(i) = inv { w.invs.at[i].kind == 0 } else { false } }
+
+fn mount_fallback(w: mut World, l: usize, p: Pos, s: u32, be: Be?) -> Mounted? {
+    let inv = container_at(mut w, l, p)
+    return if plain_slots(w, inv) { mount_plain(mut w, l, p, s, be) } else { none }
+}
+
+fn unmount_fallback(w: mut World, m: Mounted, l: usize, p: Pos, s: u32) {
+    let inv = container_at(mut w, l, p)
+    if plain_slots(w, inv) { unmount_plain(mut w, m, l, p, s) }
+}
+
+// The server gives a double chest's slots as one, those of its right half first.
+fn half_of(w: mut World, inv: Inv, s: u32) -> usize { return if size(mut w, inv) == 54 and get(s, props.TYPE) == props.TYPE_LEFT { 27 } else { 0 } }
+
+fn mount_chest(w: mut World, l: usize, p: Pos, s: u32, _: Be?) -> Mounted? {
+    let inv = container_at(mut w, l, p)
+    if is_nothing(inv) { return none }
+    let all = stacks(mut w, inv)
+    if all.len() != 54 { return some(holding(mut w, MOUNT_CHEST, all)) }
+    let from = half_of(mut w, inv, s)
+    return some(holding(mut w, MOUNT_CHEST, all[from..from + 27].copy()))
+}
+
+fn unmount_chest(w: mut World, m: Mounted, l: usize, p: Pos, s: u32) {
+    let inv = container_at(mut w, l, p)
+    if is_nothing(inv) or w.invs.at[m.at].slots.len() != 27 { return }
+    let from = half_of(mut w, inv, s)
+    put_all(mut w, m, inv, from)
+}
+
+// `CreativeCrateMountedStorage`: its first slot gives without end, its second takes all.
+
+fn crate(w: mut World, supplied: Stack) -> Mounted {
+    let i = new_inv(mut w, 2, CREATIVE_CRATE_INV)
+    w.contraptions.crates.insert(i, supplied)
+    w.invs.at[i].slots[0] = supplied
+    return Mounted { kind: MOUNT_CREATIVE_CRATE, at: i, data: Nbt.new() }
+}
+
+fn refill_crate(w: mut World, inv: Inv) {
+    if let Inv.Own(i) = inv {
+        let supplied = w.contraptions.crates.get(i) ?? EMPTY
+        w.invs.at[i].slots[0] = supplied.of_count(max_count(w, supplied))
+        w.invs.at[i].slots[1] = EMPTY
+    }
+}
+
+fn mount_crate(w: mut World, _: usize, _p: Pos, _s: u32, be: Be?) -> Mounted? {
+    let there = be else return none
+    let supplied = filter_item(w, there)
+    return some(crate(mut w, supplied))
+}
+
+fn write_crate(w: World, m: Mounted, n: mut Nbt) {
+    let supplied = w.contraptions.crates.get(m.at) ?? EMPTY
+    n.put_compound("value", if supplied.is_empty() { Nbt.new() } else { save(w, supplied) })
+}
+
+fn read_crate(w: mut World, n: Nbt) -> Mounted? {
+    let supplied = load(mut w, n.compound("value"))
+    return some(crate(mut w, supplied))
+}
+
+// Opening one
+
+/// `handlePlayerStorageInteraction`: a player uses the block at a place on a contraption.
+pub fn use_storage(w: mut World, player: u64, p: Pos, mover: Mover) -> bool {
+    let c = w.contraptions.movers[mover].con else return false
+    let m = found_items(w, store_of(w, c), p) else return false
+    if let f = w.mounted_items[usize(m.kind)].used { return f(mut w, player, p, mover) }
+    return open_storage(mut w, player, p, mover, m)
+}
+
+// `MountedItemStorage.handleInteraction`.
+fn open_storage(w: mut World, player: u64, p: Pos, mover: Mover, m: Mounted) -> bool {
+    let c = w.contraptions.movers[mover].con else return false
+    let s = w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks.get(p) ?? 0
+    var parts = [m.at].to_list()
+    if let other = other_half(w, c, p, s) {
+        if get(s, props.TYPE) == props.TYPE_RIGHT { parts.push(other) } else { parts.insert(0, other) }
+    }
+    var slots = 0usize
+    for i in parts { slots += w.invs.at[i].slots.len() }
+    let menu_type = if m.kind == MOUNT_DISPENSER {
+        if slots != 9 { return false }
+        "minecraft:generic_3x3"
+    } else {
+        if slots % 9 != 0 or slots < 9 or slots > 54 { return false }
+        ["minecraft:generic_9x1", "minecraft:generic_9x2", "minecraft:generic_9x3", "minecraft:generic_9x4", "minecraft:generic_9x5", "minecraft:generic_9x6"][slots / 9 - 1]
+    }
+    let id = block_name(block_of(s))
+    let name = translate("block.{id.replace(":", ".")}")
+    var menu = new_menu(player, MENU_MOUNTED)
+    menu.entity = w.contraptions.movers[mover].entity
+    menu.number = m.at
+    for i in parts { add_slots(mut menu, Inv.Own(i), 0, w.invs.at[i].slots.len()) }
+    add_player_slots(mut menu)
+    if not open_plain_menu(mut w, menu, menu_type, translate(String("create.contraptions.moving_container"), [name])) { return false }
+    play(w, mover, p, if m.kind == MOUNT_CHEST { "minecraft:block.chest.open" } else if m.kind == MOUNT_DISPENSER { "" } else { "minecraft:block.barrel.open" })
+    return true
+}
+
+// `ChestMountedStorage.getOtherHalf`.
+fn other_half(w: World, c: Con, p: Pos, s: u32) -> usize? {
+    if not block_has(block_of(s), props.TYPE) or not block_name(block_of(s)).ends_with("chest") or get(s, props.TYPE) == props.TYPE_SINGLE { return none }
+    let facing = get(s, props.FACING)
+    let left = get(s, props.TYPE) == props.TYPE_LEFT
+    let there = p.to(if left { clockwise(facing) } else { counter_clockwise(facing) })
+    let other = w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks.get(there) ?? 0
+    if block_of(other) != block_of(s) or get(other, props.FACING) != facing or get(other, props.TYPE) != (if left { props.TYPE_RIGHT } else { props.TYPE_LEFT }) { return none }
+    return if let m = found_items(w, store_of(w, c), there) { some(m.at) } else { none }
+}
+
+fn play(w: World, mover: Mover, p: Pos, id: str) {
+    if id.len() == 0 { return }
+    let at = place_now(w, mover, p)
+    sound_named(w, w.contraptions.movers[mover].level, at.block().center(), String(id), volume: 0.75)
+}
+
+// `toGlobalVector` of a block's middle.
+fn place_now(w: World, mover: Mover, p: Pos) -> Vec3 {
+    let row = w.moving_kinds[usize(w.contraptions.movers[mover].class)]
+    let half = Vec3 { x: 0.5, y: 0.5, z: 0.5 }
+    let turned = if let f = row.turn { f(w, mover, p.corner(), 1.0) } else { p.corner() }
+    let anchor = if let f = row.anchor { f(w, mover, false) } else { w.contraptions.movers[mover].at }
+    return turned + half + anchor
+}
+
+// The contraption and the place on it that a menu's about.
+fn about(w: World, m: usize) -> (Mover, Pos)? {
+    let mover = w.contraptions.by_entity.get(w.menus[m].entity) else return none
+    if w.contraptions.movers[mover].gone { return none }
+    let c = w.contraptions.movers[mover].con else return none
+    for (p, each) in w.contraptions.stores.at[store_of(w, c)].items {
+        if each.at == w.menus[m].number { return some((mover, p)) }
+    }
+    return none
+}
+
+fn quick(w: mut World, m: usize, slot: usize) -> Stack {
+    let count = w.menus[m].slots.len() - 36
+    return quick_between(mut w, m, slot, count)
+}
+
+// `isMenuValid`.
+fn near_enough(w: mut World, m: usize) -> bool {
+    w.same()
+    let (mover, p) = about(w, m) else return false
+    return feet_of(w, w.menus[m].player).close_to(place_now(w, mover, p), 8.0)
+}
+
+fn closed(w: mut World, m: usize) {
+    w.same()
+    let (mover, p) = about(w, m) else return
+    let c = w.contraptions.movers[mover].con else return
+    let kind = if let each = found_items(w, store_of(w, c), p) { each.kind } else { MOUNT_DISPENSER }
+    play(w, mover, p, if kind == MOUNT_CHEST { "minecraft:block.chest.close" } else if kind == MOUNT_DISPENSER { "" } else { "minecraft:block.barrel.close" })
+}

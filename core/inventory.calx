@@ -3,11 +3,14 @@
 /// as one, or one a table works out.
 module core.inventory
 
+import core.entity.{entity, kind as entity_kind, read as entity_nbt, write as set_entity_nbt}
 import core.level.{be_at, host}
+import core.nbt.{Nbt}
 import core.pos.{Pos}
-import core.stack.{load_tag, max_count, pack, save_tag, unpack}
+import core.stack.{load, load_tag, max_count, pack, save, save_tag, unpack}
 import core.types.{Be, EMPTY, Stack}
 import core.world.{Inv, ItemInv, Pick, VIRTUAL, World}
+import gen.entity_types
 import std.bytes.{u32_le}
 import std.nbt.{Tag}
 
@@ -42,6 +45,7 @@ pub fn size(w: mut World, inv: Inv) -> usize {
             ok(n) => usize.wrap(n),
             err(_) => 0usize,
         },
+        Inv.Entity(e) => cart_size(w, e),
         Inv.Joined(i) => {
             var n = 0usize
             for each in w.joined.at[i].copy() { n += size(mut w, each) }
@@ -51,11 +55,44 @@ pub fn size(w: mut World, inv: Inv) -> usize {
     }
 }
 
+// `getContainerSize` of a chest or hopper minecart.
+fn cart_size(w: World, e: u64) -> usize {
+    let now = entity(w, e) else return 0
+    return if entity_kind(now) == entity_types.CHEST_MINECART { 27 } else if entity_kind(now) == entity_types.HOPPER_MINECART { 5 } else { 0 }
+}
+
+fn cart_stacks(w: mut World, e: u64) -> List<Stack> {
+    var out: List<Stack> = [EMPTY; cart_size(w, e)]
+    if out.is_empty() { return out }
+    for item in entity_nbt(w, e).compounds("Items") {
+        let slot = usize.wrap(item.i32("Slot") & 255)
+        if slot < out.len() { out[slot] = load(mut w, item) }
+    }
+    return out
+}
+
+fn set_cart(w: mut World, e: u64, slot: usize, s: Stack) {
+    var now = cart_stacks(mut w, e)
+    if slot >= now.len() { return }
+    now[slot] = s
+    var items = List<Nbt>()
+    for i in 0..now.len() {
+        if now[i].is_empty() { continue }
+        var item = save(w, now[i])
+        item.put("Slot", Tag.Byte(i8.wrap(i)))
+        items.push(item)
+    }
+    var n = Nbt.new()
+    n.put_compounds("Items", items)
+    set_entity_nbt(w, e, n)
+}
+
 /// What's in every slot.
 pub fn stacks(w: mut World, inv: Inv) -> List<Stack> {
     match inv {
         Inv.Nothing => return [],
         Inv.Own(i) => return w.invs.at[i].slots.copy(),
+        Inv.Entity(e) => return cart_stacks(mut w, e),
         Inv.Block(l, p, _) => {
             var out: List<Stack> = [EMPTY; size(mut w, inv)]
             if let ok(bytes) = w.ctx.live_container_read(host(w, l), p.x, p.y, p.z) {
@@ -98,7 +135,7 @@ pub fn get(w: mut World, inv: Inv, slot: usize) -> Stack {
     match inv {
         Inv.Nothing => return EMPTY,
         Inv.Own(i) => return if slot < w.invs.at[i].slots.len() { w.invs.at[i].slots[slot] } else { EMPTY },
-        Inv.Block(_, _, _) => {
+        Inv.Block(_, _, _) | Inv.Entity(_) => {
             let all = stacks(mut w, inv)
             return if slot < all.len() { all[slot] } else { EMPTY }
         },
@@ -125,6 +162,7 @@ pub fn set(w: mut World, inv: Inv, slot: usize, s: Stack) {
             let bytes = pack(w, now)
             if let err(e) = w.ctx.live_container_set(host(w, l), p.x, p.y, p.z, u32.wrap(slot), bytes) { w.failed("live_container_set", e) }
         },
+        Inv.Entity(e) => set_cart(mut w, e, slot, now),
         Inv.Joined(i) => {
             let (p, at) = part(mut w, i, slot)
             set(mut w, p, at, now)
@@ -165,6 +203,7 @@ pub fn may_put(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
         Inv.Nothing => false,
         Inv.Own(i) => if let f = w.inv_kinds[usize(w.invs.at[i].kind)].may_put { f(mut w, inv, slot, s) } else { true },
         Inv.Block(l, p, side) => host_may(w, l, p, side, slot, s, false),
+        Inv.Entity(_) => true,
         Inv.Joined(i) => {
             let (p, at) = part(mut w, i, slot)
             may_put(mut w, p, at, s)
@@ -179,6 +218,7 @@ pub fn may_take(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
         Inv.Nothing => false,
         Inv.Own(i) => if let f = w.inv_kinds[usize(w.invs.at[i].kind)].may_take { f(mut w, inv, slot, s) } else { true },
         Inv.Block(l, p, side) => host_may(w, l, p, side, slot, s, true),
+        Inv.Entity(_) => true,
         Inv.Joined(i) => {
             let (p, at) = part(mut w, i, slot)
             may_take(mut w, p, at, s)

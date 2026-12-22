@@ -1,0 +1,268 @@
+/// `content/contraptions/glue`: super glue, a box as an entity that holds the blocks in it together,
+/// and what's put on and taken off with the item.
+module contraptions.glue
+
+import contraptions.chassis.{sticky_prop}
+import contraptions.checks.{attached_toward, movement_needed, not_supportive}
+import contraptions.traits.{CHASSIS, has_trait}
+import core.awards.{award_player}
+import core.bytes.{Reader, Writer}
+import core.effects.{particle, particles, sound_at}
+import core.entity
+import core.level.{state}
+import core.nbt.{Nbt}
+import core.player.{body, creative, eyes_of, feet_of, held, hold, level_with, reaches, send_payload, set_stack_in, stack_in, view}
+import core.pos.{Aabb, DIRECTION_NAMES, Pos, UP, Vec3, X, Y, Z, direction_on, opposite}
+import core.sounds.{SLIME_ADDED}
+import core.stack.{damaged}
+import core.state.{block_of, get, on, outline}
+import core.types.{EMPTY}
+import core.world.{EntityClass, MAIN_HAND, OFF_HAND, Use, World}
+import gen.blocks
+import gen.entity_types
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+
+pub fn register(w: mut World) {
+    w.entities[usize(entity_types.SUPER_GLUE)] = EntityClass { loaded: some(loaded), unloaded: some(unloaded) }
+    w.hooks.item_first.push(places_always)
+    w.hooks.item_placed.push(block_placed)
+    w.packets["create:glue_in_area"] = selected
+    w.packets["create:glue_removed"] = taken_off
+}
+
+// The entity
+
+/// `SuperGlueEntity.span`.
+pub fn span(a: Pos, b: Pos) -> Aabb { return Aabb.new(f64(a.x), f64(a.y), f64(a.z), f64(b.x), f64(b.y), f64(b.z)).expanded(Vec3 { x: 1.0, y: 1.0, z: 1.0 }) }
+
+/// A new glue entity, whose box that is. Gives its handle, or 0.
+pub fn add_glue(w: mut World, l: usize, box: Aabb) -> u64 {
+    let mid = box.center()
+    let at = Vec3 { x: mid.x, y: box.min.y, z: mid.z }
+    let e = entity.spawn(w, l, entity_types.SUPER_GLUE, at)
+    if e == 0 { return 0 }
+    var kept = Nbt.new()
+    kept.put_box("Box", box.moved(-at))
+    entity.keep(w, e, kept)
+    w.contraptions.glue.insert(e, (l, box))
+    entity.set_box(w, e, box)
+    return e
+}
+
+fn loaded(w: mut World, l: usize, e: u64) {
+    if w.contraptions.glue.contains(e) { return }
+    let now = entity.entity(w, e) else return
+    let box = entity.kept(w, e).find_box("Box") else {
+        entity.remove(w, e)
+        return
+    }
+    if box.size().x == 0.0 {
+        entity.remove(w, e)
+        return
+    }
+    let there = box.moved(entity.feet(now))
+    w.contraptions.glue.insert(e, (l, there))
+    entity.set_box(w, e, there)
+}
+
+fn unloaded(w: mut World, _: usize, e: u64, _for_good: bool) { _ = w.contraptions.glue.remove(e) }
+
+/// Takes a glue entity away.
+pub fn remove_glue(w: mut World, e: u64) {
+    _ = w.contraptions.glue.remove(e)
+    entity.remove(w, e)
+}
+
+/// `isGlued`: whether glue holds a block to the one at its side. `found` keeps the glue that does.
+pub fn glued(w: World, l: usize, p: Pos, d: i32, found: mut List<u64>) -> bool {
+    let (a, b) = (p.center(), p.to(d).center())
+    for e in found {
+        if let (_, box) = w.contraptions.glue.find(e) {
+            if box.contains(a) and box.contains(b) { return true }
+        }
+    }
+    for (e, (level, box)) in w.contraptions.glue {
+        if level != l or not box.contains(a) or not box.contains(b) { continue }
+        found.push(e)
+        return true
+    }
+    return false
+}
+
+/// `isValidFace`: whether glue holds on a side of the block there.
+pub fn valid_face(w: mut World, l: usize, p: Pos, d: i32) -> bool {
+    let s = state(w, l, p)
+    if attached_toward(mut w, l, p, s, d) { return true }
+    return movement_needed(mut w, s) and not not_supportive(mut w, s, d)
+}
+
+/// `isSideSticky`: whether the block there holds on to others by itself.
+pub fn side_sticky(w: World, l: usize, p: Pos, d: i32) -> bool {
+    let s = state(w, l, p)
+    let b = block_of(s)
+    if b == vanilla_blocks.SLIME_BLOCK or b == vanilla_blocks.HONEY_BLOCK { return true }
+    if b == blocks.CART_ASSEMBLER { return d == UP }
+    if [blocks.STICKY_MECHANICAL_PISTON, blocks.STICKER, blocks.GANTRY_CARRIAGE, blocks.MECHANICAL_BEARING, blocks.WINDMILL_BEARING, blocks.CLOCKWORK_BEARING].contains(b) { return get(s, props.FACING) == d }
+    if not has_trait(w, s, CHASSIS) { return false }
+    return if let prop = sticky_prop(s, d) { on(s, prop) } else { false }
+}
+
+/// `spawnParticles`: slime along the edges of the box.
+fn show_box(w: World, l: usize, box: Aabb) {
+    let size = box.size()
+    for (axis, second, third) in [(X, Y, Z), (Y, X, Z), (Z, X, Y)] {
+        let along = Vec3.unit(direction_on(axis, true))
+        for i in 0..=i32.saturate((size.along(axis) * 2.0).floor()) {
+            for (a, b) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
+                let at = box.min + along * (f64(i) / 2.0) + Vec3.unit(direction_on(second, true)) * (size.along(second) * a) + Vec3.unit(direction_on(third, true)) * (size.along(third) * b)
+                particles(w, l, particle("minecraft:item_slime"), at, 1, Vec3.zero())
+            }
+        }
+    }
+}
+
+// The item
+
+/// `SuperGlueSelectionHelper.searchGlueGroup`, without what other glue holds.
+fn group(w: mut World, l: usize, from: Pos, to: Pos) -> Set<Pos> {
+    let box = span(from, to)
+    var frontier = LinkedSet<Pos>()
+    var seen = Set<Pos>()
+    var found = Set<Pos>()
+    seen.insert(from)
+    frontier.insert(from)
+    while let p = frontier.pop_first() {
+        found.insert(p)
+        for d in 0..6 {
+            let there = p.to(d)
+            if seen.contains(there) or not (box.contains(there.center()) or side_sticky(w, l, there, opposite(d))) { continue }
+            let s = state(w, l, there)
+            if not movement_needed(mut w, s) or not valid_face(mut w, l, p, d) or not valid_face(mut w, l, there, opposite(d)) { continue }
+            seen.insert(there)
+            frontier.insert(there)
+        }
+    }
+    if found.len() < 2 and found.contains(to) { return Set<Pos>() }
+    return found
+}
+
+// Wears the first glue they carry, the one in hand before others: `collectGlueFromInventory`. False without any.
+fn wear_glue(w: mut World, player: u64) -> bool {
+    if creative(w, player) { return true }
+    let first = held(mut w, player, MAIN_HAND)
+    if first.is(items.SUPER_GLUE) {
+        let worn = damaged(mut w, first, 1)
+        hold(mut w, player, MAIN_HAND, worn)
+        return true
+    }
+    for slot in 0u32..36 {
+        let s = stack_in(mut w, player, slot)
+        if not s.is(items.SUPER_GLUE) { continue }
+        let worn = damaged(mut w, s, 1)
+        set_stack_in(mut w, player, slot, if worn.is_empty() { EMPTY } else { worn })
+        return true
+    }
+    return false
+}
+
+// `onSuperGlueSelection`: they marked two corners.
+fn selected(w: mut World, player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let (from, to) = (r.pos(), r.pos())
+    if not reaches(w, player, to, 2.0) or not to.closer_than(from, 25.0) { return }
+    let l = level_with(mut w, player)
+    if not group(mut w, l, from, to).contains(to) or not wear_glue(mut w, player) { return }
+    let box = span(from, to)
+    _ = add_glue(mut w, l, box)
+    show_box(w, l, box)
+    award_player(w, player, "super_glue")
+}
+
+// `onSuperGlueRemoval`.
+fn taken_off(w: mut World, player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let (id, from) = (r.i32(), r.pos())
+    let near = feet_of(w, player)
+    var gone: (u64, usize, Aabb)? = none
+    for (e, (level, box)) in w.contraptions.glue {
+        let now = entity.entity(w, e) else continue
+        if now.id == id and near.close_to(entity.feet(now), 32.0) {
+            gone = some((e, level, box))
+            break
+        }
+    }
+    let (e, l, box) = gone else return
+    sound_at(w, l, from, SLIME_ADDED, 0.5, 0.5)
+    show_box(w, l, box)
+    remove_glue(mut w, e)
+}
+
+// `glueItemAlwaysPlacesWhenUsed`: glue in hand comes before what the block does, but for a chassis's sticky sides.
+fn places_always(w: mut World, u: Use) -> bool {
+    w.same()
+    if has_trait(w, u.state, CHASSIS) and sticky_prop(u.state, u.face) != none { return false }
+    return u.stack.is(items.SUPER_GLUE)
+}
+
+fn show_effect(w: World, players: List<u64>, p: Pos, d: i32) {
+    var out = Writer.new()
+    out.pos(p)
+    out.varint(d)
+    out.bool(true)
+    for player in players { send_payload(w, player, "create:glue_effect", out.bytes) }
+}
+
+// `glueListensForBlockPlacement`.
+fn block_placed(w: mut World, u: Use) {
+    if u.player == 0 { return }
+    let who = body(w, u.player)
+    var found = List<u64>()
+    for d in 0..DIRECTION_NAMES.len() {
+        let side = i32.wrap(d)
+        if not glued(w, u.level, u.pos, side, mut found) { continue }
+        let there = state(w, u.level, u.pos.to(side))
+        if not movement_needed(mut w, there) { continue }
+        var players = entity.watchers(w, who)
+        if u.player == who and not players.contains(who) { players.push(who) }
+        show_effect(w, players, u.pos, side)
+    }
+    glue_from_off_hand(mut w, u)
+}
+
+// `glueInOffHandAppliesOnBlockPlace`: glues what they placed to what they look at behind it.
+fn glue_from_off_hand(w: mut World, u: Use) {
+    let glue = held(mut w, u.player, OFF_HAND)
+    if not glue.is(items.SUPER_GLUE) or held(mut w, u.player, MAIN_HAND).is(items.WRENCH) { return }
+    let to_place = (if u.replaces { side_looked_at(w, u) } else { some(u.face) }) else return
+    let behind = u.pos.to(opposite(to_place))
+    if outline(state(w, u.level, behind)).is_empty() { return }
+    var found = List<u64>()
+    if glued(w, u.level, behind, to_place, mut found) or not valid_face(mut w, u.level, behind, to_place) { return }
+    let e = add_glue(mut w, u.level, span(behind, u.pos))
+    if e == 0 { return }
+    show_effect(w, entity.watchers(w, e), behind, to_place)
+    if creative(w, u.player) { return }
+    let worn = damaged(mut w, glue, 1)
+    hold(mut w, u.player, OFF_HAND, worn)
+}
+
+// The side of the block behind the placed one that they look at, where theirs took another's place.
+fn side_looked_at(w: World, u: Use) -> i32? {
+    let from = eyes_of(w, u.player)
+    let look = view(u.yaw, u.pitch)
+    let cell = Aabb.block(u.pos)
+    var (first, side) = (1.0e9, -1)
+    for axis in 0..3 {
+        let step = look.along(axis)
+        if step.abs() < 1.0e-7 { continue }
+        let wall = if step > 0.0 { cell.max.along(axis) } else { cell.min.along(axis) }
+        let t = (wall - from.along(axis)) / step
+        if t < first {
+            first = t
+            side = opposite(direction_on(axis, step > 0.0))
+        }
+    }
+    return if side < 0 { none } else { some(side) }
+}

@@ -520,6 +520,8 @@ pub enum Inv {
     Own(usize)
     /// A container of the server's, reached through a side, or -1 for none.
     Block(usize, Pos, i32)
+    /// What a chest or hopper minecart holds.
+    Entity(u64)
     /// Several one after the other, `w.joined.at[i]`.
     Joined(usize)
     /// One whose slots a table works out, `w.inv_kinds[kind]`, for a block entity and a number.
@@ -1122,7 +1124,7 @@ impl World {
         for _ in 0..ENTITY_COUNT { w.entities.push(EntityClass {}) }
         for _ in 0..BEHAVIOURS { w.behaviours.push(BehaviourClass {}) }
         for _ in 0..64 { w.handles.push(0) }
-        for _ in 0..14 { w.menu_kinds.push(MenuKind {}) }
+        for _ in 0..15 { w.menu_kinds.push(MenuKind {}) }
         for _ in 0..INV_KINDS {
             w.inv_kinds.push(InvKind {})
             w.tank_kinds.push(TankKind {})

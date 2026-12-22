@@ -1,0 +1,258 @@
+/// `content/contraptions/chassis`: the linear and radial chassis, which take the blocks near their
+/// sticky sides along, and the sticker.
+module contraptions.chassis
+
+import contraptions.checks.{is_brittle, movement_needed, not_supportive}
+import contraptions.traits.{CHASSIS, has_trait}
+import core.assist.{default_of}
+import core.effects.{sound_at}
+import core.level.{UPDATE_ALL, UPDATE_CLIENTS, be_at, loaded, place_of, powered, set_block, state}
+import core.player.{may_build}
+import core.pos.{EAST, NORTH, Pos, SOUTH, UP, WEST, X, Y, axis_of, clockwise_about, direction_on, is_positive, opposite}
+import core.sounds.{SLIME_ADDED}
+import core.stack.{in_tag}
+import core.state.{block_of, cycled, default_state, get, on, with, with_flag}
+import core.turning.{mirrored_side, turned_side}
+import core.types.{Be}
+import core.values.{SCROLL_BULK, add_scroll, scroll}
+import core.world.{BlockClass, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{looking, turned_axis}
+
+pub fn register(w: mut World) {
+    for b in [blocks.LINEAR_CHASSIS, blocks.SECONDARY_LINEAR_CHASSIS] {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(place_linear),
+            shape: some(fit_linear),
+            use_item: some(use_glue),
+            wrenchable: true,
+            turned: some(turn),
+            mirrored: some(mirror),
+            transform: some(transform),
+        }
+    }
+    w.blocks[usize(blocks.RADIAL_CHASSIS)] = BlockClass {
+        placement: some(place_radial),
+        use_item: some(use_glue),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+        transform: some(transform),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_CHASSIS)] = KindClass { known: true, create: some(create), group: some(chassis_group) }
+    w.blocks[usize(blocks.STICKER)] = BlockClass { placement: some(place_sticker), neighbor: some(sticker_neighbor), wrenchable: true }
+    w.kinds[usize(ids.BLOCK_ENTITY_STICKER)] = KindClass { known: true }
+}
+
+/// `getGlueableSide`: the property that says whether a side is sticky, or none.
+pub fn sticky_prop(s: u32, d: i32) -> u32? {
+    let along = get(s, props.AXIS)
+    if block_of(s) != blocks.RADIAL_CHASSIS {
+        if axis_of(d) != along { return none }
+        return some(if is_positive(d) { props.STICKY_TOP } else { props.STICKY_BOTTOM })
+    }
+    if axis_of(d) == along { return none }
+    if along == X { return some(if d == NORTH { props.STICKY_WEST } else if d == SOUTH { props.STICKY_EAST } else if d == UP { props.STICKY_NORTH } else { props.STICKY_SOUTH }) }
+    return some(if d == EAST { props.STICKY_EAST } else if d == WEST { props.STICKY_WEST } else if d == NORTH or d == UP { props.STICKY_NORTH } else { props.STICKY_SOUTH })
+}
+
+fn is_sticky(s: u32, d: i32) -> bool { return if let p = sticky_prop(s, d) { on(s, p) } else { false } }
+
+/// `LinearChassisBlock.isChassis`.
+fn is_linear(s: u32) -> bool { return block_of(s) == blocks.LINEAR_CHASSIS or block_of(s) == blocks.SECONDARY_LINEAR_CHASSIS }
+
+fn place_linear(w: mut World, u: Use) -> u32 {
+    w.same()
+    let fresh = default_of(u)
+    if u.sneaking { return with(fresh, props.AXIS, axis_of(u.face)) }
+    let on_state = state(w, u.level, u.pos.to(opposite(u.face)))
+    return with(fresh, props.AXIS, if is_linear(on_state) { get(on_state, props.AXIS) } else { axis_of(looking(u)) })
+}
+
+fn place_radial(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with(default_state(blocks.RADIAL_CHASSIS), props.AXIS, axis_of(u.face))
+}
+
+fn fit_linear(w: mut World, _l: usize, _p: Pos, s: u32, d: i32, there: u32) -> u32 {
+    w.same()
+    let p = sticky_prop(s, d) else return s
+    if block_of(s) != block_of(there) or get(s, props.AXIS) != get(there, props.AXIS) { return s }
+    return with_flag(s, p, false)
+}
+
+/// `glueAllowedOnSide`: a linear chassis doesn't stick to another that goes on from it.
+fn may_stick(w: World, l: usize, p: Pos, s: u32, d: i32) -> bool {
+    if not is_linear(s) { return true }
+    let there = state(w, l, p.to(d))
+    return block_of(there) != block_of(s) or get(s, props.AXIS) != get(there, props.AXIS)
+}
+
+fn use_glue(w: mut World, u: Use) -> i32 {
+    if not may_build(w, u.player) { return TRY_EMPTY }
+    let glue = u.stack.is(items.SUPER_GLUE) or (not u.stack.is_empty() and in_tag(mut w, u.stack.item, "c:slime_balls"))
+    let side = sticky_prop(u.state, u.face) else return TRY_EMPTY
+    if glue and on(u.state, side) {
+        var s = u.state
+        for d in 0..6 {
+            let p = sticky_prop(s, d) else continue
+            if on(s, p) or not may_stick(w, u.level, u.pos, s, d) { continue }
+            sound_at(w, u.level, u.pos, SLIME_ADDED, 0.5, 1.0)
+            s = with_flag(s, p, true)
+        }
+        _ = set_block(mut w, u.level, u.pos, s, UPDATE_ALL)
+        return SUCCESS
+    }
+    if (not u.stack.is_empty() or not u.sneaking) and not glue { return TRY_EMPTY }
+    if on(u.state, side) == glue or not may_stick(w, u.level, u.pos, u.state, u.face) { return TRY_EMPTY }
+    sound_at(w, u.level, u.pos, SLIME_ADDED, 0.5, 1.0)
+    _ = set_block(mut w, u.level, u.pos, with_flag(u.state, side, glue), UPDATE_ALL)
+    return SUCCESS
+}
+
+// `s` along another axis, with each sticky side where `to` puts it.
+fn moved_sides<F: Fn(i32) -> i32>(s: u32, axis: i32, to: F) -> u32 {
+    var out = with(s, props.AXIS, axis)
+    for d in 0..6 {
+        if let p = sticky_prop(out, d) { out = with_flag(out, p, false) }
+    }
+    for d in 0..6 {
+        if not is_sticky(s, d) { continue }
+        if let p = sticky_prop(out, to(d)) { out = with_flag(out, p, true) }
+    }
+    return out
+}
+
+fn turn(s: u32, quarters: i32) -> u32 {
+    if quarters & 3 == 0 { return s }
+    let along = get(s, props.AXIS)
+    return moved_sides(s, if quarters & 1 == 1 { turned_axis(along, Y) } else { along }, |d| turned_side(d, quarters))
+}
+
+fn mirror(s: u32, how: i32) -> u32 { return if how == 0 { s } else { moved_sides(s, get(s, props.AXIS), |d| mirrored_side(d, how)) } }
+
+fn transform(state_now: u32, quarters: i32, axis: i32, how: i32) -> u32 {
+    let s = mirror(state_now, how)
+    if axis == Y { return turn(s, quarters) }
+    if quarters == 0 { return s }
+    let along = axis_of(turned_about(direction_on(get(s, props.AXIS), true), quarters, axis))
+    return moved_sides(s, along, |d| turned_about(d, quarters, axis))
+}
+
+fn turned_about(d: i32, quarters: i32, axis: i32) -> i32 {
+    var out = d
+    for _ in 0..quarters { out = clockwise_about(out, axis) }
+    return out
+}
+
+fn create(w: mut World, be: Be) {
+    let most = w.config.max_chassis_range
+    add_scroll(mut w, be, 1, most, most / 2, SCROLL_BULK)
+}
+
+/// `collectChassisGroup`.
+fn chassis_group(w: mut World, be: Be) -> List<Be> {
+    let (l, start) = place_of(w, be)
+    var frontier = LinkedSet<Pos>()
+    var visited = Set<Pos>()
+    var found = List<Be>()
+    frontier.insert(start)
+    while let p = frontier.pop_first() {
+        if visited.contains(p) { continue }
+        visited.insert(p)
+        let other = be_at(w, l, p) else continue
+        if w.bes[other].kind != ids.BLOCK_ENTITY_CHASSIS { continue }
+        found.push(other)
+        add_attached(w, l, p, mut frontier, visited)
+    }
+    w.same()
+    return found
+}
+
+/// `addAttachedChasses`: puts the chassis that go on from the one at `p` in `frontier`.
+pub fn add_attached(w: World, l: usize, p: Pos, frontier: mut LinkedSet<Pos>, visited: Set<Pos>) {
+    let s = state(w, l, p)
+    if not has_trait(w, s, CHASSIS) { return }
+    let along = get(s, props.AXIS)
+    let radial = block_of(s) == blocks.RADIAL_CHASSIS
+    for d in 0..6 {
+        if radial and axis_of(d) != along { continue }
+        let there = p.to(d)
+        if not radial and visited.contains(there) { continue }
+        if not loaded(w, l, there) { return }
+        let other = state(w, l, there)
+        if block_of(other) != block_of(s) or get(other, props.AXIS) != along or visited.contains(there) { continue }
+        frontier.insert(there)
+    }
+}
+
+/// `getIncludedBlockPositions`: the blocks that stick to the chassis. `forced` is the side it's to
+/// move toward, or -1.
+pub fn included(w: mut World, be: Be, forced: i32) -> List<Pos> {
+    let (l, p) = place_of(w, be)
+    let s = state(w, l, p)
+    if not has_trait(w, s, CHASSIS) { return [] }
+    return if block_of(s) == blocks.RADIAL_CHASSIS { included_radial(mut w, be, s) } else { included_linear(mut w, be, s, forced) }
+}
+
+fn included_linear(w: mut World, be: Be, s: u32, forced: i32) -> List<Pos> {
+    let (l, p) = place_of(w, be)
+    let range = scroll(w, be)
+    var found = List<Pos>()
+    for positive in [true, false] {
+        let d = direction_on(get(s, props.AXIS), positive)
+        if forced != d and not is_sticky(s, d) { continue }
+        for i in 1..=range {
+            let at = p.toward(d, i)
+            let there = state(w, l, at)
+            if not movement_needed(mut w, there) or is_brittle(mut w, there) { break }
+            found.push(at)
+            if not_supportive(mut w, there, d) { break }
+        }
+    }
+    return found
+}
+
+fn included_radial(w: mut World, be: Be, s: u32) -> List<Pos> {
+    let (l, p) = place_of(w, be)
+    let along = get(s, props.AXIS)
+    let range = f64(scroll(w, be)) + 0.5
+    var found = List<Pos>()
+    for side in 0..6 {
+        if axis_of(side) == along or not is_sticky(s, side) { continue }
+        var frontier = LinkedSet<Pos>()
+        var visited = Set<Pos>()
+        frontier.insert(p.to(side))
+        while let at = frontier.pop_first() {
+            if visited.contains(at) or not at.closer_than(p, range) { continue }
+            let there = state(w, l, at)
+            if not movement_needed(mut w, there) or is_brittle(mut w, there) { continue }
+            visited.insert(at)
+            if at != p { found.push(at) }
+            for d in 0..6 {
+                if axis_of(d) == along or (at == p and d != side) or not_supportive(mut w, there, d) { continue }
+                frontier.insert(at.to(d))
+            }
+        }
+    }
+    return found
+}
+
+// `StickerBlock`
+
+fn place_sticker(w: mut World, u: Use) -> u32 {
+    w.same()
+    let d = looking(u)
+    let s = with(default_state(blocks.STICKER), props.FACING, if u.sneaking { d } else { opposite(d) })
+    return with_flag(s, props.POWERED, powered(w, u.level, u.pos))
+}
+
+fn sticker_neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, _from: Pos) {
+    if on(s, props.POWERED) == powered(w, l, p) { return }
+    let next = cycled(s, props.POWERED)
+    _ = set_block(mut w, l, p, if on(next, props.POWERED) { cycled(next, props.EXTENDED) } else { next }, UPDATE_CLIENTS)
+}
+
