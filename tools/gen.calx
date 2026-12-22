@@ -37,6 +37,16 @@ const TEMPLATES: [(str, str); 16] = [
 // plugin tells the server.
 const DIODES: [str; 5] = ["create:pulse_repeater", "create:pulse_extender", "create:pulse_timer", "create:powered_latch", "create:powered_toggle_latch"]
 
+// `AllSynchedDatas`: what the mod adds to vanilla's entities and the server sends. A name, an entity
+// type, its place after vanilla's own and those of the classes above it, and its serializer's number.
+const SYNCED: [(str, str, i64, i64); 5] = [
+    ("PLAYER_FIRE_IMMUNE", "minecraft:player", 5, 8),
+    ("PLAYER_HEAVY_BOOTS", "minecraft:player", 6, 8),
+    ("PLAYER_TOOLBOX", "minecraft:player", 9, 49),
+    ("CART_CONTROLLER", "minecraft:minecart", 3, 44),
+    ("ITEM_BYPASS", "minecraft:item", 5, 11),
+]
+
 struct Property {
     name: String
     id: usize
@@ -452,6 +462,7 @@ fn others(root: Json, out: Out) ! Error {
         }
     }
     try write_module(out.dir, "ids", "The mod's entries of the other registries, by their numbers.", lines)
+    try write_module(out.dir, "synced", "The synched values the mod adds to vanilla's entities: each one's place after vanilla's own, and its serializer.", synced(root))
     for (title, file, about) in [("FLUIDS", "fluids", "Every fluid, by its number."), ("ENTITY_TYPES", "entity_types", "Every entity type, by its number.")] {
         var all = List<String>()
         for e in array(root, file) { all.push(text(e, "id")) }
@@ -463,6 +474,21 @@ fn others(root: Json, out: Out) ! Error {
         text_lines.extend(consts)
         try write_module(out.dir, file, about, text_lines)
     }
+}
+
+// The constants for `SYNCED`, once the client is seen to have a value of that kind in that place.
+fn synced(root: Json) -> List<String> {
+    let types = array(root, "entity_types")
+    var lines = List<String>()
+    for (name, kind, place, serializer) in SYNCED {
+        let slots = array(types[types.position(|t| text(t, "id") == kind)!], "data")
+        // The dump has names for vanilla's alone.
+        let own_ones = slots.position(|s| text(s, "name").is_empty()) ?? panic("{kind} has nothing of the mod's")
+        let i = own_ones + usize.wrap(place)
+        if i >= slots.len() or int(slots[i], "serializer") != serializer { panic("{kind} has no value of kind {serializer} in place {place}") }
+        lines.push("pub const {name}: (u32, u32) = ({place}, {serializer})")
+    }
+    return lines
 }
 
 // What the plugin registers as it loads, in the client's order: a registry's number in the
@@ -521,6 +547,12 @@ fn definitions(root: Json, out: mut Out) ! Error {
             define(mut bytes, registry, id, Tag.Compound(m))
             count += 1
         }
+    }
+    // The server passes over the recipes of these types, and leaves them to the plugin.
+    for (id, _) in entries_of(registries["minecraft:recipe_serializer"].copy()) {
+        if not id.starts_with("create:") { continue }
+        define(mut bytes, "recipe_serializer", id, Tag.Compound(LinkedMap<String, Tag>()))
+        count += 1
     }
     for f in array(root, "fluids") {
         let id = text(f, "id")
