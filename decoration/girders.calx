@@ -1,0 +1,272 @@
+/// Metal girders, and those with a shaft through them: `GirderBlock`, `GirderEncasedShaftBlock`,
+/// `GirderPlacementHelper` and `GirderWrenchBehavior`.
+module decoration.girders
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.assist.{by_distance, default_of, place_offer, with_water}
+import core.effects.{sound_named}
+import core.level.{UPDATE_ALL, be_at, set_block, state}
+import core.player.{creative, give, hold, reach_grown, sneaking}
+import core.pos.{DOWN, Pos, UP, X, Y, Z, axis_of, opposite}
+import core.stack.{block_in_tag}
+import core.state.{block_name, block_of, cycled, default_state, full_face, get, has, is_air, is_solid, no_collision, on, outline, replaceable, with, with_flag}
+import core.types.{Be, Stack}
+import core.world.{BlockClass, FAIL, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import decoration.brackets.{bracket}
+import gen.blocks
+import gen.items
+import gen.props
+import items.chutes.{chute_facing}
+import kinetics.blocks.{fitted, horizontal_axis_state, pillar, turn_block}
+import kinetics.network.{switch_state}
+import redstone.blocks.{away}
+import redstone.nixie.{is_nixie}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.METAL_GIRDER)] = BlockClass {
+        placement: some(place),
+        shape: some(shape),
+        tick: some(tick),
+        use_item: some(use_item),
+        wrenchable: true,
+        wrench: some(leave),
+        turned: some(turned),
+        mirrored: some(mirrored),
+    }
+    var cased = pillar(place_cased)
+    cased.shape = some(shape_cased)
+    cased.wrench = some(take_shaft)
+    cased.rotated = some(bare)
+    cased.needs = some(needs)
+    w.blocks[usize(blocks.METAL_GIRDER_ENCASED_SHAFT)] = cased
+}
+
+fn is_cased(s: u32) -> bool { return block_of(s) == blocks.METAL_GIRDER_ENCASED_SHAFT }
+
+/// `isGirder`, with a shaft through it or not.
+pub fn is_girder(s: u32) -> bool { return block_of(s) == blocks.METAL_GIRDER or is_cased(s) }
+
+// `isXGirder` and `isZGirder`: whether its beam goes along X, and along Z.
+fn is_beam(s: u32, axis: i32) -> bool {
+    return if is_cased(s) { get(s, props.AXIS) == (if axis == X { Z } else { X }) } else { on(s, if axis == X { props.X } else { props.Z }) }
+}
+
+// The property that says it's joined toward a side.
+fn joined_prop(d: i32) -> u32 { return if axis_of(d) == X { props.X } else if axis_of(d) == Z { props.Z } else if d == UP { props.TOP } else { props.BOTTOM } }
+
+// Placing
+
+fn place(w: mut World, u: Use) -> u32 {
+    let a = axis_of(u.face)
+    var s = with_flag(with_flag(default_state(blocks.METAL_GIRDER), props.X, a == X), props.Z, a == Z)
+    s = with(s, props.AXIS, a)
+    for d in 0..6i32 { s = joined(mut w, u.level, u.pos, s, d) }
+    return with_water(w, u.level, u.pos, s)
+}
+
+fn place_cased(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, horizontal_axis_state(w, u, default_state(blocks.METAL_GIRDER_ENCASED_SHAFT)))
+}
+
+// `updateState`: joins it to what's toward a side.
+fn joined(w: mut World, l: usize, p: Pos, s: u32, d: i32) -> u32 {
+    let (a, prop) = (axis_of(d), joined_prop(d))
+    let there = state(w, l, p.to(d))
+    if a == Y { return joined_upright(w, l, p, s, there, d) }
+    let joins = get(s, props.AXIS) == a or (is_cased(there) and get(there, props.AXIS) != a) or (block_of(there) == block_of(s) and on(there, prop)) or is_hung(w, l, p, there, d)
+    var out = if joins { with_flag(s, prop, true) } else { s }
+    for side in if a == X { [2, 3] } else { [4, 5] } {
+        let above = state(w, l, p.above().to(side))
+        if not block_in_tag(mut w, block_of(above), "create:girdable_tracks") { continue }
+        if get(above, props.SHAPE) == (if a == X { props.SHAPE_XO } else { props.SHAPE_ZO }) { out = with_flag(out, prop, true) }
+    }
+    return out
+}
+
+// `updateVerticalProperty`.
+fn joined_upright(w: World, l: usize, p: Pos, s: u32, there: u32, d: i32) -> u32 {
+    let b = block_of(there)
+    let joins = if (not is_cased(s) and get(s, props.AXIS) == Y) or is_girder(there) or on(there, props.UP) or b == blocks.DISPLAY_BOARD {
+        true
+    } else if has(there, props.HANGING) and block_name(b).ends_with("lantern") {
+        (d == DOWN) == on(there, props.HANGING)
+    } else if block_name(b).ends_with("chain") {
+        get(there, props.AXIS) == Y
+    } else if has(there, props.FACE) {
+        get(there, props.FACE) == (if d == DOWN { props.FACE_CEILING } else { props.FACE_FLOOR })
+    } else {
+        is_hung(w, l, p, there, d)
+    }
+    return if joins { with_flag(s, joined_prop(d), true) } else { s }
+}
+
+// Whether a nixie tube, a placard or a bracket hangs on that side of it.
+fn is_hung(w: World, l: usize, p: Pos, there: u32, d: i32) -> bool {
+    if is_nixie(block_of(there)) {
+        let face = get(there, props.DOUBLE_FACE)
+        return (if face == props.DOUBLE_FACE_CEILING { DOWN } else if face == props.DOUBLE_FACE_FLOOR { UP } else { get(there, props.FACING) }) == d
+    }
+    if block_of(there) == blocks.PLACARD { return away(there) == d }
+    let be = be_at(w, l, p.to(d)) else return false
+    let b = bracket(w, be)
+    return b != 0 and get(b, props.FACING) == d
+}
+
+// `isConnected`.
+fn is_connected(w: World, l: usize, p: Pos, s: u32, d: i32) -> bool {
+    if not is_beam(s, axis_of(d)) { return false }
+    let there = state(w, l, p.to(d))
+    if is_air(there) { return false }
+    if is_hung(w, l, p, there, d) or (is_solid(there) and full_outline(there, opposite(d))) { return true }
+    return not outline(there).is_empty() and chute_facing(there) == DOWN
+}
+
+fn full_outline(s: u32, d: i32) -> bool {
+    if full_face(s, d) { return true }
+    let a = axis_of(d)
+    for b in outline(s) {
+        var whole = if d & 1 == 1 { b.max.along(a) >= 1.0 } else { b.min.along(a) <= 0.0 }
+        for other in 0..3i32 { whole = whole and (other == a or (b.min.along(other) <= 0.0 and b.max.along(other) >= 1.0)) }
+        if whole { return true }
+    }
+    return false
+}
+
+// `getBlockSupportShape` is empty: nothing could stand on it.
+fn holds_nothing(w: mut World, s: u32) -> bool {
+    return not is_girder(s) and (no_collision(s) or block_in_tag(mut w, block_of(s), "minecraft:leaves"))
+}
+
+// `updateShape`.
+fn shape(w: mut World, l: usize, p: Pos, s: u32, d: i32, _: u32) -> u32 {
+    let a = axis_of(d)
+    var out = s
+    if a != Y {
+        if get(s, props.AXIS) != a and not is_connected(w, l, p, s, d) and not is_connected(w, l, p, s, opposite(d)) { out = with_flag(out, joined_prop(d), false) }
+    } else if get(s, props.AXIS) != Y {
+        let (above, below) = (state(w, l, p.above()), state(w, l, p.below()))
+        if holds_nothing(mut w, above) { out = with_flag(out, props.TOP, false) }
+        if holds_nothing(mut w, below) { out = with_flag(out, props.BOTTOM, false) }
+    }
+    for side in [opposite(d).min(d), opposite(d).max(d)] { out = joined(mut w, l, p, out, side) }
+    return out
+}
+
+fn shape_cased(w: mut World, l: usize, p: Pos, s: u32, d: i32, there: u32) -> u32 {
+    if axis_of(d) != Y { return s }
+    let now = state(w, l, p.to(d))
+    let out = if holds_nothing(mut w, now) { with_flag(s, joined_prop(d), false) } else { s }
+    return joined_upright(w, l, p, out, there, d)
+}
+
+// A track above it changed: `updateOrDestroy`.
+fn tick(w: mut World, l: usize, p: Pos, s: u32) {
+    let next = fitted(mut w, l, p, s)
+    if next != s { _ = set_block(mut w, l, p, next, UPDATE_ALL) }
+}
+
+fn turned(s: u32, quarters: i32) -> u32 {
+    if quarters & 1 == 0 { return s }
+    let a = get(s, props.AXIS)
+    // The port sets X to Z and leaves Z as it is.
+    return with(with(s, props.AXIS, if a == X { Z } else if a == Z { X } else { a }), props.X, get(s, props.Z))
+}
+
+fn mirrored(s: u32, _: i32) -> u32 { return s }
+
+// Using
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    if u.player == 0 { return TRY_EMPTY }
+    if u.stack.is(items.SHAFT) {
+        var s = default_state(blocks.METAL_GIRDER_ENCASED_SHAFT)
+        for prop in [props.WATERLOGGED, props.TOP, props.BOTTOM] { s = with(s, prop, get(u.state, prop)) }
+        switch_state(mut w, u.level, u.pos, with(s, props.AXIS, if on(u.state, props.X) or axis_of(u.face) == Z { Z } else { X }))
+        sound_named(w, u.level, u.pos.center(), "minecraft:block.netherite_block.hit", SOUND_SOURCE_BLOCKS, 0.5, 1.25)
+        if not creative(w, u.player) { hold(mut w, u.player, u.hand, u.stack.less(1)) }
+        return SUCCESS
+    }
+    if u.stack.is(items.WRENCH) and not sneaking(w, u.player) { return if toggle_end(mut w, u) { SUCCESS } else { FAIL } }
+    return extend(mut w, u)
+}
+
+
+// `GirderPlacementHelper`: the next girder of a row.
+fn extend(w: mut World, u: Use) -> i32 {
+    if not u.stack.is(items.METAL_GIRDER) { return TRY_EMPTY }
+    let most = w.config.placement_assist_range + (if reach_grown(w, u.player) { 4 } else { 0 })
+    let sides: List<i32> = [0, 1, 2, 3, 4, 5]
+    for d in by_distance(u.pos, u.hit, sides.filter(|d| extends_toward(u.state, d))) {
+        var (count, p) = (0, u.pos.to(d))
+        while extends_toward(state(w, u.level, p), d) {
+            count += 1
+            p = p.to(d)
+        }
+        if count >= most or not replaceable(state(w, u.level, p)) { continue }
+        let a = axis_of(d)
+        let s = with(with_flag(with_flag(default_of(u), props.X, a == X), props.Z, a == Z), props.AXIS, a)
+        let next = fitted(mut w, u.level, p, s)
+        return place_offer(mut w, u, some((p, next)))
+    }
+    return TRY_EMPTY
+}
+
+// `canExtendToward`.
+fn extends_toward(s: u32, d: i32) -> bool {
+    let a = axis_of(d)
+    if is_cased(s) { return a != Y and a != get(s, props.AXIS) }
+    if block_of(s) != blocks.METAL_GIRDER { return false }
+    let (x, z) = (on(s, props.X), on(s, props.Z))
+    return if not x and not z { a == Y } else { (x and z) or a == (if x { X } else { Z }) }
+}
+
+// `GirderWrenchBehavior.handleClick`: opens or closes the end of a beam above or below, and that of
+// the beam there with it.
+fn toggle_end(w: mut World, u: Use) -> bool {
+    let s = u.state
+    if on(s, props.X) == on(s, props.Z) { return false }
+    let (l, p) = (u.level, u.pos)
+    let sides: List<i32> = [DOWN, UP]
+    let able = sides.filter(|d| toggles(state(w, l, p.to(d))))
+    if able.is_empty() { return false }
+    let d = by_distance(p, u.hit, able)[0]
+    _ = set_block(mut w, l, p, along_beam(cycled(s, joined_prop(d))), 18)
+    let other = state(w, l, p.to(d))
+    if block_of(other) == blocks.METAL_GIRDER { _ = set_block(mut w, l, p.to(d), along_beam(cycled(other, joined_prop(opposite(d)))), 18) }
+    return true
+}
+
+// Another girder there has to be a beam too.
+fn toggles(there: u32) -> bool { return block_of(there) != blocks.METAL_GIRDER or on(there, props.X) != on(there, props.Z) }
+
+// `postProcess`.
+fn along_beam(s: u32) -> u32 {
+    if (on(s, props.TOP) and on(s, props.BOTTOM)) or get(s, props.AXIS) != Y { return s }
+    return with(s, props.AXIS, if on(s, props.X) { X } else { Z })
+}
+
+// `GirderBlock.onWrenched`.
+fn leave(w: mut World, _: Use) -> i32 {
+    w.same()
+    return PASS
+}
+
+// `GirderEncasedShaftBlock.onWrenched`: the shaft comes out.
+fn take_shaft(w: mut World, u: Use) -> i32 {
+    let result = turn_block(mut w, u)
+    if result == SUCCESS and u.player != 0 and not creative(w, u.player) { give(mut w, u.player, Stack.new(items.SHAFT)) }
+    return result
+}
+
+fn bare(s: u32, _: i32) -> u32 {
+    var out = default_state(blocks.METAL_GIRDER)
+    for prop in [props.WATERLOGGED, props.TOP, props.BOTTOM] { out = with(out, prop, get(s, prop)) }
+    let along_x = get(s, props.AXIS) == Z
+    return with(with_flag(with_flag(out, props.X, along_x), props.Z, not along_x), props.AXIS, if along_x { X } else { Z })
+}
+
+fn needs(w: mut World, _: u32, _be: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(items.SHAFT) }, Need { stack: Stack.new(items.METAL_GIRDER) }])
+}

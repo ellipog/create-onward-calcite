@@ -1,0 +1,72 @@
+# Girders join to what's beside them, go on in a row, take shafts and open at their ends.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+setblock 3 81 3 minecraft:stone
+join Ada
+gamemode survival Ada
+item replace entity Ada hotbar.0 with create:metal_girder 32
+item replace entity Ada hotbar.1 with create:shaft 8
+item replace entity Ada hotbar.2 with create:wrench
+tick 2
+slot 0
+# On the ground it stands, and joins to what's above and below.
+use -2 79 2 up
+execute if block -2 80 2 create:metal_girder[axis=y,x=false,z=false,top=true,bottom=true]
+expect Test passed
+# The next goes on top, whichever side was clicked.
+use -2 80 2 north 0.5 0.95 0.0
+execute if block -2 81 2 create:metal_girder[axis=y]
+expect Test passed
+# On a side it's a beam, and the beam goes on.
+use 3 81 3 west
+execute if block 2 81 3 create:metal_girder[axis=x,x=true,z=false,top=false,bottom=false]
+expect Test passed
+use 2 81 3 north 0.05 0.5 0.0
+execute if block 1 81 3 create:metal_girder[axis=x,x=true]
+expect Test passed
+use 2 81 3 north 0.05 0.5 0.0
+execute if block 0 81 3 create:metal_girder[axis=x,x=true]
+expect Test passed
+# A shaft goes through across the beam, and turns what it's joined to.
+setblock 1 81 4 create:creative_motor[facing=north]
+slot 1
+use 1 81 3 north
+execute if block 1 81 3 create:metal_girder_encased_shaft[axis=z]
+expect Test passed
+data get entity Ada SelectedItem
+expect count: 7
+setblock 1 81 2 create:cogwheel[axis=z]
+tick 5
+data get block 1 81 2 "calcite:client"
+expect Speed: -16.0f
+# A wrench takes the shaft out.
+slot 2
+use 1 81 3 up
+tick 2
+execute if block 1 81 3 create:metal_girder[axis=x,x=true,z=false]
+expect Test passed
+clear Ada create:shaft 0
+expect Found 8
+# The wrench opens the end of a beam above or below, and shuts it.
+use 1 81 3 up
+execute if block 1 81 3 create:metal_girder[top=true]
+expect Test passed
+use 1 81 3 up
+execute if block 1 81 3 create:metal_girder[top=false]
+expect Test passed
+# Something that hangs below joins it.
+setblock 1 80 3 minecraft:iron_chain[axis=y]
+execute if block 1 81 3 create:metal_girder[bottom=true]
+expect Test passed
+setblock 1 80 3 minecraft:air
+execute if block 1 81 3 create:metal_girder[bottom=false]
+expect Test passed
+# A beam that crosses another joins it both ways, until it goes.
+setblock 5 81 0 create:metal_girder[axis=x,x=true]
+setblock 5 81 1 create:metal_girder[axis=z,z=true]
+execute if block 5 81 0 create:metal_girder[x=true,z=true]
+expect Test passed
+setblock 5 81 1 minecraft:air
+execute if block 5 81 0 create:metal_girder[x=true,z=false]
+expect Test passed

@@ -1,0 +1,350 @@
+/// Copycat panels and steps, which look like the block they're given: `CopycatBlock`,
+/// `CopycatBlockEntity` and what's special about some materials, `CopycatSpecialCases`. And copycat
+/// bars, which only turn.
+module decoration.copycats
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import contraptions.transform.{apply_state}
+import core.assist.{by_distance, default_of, place_offer, pole_offer, sides_off, with_water}
+import core.effects.{break_effects, sound_named}
+import core.entity.{SNEAKING, entity, hurt, is, pop}
+import core.level.{be_at, be_of, changed, notify, place_of, set_block, state}
+import core.nbt.{Nbt}
+import core.placing.{sounds_of}
+import core.player.{creative, give, held, hold, looking_order, may_build, sneaking}
+import core.pos.{DOWN, Pos, UP, Y, axis_of, clockwise, from_y_rot, opposite}
+import core.stack.{block_in_tag, block_of_item, load_tag, save_tag}
+import core.state.{AIR, block_has, block_name, block_of, cycled, default_state, get, has, item_of, kind_of, no_collision, on, outline, replaceable, state_tag, tag_state, values, with, with_flag}
+import core.types.{Be, EMPTY, Stack}
+import core.world.{BlockClass, KindClass, Need, OFF_HAND, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import data.contraptions.{Transform}
+import data.decoration.{Copycat}
+import gen.blocks
+import gen.ids
+import gen.props
+import gen.vanilla_blocks
+import kinetics.blocks.{heading, looking, pick_up}
+
+pub fn register(w: mut World) {
+    let shared = BlockClass {
+        placed_by: some(placed_by),
+        wrenchable: true,
+        wrench: some(strip),
+        sneak_wrench: some(strip_and_take),
+        before_break: some(broken),
+        fall_on: some(fell_on),
+        needs: some(needs),
+    }
+    var panel = shared
+    panel.placement = some(place_panel)
+    panel.use_item = some(use_panel)
+    w.blocks[usize(blocks.COPYCAT_PANEL)] = panel
+    var step = shared
+    step.placement = some(place_step)
+    step.use_item = some(use_step)
+    w.blocks[usize(blocks.COPYCAT_STEP)] = step
+    w.blocks[usize(blocks.COPYCAT_BARS)] = BlockClass { placement: some(place_bars), wrenchable: true }
+    w.kinds[usize(ids.BLOCK_ENTITY_COPYCAT)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        destroyed: some(dropped),
+        write: some(write),
+        read: some(read),
+        safe: some(write_safe),
+        transform: some(transform),
+    }
+    w.links.copycat_material = some(material_at)
+}
+
+/// Whether it's a `CopycatBlock`.
+pub fn is_copycat(s: u32) -> bool {
+    let b = block_of(s)
+    return b == blocks.COPYCAT_PANEL or b == blocks.COPYCAT_STEP
+}
+
+/// `CopycatBlock.getMaterial`: the state a copycat looks like, air where there's none.
+pub fn material_at(w: World, l: usize, p: Pos) -> u32 {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_COPYCAT) else return AIR
+    return w.decoration.copycats.at[w.bes[be].data].material
+}
+
+/// `getEffectiveState`: what a tool or a boss is to see at a place.
+pub fn seen_as(w: World, l: usize, p: Pos, s: u32) -> u32 { return if is_copycat(s) { material_at(w, l, p) } else { s } }
+
+/// `isBarsMaterial`: iron bars and those like them, not panes of glass.
+pub fn is_bars(s: u32) -> bool {
+    let b = block_of(s)
+    return block_has(b, props.NORTH) and block_name(b).ends_with("_bars")
+}
+
+/// `isTrapdoorMaterial`.
+pub fn is_trapdoor(s: u32) -> bool { return has(s, props.OPEN) and values(block_of(s), props.HALF).contains(props.HALF_TOP) }
+
+// Placing
+
+fn place_panel(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with(with_water(w, u.level, u.pos, default_state(blocks.COPYCAT_PANEL)), props.FACING, opposite(looking(u)))
+}
+
+fn place_step(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = with(with_water(w, u.level, u.pos, default_state(blocks.COPYCAT_STEP)), props.FACING, heading(u))
+    let top = u.face != UP and (u.face == DOWN or u.hit.y - f64(u.pos.y) > 0.5)
+    return if top { with(s, props.HALF, props.HALF_TOP) } else { s }
+}
+
+// `WrenchableDirectionalBlock.getStateForPlacement`.
+fn place_bars(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with(default_state(blocks.COPYCAT_BARS), props.FACING, looking(u))
+}
+
+// `setPlacedBy`: it takes what's in the other hand as its material.
+fn placed_by(w: mut World, u: Use) {
+    if u.player == 0 { return }
+    let s = held(mut w, u.player, OFF_HAND)
+    let material = accepted(mut w, block_of(u.state), s, looking_order(u.yaw, u.pitch)[0]) else return
+    let be = be_at(w, u.level, u.pos) else return
+    if has_material(w, be) { return }
+    set_material(mut w, be, material)
+    set_item(mut w, be, s)
+    if not creative(w, u.player) { hold(mut w, u.player, OFF_HAND, s.less(1)) }
+}
+
+// `getAcceptedBlockState`: the state a stack gives a copycat clicked on a side, or none. A side below 0 leaves it as it is.
+fn accepted(w: mut World, copycat: u32, item: Stack, side: i32) -> u32? {
+    if item.is_empty() { return none }
+    let block = block_of_item(item.item)
+    var s = default_state(block)
+    if block == 0 or is_copycat(s) { return none }
+    let always = copycat == blocks.COPYCAT_PANEL and (is_bars(s) or is_trapdoor(s))
+    if not always and not block_in_tag(mut w, block, "create:copycat_allow") {
+        if block_in_tag(mut w, block, "create:copycat_deny") or kind_of(block) != none or is_stairs(block) { return none }
+        if not fills_block(s) or no_collision(s) { return none }
+    }
+    if side < 0 { return some(s) }
+    let (faces, axes) = (values(block, props.FACING).len(), values(block, props.AXIS).len())
+    if faces == 6 or (faces == 4 and axis_of(side) != Y) { s = with(s, props.FACING, side) }
+    if axes == 3 or (axes == 2 and axis_of(side) != Y) { s = with(s, props.AXIS, axis_of(side)) }
+    return some(s)
+}
+
+fn is_stairs(block: u32) -> bool { return values(block, props.SHAPE).contains(props.SHAPE_INNER_LEFT) }
+
+// Whether its outline reaches every side of the block.
+fn fills_block(s: u32) -> bool {
+    let all = outline(s)
+    return all.any(|b| b.min.x == 0.0) and all.any(|b| b.min.y == 0.0) and all.any(|b| b.min.z == 0.0) and all.any(|b| b.max.x == 1.0) and all.any(|b| b.max.y == 1.0) and all.any(|b| b.max.z == 1.0)
+}
+
+// Using
+
+fn use_panel(w: mut World, u: Use) -> i32 {
+    if u.stack.is(item_of(blocks.COPYCAT_PANEL)) and not sneaking(w, u.player) and may_build(w, u.player) {
+        let facing = get(u.state, props.FACING)
+        for d in by_distance(u.pos, u.hit, sides_off(axis_of(facing))) {
+            if not replaceable(state(w, u.level, u.pos.to(d))) { continue }
+            _ = place_offer(mut w, u, some((u.pos.to(d), with(default_of(u), props.FACING, facing))))
+            break
+        }
+        return SUCCESS
+    }
+    return use_material(mut w, u)
+}
+
+fn use_step(w: mut World, u: Use) -> i32 {
+    if u.stack.is(item_of(blocks.COPYCAT_STEP)) and not sneaking(w, u.player) and may_build(w, u.player) {
+        let offer = if let (p, s) = pole_offer(w, u, step_axis, props.FACING) { some((p, with(s, props.HALF, get(u.state, props.HALF)))) } else { none }
+        return place_offer(mut w, u, offer)
+    }
+    return use_material(mut w, u)
+}
+
+// The axis a row of steps goes along.
+fn step_axis(s: u32) -> i32 { return if block_of(s) == blocks.COPYCAT_STEP { axis_of(clockwise(get(s, props.FACING))) } else { -1 } }
+
+// `CopycatBlock.useItemOn`: gives it a material, or turns the one it has.
+fn use_material(w: mut World, u: Use) -> i32 {
+    if u.player == 0 { return TRY_EMPTY }
+    let plain = accepted(mut w, block_of(u.state), u.stack, u.face) else return TRY_EMPTY
+    let material = if block_of(u.state) == blocks.COPYCAT_PANEL and is_trapdoor(plain) { fitted_trapdoor(u, plain) } else { plain }
+    let be = be_at(w, u.level, u.pos) else return TRY_EMPTY
+    if block_of(w.decoration.copycats.at[w.bes[be].data].material) == block_of(material) {
+        if not cycle_material(mut w, be) { return TRY_EMPTY }
+        sound_named(w, u.level, u.pos.center(), "minecraft:entity.item_frame.add_item", SOUND_SOURCE_BLOCKS, 0.75, 0.95)
+        return SUCCESS
+    }
+    if has_material(w, be) { return TRY_EMPTY }
+    set_material(mut w, be, material)
+    set_item(mut w, be, u.stack)
+    let i = sounds_of(mut w, block_of(material))
+    let sound = w.sound_sets[i].places.copy()
+    if not sound.is_empty() { sound_named(w, u.level, u.pos.center(), sound, SOUND_SOURCE_BLOCKS, 1.0, 0.75) }
+    if not creative(w, u.player) { hold(mut w, u.player, u.hand, u.stack.less(1)) }
+    return SUCCESS
+}
+
+// `CopycatPanelBlock.prepareMaterial`: a trapdoor lies in a flat panel and stands in an upright one.
+fn fitted_trapdoor(u: Use, material: u32) -> u32 {
+    let facing = get(u.state, props.FACING)
+    let s = if facing == DOWN { with(material, props.HALF, props.HALF_TOP) } else { material }
+    if axis_of(facing) == Y { return with_flag(with(s, props.FACING, from_y_rot(f64(u.yaw))), props.OPEN, false) }
+    let top = u.hit.y - 0.5 > f64(u.pos.y)
+    return with(with(with_flag(s, props.OPEN, true), props.HALF, if top { props.HALF_TOP } else { props.HALF_BOTTOM }), props.FACING, facing)
+}
+
+// `onWrenched`: takes the material out.
+fn strip(w: mut World, u: Use) -> i32 {
+    let be = be_at(w, u.level, u.pos) else return PASS
+    if not has_material(w, be) { return PASS }
+    let item = w.decoration.copycats.at[w.bes[be].data].item
+    if not creative(w, u.player) { give(mut w, u.player, item) }
+    break_effects(w, u.level, u.pos, w.bes[be].state)
+    set_material(mut w, be, default_state(blocks.COPYCAT_BASE))
+    set_item(mut w, be, EMPTY)
+    return SUCCESS
+}
+
+fn strip_and_take(w: mut World, u: Use) -> i32 {
+    _ = strip(mut w, u)
+    return pick_up(mut w, u)
+}
+
+// `playerWillDestroy`: in creative the material doesn't drop.
+fn broken(w: mut World, l: usize, p: Pos, _: u32, player: u64) {
+    if not creative(w, player) { return }
+    if let be = be_at(w, l, p) { set_item(mut w, be, EMPTY) }
+}
+
+// `fallOn`: as falling on the material is.
+fn fell_on(w: mut World, l: usize, p: Pos, _: u32, e: u64, far: f64) -> bool {
+    w.same()
+    let b = block_of(material_at(w, l, p))
+    if b == vanilla_blocks.SLIME_BLOCK {
+        let who = entity(w, e) else return true
+        return not is(who, SNEAKING)
+    }
+    if b != vanilla_blocks.HAY_BLOCK and b != vanilla_blocks.HONEY_BLOCK { return false }
+    let harm = ((far - 3.0) * 0.2).ceil()
+    if harm > 0.0 { _ = hurt(w, e, "minecraft:fall", f32.nearest(harm)) }
+    return true
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) { w.bes[be].data = w.decoration.copycats.add(Copycat { material: default_state(blocks.COPYCAT_BASE) }) }
+
+fn free(w: mut World, at: usize) { w.decoration.copycats.give_back(at) }
+
+fn has_material(w: World, be: Be) -> bool { return block_of(w.decoration.copycats.at[w.bes[be].data].material) != blocks.COPYCAT_BASE }
+
+fn set_item(w: mut World, be: Be, s: Stack) {
+    w.decoration.copycats.at[w.bes[be].data].item = s.of_count(1)
+    changed(mut w, be)
+}
+
+// `setMaterial`: turned as the same material is in a copycat like it beside it.
+fn set_material(w: mut World, be: Be, material: u32) {
+    let (l, p) = place_of(w, be)
+    let (at, mine) = (w.bes[be].data, w.bes[be].state)
+    var s = material
+    if block_of(w.decoration.copycats.at[at].material) != block_of(material) {
+        for d in 0..6i32 {
+            if state(w, l, p.to(d)) != mine { continue }
+            let other = material_at(w, l, p.to(d))
+            if block_of(other) != block_of(material) { continue }
+            s = other
+            break
+        }
+    }
+    w.decoration.copycats.at[at].material = s
+    let glows = block_of(s) == vanilla_blocks.MAGMA_BLOCK
+    if glows != on(mine, props.EMISSIVE) { _ = set_block(mut w, l, p, with_flag(mine, props.EMISSIVE, glows)) }
+    notify(mut w, be)
+}
+
+// `cycleMaterial`.
+fn cycle_material(w: mut World, be: Be) -> bool {
+    let s = w.decoration.copycats.at[w.bes[be].data].material
+    let b = block_of(s)
+    let next = if values(b, props.HALF).contains(props.HALF_TOP) and on(s, props.OPEN) {
+        cycled(s, props.HALF)
+    } else if values(b, props.FACING).len() == 6 {
+        cycled(s, props.FACING)
+    } else if values(b, props.FACING).len() == 4 {
+        with(s, props.FACING, clockwise(get(s, props.FACING)))
+    } else if has(s, props.AXIS) {
+        cycled(s, props.AXIS)
+    } else if has(s, props.LIT) {
+        cycled(s, props.LIT)
+    } else if has(s, props.POWERING) and b == blocks.ROSE_QUARTZ_LAMP {
+        cycled(s, props.POWERING)
+    } else {
+        return false
+    }
+    set_material(mut w, be, next)
+    return true
+}
+
+// `preRemoveSideEffects`.
+fn dropped(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let s = w.decoration.copycats.at[w.bes[be].data].item
+    if not s.is_empty() { pop(mut w, l, p, s) }
+}
+
+// `getRequiredItems`: its material beside the block itself.
+fn needs(w: mut World, s: u32, be: Be?) -> List<Need>? {
+    w.same()
+    var out: List<Need> = [Need { stack: Stack.new(item_of(block_of(s))) }]
+    if let b = be {
+        let item = w.decoration.copycats.at[w.bes[b].data].item
+        if not item.is_empty() { out.push(Need { stack: item }) }
+    }
+    return some(out)
+}
+
+fn transform(w: mut World, be: Be, t: Transform) {
+    let at = w.bes[be].data
+    let turned = apply_state(w, t, w.decoration.copycats.at[at].material)
+    w.decoration.copycats.at[at].material = turned
+    notify(mut w, be)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let c = w.decoration.copycats.at[w.bes[be].data]
+    if not c.item.is_empty() { n.put("Item", save_tag(w, c.item)) }
+    n.put("Material", state_tag(c.material))
+}
+
+// `writeSafe`: the item without its components.
+fn write_safe(w: World, be: Be, n: mut Nbt) {
+    let c = w.decoration.copycats.at[w.bes[be].data]
+    if not c.item.is_empty() { n.put("Item", save_tag(w, Stack.new(c.item.item, c.item.count))) }
+    n.put("Material", state_tag(c.material))
+}
+
+// `read`: a material its item doesn't give isn't taken.
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    let item = if let t = n.get("Item") { load_tag(mut w, t) } else { EMPTY }
+    let t = n.get("Material") else {
+        w.decoration.copycats.at[at].item = EMPTY
+        return
+    }
+    let (s, mine) = (tag_state(t), w.bes[be].state)
+    let wanted = accepted(mut w, block_of(mine), item, -1)
+    if let ok_state = wanted {
+        if block_of(ok_state) == block_of(s) {
+            w.decoration.copycats.at[at] = Copycat { material: s, item: item }
+            return
+        }
+    }
+    w.decoration.copycats.at[at] = Copycat { material: default_state(blocks.COPYCAT_BASE) }
+    if on(mine, props.EMISSIVE) {
+        let (l, p) = place_of(w, be)
+        if state(w, l, p) == mine { _ = set_block(mut w, l, p, with_flag(mine, props.EMISSIVE, false)) }
+    }
+}

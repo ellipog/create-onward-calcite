@@ -1,0 +1,35 @@
+# copycatDropsLikeItsMaterial: a copycat of iron drops only for a pickaxe, one of planks for a hand.
+# Waits for the server: loot tables with the mod's blocks, and digging speed and harvest by material.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+join Ada
+gamemode survival Ada
+item replace entity Ada hotbar.0 with create:copycat_panel 16
+item replace entity Ada hotbar.1 with create:copycat_step 16
+item replace entity Ada hotbar.2 with create:wrench
+item replace entity Ada weapon.offhand with minecraft:iron_block 8
+tick 2
+slot 0
+use 2 79 2 up
+use 0 79 3 up
+item replace entity Ada weapon.offhand with minecraft:oak_planks 8
+slot 1
+use -2 79 2 up
+slot 5
+hit 2 80 2 up
+hit -2 80 2 up
+tick 300
+execute if entity @e[type=item,nbt={Item:{id:"create:copycat_panel"}}]
+expect Test failed
+execute if entity @e[type=item,nbt={Item:{id:"create:copycat_step"}}]
+expect Test passed
+# A sneaking wrench gives the material and the block back.
+slot 2
+sneak on
+use 0 80 3 up
+sneak off
+clear Ada minecraft:iron_block 0
+expect Found 1
+clear Ada create:copycat_panel 0
+expect Found 15

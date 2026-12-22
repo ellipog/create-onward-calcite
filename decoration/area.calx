@@ -3,7 +3,11 @@ module decoration.area
 
 import core.world.{World}
 import decoration.brackets
+import decoration.copycats
+import decoration.girders
 
 pub fn register(w: mut World) {
     brackets.register(mut w)
+    copycats.register(mut w)
+    girders.register(mut w)
 }

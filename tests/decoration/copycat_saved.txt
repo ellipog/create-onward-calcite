@@ -1,0 +1,20 @@
+# Copycats read what was saved as their chunk loads. A material its item doesn't give isn't believed.
+forceload add -16 -16 16 16
+tick 20
+forceload add 160 160 176 176
+tick 20
+setblock 165 80 165 create:copycat_step
+data merge block 165 80 165 {Item:{id:"minecraft:iron_block",count:1},Material:"minecraft:gold_block"}
+setblock 165 80 167 create:copycat_step
+data merge block 165 80 167 {Item:{id:"minecraft:oak_log",count:1},Material:{id:"minecraft:oak_log",properties:{axis:"x"}}}
+tick 2
+forceload remove 160 160 176 176
+tick 200
+forceload add 160 160 176 176
+tick 60
+data get block 165 80 165 "calcite:client"
+expect create:copycat_base
+expect-not Item:
+data get block 165 80 167 "calcite:client"
+expect axis: "x"
+expect Item: {count: 1, id: "minecraft:oak_log"}

@@ -13,7 +13,7 @@ import std.nbt.{Tag, encode_any, parse_snbt}
 const DIRECTIONS: [str; 6] = ["down", "up", "north", "south", "west", "east"]
 
 // The vanilla block each class of the mod's behaves as in the server's own code.
-const TEMPLATES: [(str, str); 20] = [
+const TEMPLATES: [(str, str); 15] = [
     ("mc.world.level.block.StairBlock", "minecraft:stone_stairs"),
     ("mc.world.level.block.WeatheringCopperStairBlock", "minecraft:stone_stairs"),
     ("mc.world.level.block.SlabBlock", "minecraft:stone_slab"),
@@ -26,11 +26,6 @@ const TEMPLATES: [(str, str); 20] = [
     ("content.decoration.palettes.ConnectedGlassBlock", "minecraft:glass"),
     ("mc.world.level.block.TransparentBlock", "minecraft:glass"),
     ("mc.world.level.block.RotatedPillarBlock", "minecraft:basalt"),
-    ("content.decoration.palettes.ConnectedPillarBlock", "minecraft:basalt"),
-    ("content.decoration.slidingDoor.SlidingDoorBlock", "minecraft:oak_door"),
-    ("content.decoration.TrainTrapdoorBlock", "minecraft:oak_trapdoor"),
-    ("content.decoration.MetalLadderBlock", "minecraft:ladder"),
-    ("content.decoration.MetalScaffoldingBlock", "minecraft:scaffolding"),
     ("content.redstone.rail.ControllerRailBlock", "minecraft:detector_rail"),
     ("content.redstone.link.controller.LecternControllerBlock", "minecraft:lectern"),
     ("infrastructure.fluids.FluidBlock", "minecraft:water"),
@@ -696,6 +691,12 @@ fn signals_of(id: String, given: List<(String, List<String>)>, values: List<Stri
         if on { weak = [15, 15, 15, 15, 15, 15] }
         if on and id == "create:redstone_contact" { weak[usize.wrap(facing ^ 1)] = 0 }
         if on and id == "create:desk_bell" { strong[usize.wrap(facing)] = 15 }
+    } else if id == "create:placard" {
+        if value_of(given, values, "powered") == "true" {
+            weak = [15, 15, 15, 15, 15, 15]
+            let face = value_of(given, values, "face")
+            strong[usize.wrap(if face == "ceiling" { 0 } else if face == "floor" { 1 } else { facing })] = 15
+        }
     } else if id == "create:content_observer" {
         if value_of(given, values, "powered") == "true" {
             weak = [15, 15, 15, 15, 15, 15]
@@ -773,7 +774,8 @@ fn callbacks_of(class: String, states: List<Json>, kind: bool) -> List<String> {
         let weathers = class.contains("Weathering")
         return if weathers { [String("random_tick")] } else { List<String>() }
     }
-    if class.starts_with("content.decoration.palettes.") or class == "infrastructure.fluids.FluidBlock" { return List<String>() }
+    let column = class == "content.decoration.palettes.ConnectedPillarBlock"
+    if (class.starts_with("content.decoration.palettes.") and not column) or class == "infrastructure.fluids.FluidBlock" { return List<String>() }
     var out: List<String> = ["neighbor", "tick", "place", "remove", "shape"]
     for s in states {
         if text(s, "flags").contains("random_ticks") {

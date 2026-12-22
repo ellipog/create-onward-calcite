@@ -1,0 +1,119 @@
+# Copycats take a material from the hand, turn it, give it back to a wrench, and drop it when they go.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+join Ada
+gamemode survival Ada
+item replace entity Ada hotbar.0 with create:copycat_panel 16
+item replace entity Ada hotbar.1 with create:copycat_step 16
+item replace entity Ada hotbar.2 with minecraft:oak_log 8
+item replace entity Ada hotbar.3 with minecraft:magma_block 4
+item replace entity Ada hotbar.4 with create:wrench
+item replace entity Ada hotbar.5 with minecraft:oak_trapdoor 4
+item replace entity Ada hotbar.6 with minecraft:oak_stairs 4
+tick 2
+# A panel looks back at who places it.
+look 0 80
+slot 0
+use 2 79 2 up
+execute if block 2 80 2 create:copycat_panel[facing=up,waterlogged=false]
+expect Test passed
+data get block 2 80 2 "calcite:client".Material
+expect create:copycat_base
+# A log lies along the side that was clicked, and is turned by the next.
+slot 2
+use 2 80 2 up
+data get block 2 80 2 "calcite:client"
+expect Material: "minecraft:oak_log"
+expect Item: {count: 1, id: "minecraft:oak_log"}
+data get entity Ada SelectedItem
+expect count: 7
+use 2 80 2 up
+data get block 2 80 2 "calcite:client".Material
+expect axis: "z"
+data get entity Ada SelectedItem
+expect count: 7
+# Another panel beside it, with the same material, takes over how it's turned.
+slot 0
+use 2 80 2 up 0.50 0.10 0.90
+execute if block 2 80 3 create:copycat_panel[facing=up]
+expect Test passed
+slot 2
+use 2 80 3 up
+data get block 2 80 3 "calcite:client".Material
+expect axis: "z"
+# Another material isn't taken while there's one, but put on top of it. Nor are stairs.
+slot 3
+use 2 80 3 up
+data get block 2 80 3 "calcite:client".Material
+expect minecraft:oak_log
+# A wrench takes it out.
+slot 4
+use 2 80 3 up
+data get block 2 80 3
+expect create:copycat_base
+expect-not Item:
+clear Ada minecraft:oak_log 0
+expect Found 7
+slot 6
+use 2 80 3 up
+data get block 2 80 3 "calcite:client".Material
+expect create:copycat_base
+# Magma glows.
+slot 3
+use 2 80 3 up
+execute if block 2 80 3 create:copycat_panel[emissive=true]
+expect Test passed
+# Sneaking with a wrench takes the material and the block.
+slot 4
+sneak on
+use 2 80 3 up
+sneak off
+execute if block 2 80 3 minecraft:air
+expect Test passed
+clear Ada minecraft:magma_block 0
+expect Found 3
+# In a flat panel a trapdoor lies closed, in an upright one it stands open.
+slot 0
+use 2 79 3 up
+slot 5
+use 2 80 3 up
+data get block 2 80 3 "calcite:client".Material
+expect open: "false"
+look 0 0
+slot 0
+use 0 79 3 up
+execute if block 0 80 3 create:copycat_panel[facing=north]
+expect Test passed
+slot 5
+use 0 80 3 north 0.50 0.80 0.90
+data get block 0 80 3 "calcite:client".Material
+expect open: "true"
+expect half: "top"
+expect facing: "north"
+use 0 80 3 north 0.50 0.80 0.90
+data get block 0 80 3 "calcite:client".Material
+expect half: "bottom"
+# Steps face the way they're placed, on the half that's clicked, and go on in a row.
+slot 1
+use -2 79 2 up
+execute if block -2 80 2 create:copycat_step[facing=south,half=bottom]
+expect Test passed
+use -2 80 2 up 0.90 0.50 0.70
+execute if block -1 80 2 create:copycat_step[facing=south,half=bottom]
+expect Test passed
+use -2 79 3 north 0.50 0.20 0.00
+# What's in the other hand is taken as it's placed.
+item replace entity Ada weapon.offhand with minecraft:iron_block 3
+use -4 79 2 up
+data get block -4 80 2 "calcite:client".Material
+expect minecraft:iron_block
+data get entity Ada equipment.offhand
+expect count: 2
+item replace entity Ada weapon.offhand with minecraft:air
+# It keeps its material as it's saved, and drops it when it goes.
+kill @e[type=item]
+setblock -4 80 2 minecraft:air
+tick 1
+execute as @e[type=item] run data get entity @s Item
+expect minecraft:iron_block

@@ -1,7 +1,8 @@
-/// What casings, brackets, doors and other decoration keep.
+/// What casings, brackets, copycats, doors and other decoration keep.
 module data.decoration
 
-import core.types.{Slab}
+import core.lerp.{Lerped}
+import core.types.{EMPTY, Slab, Stack}
 
 /// `BracketedBlockEntityBehaviour`: the bracket on a shaft, a cog or a pipe, 0 for none.
 pub struct Bracket {
@@ -10,12 +11,35 @@ pub struct Bracket {
     pub redraw: bool = false
 }
 
+/// `CopycatBlockEntity`: the state it looks like, and the item that was used up for it.
+pub struct Copycat {
+    pub material: u32
+    pub item: Stack = EMPTY
+}
+
+/// `SlidingDoorBlockEntity`: how far it's open, and whether it looks for a signal once it's there.
+pub struct Door {
+    pub animation: Lerped
+    pub deferred: bool = false
+}
+
+/// `PlacardBlockEntity`: what hangs on it, and for how long it still gives a signal.
+pub struct Placard {
+    pub held: Stack = EMPTY
+    pub ticks: i32 = 0
+}
+
 pub struct Decoration {
     pub brackets: Slab<Bracket>
     /// `DoorControlBehaviour`: which doors open, by its `DOORS_...` of `core.doors`.
     pub door_controls: Slab<u8>
+    pub copycats: Slab<Copycat>
+    pub doors: Slab<Door>
+    pub placards: Slab<Placard>
 }
 
 impl Decoration {
-    pub fn new() -> Decoration { return Decoration { brackets: Slab.new(), door_controls: Slab.new() } }
+    pub fn new() -> Decoration {
+        return Decoration { brackets: Slab.new(), door_controls: Slab.new(), copycats: Slab.new(), doors: Slab.new(), placards: Slab.new() }
+    }
 }
