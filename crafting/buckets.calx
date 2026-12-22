@@ -1,0 +1,169 @@
+/// Buckets used by a deployer, `BucketItem.use` in `DeployerHandler`'s `ItemUseWorld`: what it looks
+/// at ends with the block behind the one ahead.
+module crafting.buckets
+
+import calcite.{LIVE_CLIP_FLUID_NONE, LIVE_CLIP_FLUID_SOURCE, LIVE_CLIP_OUTLINE, SOUND_SOURCE_BLOCKS, SOUND_SOURCE_NEUTRAL, SOUND_SOURCE_PLAYERS}
+import core.effects.{break_effects, clip, game_event, particle, particles, sound_named}
+import core.entity.{spawn}
+import core.flow.{is_full_source}
+import core.level.{UPDATE_ALL, break_block, set_block, state}
+import core.nbt.{Nbt}
+import core.placing.{can_stay}
+import core.player.{give, hold, stand_in}
+import core.pos.{Pos, Vec3, nearest_direction, opposite}
+import core.stack.{component, component_nbt, component_text}
+import core.state.{AIR, block_of, fluid, has, is_air, is_solid, on, replaceable, with_flag}
+import core.types.{Stack}
+import core.world.{MAIN_HAND, Use, World}
+import fluids.liquids.{evaporates, hiss, is_liquid, liquid}
+import gen.entity_types
+import gen.fluids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+
+const FISH_PATTERNS: [str; 12] = ["kob", "sunstreak", "snooper", "dasher", "brinely", "spotty", "flopper", "stripey", "glitter", "blockfish", "betty", "clayfish"]
+const AXOLOTLS: [str; 5] = ["lucy", "wild", "gold", "cyan", "blue"]
+const COLORS: [str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
+
+/// `BucketItem.content` of a stack, 0 for one that holds nothing and none for what isn't one.
+pub fn bucket_holds(s: Stack) -> u32? {
+    if s.is_empty() { return none }
+    if s.item == vanilla_items.BUCKET or s.item == vanilla_items.SULFUR_CUBE_BUCKET { return some(0) }
+    if s.item == vanilla_items.LAVA_BUCKET { return some(fluids.LAVA) }
+    if s.item == items.HONEY_BUCKET { return some(fluids.HONEY) }
+    if s.item == items.CHOCOLATE_BUCKET { return some(fluids.CHOCOLATE) }
+    return if s.item == vanilla_items.WATER_BUCKET or animal(s.item) != 0 { some(fluids.WATER) } else { none }
+}
+
+pub fn is_bucket(s: Stack) -> bool { return bucket_holds(s) != none }
+
+// The type of what's in a `MobBucketItem`, 0 for any other.
+fn animal(item: u32) -> u32 {
+    if item == vanilla_items.PUFFERFISH_BUCKET { return entity_types.PUFFERFISH }
+    if item == vanilla_items.SALMON_BUCKET { return entity_types.SALMON }
+    if item == vanilla_items.COD_BUCKET { return entity_types.COD }
+    if item == vanilla_items.TROPICAL_FISH_BUCKET { return entity_types.TROPICAL_FISH }
+    if item == vanilla_items.AXOLOTL_BUCKET { return entity_types.AXOLOTL }
+    if item == vanilla_items.SULFUR_CUBE_BUCKET { return entity_types.SULFUR_CUBE }
+    return if item == vanilla_items.TADPOLE_BUCKET { entity_types.TADPOLE } else { 0 }
+}
+
+/// Fills an empty bucket or empties a full one. `from` is the middle of the deployer, `ahead` the
+/// way it points, `u` its click on the block two ahead.
+pub fn use_bucket(w: mut World, u: Use, from: Vec3, ahead: Vec3) {
+    let id = bucket_holds(u.stack) else return
+    let (p, l) = (u.player, u.level)
+    let me = w.stand_ins.at[stand_in(p)].at
+    let drains = u.stack.item == vanilla_items.BUCKET
+    let met = clip(w, l, me, from + ahead * 2.5, LIVE_CLIP_OUTLINE, if drains { LIVE_CLIP_FLUID_SOURCE } else { LIVE_CLIP_FLUID_NONE })
+    let away = nearest_direction(ahead)
+    let hit = if met.hit != 0 { Pos { x: met.block_x, y: met.block_y, z: met.block_z } } else { u.pos.to(away) }
+    let side = if met.hit != 0 { i32.wrap(met.side) } else { opposite(away) }
+    if drains {
+        fill(mut w, u, hit)
+        return
+    }
+    let there = state(w, l, hit)
+    let to = if id == fluids.WATER and has(there, props.WATERLOGGED) { hit } else { hit.to(side) }
+    if not empty(mut w, l, to, some(hit.to(side)), id, u.stack.item) { return }
+    hold(mut w, p, MAIN_HAND, Stack.new(vanilla_items.BUCKET))
+    // `checkExtraContent`.
+    if animal(u.stack.item) != 0 { let_out(mut w, l, u.pos, u.stack) }
+}
+
+// `pickupBlock`, and `createFilledResult`.
+fn fill(w: mut World, u: Use, at: Pos) {
+    let (p, l) = (u.player, u.level)
+    let s = state(w, l, at)
+    let b = block_of(s)
+    let id = fluid(s)
+    var got = 0u32
+    var noise = "minecraft:item.bucket.fill"
+    if b == vanilla_blocks.POWDER_SNOW {
+        got = vanilla_items.POWDER_SNOW_BUCKET
+        noise = "minecraft:item.bucket.fill_powder_snow"
+        _ = set_block(mut w, l, at, AIR, 11)
+        break_effects(w, l, at, s)
+    } else if has(s, props.WATERLOGGED) and on(s, props.WATERLOGGED) {
+        got = vanilla_items.WATER_BUCKET
+        let dry = with_flag(s, props.WATERLOGGED, false)
+        _ = set_block(mut w, l, at, dry, UPDATE_ALL)
+        if not can_stay(mut w, l, at, dry) { _ = break_block(mut w, l, at, true) }
+    } else if b == vanilla_blocks.BUBBLE_COLUMN or (is_liquid(b) and is_full_source(s)) {
+        got = if id == fluids.LAVA { vanilla_items.LAVA_BUCKET } else if id == fluids.HONEY { items.HONEY_BUCKET } else if id == fluids.CHOCOLATE { items.CHOCOLATE_BUCKET } else { vanilla_items.WATER_BUCKET }
+        if id == fluids.LAVA { noise = "minecraft:item.bucket.fill_lava" }
+        _ = set_block(mut w, l, at, AIR, 11)
+    }
+    if got == 0 { return }
+    sound_named(w, l, w.stand_ins.at[stand_in(p)].at, noise, SOUND_SOURCE_PLAYERS)
+    game_event(w, l, at.center(), "minecraft:fluid_pickup")
+    let left = u.stack.less(1)
+    hold(mut w, p, MAIN_HAND, if left.is_empty() { Stack.new(got) } else { left })
+    if not left.is_empty() { give(mut w, p, Stack.new(got)) }
+}
+
+// `emptyContents`: `other` is where it goes instead if it can't go there.
+fn empty(w: mut World, l: usize, at: Pos, other: Pos?, id: u32, item: u32) -> bool {
+    if id == 0 {
+        empty_sound(w, l, at, id, item)
+        return true
+    }
+    let s = state(w, l, at)
+    let gives_way = replaceable(s) or not is_solid(s)
+    let soaks = has(s, props.WATERLOGGED) and id == fluids.WATER
+    if not is_air(s) and not gives_way and not soaks { return if let next = other { empty(mut w, l, next, none, id, item) } else { false } }
+    if evaporates(mut w, l, id) {
+        hiss(mut w, l, at)
+        particles(w, l, particle("minecraft:large_smoke"), at.corner(), 8, Vec3 { x: 1.0, y: 1.0, z: 1.0 }, 0.0)
+        return true
+    }
+    if soaks {
+        if not on(s, props.WATERLOGGED) { _ = set_block(mut w, l, at, with_flag(s, props.WATERLOGGED, true), UPDATE_ALL) }
+        empty_sound(w, l, at, id, item)
+        return true
+    }
+    if gives_way and not is_air(s) and not is_liquid(block_of(s)) { _ = break_block(mut w, l, at, true) }
+    if not set_block(mut w, l, at, liquid(id), 11) and not is_full_source(s) { return false }
+    empty_sound(w, l, at, id, item)
+    return true
+}
+
+fn empty_sound(w: World, l: usize, at: Pos, id: u32, item: u32) {
+    if animal(item) != 0 {
+        let what = if item == vanilla_items.AXOLOTL_BUCKET { "axolotl" } else if item == vanilla_items.TADPOLE_BUCKET { "tadpole" } else if item == vanilla_items.SULFUR_CUBE_BUCKET { "sulfur_cube" } else { "fish" }
+        sound_named(w, l, at.center(), "minecraft:item.bucket.empty_{what}", SOUND_SOURCE_NEUTRAL)
+        return
+    }
+    sound_named(w, l, at.center(), if id == fluids.LAVA { "minecraft:item.bucket.empty_lava" } else { "minecraft:item.bucket.empty" }, SOUND_SOURCE_BLOCKS)
+    game_event(w, l, at.center(), "minecraft:fluid_place")
+}
+
+// `MobBucketItem.spawn`: what's in the bucket, as it was.
+fn let_out(w: mut World, l: usize, at: Pos, s: Stack) {
+    w.same()
+    var n = component_nbt(w, s, "minecraft:bucket_entity_data")
+    n.put_bool("FromBucket", true)
+    if let name = component(w, s, "minecraft:custom_name") { n.put("CustomName", name) }
+    if let size = component_text(w, s, "minecraft:salmon/size") { n.put_text("type", size) }
+    if let name = component_text(w, s, "minecraft:axolotl/variant") { n.put_i32("Variant", place_in(AXOLOTLS[..], name)) }
+    if let pattern = component_text(w, s, "minecraft:tropical_fish/pattern") {
+        let i = place_in(FISH_PATTERNS[..], pattern)
+        let base = place_in(COLORS[..], component_text(w, s, "minecraft:tropical_fish/base_color") ?? "white")
+        let over = place_in(COLORS[..], component_text(w, s, "minecraft:tropical_fish/pattern_color") ?? "white")
+        n.put_i32("Variant", i / 6 | i % 6 << 8 | base << 16 | over << 24)
+    }
+    if let inside = component(w, s, "minecraft:sulfur_cube_content") {
+        var worn = Nbt.new()
+        worn.put("body", inside)
+        n.put_compound("equipment", worn)
+    }
+    _ = spawn(w, l, animal(s.item), Vec3 { x: f64(at.x) + 0.5, y: f64(at.y), z: f64(at.z) + 0.5 }, 0.0, 0.0, n.bytes())
+    game_event(w, l, at.center(), "minecraft:entity_place")
+}
+
+fn place_in(names: List<str>, name: String) -> i32 {
+    for i in 0..names.len() { if name == names[i] { return i32.wrap(i) } }
+    return 0
+}

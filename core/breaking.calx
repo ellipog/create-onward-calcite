@@ -7,14 +7,15 @@ import core.level.{set_block, state}
 import core.nbt.{Nbt}
 import core.player.{count_stat, creative, wear}
 import core.pos.{Pos, Vec3}
-import core.stack.{block_in_tag, enchantment, full_component}
-import core.state.{AIR, block_name, block_of, default_state, fluid, hardness, is_air}
+import core.stack.{block_in_tag, enchantment, full_component, full_id, tagged}
+import core.state.{AIR, block_name, block_of, default_state, fluid, hardness, is_air, needs_tool}
 import core.types.{EMPTY, Stack}
 import core.world.{World}
 import gen.blocks
 import gen.entity_types
 import gen.fluids
 import gen.vanilla_blocks
+import std.nbt.{Tag}
 
 /// `BlockBehaviour.liquid`: a fluid's own block.
 pub fn is_liquid(s: u32) -> bool {
@@ -51,6 +52,41 @@ pub fn destroy_as(w: mut World, l: usize, p: Pos, player: u64 = 0, tool: Stack =
     return out
 }
 
+/// `ItemStack.getDestroySpeed` of a tool on a block, and `isCorrectToolForDrops`.
+pub fn tool_on(w: mut World, tool: Stack, s: u32) -> (f32, bool) {
+    let t = full_component(mut w, tool, "minecraft:tool") else return (1.0, false)
+    let n = Nbt.of(t)
+    var pace: f32? = none
+    var right: bool? = none
+    for one in n.list("rules") {
+        let r = Nbt.of(one.copy())
+        let gives_pace = pace == none and r.get("speed") != none
+        let says = right == none and r.get("correct_for_drops") != none
+        if not gives_pace and not says { continue }
+        let blocks_of = r.get("blocks") else continue
+        if not named_in(mut w, blocks_of, block_of(s)) { continue }
+        if gives_pace { pace = some(r.f32("speed")) }
+        if says { right = some(r.bool("correct_for_drops")) }
+    }
+    return (pace ?? n.f32("default_mining_speed", 1.0), right ?? false)
+}
+
+// Whether a block is in a `HolderSet`: a tag, an ID or a list of IDs.
+fn named_in(w: mut World, t: Tag, b: u32) -> bool {
+    return match t {
+        Tag.String(id) => if id.starts_with("#") { tagged(mut w, "minecraft:block", id[1..], b) } else { full_id(id) == block_name(b) },
+        Tag.List(all) => all.any(|one| if let Tag.String(id) = one { full_id(id) == block_name(b) } else { false }),
+        _ => false,
+    }
+}
+
+/// `hasCorrectToolForDrops`.
+pub fn harvests(w: mut World, tool: Stack, s: u32) -> bool {
+    if not needs_tool(s) { return true }
+    let (_, right) = tool_on(mut w, tool, s)
+    return right
+}
+
 /// `FluidState.createLegacyBlock` of a state's fluid: what's there once its block is gone.
 pub fn fluid_block(s: u32) -> u32 {
     if is_liquid(s) and block_of(s) != vanilla_blocks.BUBBLE_COLUMN { return s }
@@ -58,8 +94,8 @@ pub fn fluid_block(s: u32) -> u32 {
     return if f == fluids.WATER { default_state(vanilla_blocks.WATER) } else if f == fluids.LAVA { default_state(vanilla_blocks.LAVA) } else { AIR }
 }
 
-/// `spawnAfterBreak`: experience, and silverfish.
-fn after_break(w: mut World, l: usize, p: Pos, s: u32, tool: Stack) {
+/// `spawnAfterBreak`: silverfish, and experience unless it's asked to leave that out.
+pub fn after_break(w: mut World, l: usize, p: Pos, s: u32, tool: Stack, rewards: bool = true) {
     let b = block_of(s)
     if (b >= vanilla_blocks.INFESTED_STONE and b <= vanilla_blocks.INFESTED_CHISELED_STONE_BRICKS) or b == vanilla_blocks.INFESTED_DEEPSLATE {
         let at = Vec3 { x: f64(p.x) + 0.5, y: f64(p.y), z: f64(p.z) + 0.5 }
@@ -67,6 +103,7 @@ fn after_break(w: mut World, l: usize, p: Pos, s: u32, tool: Stack) {
         particles(w, l, particle("minecraft:poof"), at + Vec3 { x: 0.0, y: 0.15, z: 0.0 }, 20, Vec3 { x: 0.2, y: 0.15, z: 0.2 }, 0.02)
         return
     }
+    if not rewards { return }
     if b == vanilla_blocks.SPAWNER {
         let amount = 15 + w.random(15) + w.random(15)
         give_experience(mut w, l, p.center(), amount)

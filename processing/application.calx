@@ -52,7 +52,7 @@ fn apply_by_hand(w: mut World, u: Use) -> i32 {
 }
 
 fn award_for(w: World, player: u64, placed: u32) {
-    for (casing, name) in [(blocks.ANDESITE_CASING, "andesite_casing"), (blocks.BRASS_CASING, "brass_casing"), (blocks.COPPER_CASING, "copper_casing"), (blocks.RAILWAY_CASING, "train_casing")] {
+    for (casing, name) in [(blocks.ANDESITE_CASING, "andesite_casing"), (blocks.BRASS_CASING, "brass_casing"), (blocks.COPPER_CASING, "copper_casing"), (blocks.RAILWAY_CASING, "train_casing_00")] {
         if placed == casing { award_player(w, player, name) }
     }
 }

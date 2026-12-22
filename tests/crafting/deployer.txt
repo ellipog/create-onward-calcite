@@ -1,0 +1,88 @@
+# Deployers place, break, use and strike with what they're given, and apply it to what's on a depot.
+forceload add -16 -16 16 16
+tick 20
+difficulty peaceful
+join Steve
+gamemode survival Steve
+# Places a block two ahead of it, until there's one.
+setblock 1 -60 3 create:creative_motor[facing=west]
+setblock 0 -60 3 create:deployer[facing=south,axis_along_first=true]
+tick 5
+data get block 0 -60 3
+expect Speed: -16
+expect Reach: 1.25
+expect Mode: "use"
+give Steve minecraft:cobblestone 3
+use 0 -60 3 south 0.5 0.5 1
+tick 2
+data get entity Steve SelectedItem
+expect-not minecraft:cobblestone
+data get block 0 -60 3
+expect cobblestone
+expect count: 3
+tick 200
+execute if block 0 -60 5 minecraft:cobblestone
+expect passed
+data get block 0 -60 3
+expect count: 2
+# The wrench on its hand has it punch: with a pickaxe it takes the block and what it drops.
+use 0 -60 3 south 0.5 0.5 1
+tick 2
+data get entity Steve SelectedItem
+expect minecraft:cobblestone
+item replace entity Steve weapon.mainhand with minecraft:diamond_pickaxe
+use 0 -60 3 south 0.5 0.5 1
+item replace entity Steve weapon.mainhand with create:wrench
+use 0 -60 3 south 0.5 0.5 1
+tick 2
+data get block 0 -60 3
+expect Mode: "punch"
+expect minecraft:diamond_pickaxe
+tick 400
+execute if block 0 -60 5 minecraft:air
+expect passed
+data get block 0 -60 3
+expect minecraft:cobblestone
+expect "minecraft:damage": 1
+# Redstone stops it.
+setblock 0 -59 3 minecraft:redstone_block
+tick 2
+data get block 0 -60 3
+expect Powered: 1b
+setblock 0 -59 3 minecraft:air
+setblock 1 -60 3 minecraft:air
+setblock 0 -60 3 minecraft:air
+tick 5
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:diamond_pickaxe"}}]
+expect passed
+kill @e[type=item]
+# One facing down makes casings on a depot.
+setblock 1 -58 -2 create:creative_motor[facing=west]
+setblock 0 -58 -2 create:deployer[facing=down,axis_along_first=true]
+setblock 0 -60 -2 create:depot
+item replace entity Steve weapon.mainhand with create:andesite_alloy 4
+use 0 -58 -2 down 0.5 0 0.5
+tick 2
+data get block 0 -58 -2
+expect create:andesite_alloy
+expect count: 4
+item replace entity Steve weapon.mainhand with minecraft:stripped_oak_log 2
+use 0 -60 -2 up
+tick 400
+data get block 0 -60 -2
+expect create:andesite_casing
+expect-not minecraft:stripped_oak_log
+data get block 0 -58 -2
+expect count: 2
+# With sandpaper it polishes, and wears that.
+item replace entity Steve weapon.mainhand with minecraft:air
+use 0 -60 -2 up
+item replace entity Steve weapon.mainhand with create:sand_paper
+use 0 -58 -2 down 0.5 0 0.5
+item replace entity Steve weapon.mainhand with create:rose_quartz
+use 0 -60 -2 up
+tick 300
+data get block 0 -60 -2
+expect create:polished_rose_quartz
+data get block 0 -58 -2
+expect "minecraft:damage": 1

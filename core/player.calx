@@ -8,7 +8,7 @@ import core.entity.{IS_PLAYER, entity, handles, spawn_item}
 import core.level.{host, level_of}
 import core.nbt.{NIL, Nbt, Uuid}
 import core.pos.{Pos, Vec3}
-import core.stack.{damaged, enchantment, has_component, item_name, max_damage, pack, unpack}
+import core.stack.{damaged, enchantment, has_component, item_name, max_count, max_damage, pack, unpack}
 import core.text.{literal}
 import core.types.{EMPTY, Stack}
 import core.world.{MAIN_HAND, StandIn, World}
@@ -31,11 +31,43 @@ pub const OFFHAND_SLOT: u32 = 40
 
 pub fn is_stand_in(p: u64) -> bool { return p & STAND_IN != 0 }
 
-fn stand_in(p: u64) -> usize { return usize.wrap(p & ~STAND_IN) }
+/// Its place in `w.stand_ins`.
+pub fn stand_in(p: u64) -> usize { return usize.wrap(p & ~STAND_IN) }
 
 /// A new stand-in's handle: `FakePlayer`.
 pub fn new_stand_in(w: mut World, id: Uuid, l: usize, at: Vec3, yaw: f32, pitch: f32) -> u64 {
-    return STAND_IN | u64(w.stand_ins.add(StandIn { uuid: id, level: l, at: at, yaw: yaw, pitch: pitch, main: EMPTY, off: EMPTY, got: [] }))
+    w.next_id += 1
+    let number = -i32.wrap(w.next_id)
+    return STAND_IN | u64(w.stand_ins.add(StandIn { uuid: id, level: l, at: at, yaw: yaw, pitch: pitch, main: EMPTY, off: EMPTY, got: [], number: number }))
+}
+
+// `placeItemBackInInventory` of a stand-in: onto stacks like it, the one in hand first, then into the
+// first free slot, which is its hand while that's empty.
+fn stash(w: mut World, p: u64, s: Stack) {
+    let i = stand_in(p)
+    let most = max_count(w, s)
+    var left = s
+    let main = w.stand_ins.at[i].main
+    if main.stacks_with(left) and main.count < most {
+        let n = left.count.min(most - main.count)
+        w.stand_ins.at[i].main = main.more(n)
+        left = left.less(n)
+    }
+    let off = w.stand_ins.at[i].off
+    if off.stacks_with(left) and off.count < most {
+        let n = left.count.min(most - off.count)
+        w.stand_ins.at[i].off = off.more(n)
+        left = left.less(n)
+    }
+    for k in 0..w.stand_ins.at[i].got.len() {
+        let there = w.stand_ins.at[i].got[k]
+        if left.is_empty() or not there.stacks_with(left) or there.count >= most { continue }
+        let n = left.count.min(most - there.count)
+        w.stand_ins.at[i].got[k] = there.more(n)
+        left = left.less(n)
+    }
+    if left.is_empty() { return }
+    if w.stand_ins.at[i].main.is_empty() { w.stand_ins.at[i].main = left } else { w.stand_ins.at[i].got.push(left) }
 }
 
 pub fn drop_stand_in(w: mut World, p: u64) { w.stand_ins.give_back(stand_in(p)) }
@@ -198,7 +230,7 @@ pub fn use_up(w: mut World, p: u64, hand: i32, count: i32 = 1) {
 pub fn give(w: mut World, p: u64, s: Stack) {
     if p == 0 or s.is_empty() { return }
     if is_stand_in(p) {
-        w.stand_ins.at[stand_in(p)].got.push(s)
+        stash(mut w, p, s)
         return
     }
     if let err(e) = w.ctx.live_player_give(Player { raw: p }, pack(w, s), true) { w.failed("live_player_give", e) }
@@ -208,7 +240,7 @@ pub fn give(w: mut World, p: u64, s: Stack) {
 pub fn add(w: mut World, p: u64, s: Stack) -> Stack {
     if s.is_empty() { return EMPTY }
     if is_stand_in(p) {
-        w.stand_ins.at[stand_in(p)].got.push(s)
+        stash(mut w, p, s)
         return EMPTY
     }
     return match w.ctx.live_player_give(Player { raw: p }, pack(w, s), false) {

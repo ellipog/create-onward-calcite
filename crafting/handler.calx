@@ -1,0 +1,439 @@
+/// What a deployer does with what it holds, to what's in front of it: `DeployerHandler`. Who does it
+/// is a stand-in of `core.player`.
+module crafting.handler
+
+import calcite.{LIVE_ACT_KIND_ATTACK_ENTITY, LIVE_ACT_KIND_HIT_BLOCK, LIVE_ACT_KIND_PLACE_ONLY, LIVE_ACT_KIND_USE_ENTITY, LIVE_ACT_KIND_USE_ITEM, LIVE_ACT_KIND_USE_ITEM_ON, LIVE_CLIP_OUTLINE, LiveAct, LiveEntity, LiveEntityCall, SOUND_SOURCE_BLOCKS, SOUND_SOURCE_NEUTRAL}
+import core.breaking.{after_break, fluid_block, harvests, tool_on}
+import core.calls.{use_item_on, use_own_block}
+import core.effects.{break_effects, clip, destroy_progress, drops, game_event, level_event, loot, sound_at, sound_named, survives}
+import core.entity.{ITEMS, IS_PLAYER, OTHERS, SPECTATOR, bounds, entities_in, feet, is, item_of, kind, remove, set_item}
+import core.level.{UPDATE_ALL, be_at, host, remove_block, set_block, state}
+import core.nbt.{Nbt}
+import core.placing.{sounds_of}
+import core.player.{give, give_in_hand, hold, is_stand_in, level_with, stand_in, wear}
+import core.pos.{Aabb, Pos, UP, Vec3, nearest_direction, opposite}
+import core.recipes.{RECIPE_POLISHING, assemble, recipe_for}
+import core.sounds
+import core.stack.{block_in_tag, block_of_item, enchantment, full_component, in_tag, load_tag, pack, remainder, unpack_all}
+import core.state.{AIR, block_of, default_state, get, hardness, has, is_air, outline, placed_here, replaceable, with}
+import core.transported.{holds_transported}
+import core.types.{EMPTY, Stack}
+import core.world.{MAIN_HAND, PASS, Use, World, consumes}
+import crafting.buckets.{bucket_holds, is_bucket, use_bucket}
+import fluids.liquids.{liquid}
+import gen.entity_types
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+import std.bytes.{u32_le}
+
+/// Kinds of `live_act` the server is still to get: using a block and nothing after it, and having a
+/// player eat or drink a stack, `finishUsingItem`.
+const ACT_USE_BLOCK: u32 = 7
+const ACT_FEED: u32 = 8
+
+/// How far above its feet the server has the eyes of who acts. A deployer's are at its feet.
+const EYES: f64 = 1.62
+
+/// `AbstractContraptionEntity`.
+const CONTRAPTIONS: [u32; 4] = [entity_types.CONTRAPTION, entity_types.STATIONARY_CONTRAPTION, entity_types.CARRIAGE_CONTRAPTION, entity_types.GANTRY_CONTRAPTION]
+
+/// Double plants, whose lower half would drop them twice.
+const DOUBLE_PLANTS: [u32; 10] = [vanilla_blocks.TALL_GRASS, vanilla_blocks.LARGE_FERN, vanilla_blocks.SUNFLOWER, vanilla_blocks.LILAC, vanilla_blocks.ROSE_BUSH, vanilla_blocks.PEONY, vanilla_blocks.TALL_SEAGRASS, vanilla_blocks.SMALL_DRIPLEAF, vanilla_blocks.PITCHER_PLANT, vanilla_blocks.PITCHER_CROP]
+
+pub fn register(w: mut World) {
+    w.hooks.living_drops.push(take_drops)
+    w.hooks.server_tick.push(forget_struck)
+}
+
+/// `shouldActivate`: whether there's any use in trying. `facing` is -1 on a contraption.
+pub fn should_activate(w: World, s: Stack, l: usize, at: Pos, facing: i32) -> bool {
+    if s.is_empty() { return true }
+    let there = state(w, l, at)
+    let block = block_of_item(s.item)
+    if block != 0 and block == block_of(there) { return false }
+    if let id = bucket_holds(s) { if id != 0 and there == liquid(id) { return false } }
+    if facing != 0 { return true }
+    let be = be_at(w, l, at) else return true
+    return not holds_transported(w, be)
+}
+
+// What who holds it has in hand.
+fn main(w: World, p: u64) -> Stack { return w.stand_ins.at[stand_in(p)].main }
+
+// One thing the server's to do.
+struct Deed {
+    kind: u32
+    entity: u64 = 0
+    pos: Pos
+    side: i32 = 1
+    hit: Vec3
+}
+
+// Has the server do something with what's in hand, and takes what's left of that and what it brought.
+fn act(w: mut World, p: u64, d: Deed) -> bool {
+    let i = stand_in(p)
+    let who = w.stand_ins.at[i].copy()
+    // A deployer is in no level, so it isn't in the way of what it places: it stands back for that.
+    let places = d.kind == LIVE_ACT_KIND_PLACE_ONLY or d.kind == LIVE_ACT_KIND_USE_ITEM_ON or d.kind == ACT_USE_BLOCK
+    let at = if places { who.at + (who.at - d.pos.center()).normalized() * 2.0 } else { who.at }
+    let what = LiveAct {
+        owner_most: who.uuid.most,
+        owner_least: who.uuid.least,
+        entity: d.entity,
+        x: at.x,
+        y: at.y - (if d.kind == LIVE_ACT_KIND_USE_ITEM { EYES } else { 0.0 }),
+        z: at.z,
+        hit_x: d.hit.x,
+        hit_y: d.hit.y,
+        hit_z: d.hit.z,
+        yaw: who.yaw,
+        pitch: who.pitch,
+        block_x: d.pos.x,
+        block_y: d.pos.y,
+        block_z: d.pos.z,
+        kind: d.kind,
+        side: u32.wrap(d.side),
+    }
+    let given = pack(w, who.main)
+    let bytes = match w.ctx.live_act(host(w, who.level), what, given) {
+        ok(b) => b,
+        err(e) => {
+            w.failed("live_act", e)
+            return false
+        },
+    }
+    let all = unpack_all(mut w, bytes, 4)
+    if not all.is_empty() { w.stand_ins.at[i].main = all[0] }
+    for k in 1..all.len() { give(mut w, p, all[k]) }
+    return u32_le(bytes, 0) != 0
+}
+
+// What lies in a box, to tell what's dropped there: `CAPTURED_BLOCK_DROPS` and `CAPTURE_DROPS`.
+fn lying(w: World, l: usize, box: Aabb, what: u32 = ITEMS) -> Set<u64> {
+    var out = Set<u64>()
+    for e in entities_in(w, l, box, what) { out.insert(e.entity) }
+    return out
+}
+
+// Takes up what came to lie there since.
+fn gather(w: mut World, p: u64, l: usize, box: Aabb, before: Set<u64>) {
+    for e in entities_in(w, l, box, ITEMS) {
+        if before.contains(e.entity) { continue }
+        let s = item_of(mut w, e.entity)
+        remove(w, e.entity)
+        give(mut w, p, s)
+    }
+}
+
+/// `activate`: `from` is the middle of the deployer, `ahead` the way it points, `at` the block it
+/// works on, two blocks away.
+pub fn activate(w: mut World, p: u64, from: Vec3, at: Pos, ahead: Vec3, punch: bool) {
+    let origin = from + ahead * (1.5 + 0.015625)
+    w.stand_ins.at[stand_in(p)].at = origin
+    let l = level_with(mut w, p)
+    let mine = main(w, p)
+    if punch and not mine.is_empty() and in_tag(mut w, mine.item, "minecraft:spears") {
+        let reach = Aabb.new(f64(at.x), f64(at.y), f64(at.z), f64(at.x) + ahead.x + 1.0, f64(at.y) + ahead.y + 1.0, f64(at.z) + ahead.z + 1.0)
+        let there = entities_in(w, l, reach).filter(|e| not CONTRAPTIONS.contains(kind(e)) and not is(e, SPECTATOR))
+        for e in there { strike(mut w, p, l, e) }
+        if not there.is_empty() { return }
+    } else {
+        let there = entities_in(w, l, Aabb.block(at)).filter(|e| not CONTRAPTIONS.contains(kind(e)))
+        if not there.is_empty() {
+            let e = there[usize.wrap(w.random(i32.wrap(there.len())))]
+            if punch {
+                strike(mut w, p, l, e)
+                return
+            }
+            if use_entity(mut w, p, l, e, at) { return }
+        }
+    }
+    let to = from + ahead * (2.5 - 0.015625)
+    let met = clip(w, l, origin, to, LIVE_CLIP_OUTLINE)
+    let hit = Vec3 { x: met.x, y: met.y, z: met.z }
+    let side = if met.hit != 0 { i32.wrap(met.side) } else { nearest_direction(origin - to) }
+    let (yaw, pitch) = (w.stand_ins.at[stand_in(p)].yaw, w.stand_ins.at[stand_in(p)].pitch)
+    let u = Use { player: p, hand: MAIN_HAND, stack: main(w, p), level: l, pos: at, state: state(w, l, at), face: side, hit: hit, inside: met.inside != 0, yaw: yaw, pitch: pitch }
+    if punch { punch_block(mut w, u) } else { use_ahead(mut w, u, from, ahead) }
+}
+
+// Entities
+
+// `attack`, with what it drops taken up.
+fn strike(w: mut World, p: u64, l: usize, e: LiveEntity) {
+    for f in w.hooks.attack_entity.copy() { if f(mut w, p, e.entity) { return } }
+    let s = main(w, p)
+    if not s.is_empty() {
+        if let f = w.items[usize(s.item)].attack { if f(mut w, p, e.entity) { return } }
+    }
+    let box = bounds(e).grown(1.0)
+    let before = lying(w, l, box)
+    let orbs = lying(w, l, box, OTHERS)
+    w.crafting.struck.insert(e.entity, p)
+    _ = act(mut w, p, Deed { kind: LIVE_ACT_KIND_ATTACK_ENTITY, entity: e.entity, pos: feet(e).block(), hit: feet(e) })
+    gather(mut w, p, l, box, before)
+    // `onDropExperience`: those a deployer kills give none.
+    for o in entities_in(w, l, box, OTHERS) { if kind(o) == entity_types.EXPERIENCE_ORB and not orbs.contains(o.entity) { remove(w, o.entity) } }
+}
+
+// `dropAllDeathLoot` of something a deployer killed: it goes to the deployer.
+fn take_drops(w: mut World, c: LiveEntityCall, _damage: String, all: List<Stack>) -> List<Stack>? {
+    let p = w.crafting.struck.get(c.entity) else return none
+    _ = w.crafting.struck.remove(c.entity)
+    if not is_stand_in(p) { return none }
+    for s in all { give(mut w, p, s) }
+    return some([])
+}
+
+fn forget_struck(w: mut World) { if not w.crafting.struck.is_empty() { w.crafting.struck.clear() } }
+
+// `interactOn`, and feeding players.
+fn use_entity(w: mut World, p: u64, l: usize, e: LiveEntity, at: Pos) -> bool {
+    let box = bounds(e).grown(1.0)
+    let before = lying(w, l, box)
+    let done = interact(mut w, p, e, at)
+    if done {
+        gather(mut w, p, l, box, before)
+        return true
+    }
+    let s = main(w, p)
+    if s.is_empty() or not is(e, IS_PLAYER) { return false }
+    let food = full_component(mut w, s, "minecraft:food") != none
+    if not food and not in_tag(mut w, s.item, "create:deployable_drink") { return false }
+    if not act(mut w, p, Deed { kind: ACT_FEED, entity: e.entity, pos: at, hit: feet(e) }) { return false }
+    w.stand_ins.at[stand_in(p)].shown = s
+    return true
+}
+
+fn interact(w: mut World, p: u64, e: LiveEntity, at: Pos) -> bool {
+    for f in w.hooks.use_entity.copy() { if f(mut w, p, MAIN_HAND, e.entity) != PASS { return true } }
+    let mine = w.entities[usize(kind(e))].interact
+    if let f = mine { if consumes(f(mut w, p, MAIN_HAND, e.entity, at.corner())) { return true } }
+    let s = main(w, p)
+    if not s.is_empty() {
+        if let f = w.items[usize(s.item)].use_entity { if consumes(f(mut w, p, MAIN_HAND, e.entity)) { return true } }
+    }
+    return mine == none and act(mut w, p, Deed { kind: LIVE_ACT_KIND_USE_ENTITY, entity: e.entity, pos: at, hit: at.corner() })
+}
+
+// Punching a block
+
+fn punch_block(w: mut World, u: Use) {
+    let (p, l, at) = (u.player, u.level, u.pos)
+    let i = stand_in(p)
+    if outline(u.state).is_empty() {
+        w.stand_ins.at[i].breaking = none
+        return
+    }
+    for f in w.hooks.attack_block.copy() { if f(mut w, u) { return } }
+    let beside = at.to(u.face)
+    if block_of(state(w, l, beside)) == vanilla_blocks.FIRE {
+        level_event(w, l, beside, 1009)
+        _ = remove_block(mut w, l, beside)
+        return
+    }
+    if let f = w.blocks[usize(block_of(u.state))].attack { f(mut w, l, at, u.state, p) } else if not placed_here(block_of(u.state)) {
+        _ = act(mut w, p, Deed { kind: LIVE_ACT_KIND_HIT_BLOCK, pos: at, side: u.face, hit: u.hit })
+    }
+    if u.stack.is_empty() { return }
+    let was = if let b = w.stand_ins.at[i].breaking { b.1 } else { 0.0f32 }
+    let now = was + destroy_pace(mut w, u.stack, u.state) * 16.0
+    let set = sounds_of(mut w, block_of(u.state))
+    if not w.sound_sets[set].hits.is_empty() { sound_named(w, l, at.center(), w.sound_sets[set].hits, SOUND_SOURCE_NEUTRAL, 0.25, 1.0) }
+    let number = w.stand_ins.at[i].number
+    if now >= 1.0 {
+        harvest(mut w, p, l, at)
+        destroy_progress(w, l, number, at, -1)
+        w.stand_ins.at[i].breaking = none
+        return
+    }
+    if now <= 0.0 {
+        w.stand_ins.at[i].breaking = none
+        return
+    }
+    if i32.saturate(was * 10.0) != i32.saturate(now * 10.0) { destroy_progress(w, l, number, at, i32.saturate(now * 10.0)) }
+    w.stand_ins.at[i].breaking = some((at, now))
+}
+
+// `getDestroyProgress`: one tick's worth, by someone who isn't on the ground.
+fn destroy_pace(w: mut World, tool: Stack, s: u32) -> f32 {
+    let hard = hardness(s)
+    if hard == -1.0 { return 0.0 }
+    let (each, _) = tool_on(mut w, tool, s)
+    var pace = each
+    let level = enchantment(w, tool, "minecraft:efficiency")
+    if pace > 1.0 and level > 0 { pace += f32.nearest(level * level + 1) }
+    let right = harvests(mut w, tool, s)
+    return pace / 5.0 / hard / (if right { 30.0 } else { 100.0 })
+}
+
+/// `tryHarvestBlock`: breaks a block and takes up what it drops.
+fn harvest(w: mut World, p: u64, l: usize, at: Pos) {
+    let s = state(w, l, at)
+    let looks = if let f = w.links.copycat_material { f(w, l, at) } else { AIR }
+    let tool = main(w, p)
+    let right = harvests(mut w, tool, if is_air(looks) { s } else { looks })
+    if hardness(s) != 0.0 {
+        if let t = full_component(mut w, tool, "minecraft:tool") { wear(mut w, p, MAIN_HAND, Nbt.of(t).i32("damage_per_block", 1)) }
+    }
+    let tool_left = main(w, p)
+    let row = usize(block_of(s))
+    let above = state(w, l, at.above())
+    var out = List<Stack>()
+    if DOUBLE_PLANTS.contains(block_of(s)) and get(s, props.HALF) == props.HALF_LOWER and block_of(above) == block_of(s) and get(above, props.HALF) == props.HALF_UPPER {
+        _ = set_block(mut w, l, at, AIR, 35)
+        _ = set_block(mut w, l, at.above(), AIR, 35)
+        if right { out = drops(mut w, l, at, s, tool_left) }
+    } else {
+        if let f = w.blocks[row].stays { if f(mut w, l, at, s, p) { return } }
+        if let f = w.blocks[row].before_break { f(mut w, l, at, s, p) }
+        break_effects(w, l, at, s)
+        game_event(w, l, at.center(), "minecraft:block_destroy")
+        // What it drops can be up to its block entity, so it's worked out while that's there.
+        if right { out = drops(mut w, l, at, s, tool_left) }
+        if not set_block(mut w, l, at, fluid_block(s), UPDATE_ALL) { return }
+    }
+    if not right { return }
+    for one in out { give(mut w, p, one) }
+    after_break(mut w, l, at, s, tool_left, false)
+}
+
+// Using what's in hand
+
+fn use_ahead(w: mut World, u: Use, from: Vec3, ahead: Vec3) {
+    let (p, l, at) = (u.player, u.level, u.pos)
+    let free = replaceable(u.state)
+    if not outline(u.state).is_empty() {
+        for f in w.hooks.use_block.copy() { if f(mut w, u) != PASS { return } }
+    }
+    let s = u.stack
+    let block = if s.is_empty() { 0u32 } else { block_of_item(s.item) }
+    let ours = not s.is_empty() and (w.items[usize(s.item)].use_on != none or (block != 0 and (placed_here(block) or w.blocks[usize(block)].placement != none)))
+    let lights = s.is(vanilla_items.FLINT_AND_STEEL)
+    var first = false
+    for f in w.hooks.item_first.copy() { if f(mut w, u) {
+        first = true
+        break
+    } }
+    // The server uses the item too, once the block did nothing.
+    let both = not s.is_empty() and block == 0 and not ours
+    let row = usize(block_of(u.state))
+    let own_block = w.blocks[row].use_item != none or w.blocks[row].use_empty != none
+    var item_used = false
+    if not first {
+        let box = Aabb.block(at).grown(0.25)
+        let before = lying(w, l, box)
+        var done = false
+        if own_block { done = consumes(use_own_block(mut w, u)) } else if is_ripe(u.state, s) {
+            take_honey(mut w, u)
+            return
+        } else if not free and not placed_here(block_of(u.state)) {
+            // Fire goes on top where it can't be on the side that was hit.
+            let side = if lights and not burns_at(w, l, at) { UP } else { u.face }
+            let how = if both or s.is_empty() { LIVE_ACT_KIND_USE_ITEM_ON } else { ACT_USE_BLOCK }
+            done = act(mut w, p, Deed { kind: how, pos: at, side: side, hit: u.hit })
+            item_used = both
+        }
+        if done {
+            gather(mut w, p, l, box, before)
+            return
+        }
+    }
+    if s.is_empty() { return }
+    if s.item == items.CART_ASSEMBLER and free { return }
+    if not item_used and use_on(mut w, u, block, ours, free) {
+        if block != 0 and (block_in_tag(mut w, block, "minecraft:rails") or in_tag(mut w, s.item, "create:tracks")) { w.stand_ins.at[stand_in(p)].laid_tracks = true }
+        return
+    }
+    if s.item == vanilla_items.ENDER_PEARL or in_tag(mut w, s.item, "create:deployable_drink") { return }
+    if is_bucket(s) {
+        use_bucket(mut w, u, from, ahead)
+        return
+    }
+    if in_tag(mut w, s.item, "create:sandpaper") {
+        polish(mut w, u, from, ahead)
+        return
+    }
+    if let f = w.items[usize(s.item)].use {
+        _ = f(mut w, p, MAIN_HAND)
+        return
+    }
+    _ = act(mut w, p, Deed { kind: LIVE_ACT_KIND_USE_ITEM, pos: at, side: u.face, hit: u.hit })
+    finish_using(mut w, p, s)
+}
+
+// `useOn`: places a block where the one ahead can be replaced, or uses an item on that.
+fn use_on(w: mut World, u: Use, block: u32, ours: bool, free: bool) -> bool {
+    if block != 0 and not free { return false }
+    if ours { return consumes(use_item_on(mut w, u)) }
+    var d = Deed { kind: LIVE_ACT_KIND_PLACE_ONLY, pos: u.pos, side: u.face, hit: u.hit }
+    if u.stack.is(vanilla_items.FLINT_AND_STEEL) {
+        if not burns_at(w, u.level, u.pos) { d.side = UP }
+        if is_air(u.state) { d.pos = u.pos.to(opposite(u.face)) }
+    }
+    return act(mut w, u.player, d)
+}
+
+// `BaseFireBlock.canBePlacedAt`.
+fn burns_at(w: World, l: usize, p: Pos) -> bool { return is_air(state(w, l, p)) and survives(w, l, p, default_state(vanilla_blocks.FIRE)) }
+
+/// A hive that's full of honey, with something in hand to take it. `BeehiveBlockMixin`: its bees
+/// don't mind a deployer, so they stay in.
+fn is_ripe(there: u32, s: Stack) -> bool { return has(there, props.HONEY_LEVEL) and get(there, props.HONEY_LEVEL) >= 5 and (s.is(vanilla_items.SHEARS) or s.is(vanilla_items.GLASS_BOTTLE)) }
+
+// `BeehiveBlock.useItemOn`.
+fn take_honey(w: mut World, u: Use) {
+    let (p, l) = (u.player, u.level)
+    let me = w.stand_ins.at[stand_in(p)].at
+    if u.stack.is(vanilla_items.SHEARS) {
+        for one in loot(mut w, l, "minecraft:harvest/beehive", u.pos.center(), u.stack) { give(mut w, p, one) }
+        sound_named(w, l, me, "minecraft:block.beehive.shear", SOUND_SOURCE_BLOCKS)
+        wear(mut w, p, MAIN_HAND)
+        game_event(w, l, u.pos.center(), "minecraft:shear")
+    } else {
+        hold(mut w, p, MAIN_HAND, u.stack.less(1))
+        sound_named(w, l, me, "minecraft:item.bottle.fill", SOUND_SOURCE_BLOCKS)
+        give_in_hand(mut w, p, MAIN_HAND, Stack.new(vanilla_items.HONEY_BOTTLE))
+        game_event(w, l, u.pos.center(), "minecraft:fluid_pickup")
+    }
+    _ = set_block(mut w, l, u.pos, with(u.state, props.HONEY_LEVEL, 0), UPDATE_ALL)
+}
+
+// `finishUsingItem` of what it began to use. It never eats and nothing has an effect on it.
+fn finish_using(w: mut World, p: u64, before: Stack) {
+    let s = main(w, p)
+    if s != before or full_component(mut w, s, "minecraft:consumable") == none or full_component(mut w, s, "minecraft:food") != none { return }
+    let left = if let t = full_component(mut w, s, "minecraft:use_remainder") { load_tag(mut w, t) } else { EMPTY }
+    hold(mut w, p, MAIN_HAND, s.less(1))
+    if not left.is_empty() { give_in_hand(mut w, p, MAIN_HAND, left) }
+}
+
+// `SandPaperItem.use` and all it comes to at once: something that lies there is polished.
+fn polish(w: mut World, u: Use, from: Vec3, ahead: Vec3) {
+    let (p, l) = (u.player, u.level)
+    let me = w.stand_ins.at[stand_in(p)].at
+    let met = clip(w, l, me, from + ahead * 2.5, LIVE_CLIP_OUTLINE)
+    let end = Vec3 { x: met.x, y: met.y, z: met.z }
+    for e in entities_in(w, l, Aabb { min: end, max: end }.grown(1.0), ITEMS) {
+        if feet(e).distance(me) > 3.0 { continue }
+        let s = item_of(mut w, e.entity)
+        let r = recipe_for(w, RECIPE_POLISHING, s) else continue
+        if s.count == 1 { remove(w, e.entity) } else { set_item(w, e.entity, s.less(1)) }
+        w.stand_ins.at[stand_in(p)].shown = s.of_count(1)
+        sound_at(w, l, from.block(), sounds.SANDING_SHORT, 0.25, 1.0)
+        for one in assemble(mut w, r, s.of_count(1)) { give(mut w, p, one) }
+        give(mut w, p, remainder(s))
+        wear(mut w, p, MAIN_HAND)
+        return
+    }
+}
+
+/// Takes away the cracks it made in what it was breaking.
+pub fn stop_breaking(w: mut World, p: u64) {
+    let i = stand_in(p)
+    let (at, _) = w.stand_ins.at[i].breaking else return
+    destroy_progress(w, w.stand_ins.at[i].level, w.stand_ins.at[i].number, at, -1)
+    w.stand_ins.at[i].breaking = none
+}

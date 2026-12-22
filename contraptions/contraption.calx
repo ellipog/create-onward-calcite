@@ -7,12 +7,13 @@ import contraptions.storage.{clear_store, mount, new_store, read_store, store_of
 import contraptions.traits.{BUTTON, CONTROLS, STEP_PLATE, has_trait}
 import core.level.{be_at, behaviour, place_of, saved, schedule, state, write, write_safe}
 import core.nbt.{Nbt, Uuid, box_of, box_tag}
+import core.player.{drop_stand_in}
 import core.pos.{Aabb, Pos, Vec3, X, Y, Z}
 import core.stack.{load_all, save_all}
 import core.state.{block_of, collision, copied, state_tag, tag_state, with_flag}
 import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_MULTI, Be}
 import core.world.{VIRTUAL, Virtual, World}
-import data.contraptions.{Actor, CONTRAPTION_NAMES, Captured, Con, Contraption}
+import data.contraptions.{Actor, CONTRAPTION_NAMES, Captured, Con, Contraption, Extra}
 import gen.blocks
 import gen.ids
 import gen.props
@@ -57,6 +58,7 @@ pub fn free_contraption(w: mut World, c: Con) {
     w.virtuals.at[level].blocks.clear()
     w.virtuals.at[level].data.clear()
     w.virtuals.give_back(level)
+    for a in w.contraptions.all[c].actors.copy() { if let Extra.Player(p) = a.extra { drop_stand_in(mut w, p) } }
     clear_store(mut w, store)
     w.contraptions.stores.give_back(store)
     _ = w.contraptions.all.remove(c)

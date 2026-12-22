@@ -3,7 +3,7 @@
 /// `core` reaches code it can't import.
 module core.world
 
-import calcite.{AbiError, LOG_LEVEL_ERROR, LiveCtx, LiveEntity, STATUS_NOT_FOUND}
+import calcite.{AbiError, LOG_LEVEL_ERROR, LiveCtx, LiveEntity, LiveEntityCall, STATUS_NOT_FOUND}
 import core.config.{Config}
 import core.nbt.{Nbt, Uuid}
 import core.pos.{Pos, Vec3}
@@ -909,8 +909,16 @@ pub struct StandIn {
     pub off: Stack
     pub sneaking: bool = false
     pub creative: bool = false
-    /// What would have gone into its inventory.
+    /// What's in its inventory beside those.
     pub got: List<Stack>
+    /// `getId`: whose cracks they are in a block it's breaking.
+    pub number: i32 = 0
+    /// `DeployerPlayer`: the block it's breaking and how far it is, what clients are shown it used up,
+    /// whether it laid tracks, and whether it's on a contraption in a cart.
+    pub breaking: (Pos, f32)? = none
+    pub shown: Stack = EMPTY
+    pub laid_tracks: bool = false
+    pub on_cart: bool = false
 }
 
 /// `ServerScrollValueBehaviour`: a number set on the block's side.
@@ -1078,6 +1086,9 @@ pub struct Links {
     /// `GenericItemEmptying.emptyItem` with `simulate`: the fluid one of a stack holds, and what's
     /// left of its item.
     pub empty_item: (fn(mut World, Stack) -> (Fluid, Stack))? = none
+    /// `activateAsSchematicPrinter`: has a deployer on a contraption print the block of the schematic
+    /// for this place. True where that put down rails or tracks.
+    pub print_schematic: (fn(mut World, Con, Pos, Stack) -> bool)? = none
     /// `FluidHelper.tryEmptyItemIntoBE` and `tryFillItemFromBE`: player, hand, what's in it, the block
     /// entity. And `GenericItemFilling.canItemBeFilled` of a stack.
     pub empty_into: (fn(mut World, u64, i32, Stack, Be) -> bool)? = none
@@ -1186,6 +1197,9 @@ pub struct Hooks {
     /// `Projectile.onHit` of a block, before what the server does: level, the projectile, where it hit,
     /// the block, its side. True where it's used up.
     pub projectile_hit: List<fn(mut World, usize, u64, Vec3, Pos, i32) -> bool>
+    /// A mob died: who and who's behind it, the damage type's ID, what it drops. Gives what it drops
+    /// in place of that, or none to leave it.
+    pub living_drops: List<fn(mut World, LiveEntityCall, String, List<Stack>) -> List<Stack>?>
 }
 
 pub struct World {
@@ -1302,7 +1316,7 @@ impl World {
             menus: [],
             open_counts: Slab.new(),
             behaviours: [],
-            hooks: Hooks { use_block: [], attack_block: [], item_first: [], block_first: [], item_placed: [], wrenched_up: [], use_item: [], use_entity: [], attack_entity: [], mined: [], player_hit: [], level_tick: [], server_tick: [], started: [], saved: [], reloaded: [], recipes: [], joined: [], left: [], projectile_hit: [] },
+            hooks: Hooks { use_block: [], attack_block: [], item_first: [], block_first: [], item_placed: [], wrenched_up: [], use_item: [], use_entity: [], attack_entity: [], mined: [], player_hit: [], level_tick: [], server_tick: [], started: [], saved: [], reloaded: [], recipes: [], joined: [], left: [], projectile_hit: [], living_drops: [] },
             movements: [],
             interactions: [],
             contraption_kinds: [],

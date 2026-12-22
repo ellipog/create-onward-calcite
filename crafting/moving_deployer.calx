@@ -1,0 +1,207 @@
+/// Deployers on contraptions: `DeployerMovementBehaviour` and `DeployerMovingInteraction`.
+module crafting.moving_deployer
+
+import contraptions.actors.{collect, data_of, filter_of, set_data}
+import contraptions.contraption.{actor_at}
+import contraptions.mover.{first_yaw, turn, yaw_of}
+import contraptions.storage.{all_items, store_of}
+import core.awards.{award_player}
+import core.inventory.{extract}
+import core.nbt.{Nbt}
+import core.player.{drop_stand_in, held, hold, level_with, new_stand_in, players, stand_in, uuid}
+import core.pos.{Pos, SOUTH, Vec3, Y}
+import core.stack.{load_tag, save_tag}
+import core.state.{get}
+import core.types.{EMPTY, Stack}
+import core.world.{InteractionClass, MAIN_HAND, MovementClass, Pick, World}
+import crafting.deployer.{NOBODY, load_player, save_player}
+import crafting.handler.{activate, should_activate, stop_breaking}
+import data.contraptions.{CARRIAGE, Con, Extra, MOUNTED, Mover, ON_TRACK, ORIENTED}
+import gen.blocks
+import gen.items
+import gen.props
+import items.filters.{lets}
+import std.math.{acos}
+
+pub fn register(w: mut World) {
+    w.movements[usize(blocks.DEPLOYER)] = MovementClass {
+        known: true,
+        reach: some(reach),
+        visit: some(visit),
+        tick: some(tick),
+        unstall: some(unstall),
+        stop: some(stop),
+        write: some(write),
+    }
+    w.interactions[usize(blocks.DEPLOYER)] = InteractionClass { known: true, used: some(used) }
+}
+
+fn reach(w: mut World, c: Con, i: usize) -> Vec3 {
+    w.same()
+    return Vec3.unit(get(w.contraptions.all[c].actors[i].state, props.FACING)) * 2.0
+}
+
+/// `getPlayer`: its stand-in, made of the block entity's data the first time.
+fn who_acts(w: mut World, c: Con, i: usize, held_too: bool = true) -> u64 {
+    if let Extra.Player(p) = w.contraptions.all[c].actors[i].extra { return p }
+    var n = data_of(w, c, i)
+    let owner = n.find_uuid("Owner") ?? NOBODY
+    let world = w.contraptions.all[c].world
+    let p = new_stand_in(mut w, owner, world, Vec3.zero(), 0.0, 0.0)
+    w.stand_ins.at[stand_in(p)].on_cart = w.contraptions.all[c].kind == MOUNTED
+    load_player(mut w, p, n.compound("Inventory"))
+    if held_too {
+        if let t = w.contraptions.all[c].actors[i].data.get("HeldItem") {
+            let s = load_tag(mut w, t.copy())
+            hold(mut w, p, MAIN_HAND, s)
+        }
+    }
+    n.remove("Inventory")
+    let there = w.contraptions.all[c].actors[i].pos
+    set_data(mut w, c, there, n)
+    w.contraptions.all[c].actors[i].extra = Extra.Player(p)
+    return p
+}
+
+fn punches(n: Nbt) -> bool { return n.text("Mode") != "use" }
+
+fn visit(w: mut World, c: Con, i: usize, at: Pos) {
+    let p = who_acts(mut w, c, i)
+    grab(mut w, c, i, p)
+    let punch = punches(data_of(w, c, i))
+    let s = w.stand_ins.at[stand_in(p)].main
+    if not punch and not should_activate(w, s, w.contraptions.all[c].world, at, -1) { return }
+    act(mut w, c, i, at, p, punch)
+    award_tracks(mut w, c, i, p)
+    dispose(mut w, c, i, p)
+    w.contraptions.all[c].actors[i].stall = w.stand_ins.at[stand_in(p)].breaking != none
+}
+
+// `activate`.
+fn act(w: mut World, c: Con, i: usize, at: Pos, p: u64, punch: bool) {
+    let me = stand_in(p)
+    w.stand_ins.at[me].laid_tracks = false
+    let filter = filter_of(mut w, c, i)
+    if filter.is(items.SCHEMATIC) {
+        if let f = w.links.print_schematic { if f(mut w, c, at, filter) { w.stand_ins.at[me].laid_tracks = true } }
+        return
+    }
+    let m = w.contraptions.all[c].mover else return
+    let from = w.contraptions.all[c].actors[i].position else return
+    var ahead = turn(w, m, Vec3.unit(get(w.contraptions.all[c].actors[i].state, props.FACING)))
+    let mid = from - ahead * 2.0
+    let pitch = f32.nearest(acos(ahead.y) / 3.141592653589793 * 180.0) - 90.0
+    if pitch.abs() > 89.0 {
+        var to = Vec3.unit(SOUTH)
+        let class = w.contraptions.movers[m].class
+        if class == ORIENTED or class == ON_TRACK { to = to.rotated(f64(first_yaw(w.contraptions.movers[m])), Y) }
+        if class == ON_TRACK { to = to.rotated(90.0, Y) }
+        ahead = turn(w, m, to)
+    }
+    w.stand_ins.at[me].yaw = yaw_of(ahead)
+    w.stand_ins.at[me].pitch = pitch
+    activate(mut w, p, mid, at, ahead, punch)
+}
+
+// `checkForTrackPlacementAdvancement`.
+fn award_tracks(w: mut World, c: Con, i: usize, p: u64) {
+    let kind = w.contraptions.all[c].kind
+    if (kind != MOUNTED and kind != CARRIAGE) or not w.stand_ins.at[stand_in(p)].laid_tracks { return }
+    let owner = data_of(w, c, i).find_uuid("Owner") else return
+    let world = w.contraptions.all[c].world
+    for who in players(w) { if uuid(w, who) == owner and level_with(mut w, who) == world { award_player(w, who, "self_deploying") } }
+}
+
+fn tick(w: mut World, c: Con, i: usize) {
+    if not w.contraptions.all[c].actors[i].stall { return }
+    let p = who_acts(mut w, c, i)
+    if let (at, _) = w.stand_ins.at[stand_in(p)].breaking {
+        let waited = w.contraptions.all[c].actors[i].data.i32("Timer")
+        if waited < 20 {
+            w.contraptions.all[c].actors[i].data.put_i32("Timer", waited + 1)
+            return
+        }
+        w.contraptions.all[c].actors[i].data.remove("Timer")
+        let punch = punches(data_of(w, c, i))
+        act(mut w, c, i, at, p, punch)
+        dispose(mut w, c, i, p)
+    }
+    w.contraptions.all[c].actors[i].stall = w.stand_ins.at[stand_in(p)].breaking != none
+}
+
+fn unstall(w: mut World, c: Con, i: usize) {
+    w.contraptions.all[c].actors[i].stall = false
+    let p = who_acts(mut w, c, i)
+    stop_breaking(mut w, p)
+}
+
+fn stop(w: mut World, c: Con, i: usize) {
+    unstall(mut w, c, i)
+    let p = who_acts(mut w, c, i)
+    var n = data_of(w, c, i)
+    n.put_compound("Inventory", save_player(w, p))
+    let there = w.contraptions.all[c].actors[i].pos
+    set_data(mut w, c, there, n)
+    drop_stand_in(mut w, p)
+    w.contraptions.all[c].actors[i].extra = Extra.Nothing
+}
+
+// `tryGrabbingItem`.
+fn grab(w: mut World, c: Con, i: usize, p: u64) {
+    if not w.stand_ins.at[stand_in(p)].main.is_empty() { return }
+    let filter = filter_of(mut w, c, i)
+    if filter.is(items.SCHEMATIC) { return }
+    let store = store_of(w, c)
+    let from = all_items(mut w, store)
+    let s = extract(mut w, from, 1, Pick.Filter(filter))
+    hold(mut w, p, MAIN_HAND, s)
+}
+
+// `tryDisposeOfExcess`.
+fn dispose(w: mut World, c: Con, i: usize, p: u64) {
+    let me = stand_in(p)
+    let filter = filter_of(mut w, c, i)
+    let s = w.stand_ins.at[me].main
+    if not s.is_empty() and not lets(mut w, filter, s) {
+        collect(mut w, c, i, s)
+        w.stand_ins.at[me].main = EMPTY
+    }
+    var rest: List<Stack> = w.stand_ins.at[me].got.copy()
+    rest.push(w.stand_ins.at[me].off)
+    w.stand_ins.at[me].got = []
+    w.stand_ins.at[me].off = EMPTY
+    for one in rest { if not one.is_empty() { collect(mut w, c, i, one) } }
+}
+
+fn write(w: mut World, c: Con, i: usize) {
+    let p = who_acts(mut w, c, i)
+    let s = w.stand_ins.at[stand_in(p)].main
+    if s.is_empty() { return }
+    let t = save_tag(w, s)
+    w.contraptions.all[c].actors[i].data.put("HeldItem", t)
+}
+
+// `handlePlayerInteraction`: the wrench has it use or punch, and anything else is swapped.
+fn used(w: mut World, player: u64, hand: i32, at: Pos, mover: Mover) -> bool {
+    let c = w.contraptions.movers[mover].con else return false
+    let i = actor_at(w, c, at) else return false
+    let s = held(mut w, player, hand)
+    if s.is(items.WRENCH) {
+        var n = data_of(w, c, i)
+        let next = String(if punches(n) { "use" } else { "punch" })
+        n.put_text("Mode", next)
+        set_data(mut w, c, at, n)
+        return true
+    }
+    let p = who_acts(mut w, c, i, false)
+    let mine = w.stand_ins.at[stand_in(p)].main
+    hold(mut w, player, hand, mine)
+    hold(mut w, p, MAIN_HAND, s)
+    if s.is_empty() { return true }
+    let t = save_tag(w, s)
+    var n = data_of(w, c, i)
+    n.put("HeldItem", t.copy())
+    set_data(mut w, c, at, n)
+    w.contraptions.all[c].actors[i].data.put("HeldItem", t)
+    return true
+}

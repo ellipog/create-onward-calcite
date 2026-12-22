@@ -1,0 +1,60 @@
+# Deployers use buckets, bump fists, strike mobs and take what they drop, and polish what lies there.
+forceload add -16 -16 16 16
+tick 20
+difficulty peaceful
+join Steve
+setblock 1 -60 3 create:creative_motor[facing=west]
+setblock 0 -60 3 create:deployer[facing=south,axis_along_first=true]
+tick 5
+item replace entity Steve weapon.mainhand with minecraft:water_bucket
+use 0 -60 3 south 0.5 0.5 1
+tick 200
+execute if block 0 -60 5 minecraft:water
+expect passed
+data get block 0 -60 3
+expect minecraft:bucket
+# With an empty bucket it takes it back.
+tick 80
+execute if block 0 -60 5 minecraft:water
+expect failed
+setblock 0 -60 5 minecraft:air
+item replace entity Steve weapon.mainhand with minecraft:diamond_sword
+use 0 -60 3 south 0.5 0.5 1
+item replace entity Steve weapon.mainhand with create:wrench
+use 0 -60 3 south 0.5 0.5 1
+tick 2
+data get block 0 -60 3
+expect Mode: "punch"
+expect minecraft:diamond_sword
+summon chicken 0.5 -60 5.5 {NoAI:1b,Tags:["prey"]}
+tick 100
+data get entity @e[tag=prey,limit=1] Health
+tick 500
+execute if entity @e[tag=prey]
+expect failed
+data get block 0 -60 3
+expect minecraft:chicken
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:chicken"}}]
+expect failed
+execute if entity @e[type=experience_orb]
+expect failed
+setblock 1 -60 3 minecraft:air
+setblock 0 -60 3 minecraft:air
+kill @e[type=item]
+# Two that punch, face to face, with nothing between them.
+setblock -5 -60 -1 create:deployer[facing=north,axis_along_first=true]
+setblock -5 -60 -3 create:deployer[facing=south,axis_along_first=true]
+item replace entity Steve weapon.mainhand with create:wrench
+use -5 -60 -1 north 0.5 0.5 0
+use -5 -60 -3 south 0.5 0.5 1
+tick 2
+setblock -4 -60 -1 create:creative_motor[facing=west]
+setblock -4 -60 -3 create:creative_motor[facing=west]
+tick 5
+data get block -5 -60 -1
+expect Mode: "punch"
+expect Fistbump: 1b
+expect Reach: 0.0
+tick 60
+data get block -5 -60 -3
+expect Fistbump: 0b

@@ -1,0 +1,577 @@
+/// The deployer: `DeployerBlock`, `DeployerBlockEntity`, `DeployerItemHandler` and
+/// `BeltDeployerCallbacks`. `crafting.handler` has what it does with what it holds.
+module crafting.deployer
+
+import calcite.{LIVE_CLIP_OUTLINE, SOUND_SOURCE_BLOCKS}
+import core.assist.{by_distance, place_offer, sides_off}
+import core.awards.{award}
+import core.effects.{clip, destroy_progress, sound_at, sound_named}
+import core.entity.{spawn_item}
+import core.level.{be_at, be_of, changed, loaded, notify, place_of, powered, send, state}
+import core.nbt.{Nbt, Uuid}
+import core.player.{drop_stand_in, give_in_hand, held, hold, may_build, name, new_stand_in, set_stack_in, stand_in, wear}
+import core.pos.{DOWN, Pos, UP, Vec3, X, Y, axis_of, is_horizontal, opposite, to_y_rot}
+import core.recipes.{RECIPE_APPLICATION, RECIPE_DEPLOYING, RECIPE_POLISHING, apply_recipe, assemble, recipe_takes, recipes_for}
+import core.sounds
+import core.stack.{in_tag, load_all, load_tag, max_count, max_damage, remainder, save, save_all, save_tag}
+import core.state.{default_state, get, is_air, replaceable, with}
+import core.transported.{FAN_NONE, WORK_HOLD, WORK_PASS, another, becomes, holds_transported, is_upright, work_on}
+import core.types.{Be, EMPTY, Stack, Transported}
+import core.values.{add_filter, filter_item, passes}
+import core.world.{BeltWorkClass, BlockClass, Filter, Inv, InvKind, KindClass, MAIN_HAND, SUCCESS, TRY_EMPTY, Use, World}
+import crafting.handler.{activate, should_activate, stop_breaking}
+import data.crafting.{Deployer}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{axis_across, facing_axis_side, facing_axis_state, heading, mirror, pick_up, shaft_across, turn, wrench}
+import kinetics.network.{speed}
+import processing.operating.{place_operator}
+import std.nbt.{Tag}
+
+pub const STATE_WAITING: i32 = 0
+pub const STATE_EXPANDING: i32 = 1
+pub const STATE_RETRACTING: i32 = 2
+const STATES: [str; 4] = ["waiting", "expanding", "retracting", "dumping"]
+
+/// `DeployerPlayer.FALLBACK_ID`, 9e2faded-cafe-4ec2-c314-dad129ae971d.
+pub const NOBODY: Uuid = Uuid { most: 0x9e2fadedcafe4ec2, least: 0xc314dad129ae971d }
+
+const INV_DEPLOYER: u32 = 482
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.DEPLOYER)] = BlockClass {
+        placement: some(place),
+        wrenchable: true,
+        wrench: some(use_wrench),
+        sneak_wrench: some(sneak_wrench),
+        axis: some(axis_across),
+        shaft: some(shaft_across),
+        turned: some(turn),
+        mirrored: some(mirror),
+        impact: 4.0,
+        placed_by: some(placed_by),
+        use_item: some(use_item),
+        placed: some(put_there),
+        neighbor: some(neighbor),
+    }
+    w.items[usize(items.DEPLOYER)].use_on = some(place_operator)
+    w.kinds[usize(ids.BLOCK_ENTITY_DEPLOYER)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        before: some(before),
+        tick: some(tick),
+        destroyed: some(discard),
+        write: some(write),
+        safe: some(write_safe),
+        read: some(read),
+        items: some(items_of),
+        belt_work: some(BeltWorkClass { enters: item_enters, held: item_held }),
+    }
+    w.inv_kinds[usize(INV_DEPLOYER)] = InvKind { may_put: some(may_put), may_take: some(may_take), limit_of: some(limit_of), changed: some(touched), size: some(slots), get: some(slot_get), set: some(slot_set) }
+}
+
+// DeployerBlock
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let d = if u.assembling { DOWN } else { facing_axis_side(u) }
+    return facing_axis_state(w, u, default_state(blocks.DEPLOYER), d, axis_of(heading(u)) == X)
+}
+
+/// How far along the way it faces something was clicked, from its back: `isHand` and the like.
+fn along(u: Use) -> f64 {
+    let normal = Vec3.unit(get(u.state, props.FACING))
+    return (u.hit - (u.pos.center() - normal * 0.5)).scaled(normal).length()
+}
+
+fn use_wrench(w: mut World, u: Use) -> i32 {
+    if along(u) <= 0.75 { return wrench(mut w, u) }
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_DEPLOYER) else return SUCCESS
+    let at = w.bes[be].data
+    w.crafting.deployers.at[at].punch = not w.crafting.deployers.at[at].punch
+    notify(mut w, be)
+    return SUCCESS
+}
+
+fn sneak_wrench(w: mut World, u: Use) -> i32 {
+    if u.player == 0 or along(u) <= 0.75 { return pick_up(mut w, u) }
+    if let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_DEPLOYER) { swap(mut w, u, be) }
+    return SUCCESS
+}
+
+// The player gets what it holds, and it what they hold.
+fn swap(w: mut World, u: Use, be: Be) {
+    let p = w.crafting.deployers.at[w.bes[be].data].player
+    let mine = held(mut w, p)
+    if mine.is_empty() and u.stack.is_empty() { return }
+    hold(mut w, u.player, u.hand, mine)
+    hold(mut w, p, MAIN_HAND, u.stack)
+    notify(mut w, be)
+}
+
+fn placed_by(w: mut World, u: Use) {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_DEPLOYER) else return
+    if w.bes[be].owner.is_nil() { return }
+    w.crafting.deployers.at[w.bes[be].data].owner_name = name(w, u.player)
+}
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    if not u.sneaking and may_build(w, u.player) and u.stack.is(items.DEPLOYER) {
+        for d in by_distance(u.pos, u.hit, sides_off(axis_of(get(u.state, props.FACING)))) {
+            if not replaceable(state(w, u.level, u.pos.to(d))) { continue }
+            var s = default_state(blocks.DEPLOYER)
+            for prop in [props.FACING, props.AXIS_ALONG_FIRST] { s = with(s, prop, get(u.state, prop)) }
+            if place_offer(mut w, u, some((u.pos.to(d), s))) == SUCCESS { return SUCCESS }
+            break
+        }
+    }
+    if u.stack.is(items.WRENCH) or along(u) < 0.75 { return TRY_EMPTY }
+    if let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_DEPLOYER) { swap(mut w, u, be) }
+    return SUCCESS
+}
+
+fn put_there(w: mut World, l: usize, p: Pos, _s: u32, _was: u32) { hear_power(mut w, l, p) }
+
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _source: u32, _from: Pos) { hear_power(mut w, l, p) }
+
+/// `redstoneUpdate`.
+fn hear_power(w: mut World, l: usize, p: Pos) {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_DEPLOYER) else return
+    let now = powered(w, l, p)
+    let at = w.bes[be].data
+    if now == w.crafting.deployers.at[at].locked { return }
+    w.crafting.deployers.at[at].locked = now
+    send(mut w, be)
+}
+
+// DeployerBlockEntity
+
+fn create(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let front = p.to(get(w.bes[be].state, props.FACING)).center()
+    let who = new_stand_in(mut w, NOBODY, l, front, 0.0, 0.0)
+    w.bes[be].data = w.crafting.deployers.add(Deployer { player: who, overflow: [], owner_name: String() })
+    add_filter(mut w, be, Filter { takes: some(takes_filter) })
+}
+
+fn takes_filter(w: mut World, _be: Be, s: Stack) -> bool {
+    w.same()
+    return not s.is(items.MECHANICAL_ARM)
+}
+
+fn free(w: mut World, at: usize) {
+    let who = w.crafting.deployers.at[at].player
+    stop_breaking(mut w, who)
+    drop_stand_in(mut w, who)
+    w.crafting.deployers.give_back(at)
+}
+
+/// `discardPlayer`: drops all it has.
+fn discard(w: mut World, be: Be) {
+    let (l, _) = place_of(w, be)
+    let at = w.bes[be].data
+    let i = stand_in(w.crafting.deployers.at[at].player)
+    var all: List<Stack> = [w.stand_ins.at[i].main]
+    all.extend(w.stand_ins.at[i].got.copy())
+    all.push(w.stand_ins.at[i].off)
+    all.extend(w.crafting.deployers.at[at].overflow.copy())
+    let from = w.stand_ins.at[i].at - Vec3 { x: 0.0, y: 0.3, z: 0.0 }
+    for s in all {
+        if s.is_empty() { continue }
+        // `createItemStackToDrop`, dropped at random.
+        let (far, turned) = (f64(w.random_f32() * 0.5), f64(w.random_f32()) * 360.0)
+        let going = (Vec3 { x: 0.0, y: 0.0, z: far }).rotated(turned, Y) + Vec3 { x: 0.0, y: 0.2, z: 0.0 }
+        _ = spawn_item(w, l, from, s, going, 40)
+    }
+    w.stand_ins.at[i].main = EMPTY
+    w.stand_ins.at[i].off = EMPTY
+    w.stand_ins.at[i].got = []
+    w.crafting.deployers.at[at].overflow = []
+}
+
+/// `getTimerSpeed`.
+fn pace(w: World, be: Be) -> i32 {
+    let turning = speed(w, be)
+    return if turning == 0.0 { 0 } else { i32.saturate((turning * 2.0).abs().max(8.0).min(512.0)) }
+}
+
+// Clients have been sent what it used up.
+fn before(w: mut World, be: Be) {
+    let i = stand_in(w.crafting.deployers.at[w.bes[be].data].player)
+    if not w.stand_ins.at[i].shown.is_empty() { w.stand_ins.at[i].shown = EMPTY }
+}
+
+fn tick(w: mut World, be: Be) {
+    if speed(w, be) == 0.0 { return }
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    let who = w.crafting.deployers.at[at].player
+    let i = stand_in(who)
+    if let (there, _) = w.stand_ins.at[i].breaking {
+        if is_air(state(w, l, there)) {
+            destroy_progress(w, l, w.stand_ins.at[i].number, there, -1)
+            w.stand_ins.at[i].breaking = none
+        }
+    }
+    let each = pace(w, be)
+    if w.crafting.deployers.at[at].timer > 0 {
+        w.crafting.deployers.at[at].timer -= each
+        return
+    }
+    let now = w.crafting.deployers.at[at].state
+    if now == STATE_WAITING {
+        if not w.crafting.deployers.at[at].overflow.is_empty() {
+            w.crafting.deployers.at[at].timer = each * 10
+            return
+        }
+        if put_aside(mut w, be) {
+            send(mut w, be)
+            w.crafting.deployers.at[at].timer = each * 10
+            return
+        }
+        let facing = get(w.bes[be].state, props.FACING)
+        let punch = w.crafting.deployers.at[at].punch
+        if not punch and not should_activate(w, w.stand_ins.at[i].main, l, p.to(facing).to(facing), facing) {
+            w.crafting.deployers.at[at].timer = each * 10
+            return
+        }
+        if punch and not w.crafting.deployers.at[at].bumps and start_bump(mut w, be, facing) { return }
+        if not w.crafting.deployers.at[at].locked { start(mut w, be) }
+        return
+    }
+    if now == STATE_EXPANDING {
+        if w.crafting.deployers.at[at].bumps { bump(mut w, be) }
+        work(mut w, be)
+        if not w.bes.contains(be) { return }
+        w.crafting.deployers.at[at].state = STATE_RETRACTING
+        w.crafting.deployers.at[at].timer = 1000
+        send(mut w, be)
+        return
+    }
+    if now == STATE_RETRACTING {
+        w.crafting.deployers.at[at].state = STATE_WAITING
+        w.crafting.deployers.at[at].timer = 500
+        send(mut w, be)
+    }
+}
+
+// Puts what it can't use on the pile others take from. True where there was something.
+fn put_aside(w: mut World, be: Be) -> bool {
+    let at = w.bes[be].data
+    let i = stand_in(w.crafting.deployers.at[at].player)
+    var moved = false
+    let main = w.stand_ins.at[i].main
+    if not main.is_empty() and not passes(mut w, be, main) {
+        w.crafting.deployers.at[at].overflow.push(main)
+        w.stand_ins.at[i].main = EMPTY
+        moved = true
+    }
+    var rest = w.stand_ins.at[i].got.copy()
+    if not w.stand_ins.at[i].off.is_empty() { rest.push(w.stand_ins.at[i].off) }
+    if rest.is_empty() { return moved }
+    var kept = List<Stack>()
+    for s in rest { if w.crafting.deployers.at[at].overflow.len() > 10 { kept.push(s) } else { w.crafting.deployers.at[at].overflow.push(s) } }
+    w.stand_ins.at[i].off = EMPTY
+    w.stand_ins.at[i].got = kept
+    return true
+}
+
+fn start(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    let ahead = Vec3.unit(get(w.bes[be].state, props.FACING))
+    let from = p.center() + ahead * 1.5
+    let met = clip(w, l, from, p.center() + ahead * 2.5, LIVE_CLIP_OUTLINE)
+    w.crafting.deployers.at[at].state = STATE_EXPANDING
+    w.crafting.deployers.at[at].reach = 0.5 + f32.nearest((Vec3 { x: met.x, y: met.y, z: met.z }).distance(from).min(0.75))
+    w.crafting.deployers.at[at].timer = 1000
+    send(mut w, be)
+}
+
+// The deployer two to four blocks ahead, and how far.
+fn partner(w: World, be: Be, facing: i32) -> (Be, i32)? {
+    let (l, p) = place_of(w, be)
+    var there = p.to(facing)
+    for n in 2..5 {
+        there = there.to(facing)
+        if not loaded(w, l, there) { return none }
+        if let other = be_of(w, l, there, ids.BLOCK_ENTITY_DEPLOYER) { return some((other, n)) }
+    }
+    return none
+}
+
+/// `startFistBump`.
+fn start_bump(w: mut World, be: Be, facing: i32) -> bool {
+    let (other, far) = partner(w, be, facing) else return false
+    if get(w.bes[other].state, props.FACING) != opposite(facing) or not w.crafting.deployers.at[w.bes[other].data].punch or speed(w, other) == 0.0 { return false }
+    for one in [be, other] {
+        let at = w.bes[one].data
+        w.crafting.deployers.at[at].bumps = true
+        w.crafting.deployers.at[at].reach = f32.nearest(far - 2) * 0.5
+        w.crafting.deployers.at[at].timer = 1000
+        w.crafting.deployers.at[at].state = STATE_EXPANDING
+        send(mut w, one)
+    }
+    return true
+}
+
+/// `triggerFistBump`.
+fn bump(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let (other, _) = partner(w, be, get(w.bes[be].state, props.FACING)) else return
+    let at = w.bes[other].data
+    if not w.crafting.deployers.at[at].bumps or w.crafting.deployers.at[at].state != STATE_EXPANDING or w.crafting.deployers.at[at].timer > 0 { return }
+    w.crafting.deployers.at[w.bes[be].data].bumps = false
+    w.crafting.deployers.at[at].bumps = false
+    w.crafting.deployers.at[at].state = STATE_RETRACTING
+    w.crafting.deployers.at[at].timer = 1000
+    send(mut w, other)
+    award(mut w, be, "fist_bump")
+    let between = ((p.center() + w.bes[other].pos.center()) * 0.5).block()
+    sound_named(w, l, between.center(), "minecraft:entity.player.attack.nodamage", SOUND_SOURCE_BLOCKS, 0.75, 0.75)
+}
+
+/// `activate`.
+fn work(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    let d = get(w.bes[be].state, props.FACING)
+    let who = w.crafting.deployers.at[at].player
+    let i = stand_in(who)
+    let there = p.to(d).to(d)
+    w.stand_ins.at[i].pitch = if d == UP { -90.0 } else if d == DOWN { 90.0 } else { 0.0 }
+    w.stand_ins.at[i].yaw = if is_horizontal(d) { to_y_rot(d) } else { 270.0 }
+    w.stand_ins.at[i].uuid = if w.bes[be].owner.is_nil() { NOBODY } else { w.bes[be].owner }
+    if d == DOWN { if let other = be_at(w, l, there) { if holds_transported(w, other) { return } } }
+    let punch = w.crafting.deployers.at[at].punch
+    activate(mut w, who, p.center(), there, Vec3.unit(d), punch)
+    // What it did may have taken it away.
+    if not w.bes.contains(be) { return }
+    award(mut w, be, "deployer")
+    let count = w.stand_ins.at[i].main.count
+    if w.crafting.deployers.at[at].count != count { changed(mut w, be) }
+    w.crafting.deployers.at[at].count = count
+}
+
+/// `getRecipe`: what it makes of a stack with what it holds.
+fn recipe_now(w: mut World, be: Be, s: Stack) -> usize? {
+    let mine = w.stand_ins.at[stand_in(w.crafting.deployers.at[w.bes[be].data].player)].main
+    let polishes = in_tag(mut w, mine.item, "create:sandpaper")
+    let kinds: List<u32> = if polishes { [RECIPE_POLISHING] } else { [RECIPE_DEPLOYING, RECIPE_APPLICATION] }
+    for kind in kinds {
+        for r in recipes_for(w, kind, s) { if w.recipes.all[r].automated and (polishes or recipe_takes(w, r, 1, mine)) { return some(r) } }
+    }
+    return none
+}
+
+// BeltDeployerCallbacks
+
+fn item_enters(w: mut World, be: Be, t: mut Transported, _on: Be) -> i32 {
+    let s = t.stack
+    t.stack = s
+    let at = w.bes[be].data
+    if speed(w, be) == 0.0 or w.crafting.deployers.at[at].punch or get(w.bes[be].state, props.FACING) != DOWN { return WORK_PASS }
+    if w.crafting.deployers.at[at].state != STATE_WAITING { return WORK_HOLD }
+    if w.crafting.deployers.at[at].locked { return WORK_PASS }
+    if w.stand_ins.at[stand_in(w.crafting.deployers.at[at].player)].main.is_empty() { return WORK_HOLD }
+    if recipe_now(mut w, be, s) == none { return WORK_PASS }
+    start(mut w, be)
+    return WORK_HOLD
+}
+
+fn item_held(w: mut World, be: Be, t: mut Transported, belt: Be) -> i32 {
+    let at = w.bes[be].data
+    if speed(w, be) == 0.0 or get(w.bes[be].state, props.FACING) != DOWN { return WORK_PASS }
+    if w.stand_ins.at[stand_in(w.crafting.deployers.at[at].player)].main.is_empty() { return WORK_HOLD }
+    let r = recipe_now(mut w, be, t.stack) else return WORK_PASS
+    if w.crafting.deployers.at[at].state == STATE_RETRACTING and w.crafting.deployers.at[at].timer == 1000 {
+        apply(mut w, be, mut t, belt, r)
+        return WORK_HOLD
+    }
+    if w.crafting.deployers.at[at].state == STATE_WAITING {
+        if w.crafting.deployers.at[at].locked { return WORK_PASS }
+        start(mut w, be)
+    }
+    return WORK_HOLD
+}
+
+/// `BeltDeployerCallbacks.activate`.
+fn apply(w: mut World, be: Be, t: mut Transported, belt: Be, r: usize) {
+    let (l, p) = place_of(w, be)
+    let who = w.crafting.deployers.at[w.bes[be].data].player
+    let i = stand_in(who)
+    let s = t.stack
+    let mine = w.stand_ins.at[i].main
+    let polishes = w.recipes.all[r].kind == RECIPE_POLISHING
+    let made = if polishes { assemble(mut w, r, s) } else { apply_recipe(mut w, 1, r, [s, mine]) }
+    let keeps = not polishes and w.recipes.all[r].keeps_tool
+    var out = List<Transported>()
+    for one in made {
+        var c = another(mut w, t, one)
+        c.angle = if is_upright(mut w, one) { 180 } else { w.random(360) }
+        out.push(c)
+    }
+    award(mut w, be, "deployer")
+    t.fan = FAN_NONE
+    t.fan_time = 0
+    let left = another(mut w, t, s.less(1))
+    w.stand_ins.at[i].shown = s
+    let first = if out.is_empty() { left.stack } else { out[0].stack }
+    if out.is_empty() { work_on(mut w, belt, t, becomes([left])) } else { work_on(mut w, belt, t, becomes(out, some(left))) }
+    let gone = not keeps and use_tool(mut w, who)
+    if not first.is_empty() { award_for(mut w, be, first) }
+    if gone { sound_named(w, l, p.center(), "minecraft:entity.item.break", SOUND_SOURCE_BLOCKS, 0.25, 1.0) }
+    sound_named(w, l, p.center(), "minecraft:entity.item.pickup", SOUND_SOURCE_BLOCKS, 0.25, 0.75)
+    if polishes { sound_at(w, l, p, sounds.SANDING_SHORT, 0.35, 1.0) }
+    notify(mut w, be)
+}
+
+// Wears what it holds, or uses one of it up. True where that was all of it.
+fn use_tool(w: mut World, who: u64) -> bool {
+    let mine = held(mut w, who)
+    if max_damage(mut w, mine) > 0 {
+        wear(mut w, who, MAIN_HAND)
+        return held(mut w, who).is_empty()
+    }
+    let left = remainder(mine)
+    hold(mut w, who, MAIN_HAND, mine.less(1))
+    if not left.is_empty() { give_in_hand(mut w, who, MAIN_HAND, left) }
+    return mine.count <= 1
+}
+
+fn award_for(w: mut World, be: Be, s: Stack) {
+    for (casing, title) in [(items.ANDESITE_CASING, "andesite_casing"), (items.BRASS_CASING, "brass_casing"), (items.COPPER_CASING, "copper_casing"), (items.RAILWAY_CASING, "train_casing_00")] {
+        if s.is(casing) { award(mut w, be, title) }
+    }
+}
+
+// DeployerItemHandler: what's in hand, then what it put aside.
+
+fn items_of(w: mut World, be: Be, _side: i32) -> Inv {
+    w.same()
+    return Inv.Made(INV_DEPLOYER, be, 0)
+}
+
+fn deployer_of(w: World, inv: Inv) -> Be? { return if let Inv.Made(_, be, _) = inv { if w.bes.contains(be) { some(be) } else { none } } else { none } }
+
+fn slots(w: mut World, inv: Inv) -> usize {
+    w.same()
+    let be = deployer_of(w, inv) else return 0
+    return 1 + w.crafting.deployers.at[w.bes[be].data].overflow.len()
+}
+
+fn slot_get(w: mut World, inv: Inv, slot: usize) -> Stack {
+    w.same()
+    let be = deployer_of(w, inv) else return EMPTY
+    let at = w.bes[be].data
+    if slot == 0 { return w.stand_ins.at[stand_in(w.crafting.deployers.at[at].player)].main }
+    return if slot <= w.crafting.deployers.at[at].overflow.len() { w.crafting.deployers.at[at].overflow[slot - 1] } else { EMPTY }
+}
+
+fn slot_set(w: mut World, inv: Inv, slot: usize, s: Stack) {
+    let be = deployer_of(w, inv) else return
+    let at = w.bes[be].data
+    if slot == 0 {
+        let who = w.crafting.deployers.at[at].player
+        set_stack_in(mut w, who, 0, s)
+        return
+    }
+    if slot <= w.crafting.deployers.at[at].overflow.len() { w.crafting.deployers.at[at].overflow[slot - 1] = s }
+}
+
+fn may_put(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
+    let be = deployer_of(w, inv) else return false
+    return slot == 0 and (filter_item(w, be).is_empty() or passes(mut w, be, s))
+}
+
+fn may_take(w: mut World, inv: Inv, slot: usize, _s: Stack) -> bool {
+    if slot != 0 { return true }
+    let be = deployer_of(w, inv) else return false
+    let mine = slot_get(mut w, inv, 0)
+    return filter_item(w, be).is_empty() or not passes(mut w, be, mine)
+}
+
+fn limit_of(w: mut World, _inv: Inv, _slot: usize, s: Stack) -> i32 {
+    w.same()
+    return max_count(w, s)
+}
+
+fn touched(w: mut World, inv: Inv) {
+    let be = deployer_of(w, inv) else return
+    let at = w.bes[be].data
+    w.crafting.deployers.at[at].overflow = w.crafting.deployers.at[at].overflow.filter(|s| not s.is_empty())
+    notify(mut w, be)
+}
+
+// Its data
+
+/// `Inventory.save` of a stand-in: each stack with its slot, what's in hand in the first.
+pub fn save_player(w: World, who: u64) -> Nbt {
+    let i = stand_in(who)
+    var all: List<(i32, Stack)> = [(0, w.stand_ins.at[i].main)]
+    for k in 0..w.stand_ins.at[i].got.len() { all.push((i32.wrap(k) + 1, w.stand_ins.at[i].got[k])) }
+    all.push((40, w.stand_ins.at[i].off))
+    var out = List<Tag>()
+    for (slot, s) in all {
+        if s.is_empty() { continue }
+        var one = save(w, s)
+        one.put("Slot", Tag.Byte(i8.wrap(slot)))
+        out.push(one.tag())
+    }
+    var n = Nbt.new()
+    n.put_list("Inventory", out)
+    return n
+}
+
+/// `Inventory.load`.
+pub fn load_player(w: mut World, who: u64, n: Nbt) {
+    let i = stand_in(who)
+    w.stand_ins.at[i].main = EMPTY
+    w.stand_ins.at[i].off = EMPTY
+    w.stand_ins.at[i].got = []
+    for one in n.compounds("Inventory") {
+        let s = load_tag(mut w, one.copy().tag())
+        if s.is_empty() { continue }
+        let slot = one.i32("Slot")
+        if slot == 0 { w.stand_ins.at[i].main = s } else if slot == 40 { w.stand_ins.at[i].off = s } else { w.stand_ins.at[i].got.push(s) }
+    }
+}
+
+fn mode_name(punch: bool) -> String { return if punch { "punch" } else { "use" } }
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let d = w.crafting.deployers.at[w.bes[be].data].copy()
+    let i = stand_in(d.player)
+    n.put_text("Mode", mode_name(d.punch))
+    n.put_text("State", String(STATES[usize.wrap(d.state)]))
+    n.put_i32("Timer", d.timer)
+    n.put_bool("Powered", d.locked)
+    if not w.bes[be].owner.is_nil() and not d.owner_name.is_empty() { n.put_text("OwnerName", d.owner_name.copy()) }
+    n.put_compound("Inventory", save_player(w, d.player))
+    n.put("HeldItem", save_tag(w, w.stand_ins.at[i].main))
+    n.put("Overflow", save_all(w, d.overflow))
+    if not client { return }
+    n.put_bool("Fistbump", d.bumps)
+    n.put_f32("Reach", d.reach)
+    if not w.stand_ins.at[i].shown.is_empty() { n.put("Particle", save_tag(w, w.stand_ins.at[i].shown)) }
+}
+
+fn write_safe(w: World, be: Be, n: mut Nbt) { n.put_text("Mode", mode_name(w.crafting.deployers.at[w.bes[be].data].punch)) }
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    let state_name = n.text("State")
+    w.crafting.deployers.at[at].state = i32.wrap(STATES[..].position(|s| state_name == s) ?? 0)
+    w.crafting.deployers.at[at].punch = n.text("Mode") != "use"
+    w.crafting.deployers.at[at].timer = n.i32("Timer")
+    w.crafting.deployers.at[at].locked = n.bool("Powered")
+    w.crafting.deployers.at[at].owner_name = n.text("OwnerName")
+    w.crafting.deployers.at[at].overflow = load_all(mut w, n.get("Overflow"))
+    let who = w.crafting.deployers.at[at].player
+    load_player(mut w, who, n.compound("Inventory"))
+    w.crafting.deployers.at[at].count = w.stand_ins.at[stand_in(who)].main.count
+}

@@ -40,10 +40,31 @@ pub struct Crafter {
     pub redraw: bool = false
 }
 
+/// `DeployerBlockEntity`. What it holds is with its stand-in.
+pub struct Deployer {
+    /// Its stand-in's handle, `core.player`.
+    pub player: u64
+    /// A `STATE_...` of `crafting.deployer`.
+    pub state: i32 = 0
+    /// `Mode.PUNCH`, where it isn't `USE`.
+    pub punch: bool = false
+    pub timer: i32 = 0
+    pub reach: f32 = 0.0
+    pub bumps: bool = false
+    pub overflow: List<Stack>
+    pub locked: bool = false
+    pub owner_name: String
+    /// `heldItem.getCount()`, as it last was.
+    pub count: i32 = 0
+}
+
 pub struct Crafting {
     pub crafters: Slab<Crafter>
+    pub deployers: Slab<Deployer>
+    /// Who each deployer is striking at this moment, by the entity's handle, and its stand-in.
+    pub struck: Map<u64, u64>
 }
 
 impl Crafting {
-    pub fn new() -> Crafting { return Crafting { crafters: Slab.new() } }
+    pub fn new() -> Crafting { return Crafting { crafters: Slab.new(), deployers: Slab.new(), struck: Map<u64, u64>() } }
 }
