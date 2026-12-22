@@ -784,6 +784,7 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     let friction = float(b, "friction")
     if f32.nearest(friction) != 0.6f32 { m.insert("friction", Tag.Float(f32.nearest(friction))) }
     if has.contains("WeakPowerControlBlock") { m.insert("passes_power", Tag.Byte(0)) }
+    if has.contains("ItemInventoryProvider") { m.insert("container", Tag.Byte(1)) }
     weathering(id, mut m)
     // A sticker has its own only where it faces up, which the plugin adds to vanilla's.
     if has.contains("LandingEffectControlBlock") and class != "content.contraptions.chassis.StickerBlock" { m.insert("landing_particles", Tag.Byte(0)) }

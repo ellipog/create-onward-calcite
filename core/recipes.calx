@@ -3,7 +3,7 @@ module core.recipes
 
 import calcite.{REGISTRY_RECIPE_SERIALIZER}
 import core.nbt.{Nbt}
-import core.stack.{component, component_nbt, defaults, full_id, item_named, load, max_count, patch_of, remainder, sorted_tag, tag_entries}
+import core.stack.{component, component_nbt, defaults, full_id, item_named, load, max_count, patch_of, remainder, sorted_tag, tag_entries, unpack}
 import core.tanks.{fluid_named}
 import core.types.{EMPTY, Fluid, NO_FLUID, Stack}
 import core.world.{World}
@@ -291,6 +291,10 @@ pub fn json_tag(w: World, j: Json) -> Tag {
 /// `ProcessingOutput.CODEC`, which `ItemStackTemplate.CODEC` is a part of.
 pub fn read_output(w: mut World, j: Json) -> Output {
     if let Json.Str(s) = j { return Output { stack: Stack.new(item_named(s) ?? 0) } }
+    if j.get("components") != none {
+        // The server brings its components to the form the game keeps them in.
+        if let ok(bytes) = w.ctx.live_stack_json("{j}") { return Output { stack: unpack(mut w, bytes), chance: if let Json.Float(f) = j.get("chance") { f32.nearest(f) } else { 1.0 } } }
+    }
     var n = Nbt.of(json_tag(w, j))
     n.put("components", Tag.Compound(if let c = j.get("components") { if let Json.Object(m) = c { components(w, m) } else { LinkedMap<String, Tag>() } } else { LinkedMap<String, Tag>() }))
     let s = load(mut w, n)

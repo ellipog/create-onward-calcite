@@ -8,7 +8,7 @@ import core.entity.{IS_PLAYER, entity, handles, spawn_item}
 import core.level.{host, level_of}
 import core.nbt.{NIL, Nbt, Uuid}
 import core.pos.{Pos, Vec3}
-import core.stack.{damaged, enchantment, has_component, item_name, max_count, max_damage, pack, unpack}
+import core.stack.{damaged, enchantment, has_component, item_name, max_count, max_damage, pack, unpack, unpack_all}
 import core.text.{literal}
 import core.types.{EMPTY, Stack}
 import core.world.{MAIN_HAND, StandIn, World}
@@ -185,6 +185,15 @@ pub fn stack_in(w: mut World, p: u64, slot: u32) -> Stack {
     }
 }
 
+/// Every stack of their inventory, numbered as `stack_in` has it.
+pub fn stacks_of(w: mut World, p: u64) -> List<Stack> {
+    if is_stand_in(p) { return [] }
+    return match w.ctx.live_player_stacks(Player { raw: p }) {
+        ok(bytes) => unpack_all(mut w, bytes),
+        err(_) => [],
+    }
+}
+
 pub fn set_stack_in(w: mut World, p: u64, slot: u32, s: Stack) {
     if is_stand_in(p) {
         if slot == OFFHAND_SLOT { w.stand_ins.at[stand_in(p)].off = s } else if slot == 0 { w.stand_ins.at[stand_in(p)].main = s }
@@ -349,8 +358,9 @@ pub fn reaches(w: World, p: u64, at: Pos, more: f64) -> bool {
 
 /// The first slot of their inventory with an item: `Inventory.findSlotMatchingItem`.
 pub fn find_in(w: mut World, p: u64, item: u32) -> u32? {
+    let theirs = stacks_of(mut w, p)
     for i in 0..41u32 {
-        if stack_in(mut w, p, i).is(item) { return some(i) }
+        if usize(i) < theirs.len() and theirs[usize(i)].is(item) { return some(i) }
     }
     return none
 }

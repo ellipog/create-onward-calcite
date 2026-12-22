@@ -1,7 +1,7 @@
 /// Entities, by the server's handles for them: finding, moving, hurting and changing them.
 module core.entity
 
-import calcite.{Aabb as HostBox, Entity, LIVE_ENTITIES_ITEMS, LIVE_ENTITIES_LIVING, LIVE_ENTITIES_OTHERS, LIVE_ENTITIES_OWN, LIVE_ENTITIES_PLAYERS, LIVE_MOVER_SELF, LIVE_PLACE_SET, LIVE_PLACE_TELEPORT, LIVE_REMOVE_DISCARD, LIVE_REMOVE_KILL, LIVE_SLOT_ITEM, LiveEntity, Location, REGISTRY_ENTITY_TYPE, REGISTRY_MOB_EFFECT, RegistryEntry, STATUS_WRONG_SCOPE, Uuid as HostUuid, Vec3 as HostVec}
+import calcite.{Aabb as HostBox, Entity, LIVE_ENTITIES_ITEMS, LIVE_ENTITIES_LIVING, LIVE_ENTITIES_OTHERS, LIVE_ENTITIES_OWN, LIVE_ENTITIES_PLAYERS, LIVE_MOVER_SELF, LIVE_PLACE_SET, LIVE_PLACE_TELEPORT, LIVE_REMOVE_DISCARD, LIVE_REMOVE_KILL, LIVE_SLOT_ITEM, LiveEntity, Location, Player, REGISTRY_ENTITY_TYPE, RegistryEntry, Uuid as HostUuid, Vec3 as HostVec}
 import core.level.{host, level_of}
 import core.nbt.{Nbt, Uuid}
 import core.pos.{Aabb, Pos, Vec3}
@@ -43,6 +43,11 @@ pub const GLIDING: u32 = 64
 
 /// A registry entry's handle by its number.
 pub fn entry(w: World, registry: u32, number: u32) -> RegistryEntry { return RegistryEntry { raw: w.handles[usize(registry)] | u64(number) } }
+
+/// The handle for a parameter that may be left out: none for 0.
+pub fn entity_or(raw: u64) -> Entity? { return if raw == 0 { none } else { some(Entity { raw: raw }) } }
+
+pub fn player_or(raw: u64) -> Player? { return if raw == 0 { none } else { some(Player { raw: raw }) } }
 
 pub fn host_vec(v: Vec3) -> HostVec { return HostVec { x: v.x, y: v.y, z: v.z } }
 
@@ -149,7 +154,7 @@ pub fn set_field(w: World, e: u64, field: u32, value: f64) {
 
 /// Hurts it with a damage type, `create:crush`. `source` is who's behind it, `direct` what hit it.
 pub fn hurt(w: World, e: u64, damage: String, amount: f32, source: u64 = 0, direct: u64 = 0) -> bool {
-    return match w.ctx.live_entity_hurt(Entity { raw: e }, damage.copy(), amount, Entity { raw: source }, Entity { raw: direct }) {
+    return match w.ctx.live_entity_hurt(Entity { raw: e }, damage.copy(), amount, entity_or(source), entity_or(direct)) {
         ok(done) => done,
         err(_) => false,
     }
@@ -182,7 +187,7 @@ pub fn keep(w: World, e: u64, n: Nbt) {
 
 /// Seats it on another; `stopRiding` with 0.
 pub fn ride(w: World, e: u64, vehicle: u64, force: bool = false) -> bool {
-    return match w.ctx.live_entity_ride(Entity { raw: e }, Entity { raw: vehicle }, force) {
+    return match w.ctx.live_entity_ride(Entity { raw: e }, entity_or(vehicle), force) {
         ok(done) => done,
         err(_) => false,
     }
@@ -246,10 +251,16 @@ pub fn item_in(w: mut World, e: LiveEntity) -> Stack {
 
 /// `Block.popResource`: near the block's middle.
 pub fn pop(w: mut World, l: usize, p: Pos, s: Stack) {
-    if s.is_empty() { return }
+    if s.is_empty() or not drops_on(w, l) { return }
     let at = Vec3 { x: f64(p.x) + 0.5 + w.random_f64() * 0.5 - 0.25, y: f64(p.y) + 0.375 + w.random_f64() * 0.5 - 0.25, z: f64(p.z) + 0.5 + w.random_f64() * 0.5 - 0.25 }
     let going = Vec3 { x: w.random_f64() * 0.2 - 0.1, y: 0.2, z: w.random_f64() * 0.2 - 0.1 }
     _ = spawn_item(w, l, at, s, going)
+}
+
+// The game rule `block_drops`.
+fn drops_on(w: World, l: usize) -> bool {
+    if l >= VIRTUAL { return true }
+    return if let ok(now) = w.ctx.live_world(host(w, l)) { now.flags & 128 != 0 } else { true }
 }
 
 /// `Containers.dropItemStack`: scattered in the block, a few at a time.
@@ -283,7 +294,7 @@ pub fn watchers(w: World, e: u64) -> List<u64> {
 /// How far a box can move against blocks and solid entities: `Entity.collideBoundingBox`.
 pub fn collide(w: World, l: usize, box: Aabb, by: Vec3, who: u64 = 0) -> Vec3 {
     if l >= VIRTUAL { return by }
-    return match w.ctx.live_collide(host(w, l), host_box(box), host_vec(by), Entity { raw: who }) {
+    return match w.ctx.live_collide(host(w, l), host_box(box), host_vec(by), entity_or(who)) {
         ok(v) => Vec3 { x: v.x, y: v.y, z: v.z },
         err(_) => by,
     }
@@ -292,14 +303,7 @@ pub fn collide(w: World, l: usize, box: Aabb, by: Vec3, who: u64 = 0) -> Vec3 {
 /// `addEffect`: gives it a mob effect such as `minecraft:slowness`, for some ticks. `level` is 0 for
 /// the first. `shown` is whether it has particles and an icon.
 pub fn add_effect(w: World, e: u64, effect: String, ticks: i32, level: i32 = 0, shown: bool = true) {
-    let what = match w.ctx.id_resolve(REGISTRY_MOB_EFFECT, effect.copy()) {
-        ok(id) => id,
-        err(_) => return,
-    }
-    if let err(x) = w.ctx.entity_add_effect(Entity { raw: e }, what, ticks, level, if shown { 6 } else { 0 }) {
-        // Servers that don't serve it here yet leave it out.
-        if x.code != STATUS_WRONG_SCOPE { w.failed("entity_add_effect", x) }
-    }
+    if let err(x) = w.ctx.live_entity_effect(Entity { raw: e }, effect, ticks, level, if shown { 6 } else { 0 }) { w.failed("live_entity_effect", x) }
 }
 
 /// Fields of a player's for `set_field` that the server has no numbers for yet: heavy boots, so

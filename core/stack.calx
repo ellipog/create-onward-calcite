@@ -2,7 +2,7 @@
 /// an item is. A component is NBT by its full ID, as data packs write it.
 module core.stack
 
-import core.bytes.{Reader, Writer}
+import core.bytes.{Reader}
 import core.nbt.{Nbt, text_tag}
 import core.text.{literal}
 import core.types.{EMPTY, Stack}
@@ -237,32 +237,31 @@ pub fn load_all(w: mut World, t: Tag?) -> List<Stack> {
 /// An ID with its namespace, `minecraft` where it has none.
 pub fn full_id(id: String) -> String { return if id.contains(":") { id.copy() } else { "minecraft:{id}" } }
 
-/// `ItemStack.OPTIONAL_STREAM_CODEC`, for payloads. Its components are left out, as only the server
-/// knows each one's form in packets.
-pub fn stream(_w: World, s: Stack) -> List<u8> {
-    var out = Writer.new()
-    if s.is_empty() {
-        out.varint(0)
-        return out.bytes.copy()
+/// `ItemStack.OPTIONAL_STREAM_CODEC`, for payloads.
+pub fn stream(w: World, s: Stack) -> List<u8> {
+    if s.is_empty() { return [0] }
+    return match w.ctx.live_stack_encode(pack(w, s)) {
+        ok(bytes) => bytes,
+        err(e) => {
+            w.failed("live_stack_encode", e)
+            [0]
+        },
     }
-    out.varint(s.count)
-    out.varint(i32.wrap(s.item))
-    out.varint(0)
-    out.varint(0)
-    return out.bytes.copy()
 }
 
-/// Reads what `stream` writes. The components of a stack can't be read yet, as only the server knows
-/// each one's form in packets, so `r` ends at one that has any.
+/// Reads what `stream` writes. `r` is `short` where the bytes don't hold one.
 pub fn unstream(w: mut World, r: mut Reader) -> Stack {
-    w.same()
-    let count = r.varint()
-    if count <= 0 { return EMPTY }
-    let item = r.varint()
-    let (added, removed) = (r.varint(), r.varint())
-    if added != 0 or removed != 0 { r.short = true }
-    if r.short or item <= 0 or usize.wrap(item) >= ITEMS { return EMPTY }
-    return Stack.new(u32.wrap(item), count)
+    if r.short { return EMPTY }
+    let bytes = match w.ctx.live_stack_decode(r.bytes[r.at..].copy()) {
+        ok(b) => b,
+        err(_) => {
+            r.short = true
+            return EMPTY
+        },
+    }
+    if bytes.len() < 4 { return EMPTY }
+    r.at += usize(u32_le(bytes, 0))
+    return unpack(mut w, bytes[4..].copy())
 }
 
 /// A stack as the server's live functions take one.

@@ -8,7 +8,7 @@ import core.bytes.{Writer}
 import core.inventory.{get, limit, may_put, new_inv, set}
 import core.level.{add_behaviour, alive, behaviour, send}
 import core.nbt.{Nbt}
-import core.player.{add, creative, give, player, send_payload, set_stack_in, spectator, stack_in, throw_out}
+import core.player.{add, creative, give, player, send_payload, set_stack_in, spectator, stack_in, stacks_of, throw_out}
 import core.stack.{max_count, pack, pack_all}
 import core.types.{BEHAVIOUR_ANIMATED_CONTAINER, Be, EMPTY, Stack}
 import core.world.{BehaviourClass, Inv, MenuCalls, MenuSlot, OpenCount, OpenMenu, World}
@@ -514,16 +514,19 @@ fn drag(w: mut World, m: usize, slot: i32, button: i32) {
 // `sendAllDataToRemote`.
 fn send_menu(w: mut World, m: usize) {
     var now: List<Stack> = []
-    for i in 0..w.menus[m].slots.len() { now.push(shown(mut w, m, i)) }
+    let who = w.menus[m].player
+    let theirs = stacks_of(mut w, who)
+    for i in 0..w.menus[m].slots.len() { now.push(shown(mut w, m, i, theirs)) }
     let carried = w.menus[m].carried
     if let err(e) = w.ctx.live_menu_slots(Player { raw: w.menus[m].player }, pack_all(w, now), pack(w, carried)) { w.failed("live_menu_slots", e) }
     w.menus[m].sent = now
     w.menus[m].sent_carried = carried
 }
 
-// A slot as the client's told of it.
-fn shown(w: mut World, m: usize, slot: usize) -> Stack {
-    let there = slot_stack(mut w, m, slot)
+// A slot as the client's told of it. `theirs` is what the player's inventory holds.
+fn shown(w: mut World, m: usize, slot: usize, theirs: List<Stack>) -> Stack {
+    let s = w.menus[m].slots[slot]
+    let there = if s.mine and s.slot < theirs.len() { theirs[s.slot] } else { slot_stack(mut w, m, slot) }
     if let f = w.menu_kinds[usize(w.menus[m].kind)].shown { return f(mut w, m, slot, there) }
     return there
 }
@@ -533,8 +536,9 @@ fn alike(a: Stack, b: Stack) -> bool { return (a.is_empty() and b.is_empty()) or
 // `broadcastChanges`.
 fn send_changes(w: mut World, m: usize) {
     let p = Player { raw: w.menus[m].player }
+    let theirs = stacks_of(mut w, p.raw)
     for i in 0..w.menus[m].slots.len() {
-        let now = shown(mut w, m, i)
+        let now = shown(mut w, m, i, theirs)
         if alike(now, w.menus[m].sent[i]) { continue }
         w.menus[m].sent[i] = now
         if let err(e) = w.ctx.live_menu_slot(p, i32.wrap(i), pack(w, now)) { w.failed("live_menu_slot", e) }

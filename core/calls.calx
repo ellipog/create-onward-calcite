@@ -9,6 +9,7 @@ import core.level.{callback, flush, hear, level_of, load, save_all, tick, unload
 import core.placing.{is_block_item, place_item}
 import core.player.{cooling, facing, held}
 import core.pos.{Pos, Vec3}
+import core.serve.{serve}
 import core.stack.{block_of_item, pack_all, unpack_all}
 import core.state.{block_of, placed_here}
 import core.types.{Stack}
@@ -111,6 +112,8 @@ pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
         for f in w.hooks.joined.copy() { f(mut w, u64_le(input, 0)) }
     } else if what == LIVE_CALL_PLAYER_LEAVE {
         for f in w.hooks.left.copy() { f(mut w, u64_le(input, 0)) }
+    } else {
+        return serve(mut w, what, input)
     }
     return false
 }

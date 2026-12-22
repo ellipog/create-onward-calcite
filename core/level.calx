@@ -6,10 +6,10 @@
 /// `CollectingNeighborUpdater`'s: what one of them changes itself is told before the rest.
 module core.level
 
-import calcite.{BLOCK_CALLBACK_NEIGHBOR, BLOCK_CALLBACK_PLACE, BLOCK_CALLBACK_RANDOM_TICK, BLOCK_CALLBACK_REMOVE, BLOCK_CALLBACK_SHAPE, BLOCK_CALLBACK_TICK, BLOCK_UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS, BLOCK_UPDATE_SKIP_ON_PLACE, BlockNeighborCall, BlockPlaceCall, BlockTickCall, LIVE_SIGNAL_ANALOG, LIVE_SIGNAL_BEST, LIVE_SIGNAL_DIRECT_TO, LIVE_SIGNAL_FROM, LIVE_UPDATE_CLIENTS, LIVE_UPDATE_COMPARATORS, LIVE_UPDATE_NEIGHBORS, LIVE_UPDATE_NEIGHBORS_EXCEPT, LIVE_UPDATE_ONE, World as Host}
+import calcite.{BLOCK_CALLBACK_NEIGHBOR, BLOCK_CALLBACK_PLACE, BLOCK_CALLBACK_RANDOM_TICK, BLOCK_CALLBACK_REMOVE, BLOCK_CALLBACK_SHAPE, BLOCK_CALLBACK_TICK, BLOCK_UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS, BLOCK_UPDATE_SKIP_ON_PLACE, BlockNeighborCall, BlockPlaceCall, BlockTickCall, LIVE_SIGNAL_ANALOG, LIVE_SIGNAL_BEST, LIVE_SIGNAL_DIRECT_TO, LIVE_SIGNAL_FROM, LIVE_UPDATE_CLIENTS, LIVE_UPDATE_COMPARATORS, LIVE_UPDATE_INDIRECT, LIVE_UPDATE_NEIGHBORS, LIVE_UPDATE_NEIGHBORS_EXCEPT, LIVE_UPDATE_ONE, LIVE_UPDATE_SHAPES, World as Host}
 import core.nbt.{NIL, Nbt}
 import core.pos.{Pos}
-import core.state.{AIR, block_of, is_air, kind_of}
+import core.state.{AIR, block_of, is_air, kind_of, placed_here}
 import core.types.{BEHAVIOUR_KINETIC, Be, Behaviour, BlockEntity, Kinetic}
 import core.world.{BehaviourClass, KIND_COUNT, Level, VIRTUAL, World}
 import std.bytes.{u32_le}
@@ -20,11 +20,6 @@ pub const UPDATE_CLIENTS: u32 = 2
 pub const UPDATE_KNOWN: u32 = 19
 /// The bit that keeps the blocks around it from fitting themselves to it.
 pub const UPDATE_KNOWN_SHAPE: u32 = 16
-
-// `LIVE_UPDATE_SHAPES`.
-const UPDATE_SHAPES: u32 = 5
-// `LIVE_UPDATE_INDIRECT`.
-const UPDATE_INDIRECT: u32 = 6
 
 pub fn host(w: World, l: usize) -> Host { return Host { raw: w.levels[l].handle } }
 
@@ -168,18 +163,25 @@ pub fn update_comparators(w: mut World, l: usize, p: Pos) {
 pub fn update_one(w: mut World, l: usize, p: Pos, source: u32) { tell(mut w, l, p, LIVE_UPDATE_ONE, 0, source) }
 
 /// `updateIndirectNeighbourShapes` of the state `source`: what redstone wire does for those diagonal to it.
-pub fn update_indirect(w: mut World, l: usize, p: Pos, source: u32) { tell(mut w, l, p, UPDATE_INDIRECT, 0, source) }
+pub fn update_indirect(w: mut World, l: usize, p: Pos, source: u32) { tell(mut w, l, p, LIVE_UPDATE_INDIRECT, 0, source) }
 
-/// `BlockState.updateShape` of a state that isn't there, for a side. The server's own blocks stay as they are.
+/// `BlockState.updateShape` of a state that isn't there, for a side.
 pub fn shaped(w: mut World, l: usize, p: Pos, s: u32, side: i32) -> u32 {
-    let there = state(w, l, p.to(side))
-    return if let f = w.blocks[usize(block_of(s))].shape { f(mut w, l, p, s, side, there) } else { s }
+    if let f = w.blocks[usize(block_of(s))].shape {
+        let there = state(w, l, p.to(side))
+        return f(mut w, l, p, s, side, there)
+    }
+    if l >= VIRTUAL or placed_here(block_of(s)) { return s }
+    return match w.ctx.live_block_shape(host(w, l), p.x, p.y, p.z, s, u32.wrap(side)) {
+        ok(next) => u32.wrap(next),
+        err(_) => s,
+    }
 }
 
 /// `updateNeighbourShapes`: lets the blocks around it take their shape again.
 pub fn update_shapes(w: mut World, l: usize, p: Pos) {
     let s = state(w, l, p)
-    tell(mut w, l, p, UPDATE_SHAPES, 0, s)
+    tell(mut w, l, p, LIVE_UPDATE_SHAPES, 0, s)
 }
 
 /// `sendBlockUpdated`.

@@ -1,0 +1,73 @@
+/// What the server asks the mod for beside what's done to its blocks: payloads from clients, what
+/// hoppers and the like put into its containers and take out, NBT for its block entities, and the
+/// state a block has among those around it.
+module core.serve
+
+import calcite.{LIVE_CALL_BLOCK_ENTITY_DATA, LIVE_CALL_BLOCK_FIT, LIVE_CALL_CHUNK_WATCH, LIVE_CALL_CONTAINER_MAY, LIVE_CALL_CONTAINER_READ, LIVE_CALL_CONTAINER_SET, LIVE_CALL_PAYLOAD}
+import core.inventory.{container_at, is_nothing, mark, may_put, may_take, set, stacks}
+import core.level.{be_at, load_into, level_of, shaped, show}
+import core.nbt.{Nbt}
+import core.pos.{Pos}
+import core.stack.{pack, unpack}
+import core.world.{World}
+import std.bytes.{put_u32_le, u32_le, u64_le}
+
+// `BlockBehaviour.UPDATE_SHAPE_ORDER`.
+const SHAPE_ORDER: [i32; 6] = [4, 5, 2, 3, 0, 1]
+
+/// Answers one of these calls. True where the answer's 1; anything longer goes in `w.answer`.
+pub fn serve(w: mut World, what: u32, input: List<u8>) -> bool {
+    if what == LIVE_CALL_PAYLOAD {
+        let end = 12 + usize(u32_le(input, 8))
+        let channel = String.from_utf8(input[12..end].copy()) else return false
+        if let f = w.packets.get(channel) { f(mut w, u64_le(input, 0), input[end..].copy()) }
+        return false
+    }
+    if what == LIVE_CALL_CHUNK_WATCH {
+        let l = level_of(mut w, u64_le(input, 8))
+        var at = 24usize
+        while at + 16 <= input.len() {
+            if let be = be_at(w, l, place(input, at)) { show(w, be, false) }
+            at += 16
+        }
+        return false
+    }
+    let (l, p, s) = (level_of(mut w, u64_le(input, 0)), place(input, 8), u32_le(input, 20))
+    if what == LIVE_CALL_BLOCK_ENTITY_DATA {
+        if let be = be_at(w, l, p) { load_into(mut w, be, Nbt.read(input[24..].copy())) }
+        return false
+    }
+    if what == LIVE_CALL_BLOCK_FIT {
+        var fitted = s
+        for side in SHAPE_ORDER { fitted = shaped(mut w, l, p, fitted, side) }
+        put_u32_le(mut w.answer, fitted)
+        return false
+    }
+    let side = u32_le(input, 24)
+    let inv = container_at(mut w, l, p, if side < 6 { i32.wrap(side) } else { -1 })
+    if is_nothing(inv) { return false }
+    if what == LIVE_CALL_CONTAINER_READ {
+        put_u32_le(mut w.answer, 1)
+        let all = stacks(mut w, inv)
+        for i in 0..all.len() {
+            let bytes = pack(w, all[i])
+            put_u32_le(mut w.answer, u32.wrap(i))
+            put_u32_le(mut w.answer, u32.wrap(bytes.len()))
+            w.answer.extend(bytes)
+        }
+        return false
+    }
+    let slot = usize(u32_le(input, 28))
+    if what == LIVE_CALL_CONTAINER_MAY {
+        let given = unpack(mut w, input[36..].copy())
+        return if u32_le(input, 32) != 0 { may_take(mut w, inv, slot, given) } else { may_put(mut w, inv, slot, given) }
+    }
+    if what == LIVE_CALL_CONTAINER_SET {
+        let given = unpack(mut w, input[32..].copy())
+        set(mut w, inv, slot, given)
+        mark(mut w, inv)
+    }
+    return false
+}
+
+fn place(e: List<u8>, at: usize) -> Pos { return Pos { x: i32.wrap(u32_le(e, at)), y: i32.wrap(u32_le(e, at + 4)), z: i32.wrap(u32_le(e, at + 8)) } }
