@@ -287,6 +287,8 @@ fn found(w: mut World, t: TrainH, g: GraphH, seek: mut Seek, distance: f64, cost
 /// `findPathTo` one of some stations; `most` is what it may cost, -1 for the nearest whatever's in the way.
 pub fn path_to(w: mut World, t: TrainH, wanted: List<PointH>, most: f64) -> Route? {
     let g = w.trains.trains[t].graph else return none
+    // The Java goes over all the graph here, each time a train with nowhere to go tries again.
+    if wanted.is_empty() { return none }
     var routes: [Route?; 2] = [none, none]
     for i in 0usize..2 {
         let forward = i == 0

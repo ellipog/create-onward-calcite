@@ -178,7 +178,7 @@ fn work_out(c: mut Curve) {
         before = at
     }
     c.length = length
-    c.segments = i32.saturate(length * 2.0)
+    c.segments = i32.saturate(length * 2.0).min(2 * LONGEST)
     c.steps = [1.0f32]
     for _ in 0..c.segments { c.steps.push(0.0) }
     var walked = 0.0f32
@@ -407,6 +407,9 @@ impl Curve {
     }
 }
 
+// Longer than any curve can be laid. What's longer comes from NBT nobody saved, and isn't read.
+const LONGEST: i32 = 2048
+
 /// Reads one from NBT, none where a part of it is missing.
 pub fn read_curve(n: Nbt, from: Pos) -> Curve? {
     let c = from.corner()
@@ -417,7 +420,8 @@ pub fn read_curve(n: Nbt, from: Pos) -> Curve? {
     let starts = pair_of(n, "Starts") else return none
     let axes = pair_of(n, "Axes") else return none
     let normals = pair_of(n, "Normals") else return none
-    return some(new_curve((a.plus(from), b.plus(from)), (starts.0 + c, starts.1 + c), axes, normals, n.bool("Primary"), n.bool("Girder"), int_pair(n, "Smoothing")))
+    let made = new_curve((a.plus(from), b.plus(from)), (starts.0 + c, starts.1 + c), axes, normals, n.bool("Primary"), n.bool("Girder"), int_pair(n, "Smoothing"))
+    return if made.length < f64(LONGEST) { some(made) } else { none }
 }
 
 /// Reads one from a buffer.
