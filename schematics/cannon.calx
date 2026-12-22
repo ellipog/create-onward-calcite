@@ -403,7 +403,7 @@ fn finish(w: mut World, be: Be) {
     let i = w.bes[be].data
     let (l, at) = (w.bes[be].level, w.bes[be].pos)
     let (inv, p) = (w.schematics.cannons.at[i].inv, w.schematics.cannons.at[i].printer)
-    if w.schematics.cannons.at[i].replace == REPLACE_EMPTY { wake_water(mut w, p, l) }
+    if w.schematics.cannons.at[i].replace == REPLACE_EMPTY { wake_water(w, p, l) }
     w.invs.at[inv].slots[BLUEPRINT] = EMPTY
     let there = w.invs.at[inv].slots[BLUEPRINT_OUT]
     w.invs.at[inv].slots[BLUEPRINT_OUT] = Stack.new(items.EMPTY_SCHEMATIC, 1 + if there.is_empty() { 0 } else { there.count })

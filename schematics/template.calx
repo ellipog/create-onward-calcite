@@ -6,7 +6,7 @@ import calcite.{BlockBox, REGISTRY_ENTITY_TYPE, RegistryEntry}
 import contraptions.transform.{apply_entity, by_quarters}
 import core.entity.{EVERY, IS_PLAYER, entities_in, feet, is, kept, read}
 import core.level.{free_loose, host, loose_entity, saved, set_block, shaped, state, write}
-import core.nbt.{Nbt}
+import core.nbt.{Nbt, pos_of}
 import core.pos.{Aabb, DOWN, EAST, NORTH, Pos, SOUTH, UP, Vec3, WEST, X, Y, Z, axis_of, data_2d, from_2d, opposite}
 import core.stack.{load, save_tag}
 import core.state.{block_of, collision, kind_of, state_tag, tag_state, with_flag}
@@ -23,6 +23,9 @@ import schematics.updater.{DATA_VERSION}
 import std.bytes.{u32_le}
 import std.nbt.{Tag}
 
+
+/// How many blocks a quill saves: a file with more takes too much memory to read.
+const MOST_BLOCKS: usize = 250000
 
 // `UPDATE_SHAPE_ORDER`.
 const SHAPE_ORDER: [i32; 6] = [WEST, EAST, NORTH, SOUTH, DOWN, UP]
@@ -43,18 +46,30 @@ pub fn read_template(n: Nbt) -> Template {
     } else { n.list("palette") }
     for s in states { palette.push(tag_state(s)) }
     var blocks: List<SavedBlock> = []
-    for b in n.compounds("blocks") {
-        let i = b.i32("state")
-        let s = if i >= 0 and usize.wrap(i) < palette.len() { palette[usize.wrap(i)] } else { 0 }
-        blocks.push(SavedBlock { pos: b.pos("pos"), state: s, data: b.find_compound("nbt") })
+    // There can be hundreds of thousands, so they aren't copied to be read.
+    if let List(all) = n.tags.find("blocks") {
+        for one in all {
+            let Compound(b) = one else continue
+            let i = if let number = b.find("state") { number.as_int() ?? 0 } else { 0 }
+            let s = if i >= 0 and usize.wrap(i) < palette.len() { palette[usize.wrap(i)] } else { 0 }
+            let at = if let place = b.find("pos") { pos_of(place) ?? Pos.zero() } else { Pos.zero() }
+            var data: Nbt? = none
+            if let Compound(m) = b.find("nbt") { data = some(Nbt { tags: m.copy() }) }
+            blocks.push(SavedBlock { pos: at, state: s, data: data })
+        }
     }
     t.blocks = in_order(blocks)
     for e in n.compounds("entities") {
         let data = e.find_compound("nbt") else continue
-        t.entities.push(SavedEntity { at: e.vec("pos"), block: e.pos("blockPos"), data: data })
+        let at = e.vec("pos")
+        // It has to be somewhere: `Vec3.CODEC` and adding an entity to a level refuse the rest.
+        if not is_place(at) { continue }
+        t.entities.push(SavedEntity { at: at, block: e.pos("blockPos"), data: data })
     }
     return t
 }
+
+fn is_place(at: Vec3) -> bool { return at.x.abs() < 3.0e7 and at.y.abs() < 2.0e7 and at.z.abs() < 3.0e7 }
 
 // `addToLists` and `buildInfoList`: whole blocks first, those with data last, each from the bottom up.
 fn in_order(all: List<SavedBlock>) -> List<SavedBlock> {
@@ -116,10 +131,11 @@ fn entity_tag(e: SavedEntity) -> Nbt {
 
 // The world
 
-/// `fillFromWorld` with the entities, of all but air. `min` is the lowest corner.
-pub fn from_world(w: World, l: usize, min: Pos, size: Pos) -> Template {
+/// `fillFromWorld` with the entities, of all but air. `min` is the lowest corner. None where there's
+/// more than would be read again.
+pub fn from_world(w: World, l: usize, min: Pos, size: Pos) -> Template? {
     var t = Template { size: size, blocks: [], entities: [] }
-    if size.x < 1 or size.y < 1 or size.z < 1 { return t }
+    if size.x < 1 or size.y < 1 or size.z < 1 { return some(t) }
     var blocks: List<SavedBlock> = []
     for y0 in steps(size.y) {
         for z0 in steps(size.z) {
@@ -129,6 +145,7 @@ pub fn from_world(w: World, l: usize, min: Pos, size: Pos) -> Template {
                     max_x: min.x + (x0 + 15).min(size.x - 1), max_y: min.y + (y0 + 15).min(size.y - 1), max_z: min.z + (z0 + 15).min(size.z - 1),
                 }
                 read_box(w, l, min, box, mut blocks)
+                if blocks.len() > MOST_BLOCKS { return none }
             }
         }
     }
@@ -150,7 +167,7 @@ pub fn from_world(w: World, l: usize, min: Pos, size: Pos) -> Template {
         let block = if data.text("id") == "minecraft:painting" { data.pos("block_pos").minus(min) } else { at.block() }
         t.entities.push(SavedEntity { at: at, block: block, data: data })
     }
-    return t
+    return some(t)
 }
 
 fn steps(size: i32) -> List<i32> {
@@ -380,7 +397,8 @@ fn turn_hanging(n: mut Nbt, quarters: i32, mirror: i32) {
         n.put("facing", Tag.Byte(i8.wrap(data_2d(turned_twice(from_2d(i32.wrap(d) & 3), quarters, mirror)))))
     }
     if let d = n.find_i64("Facing") {
-        n.put("Facing", Tag.Byte(i8.wrap(turned_twice(i32.wrap(d) % 6, quarters, mirror))))
+        // `Direction.from3DDataValue`.
+        n.put("Facing", Tag.Byte(i8.wrap(turned_twice((i32.wrap(d) % 6).abs(), quarters, mirror))))
     }
 }
 

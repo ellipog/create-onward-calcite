@@ -12,15 +12,15 @@ import core.player.{creative, game_master, hand_slot, held, hold, level_with, na
 import core.pos.{Aabb, Pos, Vec3}
 import core.stack.{unstream, with_component, without_component}
 import core.state.{is_air}
-import core.text.{joined, literal, translate}
+import core.text.{colored, joined, literal, translate}
 import core.types.{EMPTY}
 import core.world.{MAIN_HAND, World}
 import data.schematics.{SavedEntity, Template, Upload}
 import gen.items
 import schematics.item.{ANCHOR, DEPLOYED, HASH, MIRROR, ROTATION, new_schematic}
 import schematics.placing.{place_block, place_entity, safe_part, zero_age}
-import schematics.printer.{MIRRORS, TURNS, advance, at_entities, current_entity, free_printer, is_loaded, load, new_printer, planned, planned_entity, should_place_current, target}
-import schematics.store.{delete, disk_name, files_of, in_line, keep_newest, later, parse, path_of, save, save_bytes}
+import schematics.printer.{MIRRORS, TURNS, advance, at_entities, current_entity, free_printer, is_loaded, load, new_printer, planned, planned_entity, should_place, should_place_current, skip_to_entities, target, volume}
+import schematics.store.{delete, disk_name, files_of, in_line, keep_newest, later, parse, path_of, path_of_id, save, save_bytes, uploading}
 import schematics.table.{finish_upload, start_upload, table_at}
 import schematics.template.{from_world, write_template}
 import std.nbt.{Tag}
@@ -32,6 +32,9 @@ const SYNC: str = "create:sync_schematic"
 
 const BEGIN: i32 = 0
 const WRITE: i32 = 1
+
+/// How many places a quill may save at once. Java has no limit, and hangs.
+const MOST_EXPORTED: f64 = 16777216.0
 
 pub fn register(w: mut World) {
     w.packets.insert(UPLOAD, on_upload)
@@ -60,7 +63,7 @@ fn on_upload(w: mut World, p: u64, data: List<u8>) {
         let part = r.take(count.min(there))
         let id = "{name(w, p)}/{file}"
         receive(mut w, id, part)
-    } else { finish(mut w, p, file) }
+    } else { finish(mut w, p, file, data) }
 }
 
 // The file's path among all, where a player may put one there.
@@ -100,7 +103,10 @@ fn delete_oldest(w: mut World, owner: String) {
     let all = files_of(mut w, owner) ?? List<String>()
     if all.is_empty() or i32.wrap(all.len()) < w.config.max_schematics { return }
     let folder = disk_name(owner) else return
-    delete(mut w, "{folder}/{all[0]}")
+    let oldest = "{folder}/{all[0]}"
+    // One that's still being uploaded is given up, or it would be written once it's all there.
+    if let id = uploading(w, oldest) { cancel(mut w, id) }
+    delete(mut w, oldest)
 }
 
 /// `validateSchematicSizeOnServer`.
@@ -140,15 +146,19 @@ fn receive(w: mut World, id: String, part: List<u8>) {
 /// `cancelUpload`.
 fn cancel(w: mut World, id: String) {
     let u = w.schematics.uploads.remove(id) else return
-    let cut = id.find("/") ?? 0
-    if let path = path_of(id[..cut], id[cut + 1..]) { delete(mut w, path) }
+    if let path = path_of_id(id) { delete(mut w, path) }
     w.say("Cancelled Schematic Upload: {id}")
     if let i = table_at(w, u.level, u.table) { finish_upload(mut w, i) }
 }
 
 /// `handleFinishedUpload`.
-fn finish(w: mut World, p: u64, file: String) {
+fn finish(w: mut World, p: u64, file: String, data: List<u8>) {
     let owner = name(w, p)
+    if not w.schematics.uploads.contains("{owner}/{file}") { return }
+    if files_of(mut w, owner) == none {
+        later(mut w, p, UPLOAD, data)
+        return
+    }
     let u = w.schematics.uploads.remove("{owner}/{file}") else return
     let path = path_of(owner, file) else return
     save_bytes(mut w, path, u.bytes)
@@ -189,12 +199,17 @@ fn on_instant(w: mut World, p: u64, data: List<u8>) {
         later(mut w, p, INSTANT, data)
         return
     }
-    delete_oldest(mut w, owner)
     let l = level_with(mut w, p)
     let far = origin.plus(bounds).offset(-1, -1, -1)
     let min = Pos { x: origin.x.min(far.x), y: origin.y.min(far.y), z: origin.z.min(far.z) }
     let max = Pos { x: origin.x.max(far.x), y: origin.y.max(far.y), z: origin.z.max(far.z) }
-    let t = export(w, l, min, max.minus(min).offset(1, 1, 1))
+    let across = max.corner() - min.corner() + Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    let made = if across.x * across.y * across.z <= MOST_EXPORTED { export(w, l, min, max.minus(min).offset(1, 1, 1)) } else { none }
+    let t = made else {
+        tell(w, p, colored(translate("create.schematicAndQuill.instant_failed"), "red"))
+        return
+    }
+    delete_oldest(mut w, owner)
     save(mut w, path, write_template(t))
     let s = new_schematic(mut w, file, owner, t.size)
     hold(mut w, p, MAIN_HAND, s)
@@ -202,8 +217,9 @@ fn on_instant(w: mut World, p: u64, data: List<u8>) {
 
 /// `SchematicExport.saveSchematic`, but for writing it: `clampGlueBoxes` leaves of super glue what's
 /// in the area.
-fn export(w: World, l: usize, min: Pos, size: Pos) -> Template {
-    var t = from_world(w, l, min, size)
+/// None where there's too much.
+fn export(w: World, l: usize, min: Pos, size: Pos) -> Template? {
+    var t = from_world(w, l, min, size) else return none
     t.entities.retain(|e| e.data.text("id") != "create:super_glue")
     let area = Aabb { min: min.corner(), max: min.plus(size).corner() }
     for box in glue_in(w, l, area) {
@@ -217,7 +233,7 @@ fn export(w: World, l: usize, min: Pos, size: Pos) -> Template {
         n.put_box("Box", part.moved(-at))
         t.entities.push(SavedEntity { at: at - area.min, block: (at - area.min).block(), data: n })
     }
-    return t
+    return some(t)
 }
 
 // The item in hand
@@ -261,6 +277,12 @@ fn on_place(w: mut World, p: u64, data: List<u8>) {
 }
 
 fn print_all(w: mut World, i: usize, l: usize) {
+    // A few bytes can say that a schematic is as large as the world.
+    if not w.config.creative_print_includes_air or volume(w, i) > MOST_EXPORTED {
+        for at in skip_to_entities(mut w, i) {
+            if should_place(mut w, i, l, at, none, none) { print_one(mut w, i, l, at) }
+        }
+    }
     while advance(mut w, i) {
         if not should_place_current(mut w, i, l, none, none) { continue }
         if at_entities(w, i) {
@@ -269,12 +291,16 @@ fn print_all(w: mut World, i: usize, l: usize) {
             continue
         }
         let at = target(w, i) else return
-        let plan = planned(w, i, at)
-        let s = zero_age(mut w, plan)
-        if is_air(s) and not w.config.creative_print_includes_air { continue }
-        let (be, data) = planned_entity(mut w, i, at)
-        let kept = safe_part(mut w, s, be, data)
-        if let there = be { free_loose(mut w, there) }
-        place_block(mut w, l, at, s, EMPTY, kept)
+        print_one(mut w, i, l, at)
     }
+}
+
+fn print_one(w: mut World, i: usize, l: usize, at: Pos) {
+    let plan = planned(w, i, at)
+    let s = zero_age(mut w, plan)
+    if is_air(s) and not w.config.creative_print_includes_air { return }
+    let (be, data) = planned_entity(mut w, i, at)
+    let kept = safe_part(mut w, s, be, data)
+    if let there = be { free_loose(mut w, there) }
+    place_block(mut w, l, at, s, EMPTY, kept)
 }
