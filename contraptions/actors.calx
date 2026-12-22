@@ -1,0 +1,93 @@
+/// What `MovementContext` and `MovementBehaviour` give every block that does something on a
+/// contraption, and which of them a player switched off.
+module contraptions.actors
+
+import core.entity.{spawn_item}
+import core.inventory.{insert}
+import core.nbt.{Nbt}
+import core.pos.{Pos, Vec3}
+import core.stack.{item_of_block, load}
+import core.state.{block_of}
+import core.types.{EMPTY, Stack}
+import core.world.{VIRTUAL, World}
+import contraptions.storage.{all_items, store_of}
+import data.contraptions.{Con}
+
+/// `blockEntityData`, empty where there's none.
+pub fn data_of(w: World, c: Con, i: usize) -> Nbt { return data_at(w, c, w.contraptions.all[c].actors[i].pos) ?? Nbt.new() }
+
+/// The NBT of the block entity at a place on a contraption.
+pub fn data_at(w: World, c: Con, p: Pos) -> Nbt? {
+    if let n = w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].data.find(p) { return some(n.copy()) }
+    return none
+}
+
+/// Changes it.
+pub fn set_data(w: mut World, c: Con, p: Pos, n: own Nbt) { w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].data.insert(p, n) }
+
+/// `getFilterFromBE`.
+pub fn filter_of(w: mut World, c: Con, i: usize) -> Stack {
+    let n = data_of(w, c, i)
+    return load(mut w, n.compound("Filter"))
+}
+
+/// `isSameFilter`.
+pub fn same_filter(a: Stack, b: Stack) -> bool { return (a.is_empty() and b.is_empty()) or (not a.is_empty() and a.item == b.item and a.patch == b.patch) }
+
+/// `canBeDisabledVia`: the item contraption controls switch an actor off by, none where they can't.
+pub fn disabled_via(w: mut World, c: Con, i: usize) -> Stack? {
+    let b = block_of(w.contraptions.all[c].actors[i].state)
+    if let f = w.movements[usize(b)].disabled_by { return f(mut w, c, i) }
+    return some(Stack.new(item_of_block(b)))
+}
+
+/// `isActorTypeDisabled`.
+pub fn is_type_disabled(w: World, c: Con, s: Stack) -> bool { return w.contraptions.all[c].disabled.any(|d| same_filter(d, s)) }
+
+/// `setActorsActive`: switches those of an item on or off, or all of them for an empty stack.
+pub fn set_actors_active(w: mut World, c: Con, which: Stack, enable: bool) {
+    for i in 0..w.contraptions.all[c].actors.len() {
+        let row = usize(block_of(w.contraptions.all[c].actors[i].state))
+        if not w.movements[row].known { continue }
+        let via = disabled_via(mut w, c, i) else continue
+        if not which.is_empty() and not same_filter(which, via) { continue }
+        w.contraptions.all[c].actors[i].disabled = not enable
+        if enable { continue }
+        if let f = w.movements[row].disabled { f(mut w, c, i) } else { cancel_stall(mut w, c, i) }
+    }
+}
+
+/// `cancelStall`.
+pub fn cancel_stall(w: mut World, c: Con, i: usize) {
+    if let f = w.movements[usize(block_of(w.contraptions.all[c].actors[i].state))].unstall {
+        f(mut w, c, i)
+        return
+    }
+    w.contraptions.all[c].actors[i].stall = false
+}
+
+/// `isActive`.
+pub fn is_active(w: mut World, c: Con, i: usize) -> bool {
+    if let f = w.movements[usize(block_of(w.contraptions.all[c].actors[i].state))].active { return f(mut w, c, i) }
+    return not w.contraptions.all[c].actors[i].disabled
+}
+
+/// `collectOrDropItem`: into the contraption's storage, and what doesn't fit falls where the actor is.
+pub fn collect(w: mut World, c: Con, i: usize, s: Stack) {
+    var left = s
+    if w.config.move_items_to_storage and not s.is_empty() {
+        let store = store_of(w, c)
+        let into = all_items(mut w, store)
+        left = left.less(insert(mut w, into, left))
+    }
+    if left.is_empty() { return }
+    let at = w.contraptions.all[c].actors[i].position else return
+    let going = (w.contraptions.all[c].actors[i].motion + Vec3 { x: 0.0, y: 0.5, z: 0.0 }) * f64(w.random_f32() * 0.3)
+    _ = spawn_item(w, w.contraptions.all[c].world, at, left, going)
+}
+
+/// `ContraptionControlsMovement.getFilter`: what contraption controls switch, none where they've no data.
+pub fn controlled(w: mut World, c: Con, i: usize) -> Stack? {
+    let n = data_at(w, c, w.contraptions.all[c].actors[i].pos) else return none
+    return some(if let f = n.find_compound("Filter") { load(mut w, f) } else { EMPTY })
+}

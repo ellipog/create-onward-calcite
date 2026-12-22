@@ -139,6 +139,8 @@ pub struct Storage {
 pub struct Contraption {
     pub kind: u32
     pub level: usize
+    /// The level it's moved in.
+    pub world: usize
     /// `updateTags`: what clients are sent of block entities, where it isn't their NBT.
     pub updates: Map<Pos, Nbt>
     pub anchor: Pos

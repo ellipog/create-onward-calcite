@@ -1,0 +1,483 @@
+/// `Contraption`: the blocks that move together, with their data and what they do, as they're saved
+/// and sent. `contraptions.assembly` finds them in the world and puts them back.
+module contraptions.contraption
+
+import contraptions.actors.{controlled, data_at, is_type_disabled, set_actors_active, set_data}
+import contraptions.storage.{clear_store, mount, new_store, read_store, store_of, write_store}
+import contraptions.traits.{BUTTON, CONTROLS, STEP_PLATE, has_trait}
+import core.level.{be_at, behaviour, place_of, saved, schedule, state, write, write_safe}
+import core.nbt.{Nbt, Uuid, box_of, box_tag}
+import core.pos.{Aabb, Pos, Vec3, X, Y, Z}
+import core.stack.{load_all, save_all}
+import core.state.{block_of, collision, copied, state_tag, tag_state, with_flag}
+import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_MULTI, Be}
+import core.world.{VIRTUAL, Virtual, World}
+import data.contraptions.{Actor, CONTRAPTION_NAMES, Captured, Con, Contraption}
+import gen.blocks
+import gen.ids
+import gen.props
+import std.nbt.{Tag}
+
+/// `BlockPos.ZERO.below(Integer.MAX_VALUE - 1)`: a `LastKnownPos` no block has, so a tank or vault
+/// looks for others again.
+pub const NOWHERE: Pos = Pos { x: 0, y: -2147483646, z: 0 }
+
+/// A contraption without blocks, to move in a level.
+pub fn new_contraption(w: mut World, kind: u32, l: usize) -> Con {
+    let level = w.virtuals.add(Virtual { blocks: LinkedMap<Pos, u32>(), data: LinkedMap<Pos, Nbt>() }) + VIRTUAL
+    let store = new_store(mut w)
+    return w.contraptions.all.insert(Contraption {
+        kind: kind,
+        level: level,
+        world: l,
+        updates: Map<Pos, Nbt>(),
+        anchor: Pos.zero(),
+        boxes: [],
+        actors: [],
+        disabled: [],
+        usable: LinkedSet<Pos>(),
+        glue: [],
+        glue_taken: [],
+        seats: [],
+        seated: LinkedMap<Uuid, i32>(),
+        sitting: Map<Pos, u64>(),
+        subs: LinkedMap<Uuid, (Pos, i32)>(),
+        pending: [],
+        multis: LinkedMap<Pos, List<Pos>>(),
+        store: store,
+        front: [],
+        ignored: Set<Pos>(),
+        names: [],
+    })
+}
+
+/// Gives back all the places a contraption has.
+pub fn free_contraption(w: mut World, c: Con) {
+    let (level, store) = (w.contraptions.all[c].level - VIRTUAL, w.contraptions.all[c].store)
+    w.virtuals.at[level].blocks.clear()
+    w.virtuals.at[level].data.clear()
+    w.virtuals.give_back(level)
+    clear_store(mut w, store)
+    w.contraptions.stores.give_back(store)
+    _ = w.contraptions.all.remove(c)
+}
+
+/// The state of a contraption's block, none where it has none there.
+pub fn block_in(w: World, c: Con, p: Pos) -> u32? { return w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks.get(p) }
+
+pub fn has_block(w: World, c: Con, p: Pos) -> bool { return w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks.contains(p) }
+
+/// `getBlocks`: where each is, and its state.
+pub fn blocks_in(w: World, c: Con) -> List<(Pos, u32)> {
+    var out = List<(Pos, u32)>()
+    for (p, s) in w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks { out.push((p, s)) }
+    return out
+}
+
+pub fn places_in(w: World, c: Con) -> List<Pos> { return blocks_in(w, c).map(|b| b.0) }
+
+pub fn block_count(w: World, c: Con) -> usize { return w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks.len() }
+
+pub fn put_block(w: mut World, c: Con, p: Pos, s: u32) { w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks.insert(p, s) }
+
+pub fn drop_block(w: mut World, c: Con, p: Pos) {
+    let level = w.contraptions.all[c].level - VIRTUAL
+    _ = w.virtuals.at[level].blocks.remove(p)
+    _ = w.virtuals.at[level].data.remove(p)
+}
+
+/// `toLocalPos`.
+pub fn to_local(w: World, c: Con, p: Pos) -> Pos {
+    if let f = w.contraption_kinds[usize(w.contraptions.all[c].kind)].local { return f(w, c, p) }
+    return p.minus(w.contraptions.all[c].anchor)
+}
+
+// Taking blocks in
+
+/// `capture`: a block as it's to be on the contraption.
+pub fn capture(w: mut World, c: Con, l: usize, p: Pos) -> Captured {
+    let kind = usize(w.contraptions.all[c].kind)
+    var s = state(w, l, p)
+    let b = block_of(s)
+    if b == blocks.REDSTONE_CONTACT { s = with_flag(s, props.POWERED, true) }
+    if b == blocks.POWERED_SHAFT { s = copied(s, blocks.SHAFT) }
+    if has_trait(w, s, CONTROLS) and w.contraption_kinds[kind].opens_controls { s = with_flag(s, props.OPEN, true) }
+    if has_trait(w, s, BUTTON | STEP_PLATE) {
+        s = with_flag(s, props.POWERED, false)
+        schedule(w, l, p, 0)
+    }
+    var out = Captured { state: s }
+    if let known = saved(w, l, p) {
+        var n = known.copy()
+        for key in ["x", "y", "z"] { n.remove(key) }
+        if let be = be_at(w, l, p) {
+            if w.bes[be].kind == ids.BLOCK_ENTITY_FACTORY_PANEL { n.merge(write_safe(w, be)) }
+            if b == blocks.POWERED_SHAFT {
+                // Clients get a plain shaft's.
+                var still = Nbt.new()
+                still.put_f32("Speed", 0.0)
+                out.update = some(still)
+            } else {
+                out.be = some(be)
+                out.update = some(write(w, be, true))
+            }
+        } else {
+            out.update = some(vanilla_update(n))
+        }
+        out.data = some(n)
+    }
+    if let f = w.contraption_kinds[kind].captured { f(mut w, c, l, p, mut out) }
+    return out
+}
+
+// `getUpdateTag` of vanilla's block entities, from what they save.
+fn vanilla_update(n: Nbt) -> Nbt {
+    let id = n.text("id")
+    if not id.starts_with("minecraft:") { return Nbt.new() }
+    let name = id[10..].copy()
+    var out = Nbt.new()
+    if name == "campfire" or name == "shelf" or name == "trial_spawner" or name == "brushable_block" {
+        for key in ["Items", "align_items_to_bottom", "spawn_data", "item"] {
+            if let t = n.get(key) { out.put(key, t) }
+        }
+        return out
+    }
+    if [
+        "banner", "beacon", "conduit", "creaking_heart", "decorated_pot", "jigsaw", "sign", "hanging_sign", "skull", "structure_block", "test_block",
+        "test_instance_block", "end_gateway", "mob_spawner",
+    ].any(|one| name == one) {
+        out = n.copy()
+        out.remove("id")
+        if name != "banner" { out.remove("components") }
+        if name == "mob_spawner" { out.remove("SpawnPotentials") }
+    }
+    return out
+}
+
+/// `addBlock`: a captured block of the level becomes one of the contraption's.
+pub fn add_block(w: mut World, c: Con, l: usize, p: Pos, got: Captured) {
+    let kind = usize(w.contraptions.all[c].kind)
+    if let f = w.contraption_kinds[kind].adding { f(mut w, c, p, got.state) }
+    let to = to_local(w, c, p)
+    let known = has_block(w, c, to)
+    put_block(mut w, c, to, got.state)
+    if let n = got.data { set_data(mut w, c, to, n.copy()) }
+    if known { return }
+    grow(mut w, c, Aabb.block(to))
+    if let n = got.update { w.contraptions.all[c].updates.insert(to, n.copy()) }
+    mount(mut w, c, l, p, got.state, to, got.be)
+    if let be = got.be { capture_multi(mut w, c, to, be) }
+    let b = usize(block_of(got.state))
+    if w.movements[b].known { w.contraptions.all[c].actors.push(Actor.new(to, got.state)) }
+    if w.interactions[b].known { w.contraptions.all[c].usable.insert(to) }
+    if let be = got.be {
+        if w.bes[be].kind == ids.BLOCK_ENTITY_CREATIVE_CRATE {
+            if let at = behaviour(w, be, BEHAVIOUR_FILTER) {
+                if w.filters.at[at].item.is_empty() { w.contraptions.all[c].bottomless = true }
+            }
+        }
+    }
+}
+
+/// `bounds.minmax`.
+pub fn grow(w: mut World, c: Con, box: Aabb) {
+    w.contraptions.all[c].bounds = some(if let b = w.contraptions.all[c].bounds { b.union(box) } else { box })
+}
+
+// `captureMultiblock`: a tank's or a vault's parts keep which is their first.
+fn capture_multi(w: mut World, c: Con, to: Pos, be: Be) {
+    let at = behaviour(w, be, BEHAVIOUR_MULTI) else return
+    var n = data_at(w, c, to) else return
+    let first = if let p = n.find_pos("Controller") { to_local(w, c, p) } else { to }
+    n.put_pos("Controller", first)
+    if w.contraptions.all[c].updates.contains(to) { w.contraptions.all[c].updates[to].put_pos("Controller", first) }
+    let m = w.multis.at[at]
+    let (_, here) = place_of(w, be)
+    if (m.controller ?? here) == here and m.width <= 1 and m.length <= 1 {
+        n.put_pos("LastKnownPos", NOWHERE)
+        set_data(mut w, c, to, n)
+        return
+    }
+    n.remove("LastKnownPos")
+    set_data(mut w, c, to, n)
+    if not w.contraptions.all[c].multis.contains(first) { w.contraptions.all[c].multis.insert(first, []) }
+    w.contraptions.all[c].multis[first].push(to)
+}
+
+// Shape
+
+/// `getRadius`: how far from an axis through its anchor the furthest block is.
+pub fn radius(places: List<Pos>, axis: i32) -> f64 {
+    let (a, b) = if axis == X { (Y, Z) } else if axis == Y { (X, Z) } else { (X, Y) }
+    var most = 0
+    for p in places { most = most.max(p.along(a) * p.along(a) + p.along(b) * p.along(b)) }
+    return f64(most).sqrt()
+}
+
+/// `expandBoundsAroundAxis`: the bounds are to hold it however it's turned.
+pub fn round_bounds(w: mut World, c: Con, axis: i32) {
+    let b = w.contraptions.all[c].bounds else return
+    let r = radius(places_in(w, c), axis).ceil()
+    var (min, max) = (Vec3 { x: -r - 1.0, y: -r - 1.0, z: -r - 1.0 }, Vec3 { x: r + 2.0, y: r + 2.0, z: r + 2.0 })
+    min = min.with(axis, toward_zero(b.min.along(axis)))
+    max = max.with(axis, toward_zero(b.max.along(axis)))
+    w.contraptions.all[c].bounds = some(Aabb { min: min, max: max })
+}
+
+/// `invalidateColliders`: works out what others bump into.
+pub fn find_boxes(w: mut World, c: Con) {
+    var boxes = List<Aabb>()
+    for (p, s) in w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks {
+        for box in collision(s) { boxes.push(box.moved(p.corner())) }
+    }
+    w.contraptions.all[c].boxes = boxes
+}
+
+/// `TranslatingContraption.getOrCreateColliders`: the blocks at the front as it goes toward a side.
+pub fn front_of(w: mut World, c: Con, d: i32) -> List<Pos> {
+    if w.contraptions.all[c].front_side == d { return w.contraptions.all[c].front.copy() }
+    var out = List<Pos>()
+    for (p, s) in w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks {
+        if collision(s).is_empty() { continue }
+        if let ahead = block_in(w, c, p.to(d)) {
+            if not collision(ahead).is_empty() { continue }
+        }
+        out.push(p)
+    }
+    w.contraptions.all[c].front = out.copy()
+    w.contraptions.all[c].front_side = d
+    return out
+}
+
+// Actors
+
+/// `startMoving`.
+pub fn start_moving(w: mut World, c: Con) {
+    w.contraptions.all[c].disabled.clear()
+    let kind = usize(w.contraptions.all[c].kind)
+    for i in 0..w.contraptions.all[c].actors.len() {
+        let (p, s) = (w.contraptions.all[c].actors[i].pos, w.contraptions.all[c].actors[i].state)
+        w.contraptions.all[c].actors[i] = Actor.new(p, s)
+        if let f = w.movements[usize(block_of(s))].start { f(mut w, c, i) }
+        if block_of(s) != blocks.CONTRAPTION_CONTROLS { continue }
+        if let f = w.contraption_kinds[kind].start_disabled {
+            f(mut w, c, i)
+        } else {
+            disable_on_start(mut w, c, i)
+        }
+    }
+    for s in w.contraptions.all[c].disabled.copy() { set_actors_active(mut w, c, s, false) }
+}
+
+// `disableActorOnStart`: contraption controls that were off as it was put together.
+fn disable_on_start(w: mut World, c: Con, i: usize) {
+    let n = data_at(w, c, w.contraptions.all[c].actors[i].pos) else return
+    if not n.bool("Disabled") { return }
+    let s = controlled(mut w, c, i) else return
+    if not is_type_disabled(w, c, s) { w.contraptions.all[c].disabled.push(s) }
+}
+
+/// `stop`.
+pub fn stop(w: mut World, c: Con) {
+    for i in 0..w.contraptions.all[c].actors.len() {
+        let row = usize(block_of(w.contraptions.all[c].actors[i].state))
+        if not w.movements[row].known { continue }
+        if let f = w.movements[row].stop { f(mut w, c, i) }
+        w.contraptions.all[c].actors[i].position = none
+        w.contraptions.all[c].actors[i].motion = Vec3.zero()
+        w.contraptions.all[c].actors[i].relative = Vec3.zero()
+    }
+}
+
+/// `getActorAt`.
+pub fn actor_at(w: World, c: Con, p: Pos) -> usize? { return w.contraptions.all[c].actors.position(|a| a.pos == p) }
+
+/// `containsBlockBreakers`.
+pub fn breaks_blocks(w: World, c: Con) -> bool {
+    return w.contraptions.all[c].actors.any(|a| w.movements[usize(block_of(a.state))].breaks != none or w.movements[usize(block_of(a.state))].harvests != none)
+}
+
+// Riders
+
+/// `getSeatOf`.
+pub fn seat_of(w: World, c: Con, who: Uuid) -> Pos? {
+    let i = w.contraptions.all[c].seated.get(who) else return none
+    if i < 0 or usize.wrap(i) >= w.contraptions.all[c].seats.len() { return none }
+    return some(w.contraptions.all[c].seats[usize.wrap(i)])
+}
+
+/// `getBearingPosOf`: where a stabilized bearing holds another contraption.
+pub fn bearing_of(w: World, c: Con, who: Uuid) -> Pos? {
+    let (p, d) = w.contraptions.all[c].subs.get(who) else return none
+    return some(p.to(d))
+}
+
+// Saving and sending
+
+/// `write`. What clients get, `client`, is without what they have no use for.
+pub fn write_contraption(w: mut World, c: Con, client: bool) -> Nbt {
+    let kind = usize(w.contraptions.all[c].kind)
+    var n = Nbt.new()
+    n.put_text("Type", "create:{CONTRAPTION_NAMES[kind]}")
+    n.put_compound("Blocks", write_blocks(w, c, client))
+    var multis = List<Nbt>()
+    for (first, parts) in w.contraptions.all[c].multis {
+        var m = Nbt.new()
+        m.put_pos("Controller", first)
+        m.put_positions("Parts", parts)
+        multis.push(m)
+    }
+    n.put_compounds("CapturedMultiblocks", multis)
+    var actors = List<Nbt>()
+    for i in 0..w.contraptions.all[c].actors.len() {
+        let row = usize(block_of(w.contraptions.all[c].actors[i].state))
+        if not w.movements[row].known { continue }
+        if let f = w.movements[row].write { f(mut w, c, i) }
+        actors.push(write_actor(w.contraptions.all[c].actors[i]))
+    }
+    n.put_compounds("Actors", actors)
+    n.put("DisabledActors", save_all(w, w.contraptions.all[c].disabled))
+    if not client { n.put_list("Superglue", w.contraptions.all[c].glue.map(|b| box_tag(b))) }
+    // A carriage's storage is saved with its train.
+    if client or w.contraption_kinds[kind].store == none { write_store(w, store_of(w, c), mut n, client) }
+    var usable = List<Pos>()
+    for p in w.contraptions.all[c].usable { usable.push(p) }
+    n.put_positions("Interactors", usable)
+    n.put_positions("Seats", w.contraptions.all[c].seats)
+    var seated = Nbt.new()
+    for (who, i) in w.contraptions.all[c].seated { seated.tags.insert(who.text(), Tag.Int(i)) }
+    n.put_compound("Passengers", seated)
+    var subs = Nbt.new()
+    for (who, (p, d)) in w.contraptions.all[c].subs {
+        var face = Nbt.new()
+        face.put_pos("pos", p)
+        face.put_direction("direction", d)
+        subs.tags.insert(who.text(), face.tag())
+    }
+    n.put_compound("SubContraptions", subs)
+    n.put_pos("Anchor", w.contraptions.all[c].anchor)
+    n.put_bool("Stalled", w.contraptions.all[c].stalled)
+    n.put_bool("BottomlessSupply", w.contraptions.all[c].bottomless)
+    if let b = w.contraptions.all[c].bounds { n.put_box("BoundsFront", b) }
+    if let f = w.contraption_kinds[kind].write { f(w, c, mut n, client) }
+    return n
+}
+
+fn write_blocks(w: World, c: Con, client: bool) -> Nbt {
+    let level = w.contraptions.all[c].level - VIRTUAL
+    var palette = LinkedMap<u32, i32>()
+    var list = List<Nbt>()
+    for (p, s) in w.virtuals.at[level].blocks {
+        if not palette.contains(s) { palette.insert(s, i32.wrap(palette.len())) }
+        var b = Nbt.new()
+        b.put_i64("Pos", p.packed())
+        b.put_i32("State", palette.get(s) ?? 0)
+        if client {
+            if let u = w.contraptions.all[c].updates.find(p) {
+                b.put_compound("Data", u.copy())
+            } else if let d = w.virtuals.at[level].data.find(p) {
+                b.put_compound("Data", d.copy())
+                b.put_bool("Legacy", true)
+            }
+        } else {
+            if let d = w.virtuals.at[level].data.find(p) { b.put_compound("Data", d.copy()) }
+            if let u = w.contraptions.all[c].updates.find(p) { b.put_compound("UpdateTag", u.copy()) }
+        }
+        list.push(b)
+    }
+    var n = Nbt.new()
+    n.put_compounds("BlockList", list)
+    var states = List<Tag>()
+    for (s, _) in palette { states.push(state_tag(s)) }
+    n.put_list("Palette", states)
+    return n
+}
+
+// `MovementContext.write`.
+fn write_actor(a: Actor) -> Nbt {
+    var n = Nbt.new()
+    n.put_pos("Pos", a.pos)
+    n.put_vec("Motion", a.motion)
+    n.put_vec("RelativeMotion", a.relative)
+    if let at = a.position { n.put_vec("Position", at) }
+    n.put_bool("Stall", a.stall)
+    n.put_bool("FirstMovement", a.first)
+    n.put_compound("Data", a.data.copy())
+    return n
+}
+
+/// `Contraption.fromData`: one from what was saved. None where its type is unknown.
+pub fn read_contraption(w: mut World, l: usize, n: Nbt) -> Con? {
+    let id = n.text("Type")
+    let kind = CONTRAPTION_NAMES.to_list().position(|name| id == "create:{name}") else return none
+    let c = new_contraption(mut w, u32.wrap(kind), l)
+    read_blocks(mut w, c, n.compound("Blocks"))
+    for m in n.compounds("CapturedMultiblocks") { w.contraptions.all[c].multis.insert(m.pos("Controller"), m.positions("Parts")) }
+    let store = w.contraptions.all[c].store
+    if w.contraption_kinds[kind].store == none { read_store(mut w, store, n) }
+    for a in n.compounds("Actors") {
+        let p = a.find_pos("Pos") else continue
+        let s = block_in(w, c, p) else continue
+        w.contraptions.all[c].actors.push(read_actor(p, s, a))
+    }
+    let off = load_all(mut w, n.get("DisabledActors"))
+    w.contraptions.all[c].disabled = off.copy()
+    for s in off { set_actors_active(mut w, c, s, false) }
+    for t in n.list("Superglue") {
+        if let b = box_of(t) { w.contraptions.all[c].glue.push(b) }
+    }
+    w.contraptions.all[c].seats = n.positions("Seats")
+    let seated = n.compound("Passengers")
+    for (key, t) in seated.tags {
+        if let who = Uuid.parse(key) { w.contraptions.all[c].seated.insert(who, i32.wrap(t.as_int() ?? 0)) }
+    }
+    let subs = n.compound("SubContraptions")
+    for (key, t) in subs.tags {
+        let who = Uuid.parse(key) else continue
+        let face = Nbt.of(t.copy())
+        w.contraptions.all[c].subs.insert(who, (face.pos("pos"), face.find_direction("direction") ?? 0))
+    }
+    for p in n.positions("Interactors") {
+        let s = block_in(w, c, p) else continue
+        if w.interactions[usize(block_of(s))].known { w.contraptions.all[c].usable.insert(p) }
+    }
+    w.contraptions.all[c].bounds = n.find_box("BoundsFront")
+    w.contraptions.all[c].stalled = n.bool("Stalled")
+    w.contraptions.all[c].bottomless = n.bool("BottomlessSupply")
+    w.contraptions.all[c].anchor = n.pos("Anchor")
+    if let f = w.contraption_kinds[kind].read { f(mut w, c, n, false) }
+    find_boxes(mut w, c)
+    return some(c)
+}
+
+fn read_blocks(w: mut World, c: Con, n: Nbt) {
+    let level = w.contraptions.all[c].level - VIRTUAL
+    let palette = n.list("Palette").map(|t| tag_state(t))
+    for b in n.compounds("BlockList") {
+        let i = b.i32("State")
+        if i < 0 or usize.wrap(i) >= palette.len() { continue }
+        let p = Pos.unpacked(b.i64("Pos"))
+        w.virtuals.at[level].blocks.insert(p, palette[usize.wrap(i)])
+        let data = b.find_compound("Data")
+        if let d = data { w.virtuals.at[level].data.insert(p, d.copy()) }
+        if let u = b.find_compound("UpdateTag") {
+            w.contraptions.all[c].updates.insert(p, u.copy())
+        } else if let d = data {
+            if not b.bool("Legacy") { w.contraptions.all[c].updates.insert(p, d.copy()) }
+        }
+    }
+}
+
+// `MovementContext.read`.
+fn read_actor(p: Pos, s: u32, n: Nbt) -> Actor {
+    var a = Actor.new(p, s)
+    a.motion = n.vec("Motion")
+    a.relative = n.vec("RelativeMotion")
+    a.position = n.find_vec("Position")
+    a.stall = n.bool("Stall")
+    a.first = n.bool("FirstMovement")
+    a.data = n.compound("Data")
+    return a
+}
+
+fn toward_zero(v: f64) -> f64 { return if v < 0.0 { v.ceil() } else { v.floor() } }

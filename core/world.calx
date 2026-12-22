@@ -850,6 +850,12 @@ pub struct Links {
     /// Values set on a factory gauge: the block entity, player, hand if it was tapped, side, row,
     /// value, whether control was held, which behaviour. True where it's one.
     pub value_settings: (fn(mut World, Be, u64, i32?, i32, i32, i32, bool, i32) -> bool)? = none
+    /// `WindmillBearingBlockEntity.disassembleForMovement`, and `ChainConveyorBlockEntity.notifyConnectedToValidate`: a
+    /// contraption takes it along.
+    pub stop_windmill: fn(mut World, Be)? = none
+    pub chain_moved: fn(mut World, Be)? = none
+    /// `NBTProcessors.process`: the data of a block with a state, without what isn't safe to put down. None for nothing.
+    pub safe_data: (fn(mut World, u32, own Nbt) -> Nbt?)? = none
     /// `GantryCarriageBlockEntity.queueAssembly` of a carriage.
     pub assemble_carriage: fn(mut World, Be)? = none
     /// `CopycatBlock.getMaterial` at a position, a state of air where there's none.

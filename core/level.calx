@@ -23,6 +23,8 @@ pub const UPDATE_KNOWN_SHAPE: u32 = 16
 
 // `LIVE_UPDATE_SHAPES`.
 const UPDATE_SHAPES: u32 = 5
+// `LIVE_UPDATE_INDIRECT`.
+const UPDATE_INDIRECT: u32 = 6
 
 pub fn host(w: World, l: usize) -> Host { return Host { raw: w.levels[l].handle } }
 
@@ -164,6 +166,15 @@ pub fn update_comparators(w: mut World, l: usize, p: Pos) {
 
 /// `neighborChanged` for the block at a position, as if the block of `source` changed.
 pub fn update_one(w: mut World, l: usize, p: Pos, source: u32) { tell(mut w, l, p, LIVE_UPDATE_ONE, 0, source) }
+
+/// `updateIndirectNeighbourShapes` of the state `source`: what redstone wire does for those diagonal to it.
+pub fn update_indirect(w: mut World, l: usize, p: Pos, source: u32) { tell(mut w, l, p, UPDATE_INDIRECT, 0, source) }
+
+/// `BlockState.updateShape` of a state that isn't there, for a side. The server's own blocks stay as they are.
+pub fn shaped(w: mut World, l: usize, p: Pos, s: u32, side: i32) -> u32 {
+    let there = state(w, l, p.to(side))
+    return if let f = w.blocks[usize(block_of(s))].shape { f(mut w, l, p, s, side, there) } else { s }
+}
 
 /// `updateNeighbourShapes`: lets the blocks around it take their shape again.
 pub fn update_shapes(w: mut World, l: usize, p: Pos) {
@@ -419,6 +430,34 @@ pub fn write(w: World, be: Be, client: bool) -> Nbt {
     }
     if let f = w.kinds[usize(e.kind)].write { f(w, be, mut n, client) }
     return n
+}
+
+/// `saveWithFullMetadata` of any block entity, the mod's or the server's. None where there's none.
+pub fn saved(w: World, l: usize, p: Pos) -> Nbt? {
+    if l >= VIRTUAL {
+        if let n = w.virtuals.at[l - VIRTUAL].data.find(p) { return some(n.copy()) }
+        return none
+    }
+    let bytes = match w.ctx.live_block_entity_read(host(w, l), p.x, p.y, p.z) {
+        ok(b) => b,
+        err(_) => return none,
+    }
+    let known = Nbt.read(bytes)
+    let be = be_at(w, l, p) else return some(known)
+    var n = write(w, be, false)
+    for key in ["id", "x", "y", "z", "components"] {
+        if let t = known.get(key) { n.put(key, t) }
+    }
+    return some(n)
+}
+
+/// `loadWithComponents` for any block entity that's there.
+pub fn restore(w: mut World, l: usize, p: Pos, n: Nbt) {
+    if let be = be_at(w, l, p) {
+        load_into(mut w, be, n)
+        return
+    }
+    if let err(e) = w.ctx.live_block_entity_write(host(w, l), p.x, p.y, p.z, n.bytes(), [], true) { w.failed("live_block_entity_write", e) }
 }
 
 /// `writeSafe`: what a schematic may keep of it.

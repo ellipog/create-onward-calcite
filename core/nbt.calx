@@ -4,6 +4,7 @@ module core.nbt
 
 import core.pos.{Aabb, Pos, Vec3, direction_named, DIRECTION_NAMES}
 import std.nbt.{Tag, decode_any, encode_any, parse_snbt}
+import std.uuid
 
 pub const NIL: Uuid = Uuid { most: 0, least: 0 }
 
@@ -15,6 +16,14 @@ pub struct Uuid {
 
 impl Uuid {
     pub fn is_nil(self) -> bool { return self.most == 0 and self.least == 0 }
+
+    /// `toString` and `fromString`.
+    pub fn text(self) -> String { return "{uuid.Uuid.new(self.most, self.least)}" }
+
+    pub fn parse(s: String) -> Uuid? {
+        let u = uuid.Uuid.parse(s) else return none
+        return some(Uuid { most: u.high, least: u.low })
+    }
 
     /// As vanilla saves one: four ints.
     pub fn tag(self) -> Tag {
@@ -186,8 +195,8 @@ impl Nbt {
     }
 
     pub fn find_box(self, key: str) -> Aabb? {
-        let v = self.list(key).map(|t| t.as_float() ?? 0.0)
-        return if v.len() == 6 { some(Aabb.new(v[0], v[1], v[2], v[3], v[4], v[5])) } else { none }
+        let t = self.get(key) else return none
+        return box_of(t)
     }
 
     pub fn put_i32(mut self, key: str, v: i32) { self.put(key, Tag.Int(v)) }
@@ -222,9 +231,18 @@ impl Nbt {
 
     pub fn put_direction(mut self, key: str, d: i32) { self.put_text(key, String(DIRECTION_NAMES[usize.wrap(d)])) }
 
-    pub fn put_box(mut self, key: str, b: Aabb) {
-        self.put(key, Tag.List([Tag.Double(b.min.x), Tag.Double(b.min.y), Tag.Double(b.min.z), Tag.Double(b.max.x), Tag.Double(b.max.y), Tag.Double(b.max.z)]))
-    }
+    pub fn put_box(mut self, key: str, b: Aabb) { self.put(key, box_tag(b)) }
+}
+
+/// `CreateCodecs.BOX_CODEC`: six doubles.
+pub fn box_tag(b: Aabb) -> Tag {
+    return Tag.List([Tag.Double(b.min.x), Tag.Double(b.min.y), Tag.Double(b.min.z), Tag.Double(b.max.x), Tag.Double(b.max.y), Tag.Double(b.max.z)])
+}
+
+pub fn box_of(t: Tag) -> Aabb? {
+    let Tag.List(list) = t else return none
+    let v = list.map(|n| n.as_float() ?? 0.0)
+    return if v.len() == 6 { some(Aabb.new(v[0], v[1], v[2], v[3], v[4], v[5])) } else { none }
 }
 
 /// `BlockPos.CODEC`: three ints.

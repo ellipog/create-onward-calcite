@@ -1,0 +1,455 @@
+/// `Contraption.searchMovedStructure`, `removeBlocksFromWorld` and `addBlocksToWorld`: which blocks
+/// come along, and how they leave the world and return to it.
+module contraptions.assembly
+
+import belts.shape.{next_segment}
+import contraptions.actors.{data_at, set_data}
+import contraptions.chassis.{add_attached, included}
+import contraptions.checks.{attached_toward, bogey_sticks, is_brittle, movement_allowed, movement_needed, not_supportive}
+import contraptions.contraption.{NOWHERE, add_block, block_count, blocks_in, capture, drop_block, has_block, to_local}
+import contraptions.glue.{add_glue, glued, remove_glue}
+import contraptions.storage.{unmount}
+import contraptions.traits.{BOGEY, CHASSIS, DOOR, PULLEY, ROPE, SLIDING_DOOR, has_trait, is_tracked}
+import contraptions.transform.{apply_entity, apply_point, apply_pos, apply_state, unapply_pos}
+import core.assist.{sides_on, with_water}
+import core.effects.{break_effects, conditions, drops}
+import core.entity.{OWN, entities_in, kind, pop, riders}
+import core.level.{UPDATE_ALL, be_at, be_of, break_block, loaded, remove_entity, restore, send_block, set_block, shaped, state, update_comparators, update_indirect, update_neighbors, update_shapes}
+import core.nbt.{Nbt}
+import core.pos.{Aabb, Pos, Y, axis_of, clockwise, counter_clockwise, opposite}
+import core.stack.{block_in_tag}
+import core.state.{AIR, ANALOG_OUTPUT, PUSH_ONLY, block_name, block_of, default_state, flag, get, hardness, has, is, no_collision, on, push_reaction, values}
+import core.text.{lang, number, translate}
+import core.types.{Be}
+import core.world.{World}
+import data.contraptions.{Con, Refusal, Transform, Tried}
+import gen.blocks
+import gen.entity_types
+import gen.ids
+import gen.props
+import gen.vanilla_blocks
+
+// `Block.UPDATE_MOVE_BY_PISTON` with `UPDATE_ALL`, and what blocks leave with: nothing drops, and
+// nothing beside them hears of it yet.
+const PUT: u32 = 64 | UPDATE_ALL
+const TAKE: u32 = 64 | 32 | 16 | 2 | 8 | 256
+
+// Why it can't be moved
+
+/// `new AssemblyException(key, with)`.
+pub fn refuse(key: str, with: List<Nbt> = [], at: Pos? = none) -> Tried { return Tried.Refused(Refusal { text: lang("gui.assembly.exception.{key}", with), at: at }) }
+
+/// `AssemblyException.unmovableBlock`.
+pub fn unmovable(p: Pos, s: u32) -> Tried {
+    let name = translate("block.{block_name(block_of(s)).replace(":", ".").replace("/", ".")}")
+    return refuse("unmovableBlock", [number(p.x), number(p.y), number(p.z), name], some(p))
+}
+
+/// `AssemblyException.unloadedChunk`.
+pub fn not_loaded(p: Pos) -> Tried { return refuse("chunkNotLoaded", [number(p.x), number(p.y), number(p.z)], some(p)) }
+
+fn too_large(w: World) -> Tried { return refuse("structureTooLarge", [number(w.config.max_blocks_moved)]) }
+
+/// Whether the build height ends before a position.
+pub fn outside(w: World, l: usize, p: Pos) -> bool {
+    let now = conditions(w, l)
+    return p.y < now.min_y or p.y >= now.min_y + now.height
+}
+
+// Looking for blocks
+
+/// `searchMovedStructure`: takes in the blocks that come along with the one at `p`, which goes toward
+/// the side `forced`, or -1.
+pub fn search(w: mut World, c: Con, l: usize, p: Pos, forced: i32) -> Tried {
+    w.contraptions.all[c].sitting.clear()
+    w.contraptions.all[c].anchor = p
+    if w.contraptions.all[c].bounds == none { w.contraptions.all[c].bounds = some(Aabb.block(Pos.zero())) }
+    var frontier = LinkedSet<Pos>()
+    var visited = Set<Pos>()
+    let first = state(w, l, p)
+    if not is_brittle(mut w, first) { frontier.insert(p) }
+    if let f = w.contraption_kinds[usize(w.contraptions.all[c].kind)].frontier {
+        match f(mut w, c, l, p, forced, mut frontier) {
+            Tried.Yes => {},
+            other => return other,
+        }
+    }
+    for _ in 0..100000 {
+        let next = frontier.pop_first() else return Tried.Yes
+        match move_block(mut w, c, l, next, forced, mut frontier, mut visited) {
+            Tried.Yes => {},
+            other => return other,
+        }
+    }
+    return too_large(w)
+}
+
+fn is_anchoring(w: World, c: Con, p: Pos) -> bool {
+    if let f = w.contraption_kinds[usize(w.contraptions.all[c].kind)].anchors { return f(w, c, p) }
+    return p == w.contraptions.all[c].anchor
+}
+
+fn may_move(w: mut World, c: Con, l: usize, p: Pos, s: u32) -> bool {
+    if let f = w.contraption_kinds[usize(w.contraptions.all[c].kind)].allowed { return f(mut w, c, l, p, s) }
+    return movement_allowed(mut w, l, p, s)
+}
+
+fn add(frontier: mut LinkedSet<Pos>, visited: Set<Pos>, p: Pos) {
+    if not visited.contains(p) { frontier.insert(p) }
+}
+
+// `moveBlock`: takes one block in, and finds those that come with it.
+fn move_block(w: mut World, c: Con, l: usize, p: Pos, forced: i32, frontier: mut LinkedSet<Pos>, visited: mut Set<Pos>) -> Tried {
+    let row = usize(w.contraptions.all[c].kind)
+    if let f = w.contraption_kinds[row].ignores {
+        if f(w, c, p) { return Tried.Yes }
+    }
+    visited.insert(p)
+    if outside(w, l, p) { return Tried.Yes }
+    if not loaded(w, l, p) { return not_loaded(p) }
+    if is_anchoring(w, c, p) { return Tried.Yes }
+    let s = state(w, l, p)
+    if not movement_needed(mut w, s) { return Tried.Yes }
+    if not may_move(mut w, c, l, p, s) { return unmovable(p, s) }
+    let b = block_of(s)
+    if has_trait(w, s, CHASSIS) {
+        let be = be_of(w, l, p, ids.BLOCK_ENTITY_CHASSIS) else return Tried.No
+        add_attached(w, l, p, mut frontier, visited)
+        for q in included(mut w, be, forced) { add(mut frontier, visited, q) }
+    }
+    if b == blocks.BELT {
+        for forward in [true, false] {
+            if let q = next_segment(s, p, forward) { add(mut frontier, visited, q) }
+        }
+    }
+    if b == blocks.WINDMILL_BEARING {
+        if let be = be_of(w, l, p, ids.BLOCK_ENTITY_WINDMILL_BEARING) {
+            if let f = w.links.stop_windmill { f(mut w, be) }
+        }
+    }
+    if b == blocks.GANTRY_CARRIAGE { move_carriage(w, l, p, s, mut frontier, visited) }
+    if b == blocks.GANTRY_SHAFT { move_gantry_shaft(w, l, p, s, mut frontier, visited) }
+    if b == blocks.STICKER and on(s, props.EXTENDED) {
+        let d = get(s, props.FACING)
+        let there = state(w, l, p.to(d))
+        if not visited.contains(p.to(d)) and not not_supportive(mut w, there, opposite(d)) { frontier.insert(p.to(d)) }
+    }
+    if b == blocks.CHAIN_CONVEYOR {
+        if let be = be_at(w, l, p) {
+            if let f = w.links.chain_moved { f(mut w, be) }
+        }
+    }
+    if has(s, props.FACING) and get(s, props.TYPE) != props.TYPE_SINGLE and values(b, props.TYPE).contains(props.TYPE_SINGLE) {
+        // The other half of a double chest.
+        let facing = get(s, props.FACING)
+        add(mut frontier, visited, p.to(if get(s, props.TYPE) == props.TYPE_LEFT { clockwise(facing) } else { counter_clockwise(facing) }))
+    }
+    if has_trait(w, s, BOGEY) {
+        for d in 0..6 {
+            if bogey_sticks(s, d) { add(mut frontier, visited, p.to(d)) }
+        }
+    }
+    if b == blocks.MECHANICAL_BEARING {
+        let d = get(s, props.FACING)
+        if stabilizes(w, c, d, p.minus(w.contraptions.all[c].anchor)) { w.contraptions.all[c].pending.push((p, d)) } else { add(mut frontier, visited, p.to(d)) }
+    }
+    if b == blocks.WINDMILL_BEARING { add(mut frontier, visited, p.to(get(s, props.FACING))) }
+    if block_in_tag(mut w, b, "create:seats") { move_seat(mut w, c, l, p) }
+    if has_trait(w, s, PULLEY) { move_pulley(mut w, c, l, p, mut frontier, visited) }
+    if is_piston(s) and not move_piston(w, l, p, s, mut frontier, visited) { return Tried.No }
+    if b == blocks.PISTON_EXTENSION_POLE { move_pole(w, l, p, s, mut frontier, visited) }
+    if b == blocks.MECHANICAL_PISTON_HEAD { move_head(w, l, p, s, mut frontier, visited) }
+    if not visited.contains(p.below()) and is(state(w, l, p.below()), blocks.CART_ASSEMBLER) { frontier.insert(p.below()) }
+    for d in 0..6 {
+        let q = p.to(d)
+        let there = state(w, l, q)
+        if is_anchoring(w, c, q) { continue }
+        if not may_move(mut w, c, l, q, there) {
+            if d == forced { return unmovable(p, s) }
+            continue
+        }
+        var found = List<u64>()
+        let glue = glued(w, l, p, d, mut found)
+        for e in found {
+            if not w.contraptions.all[c].glue_taken.contains(e) { w.contraptions.all[c].glue_taken.push(e) }
+        }
+        if visited.contains(q) { continue }
+        if glue or attached_toward(mut w, l, q, there, opposite(d)) or sticks(mut w, s, there, d) or (d == forced and not not_supportive(mut w, s, d)) { frontier.insert(q) }
+    }
+    let got = capture(mut w, c, l, p)
+    add_block(mut w, c, l, p, got)
+    return if block_count(w, c) <= usize.wrap(w.config.max_blocks_moved) { Tried.Yes } else { too_large(w) }
+}
+
+// Whether slime or honey holds the block at the side `d` of another.
+fn sticks(w: mut World, s: u32, there: u32, d: i32) -> bool {
+    let (a, b) = (block_of(s), block_of(there))
+    let sticky = if a == vanilla_blocks.SLIME_BLOCK {
+        b != vanilla_blocks.HONEY_BLOCK
+    } else if a == vanilla_blocks.HONEY_BLOCK {
+        b != vanilla_blocks.SLIME_BLOCK
+    } else {
+        b == vanilla_blocks.SLIME_BLOCK or b == vanilla_blocks.HONEY_BLOCK
+    }
+    if not sticky or push_reaction(s) == PUSH_ONLY or push_reaction(there) == PUSH_ONLY { return false }
+    return not is_brittle(mut w, there) and not not_supportive(mut w, s, d) and not not_supportive(mut w, there, opposite(d))
+}
+
+/// `canBeStabilized`: whether a bearing on the contraption keeps what it holds upright.
+fn stabilizes(w: World, c: Con, d: i32, p: Pos) -> bool { return if let f = w.contraption_kinds[usize(w.contraptions.all[c].kind)].stabilizes { f(w, c, d, p) } else { false } }
+
+/// `MechanicalPistonBlock.isPiston`.
+pub fn is_piston(s: u32) -> bool { return is(s, blocks.MECHANICAL_PISTON) or is(s, blocks.STICKY_MECHANICAL_PISTON) }
+
+/// Whether it's an extension pole along an axis.
+pub fn is_pole(s: u32, axis: i32) -> bool { return is(s, blocks.PISTON_EXTENSION_POLE) and axis_of(get(s, props.FACING)) == axis }
+
+// `moveGantryPinion`.
+fn move_carriage(w: World, l: usize, p: Pos, s: u32, frontier: mut LinkedSet<Pos>, visited: Set<Pos>) {
+    add(mut frontier, visited, p.to(get(s, props.FACING)))
+    let along = if let f = w.blocks[usize(blocks.GANTRY_CARRIAGE)].axis { f(s) } else { return }
+    for d in sides_on(along) {
+        let there = state(w, l, p.to(d))
+        if is(there, blocks.GANTRY_SHAFT) and axis_of(get(there, props.FACING)) == along { add(mut frontier, visited, p.to(d)) }
+    }
+}
+
+fn move_gantry_shaft(w: World, l: usize, p: Pos, s: u32, frontier: mut LinkedSet<Pos>, visited: Set<Pos>) {
+    let facing = get(s, props.FACING)
+    for d in 0..6 {
+        let there = state(w, l, p.to(d))
+        let same = axis_of(d) == axis_of(facing) and is(there, blocks.GANTRY_SHAFT) and get(there, props.FACING) == facing
+        if same or (is(there, blocks.GANTRY_CARRIAGE) and get(there, props.FACING) == d) { add(mut frontier, visited, p.to(d)) }
+    }
+}
+
+fn move_seat(w: mut World, c: Con, l: usize, p: Pos) {
+    let to = to_local(w, c, p)
+    w.contraptions.all[c].seats.push(to)
+    for e in entities_in(w, l, Aabb.block(p), OWN) {
+        if kind(e) != entity_types.SEAT { continue }
+        let on_it = riders(w, e.entity)
+        if not on_it.is_empty() { w.contraptions.all[c].sitting.insert(to, on_it[0]) }
+        return
+    }
+}
+
+fn move_pulley(w: mut World, c: Con, l: usize, p: Pos, frontier: mut LinkedSet<Pos>, visited: Set<Pos>) {
+    var q = p
+    for _ in 0..=w.config.max_rope_length {
+        q = q.below()
+        if not loaded(w, l, q) { return }
+        if not has_trait(w, state(w, l, q), ROPE) {
+            add(mut frontier, visited, q)
+            return
+        }
+        let got = capture(mut w, c, l, q)
+        add_block(mut w, c, l, q, got)
+    }
+}
+
+// `moveMechanicalPiston`: false while it moves.
+fn move_piston(w: World, l: usize, p: Pos, s: u32, frontier: mut LinkedSet<Pos>, visited: Set<Pos>) -> bool {
+    let d = get(s, props.FACING)
+    let now = get(s, props.STATE)
+    if now == props.STATE_MOVING { return false }
+    if is_pole(state(w, l, p.to(opposite(d))), axis_of(d)) { add(mut frontier, visited, p.to(opposite(d))) }
+    if now == props.STATE_EXTENDED or is(s, blocks.STICKY_MECHANICAL_PISTON) { add(mut frontier, visited, p.to(d)) }
+    return true
+}
+
+fn move_pole(w: World, l: usize, p: Pos, s: u32, frontier: mut LinkedSet<Pos>, visited: Set<Pos>) {
+    let axis = axis_of(get(s, props.FACING))
+    for d in sides_on(axis) {
+        let there = state(w, l, p.to(d))
+        let facing = get(there, props.FACING)
+        let on_line = is_pole(there, axis) or (is(there, blocks.MECHANICAL_PISTON_HEAD) and axis_of(facing) == axis)
+        if on_line or (is_piston(there) and (facing == d or (facing == opposite(d) and get(there, props.STATE) == props.STATE_EXTENDED))) { add(mut frontier, visited, p.to(d)) }
+    }
+}
+
+fn move_head(w: World, l: usize, p: Pos, s: u32, frontier: mut LinkedSet<Pos>, visited: Set<Pos>) {
+    let d = get(s, props.FACING)
+    let back = p.to(opposite(d))
+    let there = state(w, l, back)
+    if is_pole(there, axis_of(d)) or (is_piston(there) and get(there, props.FACING) == d and get(there, props.STATE) == props.STATE_EXTENDED) { add(mut frontier, visited, back) }
+    if get(s, props.TYPE) == props.TYPE_STICKY { add(mut frontier, visited, p.to(d)) }
+}
+
+// Out of the world
+
+/// `removeBlocksFromWorld`: takes the contraption's blocks out of the level. `offset` is how far they
+/// are from where the contraption has them.
+pub fn take_blocks(w: mut World, c: Con, l: usize, offset: Pos) {
+    let (row, anchor) = (usize(w.contraptions.all[c].kind), w.contraptions.all[c].anchor.plus(offset))
+    let before = block_count(w, c)
+    for e in w.contraptions.all[c].glue_taken.copy() {
+        if let (_, box) = w.contraptions.glue.get(e) { w.contraptions.all[c].glue.push(box.moved(-anchor.corner())) }
+        remove_glue(mut w, e)
+    }
+    w.contraptions.all[c].glue_taken.clear()
+    let glue = w.contraptions.all[c].glue.copy()
+    var least = List<(Pos, Pos)?>()
+    for _ in glue { least.push(none) }
+    for brittle in [true, false] {
+        for (p, s) in blocks_in(w, c) {
+            if brittle != is_brittle(mut w, s) { continue }
+            for i in 0..glue.len() {
+                if not glue[i].contains(p.center()) { continue }
+                least[i] = some(if let (a, b) = least[i] { (Pos.new(a.x.min(p.x), a.y.min(p.y), a.z.min(p.z)), Pos.new(b.x.max(p.x), b.y.max(p.y), b.z.max(p.z))) } else { (p, p) })
+            }
+            let at = p.plus(anchor)
+            if let f = w.contraption_kinds[row].removes {
+                if f(mut w, c, l, at, s) { continue }
+            }
+            let old = state(w, l, at)
+            if block_of(s) != block_of(old) and not (is(old, blocks.POWERED_SHAFT) and is(s, blocks.SHAFT)) { drop_block(mut w, c, p) }
+            remove_entity(mut w, l, at)
+            _ = set_block(mut w, l, at, if on(old, props.WATERLOGGED) { default_state(vanilla_blocks.WATER) } else { AIR }, TAKE)
+        }
+    }
+    w.contraptions.all[c].glue.clear()
+    for span in least {
+        let (a, b) = span else continue
+        let box = Aabb { min: a.corner(), max: b.offset(1, 1, 1).corner() }
+        let size = box.size()
+        if (size.x + size.y + size.z) / 3.0 > 1.01 { w.contraptions.all[c].glue.push(box) }
+    }
+    for (p, s) in blocks_in(w, c) {
+        let at = p.plus(anchor)
+        send_block(mut w, l, at)
+        tell_around(mut w, l, at, s, AIR)
+        update_indirect(mut w, l, at, s)
+    }
+    if block_count(w, c) != before { w.contraptions.all[c].front_side = -1 }
+}
+
+// `BlockHelper.markAndNotifyBlock`: what's around hears that the block at `p` went from one state to another, if
+// that's what's there.
+fn tell_around(w: mut World, l: usize, p: Pos, old: u32, new: u32) {
+    if state(w, l, p) != new { return }
+    send_block(mut w, l, p)
+    update_neighbors(mut w, l, p, some(old))
+    if flag(new, ANALOG_OUTPUT) { update_comparators(mut w, l, p) }
+    update_indirect(mut w, l, p, old)
+    update_shapes(mut w, l, p)
+    update_indirect(mut w, l, p, new)
+}
+
+// Back into the world
+
+/// `addBlocksToWorld`: puts the contraption's blocks where `t` says.
+pub fn put_blocks(w: mut World, c: Con, l: usize, t: Transform) {
+    if w.contraptions.all[c].disassembled { return }
+    w.contraptions.all[c].disassembled = true
+    move_controllers(mut w, c, t)
+    for brittle in [false, true] {
+        for (p, s) in blocks_in(w, c) {
+            if brittle == is_brittle(mut w, s) { put_block_back(mut w, c, l, t, p, s, brittle) }
+        }
+    }
+    let row = usize(w.contraptions.all[c].kind)
+    for (p, s) in blocks_in(w, c) {
+        if is_tracked(w, s) or has_trait(w, s, SLIDING_DOOR) { continue }
+        if let f = w.contraption_kinds[row].settles {
+            if not f(w, c, s) { continue }
+        }
+        tell_around(mut w, l, apply_pos(t, p), s, s)
+    }
+    for box in w.contraptions.all[c].glue.copy() {
+        let (a, b) = (apply_point(t, box.min), apply_point(t, box.max))
+        _ = add_glue(mut w, l, Aabb.new(a.x, a.y, a.z, b.x, b.y, b.z))
+    }
+}
+
+fn put_block_back(w: mut World, c: Con, l: usize, t: Transform, p: Pos, from: u32, brittle: bool) {
+    var at = apply_pos(t, p)
+    var s = apply_state(w, t, from)
+    if let f = w.contraption_kinds[usize(w.contraptions.all[c].kind)].places {
+        if f(mut w, c, l, at, s) { return }
+    }
+    if not brittle {
+        for d in 0..6 { s = shaped(mut w, l, at, s, d) }
+    }
+    let drop = not w.config.no_drop_when_contraption_replace_blocks
+    let there = state(w, l, at)
+    if hardness(there) == -1.0 or (no_collision(s) and not no_collision(there)) {
+        if at.y == conditions(w, l).min_y { at = at.above() }
+        break_effects(w, l, at, s)
+        if drop {
+            for one in drops(mut w, l, at, s) { pop(mut w, l, at, one) }
+        }
+        return
+    }
+    s = with_water(w, l, at, s)
+    _ = break_block(mut w, l, at, drop)
+    if is(s, blocks.SHAFT) {
+        if let f = w.links.powered_shaft { s = f(mut w, l, at, s) }
+    }
+    if is(s, vanilla_blocks.SCULK_SHRIEKER) { s = default_state(vanilla_blocks.SCULK_SHRIEKER) }
+    _ = set_block(mut w, l, at, s, PUT)
+    let tilted = (t.axis < 0 or t.axis != Y) and t.quarters != 0
+    if tilted and has_trait(w, s, ROPE | DOOR) { _ = break_block(mut w, l, at, drop) }
+    let be = be_at(w, l, at)
+    if let n = data_at(w, c, p) {
+        let safe = if let f = w.links.safe_data { f(mut w, s, n.copy()) } else { some(n.copy()) }
+        if let known = safe {
+            if not is(s, vanilla_blocks.SCULK_SENSOR) and not is(s, vanilla_blocks.SCULK_SHRIEKER) { load_back(mut w, c, l, at, be, known.copy(), tilted) }
+        }
+    }
+    unmount(mut w, c, p, s, l, at)
+    if let b = be {
+        if be_at(w, l, at) == some(b) { apply_entity(mut w, t, b) }
+    }
+}
+
+fn load_back(w: mut World, c: Con, l: usize, at: Pos, be: Be?, saved: own Nbt, tilted: bool) {
+    var n = saved
+    n.put_i32("x", at.x)
+    n.put_i32("y", at.y)
+    n.put_i32("z", at.z)
+    if let b = be {
+        let kind_row = w.bes[b].kind
+        if tilted and kind_row == ids.BLOCK_ENTITY_ROPE_PULLEY {
+            n.remove("Offset")
+            n.remove("InitialOffset")
+        }
+        if w.kinds[usize(kind_row)].multi != none and (n.has("LastKnownPos") or w.contraptions.all[c].multis.is_empty()) {
+            n.put_pos("LastKnownPos", NOWHERE)
+            n.remove("Controller")
+        }
+    }
+    restore(mut w, l, at, n)
+}
+
+// `translateMultiblockControllers`: tanks and vaults have their first block in the lowest corner, which
+// is another of them once they're turned.
+fn move_controllers(w: mut World, c: Con, t: Transform) {
+    let tilted = t.axis >= 0 and t.axis != Y and t.quarters != 0
+    var all = List<(Pos, List<Pos>)>()
+    for (first, parts) in w.contraptions.all[c].multis { all.push((first, parts.copy())) }
+    for (first, parts) in all {
+        if tilted {
+            for p in parts { store_pos(mut w, c, p, "LastKnownPos", NOWHERE) }
+            continue
+        }
+        if parts.is_empty() { continue }
+        var low = apply_pos(t, parts[0])
+        for p in parts {
+            let q = apply_pos(t, p)
+            low = Pos.new(low.x.min(q.x), low.y.min(q.y), low.z.min(q.z))
+        }
+        for p in parts { store_pos(mut w, c, p, "Controller", low) }
+        let other = unapply_pos(t, low)
+        if other == first or not has_block(w, c, first) or not has_block(w, c, other) { continue }
+        let (a, b) = (data_at(w, c, first) ?? Nbt.new(), data_at(w, c, other) ?? Nbt.new())
+        set_data(mut w, c, other, a)
+        set_data(mut w, c, first, b)
+    }
+}
+
+fn store_pos(w: mut World, c: Con, p: Pos, key: str, to: Pos) {
+    var n = data_at(w, c, p) else return
+    n.put_pos(key, to)
+    set_data(mut w, c, p, n)
+}
