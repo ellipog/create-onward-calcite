@@ -5,15 +5,16 @@ module equipment.potato
 import calcite.{LIVE_FIELD_FIRE_TICKS, LiveEntity, LiveHit, REGISTRY_DAMAGE_TYPE, SOUND_SOURCE_HOSTILE, SOUND_SOURCE_NEUTRAL}
 import contraptions.seats.{is_monster}
 import core.awards.{award_player}
-import core.effects.{clip, conditions, fluid_height, fluid_over, game_event, rains_at, sound_at, sound_named}
+import core.effects.{clip, conditions, game_event, rains_at, sound_at, sound_named}
 import core.entity.{DAMAGE_COOLDOWN, IS_LIVING, IS_PLAYER, SPECTATOR, bounds, by_uuid, entities_in, entity, feet, hurt, is, keep, kept, kind, knock_back, motion, place, read, remove, riders, root_vehicle, set_field, set_motion, spawn, spawn_item, write}
+import core.flow.{fluid_height, fluid_over}
 import core.level.{loaded as is_loaded, state}
 import core.nbt.{NIL, Nbt}
 import core.player.{hear_hit, player_of, view}
 import core.pos.{Aabb, Pos, Vec3, Y}
 import core.sounds.{POTATO_HIT}
 import core.stack.{load, save, tagged}
-import core.state.{block_of, is_air, on}
+import core.state.{block_of, fluid, is_air, on}
 import core.types.{Stack}
 import core.world.{EntityClass, World}
 import data.equipment.{Shot}
@@ -246,11 +247,10 @@ fn blocks_do(w: mut World, l: usize, e: u64, s: mut Shot, box: Aabb, by: Vec3, g
             let top = is_air(state(w, l, p.above()))
             after.y += if down { -0.03 } else if top { 0.1 } else { 0.06 }
         }
-        for which in [fluids.LAVA, fluids.WATER] {
-            let high = fluid_height(w, l, p, which)
-            if high <= 0.0 or not start.sweeps(by, Aabb { min: p.corner(), max: p.corner() + Vec3 { x: 1.0, y: high, z: 1.0 } }) { continue }
-            if which == fluids.LAVA { lights = lights.max(300) } else { soaks = true }
-        }
+        let liquid = fluid(now)
+        if liquid != fluids.LAVA and liquid != fluids.WATER { continue }
+        if not start.sweeps(by, Aabb { min: p.corner(), max: p.corner() + Vec3 { x: 1.0, y: f64(fluid_height(w, l, p)), z: 1.0 } }) { continue }
+        if liquid == fluids.LAVA { lights = lights.max(300) } else { soaks = true }
     }
     let before = s.fire
     if lights > 0 { s.fire = s.fire.max(lights) }

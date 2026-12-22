@@ -9,10 +9,10 @@ import core.pos.{Aabb, Pos, Vec3}
 import core.recipes.{json_tag}
 import core.sounds.{Sound}
 import core.stack.{pack, save_tag, unpack_all}
-import core.state.{block_of, collision, fluid, get, has, state_tag}
+import core.state.{block_of, collision, state_tag}
 import core.types.{EMPTY, Stack}
 import core.world.{Broken, VIRTUAL, World}
-import gen.props
+
 import std.json.{parse}
 
 /// Plays one of the mod's sounds, `SoundEntry.play`. `except` is a player who has heard it already.
@@ -131,24 +131,6 @@ pub fn loot(w: mut World, l: usize, table: String, at: Vec3, tool: Stack = EMPTY
 /// call for it yet.
 pub fn grown_tree(_w: World, _l: usize, _p: Pos) -> List<(Pos, u32)>? { return none }
 
-/// How high a liquid stands in the block at `p`, 0 where it isn't there: `FluidState.getHeight`.
-pub fn fluid_height(w: World, l: usize, p: Pos, which: u32) -> f64 {
-    let s = state(w, l, p)
-    if fluid(s) != which { return 0.0 }
-    if fluid(state(w, l, p.above())) == which { return 1.0 }
-    let level = if has(s, props.LEVEL) { get(s, props.LEVEL) } else { 0 }
-    return f64(if level == 0 or level >= 8 { 8 } else { 8 - level }) / 9.0
-}
-
-/// How far a liquid is over the bottom of a box: `getFluidHeight`.
-pub fn fluid_over(w: World, l: usize, b: Aabb, which: u32) -> f64 {
-    var most = 0.0
-    for p in b.grown(-0.001).blocks() {
-        let high = fluid_height(w, l, p, which)
-        if high > 0.0 { most = most.max(f64(p.y) + high - b.min.y) }
-    }
-    return most
-}
 
 /// `Level.noCollision` of the blocks around a box.
 pub fn has_room(w: World, l: usize, b: Aabb) -> bool {
