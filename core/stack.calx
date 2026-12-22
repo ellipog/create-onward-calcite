@@ -2,7 +2,7 @@
 /// an item is. A component is NBT by its full ID, as data packs write it.
 module core.stack
 
-import core.bytes.{Writer}
+import core.bytes.{Reader, Writer}
 import core.nbt.{Nbt, text_tag}
 import core.text.{literal}
 import core.types.{EMPTY, Stack}
@@ -250,6 +250,19 @@ pub fn stream(_w: World, s: Stack) -> List<u8> {
     out.varint(0)
     out.varint(0)
     return out.bytes.copy()
+}
+
+/// Reads what `stream` writes. The components of a stack can't be read yet, as only the server knows
+/// each one's form in packets, so `r` ends at one that has any.
+pub fn unstream(w: mut World, r: mut Reader) -> Stack {
+    w.same()
+    let count = r.varint()
+    if count <= 0 { return EMPTY }
+    let item = r.varint()
+    let (added, removed) = (r.varint(), r.varint())
+    if added != 0 or removed != 0 { r.short = true }
+    if r.short or item <= 0 or usize.wrap(item) >= ITEMS { return EMPTY }
+    return Stack.new(u32.wrap(item), count)
 }
 
 /// A stack as the server's live functions take one.

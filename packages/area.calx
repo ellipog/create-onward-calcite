@@ -2,7 +2,8 @@
 module packages.area
 
 import core.world.{World}
+import packages.parcels
 
 pub fn register(w: mut World) {
-    w.same()
+    parcels.register(mut w)
 }

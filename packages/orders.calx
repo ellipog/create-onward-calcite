@@ -1,0 +1,191 @@
+/// Orders of items: `BigItemStack`, `PackageOrderWithCrafts` and `InventorySummary`, as they're counted,
+/// saved and sent.
+module packages.orders
+
+import core.bytes.{Reader, Writer}
+import core.nbt.{Nbt}
+import core.stack.{load_tag, max_count, save_tag, stream, unstream}
+import core.types.{Stack}
+import core.world.{Pick, World}
+import core.inventory.{picks}
+import data.packages.{Big, Craft, Wanted, Summary}
+import std.nbt.{Tag}
+
+/// `BigItemStack.INF`: as many as is wanted.
+pub const ENDLESS: i32 = 1000000000
+
+/// `new BigItemStack(stack, count)`.
+pub fn big(s: Stack, count: i32 = 1) -> Big { return Big { stack: s, count: count } }
+
+pub fn save_big(w: World, b: Big) -> Nbt {
+    var n = Nbt.new()
+    n.put("item_stack", save_tag(w, b.stack))
+    n.put_i32("count", b.count)
+    return n
+}
+
+pub fn load_big(w: mut World, n: Nbt) -> Big { return Big { stack: load_tag(mut w, n.get("item_stack") ?? Nbt.new().tag()), count: n.i32("count") } }
+
+/// `BigItemStack.CODEC.listOf()`.
+pub fn save_bigs(w: World, all: List<Big>) -> Tag { return Tag.List(all.map(|b| save_big(w, b).tag())) }
+
+pub fn load_bigs(w: mut World, t: Tag?) -> List<Big> {
+    var out = List<Big>()
+    if let v = t {
+        if let Tag.List(all) = v {
+            for one in all { out.push(load_big(mut w, Nbt.of(one.copy()))) }
+        }
+    }
+    return out
+}
+
+pub fn write_bigs(w: World, out: mut Writer, all: List<Big>) {
+    out.varint(i32.wrap(all.len()))
+    for b in all {
+        out.append(stream(w, b.stack))
+        out.varint(b.count)
+    }
+}
+
+pub fn read_bigs(w: mut World, r: mut Reader) -> List<Big> {
+    var out = List<Big>()
+    for _ in 0..r.varint() {
+        if r.short { break }
+        let s = unstream(mut w, mut r)
+        out.push(Big { stack: s, count: r.varint() })
+    }
+    return out
+}
+
+/// `PackageOrder.CODEC`.
+pub fn save_stacks(w: World, all: List<Big>) -> Nbt {
+    var n = Nbt.new()
+    n.put("entries", save_bigs(w, all))
+    return n
+}
+
+/// `PackageOrderWithCrafts.CODEC`.
+pub fn save_order(w: World, o: Wanted) -> Nbt {
+    var n = Nbt.new()
+    n.put_compound("ordered_stacks", save_stacks(w, o.stacks))
+    var crafts = List<Nbt>()
+    for c in o.crafts {
+        var one = Nbt.new()
+        one.put_compound("pattern", save_stacks(w, c.pattern))
+        one.put_i32("count", c.count)
+        crafts.push(one)
+    }
+    n.put_compounds("ordered_crafts", crafts)
+    return n
+}
+
+/// And from what it was before 6.0.3, only a list of stacks.
+pub fn load_order(w: mut World, n: Nbt) -> Wanted {
+    if not n.has("ordered_stacks") { return Wanted.of(load_bigs(mut w, n.get("entries"))) }
+    var o = Wanted.of(load_bigs(mut w, n.compound("ordered_stacks").get("entries")))
+    for one in n.compounds("ordered_crafts") { o.crafts.push(Craft { pattern: load_bigs(mut w, one.compound("pattern").get("entries")), count: one.i32("count") }) }
+    return o
+}
+
+/// `PackageOrderWithCrafts.STREAM_CODEC`.
+pub fn write_order(w: World, out: mut Writer, o: Wanted) {
+    write_bigs(w, mut out, o.stacks)
+    out.varint(i32.wrap(o.crafts.len()))
+    for c in o.crafts {
+        write_bigs(w, mut out, c.pattern)
+        out.varint(c.count)
+    }
+}
+
+pub fn read_order(w: mut World, r: mut Reader) -> Wanted {
+    var o = Wanted.of(read_bigs(mut w, mut r))
+    for _ in 0..r.varint() {
+        if r.short { break }
+        let pattern = read_bigs(mut w, mut r)
+        o.crafts.push(Craft { pattern: pattern, count: r.varint() })
+    }
+    return o
+}
+
+/// `orderedStacksMatchOrderedRecipes`.
+pub fn is_all_crafts(w: World, o: Wanted) -> bool {
+    if o.crafts.is_empty() { return false }
+    var (stacks, crafts) = (summary(), summary())
+    for b in o.stacks { add(w, mut stacks, b.stack, b.count) }
+    for c in o.crafts {
+        for b in c.pattern { add(w, mut crafts, b.stack, b.count * c.count) }
+    }
+    let all = listed(stacks)
+    return all.len() == listed(crafts).len() and all.all(|b| count_of(crafts, b.stack) == b.count)
+}
+
+// Summaries
+
+/// `new InventorySummary`.
+pub fn summary() -> Summary { return Summary { items: LinkedMap<u32, List<Big>>() } }
+
+/// `add` of a stack, so many of it.
+pub fn add(w: World, to: mut Summary, s: Stack, count: i32) {
+    if count == 0 or s.is_empty() { return }
+    if to.total < ENDLESS { to.total += count }
+    if not to.items.contains(s.item) { to.items.insert(s.item, []) }
+    for i in 0..to.items[s.item].len() {
+        if not to.items[s.item][i].stack.stacks_with(s) { continue }
+        if to.items[s.item][i].count < ENDLESS { to.items[s.item][i].count += count }
+        return
+    }
+    to.items[s.item].push(Big { stack: if s.count > max_count(w, s) { s.of_count(1) } else { s }, count: count })
+}
+
+/// `add` of another one.
+pub fn add_all(w: World, to: mut Summary, from: Summary) {
+    for b in listed_plain(from) { add(w, mut to, b.stack, b.count) }
+    to.links += from.links
+}
+
+pub fn summed(w: World, all: List<Big>) -> Summary {
+    var out = summary()
+    for b in all { add(w, mut out, b.stack, b.count) }
+    return out
+}
+
+/// `erase`.
+pub fn erase(from: mut Summary, s: Stack) -> bool {
+    if not from.items.contains(s.item) { return false }
+    let i = from.items[s.item].position(|b| b.stack.stacks_with(s)) else return false
+    from.total -= from.items[s.item][i].count
+    _ = from.items[s.item].remove(i)
+    return true
+}
+
+/// `getCountOf`.
+pub fn count_of(all: Summary, s: Stack) -> i32 {
+    let list = all.items.find(s.item) else return 0
+    for b in list { if b.stack.stacks_with(s) { return b.count } }
+    return 0
+}
+
+/// `getTotalOfMatching`.
+pub fn total_of(w: mut World, all: Summary, pick: Pick) -> i32 {
+    var n = 0
+    for b in listed_plain(all) { if picks(mut w, pick, b.stack) { n = n.wrapping_add(b.count) } }
+    return n
+}
+
+fn listed_plain(all: Summary) -> List<Big> {
+    var out = List<Big>()
+    for (_, list) in all.items { out.extend(list) }
+    return out
+}
+
+/// `getStacks`.
+pub fn listed(all: Summary) -> List<Big> { return if let list = all.sorted { list.copy() } else { listed_plain(all) } }
+
+/// `getStacksByCount`: most first, as they were when it was first asked for.
+pub fn by_count(all: mut Summary) -> List<Big> {
+    if let list = all.sorted { return list.copy() }
+    var out = listed_plain(all)
+    out.sort_by(|a, b| b.count.cmp(a.count))
+    all.sorted = some(out.copy())
+    return out
+}

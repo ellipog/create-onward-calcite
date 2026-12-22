@@ -1086,6 +1086,8 @@ pub struct Links {
     pub open_stock_ticker: fn(mut World, u64, usize, Pos)? = none
     /// `PackageEntity.getBox` of an entity, `EMPTY` for one that isn't a package.
     pub package_box: (fn(mut World, u64) -> Stack)? = none
+    /// `PackageEntity.fromDroppedItem`: level, place, the package, how it would move as an item. Gives the entity.
+    pub drop_package: (fn(World, usize, Vec3, Stack, Vec3) -> u64)? = none
     /// `PackageEntity.centerPackage`: draws a package to a place, and tells whether it's been there
     /// long enough to go in. True for an entity that isn't a package.
     pub center_package: (fn(mut World, u64, Vec3) -> bool)? = none

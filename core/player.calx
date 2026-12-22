@@ -181,6 +181,12 @@ pub fn hold(w: mut World, p: u64, hand: i32, s: Stack) {
     set_stack_in(mut w, p, slot, s)
 }
 
+/// `startUsingItem`: they go on using what's in that hand until they let go.
+pub fn start_using(w: World, p: u64, hand: i32) {
+    if p == 0 or is_stand_in(p) { return }
+    if let err(e) = w.ctx.live_player_using(Player { raw: p }, u32.wrap(hand), true) { w.failed("live_player_using", e) }
+}
+
 /// Uses up some of what's in a hand, unless they're creative: `stack.consume`.
 pub fn use_up(w: mut World, p: u64, hand: i32, count: i32 = 1) {
     if p == 0 or creative(w, p) { return }

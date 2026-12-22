@@ -1,10 +1,83 @@
 /// What packagers, stock links, factory gauges, frogports and chain conveyors keep.
 module data.packages
 
+import core.types.{EMPTY, Stack}
+
+/// `BigItemStack`: a stack with a count of its own, which may be far more than fits in a slot.
+pub struct Big {
+    pub stack: Stack
+    pub count: i32
+}
+
+/// `PackageOrderWithCrafts.CraftingEntry`: a recipe laid out in rows of three, and how often.
+pub struct Craft {
+    pub pattern: List<Big>
+    pub count: i32
+}
+
+/// `PackageOrderWithCrafts`, and a `PackageOrder` where there are no crafts.
+pub struct Wanted {
+    pub stacks: List<Big>
+    pub crafts: List<Craft>
+}
+
+impl Wanted {
+    /// `empty`.
+    pub fn new() -> Wanted { return Wanted { stacks: [], crafts: [] } }
+
+    /// `simple`.
+    pub fn of(stacks: own List<Big>) -> Wanted { return Wanted { stacks: stacks, crafts: [] } }
+
+    /// `singleRecipe`.
+    pub fn recipe(pattern: own List<Big>) -> Wanted { return Wanted { stacks: [], crafts: [Craft { pattern: pattern, count: 1 }] } }
+
+    pub fn is_empty(self) -> bool { return self.stacks.is_empty() }
+
+    /// `getCraftingInformation`, or none without `hasCraftingInformation`.
+    pub fn crafting(self) -> List<Big>? { return if self.crafts.len() == 1 { some(self.crafts[0].pattern.copy()) } else { none } }
+}
+
+/// `PackageOrderData`: which part of an order a package is.
+pub struct Part {
+    /// `orderId` and `linkIndex`.
+    pub order: i32
+    pub link: i32
+    pub last_link: bool
+    /// `fragmentIndex` and `isFinal`.
+    pub index: i32
+    pub last: bool
+    pub about: Wanted?
+}
+
+/// `InventorySummary`: how much there is of what, by item.
+pub struct Summary {
+    pub items: LinkedMap<u32, List<Big>>
+    /// `getStacksByCount`, once it was asked for.
+    pub sorted: List<Big>? = none
+    pub total: i32 = 0
+    /// `contributingLinks`.
+    pub links: i32 = 0
+}
+
+/// `PackageEntity`.
+pub struct Parcel {
+    pub box: Stack = EMPTY
+    /// `insertionDelay`.
+    pub delay: i32 = 30
+    /// `tossedBy`: the player's handle, 0 for none.
+    pub thrower: u64 = 0
+    pub health: f32 = 5.0
+}
+
 pub struct Packages {
-    pub any: bool = false
+    /// By the entity's handle.
+    pub parcels: Map<u64, Parcel>
 }
 
 impl Packages {
-    pub fn new() -> Packages { return Packages {} }
+    pub fn new() -> Packages {
+        return Packages {
+            parcels: Map<u64, Parcel>(),
+        }
+    }
 }

@@ -9,6 +9,7 @@ import core.stack.{pack, unpack}
 import core.types.{EMPTY, Stack}
 import core.world.{VIRTUAL, World}
 import gen.entity_types
+import gen.items
 import std.bytes.{u64_le}
 
 /// What `entities_in` looks for.
@@ -220,9 +221,12 @@ pub fn item_of(w: mut World, e: u64) -> Stack { return slot(mut w, e, LIVE_SLOT_
 /// `setItem`, which takes the entity away once there's nothing left.
 pub fn set_item(w: World, e: u64, s: Stack) { if s.is_empty() { remove(w, e) } else { set_slot(w, e, LIVE_SLOT_ITEM, s) } }
 
-/// Drops a stack as an item entity, and gives its handle, or 0.
+/// Drops a stack as an item entity, or a package as itself, and gives its handle, or 0.
 pub fn spawn_item(w: World, l: usize, at: Vec3, s: Stack, going: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }, delay: i32 = 10) -> u64 {
     if s.is_empty() or l >= VIRTUAL { return 0 }
+    if s.item >= items.CARDBOARD_PACKAGE_12X12 and s.item <= items.RARE_VECTOR_PACKAGE {
+        if let f = w.links.drop_package { return f(w, l, at, s, going) }
+    }
     return match w.ctx.live_item_spawn(host(w, l), host_vec(at), host_vec(going), pack(w, s), delay) {
         ok(e) => e.raw,
         err(e) => {

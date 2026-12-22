@@ -1,0 +1,155 @@
+/// Packages as items: `PackageStyles`, and what `PackageItem` reads from a stack and writes to it.
+module packages.boxes
+
+import calcite.{REGISTRY_ENTITY_TYPE}
+import core.entity.{spawn}
+import core.nbt.{Nbt}
+import core.pos.{Pos, Vec3}
+import core.stack.{component, component_nbt, full_component, has_component, item_name, load, save, with_component, without_component}
+import core.transported.{is_package}
+import core.types.{EMPTY, Stack}
+import core.world.{World}
+import data.packages.{Wanted, Part}
+import gen.items
+import packages.orders.{load_order, save_order}
+import std.nbt.{Tag}
+
+const CONTENTS: str = "create:package_contents"
+const ADDRESS: str = "create:package_address"
+const PART: str = "create:package_order_data"
+const ABOUT: str = "create:package_order_context"
+
+/// `PackageItem.SLOTS`.
+pub const SLOTS: usize = 9
+
+const STANDARD: i32 = 4
+const RARE: i32 = 10
+
+/// `PackageStyles.getRandomBox`.
+pub fn random_box(w: mut World) -> Stack {
+    let n = if w.random(7500) == 0 { STANDARD + w.random(RARE) } else { w.random(STANDARD) }
+    return Stack.new(items.CARDBOARD_PACKAGE_12X12 + u32.wrap(n))
+}
+
+/// `getDefaultBox`.
+pub fn default_box() -> Stack { return Stack.new(items.CARDBOARD_PACKAGE_12X12) }
+
+/// Whether a stack is a package: `isPackage`.
+pub fn is_box(s: Stack) -> bool { return not s.is_empty() and is_package(s.item) }
+
+// Its style's width and height in pixels, and how far below what it hangs on it is.
+fn style(s: Stack) -> (f32, f32, f32) {
+    if not is_box(s) { return (16.0, 16.0, 16.0) }
+    return if s.item == items.CARDBOARD_PACKAGE_12X12 { (12.0, 12.0, 23.0) } else if s.item == items.CARDBOARD_PACKAGE_10X12 { (10.0, 12.0, 22.0) } else if s.item == items.CARDBOARD_PACKAGE_10X8 { (10.0, 8.0, 18.0) } else { (12.0, 10.0, 21.0) }
+}
+
+/// `getWidth` and `getHeight`, in blocks.
+pub fn box_size(s: Stack) -> (f32, f32) {
+    let (width, height, _) = style(s)
+    return (width / 16.0, height / 16.0)
+}
+
+/// `getHookDistance`.
+pub fn hook_distance(s: Stack) -> f32 {
+    let (_, _, far) = style(s)
+    return far / 16.0
+}
+
+/// `containing`: a box with those stacks in it.
+pub fn box_of(w: mut World, stacks: List<Stack>) -> Stack {
+    let box = random_box(mut w)
+    return with_contents(mut w, box, stacks)
+}
+
+/// The box with those stacks in it, whatever was in it before.
+pub fn with_contents(w: mut World, box: Stack, stacks: List<Stack>) -> Stack {
+    var list = List<Nbt>()
+    for i in 0..stacks.len() {
+        if stacks[i].is_empty() { continue }
+        var one = Nbt.new()
+        one.put_i32("slot", i32.wrap(i))
+        one.put_compound("item", save(w, stacks[i]))
+        list.push(one)
+    }
+    return with_component(mut w, box, CONTENTS, Tag.List(list.map(|n| n.copy().tag())))
+}
+
+/// `getContents`: its nine slots.
+pub fn contents(w: mut World, box: Stack) -> List<Stack> {
+    var out = List<Stack>()
+    for _ in 0..SLOTS { out.push(EMPTY) }
+    let t = component(w, box, CONTENTS) else return out
+    if let Tag.List(all) = t {
+        for one in all {
+            let n = Nbt.of(one.copy())
+            let i = usize.wrap(n.i32("slot"))
+            if i < SLOTS { out[i] = load(mut w, n.compound("item")) }
+        }
+    }
+    return out
+}
+
+/// `addAddress`.
+pub fn with_address(w: mut World, box: Stack, address: String) -> Stack { return with_component(mut w, box, ADDRESS, Tag.String(address.copy())) }
+
+/// `clearAddress`.
+pub fn without_address(w: mut World, box: Stack) -> Stack { return without_component(mut w, box, ADDRESS) }
+
+/// `setOrder`.
+pub fn with_part(w: mut World, box: Stack, part: Part) -> Stack {
+    var n = Nbt.new()
+    n.put_i32("order_id", part.order)
+    n.put_i32("link_index", part.link)
+    n.put_bool("is_final_link", part.last_link)
+    n.put_i32("fragment_index", part.index)
+    n.put_bool("is_final", part.last)
+    if let about = part.about { n.put_compound("order_context", save_order(w, about)) }
+    return with_component(mut w, box, PART, n.tag())
+}
+
+/// `hasOrderData`.
+pub fn has_part(w: World, box: Stack) -> bool { return has_component(w, box, PART) }
+
+/// `getOrderId`, `getLinkIndex`, `isFinalLink`, `getIndex`, `isFinal`.
+pub fn part_of(w: mut World, box: Stack) -> Part? {
+    if not has_part(w, box) { return none }
+    let n = component_nbt(w, box, PART)
+    let about: Wanted? = if let o = n.find_compound("order_context") { some(load_order(mut w, o)) } else { none }
+    return some(Part { order: n.i32("order_id"), link: n.i32("link_index"), last_link: n.bool("is_final_link"), index: n.i32("fragment_index"), last: n.bool("is_final"), about: about })
+}
+
+/// `getOrderId`, or -1.
+pub fn order_id(w: World, box: Stack) -> i32 { return component_nbt(w, box, PART).i32("order_id", -1) }
+
+/// `getOrderContext`: what was ordered in all.
+pub fn order_of(w: mut World, box: Stack) -> Wanted? {
+    if let part = part_of(mut w, box) { return part.about }
+    if not has_component(w, box, ABOUT) { return none }
+    let n = component_nbt(w, box, ABOUT)
+    return some(load_order(mut w, n))
+}
+
+/// `addOrderContext`.
+pub fn with_order(w: mut World, box: Stack, o: Wanted) -> Stack {
+    let n = save_order(w, o)
+    return with_component(mut w, box, ABOUT, n.tag())
+}
+
+/// What's left of a stack from a package that was opened: one of a spawn egg comes to life there.
+pub fn hatched(w: mut World, l: usize, p: Pos, s: Stack) -> Stack {
+    if s.is_empty() { return s }
+    let id = full_component(mut w, s, "minecraft:entity_data") else return s
+    if not is_egg(s) { return s }
+    var data = Nbt.of(id)
+    let type_number = match w.ctx.id_resolve(REGISTRY_ENTITY_TYPE, data.text("id")) {
+        ok(e) => u32.wrap(e.raw & 0xFFFFFFFF),
+        err(_) => return s,
+    }
+    data.remove("id")
+    if let name = component(w, s, "minecraft:custom_name") { data.put("CustomName", name) }
+    let yaw = w.random_f32() * 360.0
+    let there = spawn(w, l, type_number, p.corner() + Vec3 { x: 0.5, y: 0.0, z: 0.5 }, yaw, 0.0, if data.is_empty() { [] } else { data.bytes() })
+    return if there == 0 { s } else { s.less(1) }
+}
+
+fn is_egg(s: Stack) -> bool { return item_name(s.item).ends_with("_spawn_egg") }

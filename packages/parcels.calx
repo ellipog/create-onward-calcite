@@ -1,0 +1,513 @@
+/// Packages in the world: `PackageEntity`, and what `PackageItem` does in a hand. The server only
+/// counts the ticks of the mod's entities, so how a living entity falls, burns and gets pushed is here too.
+module packages.parcels
+
+import calcite.{LIVE_FIELD_BODY_YAW, LIVE_FIELD_FIRE_IMMUNE, LIVE_FIELD_FIRE_TICKS, LIVE_FIELD_HEAD_YAW, LIVE_FIELD_NO_PHYSICS, LIVE_FIELD_ON_GROUND, LiveEntity, REGISTRY_DAMAGE_TYPE, SOUND_SOURCE_NEUTRAL, SOUND_SOURCE_PLAYERS}
+import core.bytes.{Writer}
+import core.effects.{conditions, sound_at, sound_named}
+import core.entity.{GONE, IS_LIVING, HAS_RIDERS, IS_PLAYER, ON_FIRE, ON_GROUND, OWN, PUSHABLE, SPECTATOR, block_pos, bounds, entities_in, entity, feet, is, item_of, keep, kept, kind, motion, move_by, place, put_at, read, remove, riders, set_box, set_field, set_motion, set_synced, spawn, spawn_item, watchers}
+import core.level.{state}
+import core.nbt.{Nbt}
+import core.player.{body, creative, facing, feet_of, give, held, hold, level_with, may_build, player_of, send_payload, sneaking, start_using, view}
+import core.pos.{Aabb, DOWN, Pos, Vec3, X, Y, Z, is_horizontal}
+import core.sounds.{PACKAGE_POP}
+import core.stack.{block_in_tag, full_component, load, save, stream, tagged}
+import core.state.{SUFFOCATING, block_of, collision, flag, fluid, friction, get, has, on}
+import core.types.{EMPTY, Stack}
+import core.world.{EntityClass, ItemClass, PASS, SUCCESS, Use, Using, World}
+import data.packages.{Parcel}
+import gen.entity_types
+import gen.fluids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import items.chutes.{is_chute}
+import packages.boxes.{box_size, contents, hatched, is_box}
+
+const GRAVITY: f64 = 0.08
+const DRAG: f64 = 0.9800000190734863
+/// What it starts with, and what it's destroyed at: `takeDamage`.
+const HEALTH: f32 = 5.0
+/// `maxEntityCramming`, as it is unless someone changed it.
+const CRAMMING: usize = 24
+
+pub fn register(w: mut World) {
+    w.entities[usize(entity_types.PACKAGE)] = EntityClass { loaded: some(loaded), unloaded: some(unloaded), tick: some(tick), interact: some(interact), hurt: some(hurt), shown: some(shown), channel: "create:package_spawn" }
+    w.entities[usize(entity_types.ITEM)].loaded = some(item_loaded)
+    for i in items.CARDBOARD_PACKAGE_12X12..items.RARE_VECTOR_PACKAGE + 1 { w.items[usize(i)] = ItemClass { use_on: some(put_down), use: some(use_package), release: some(throw) } }
+    w.links.package_box = some(box_in)
+    w.links.package_thrower = some(thrower)
+    w.links.center_package = some(center)
+    w.links.drop_package = some(drop)
+}
+
+// The item
+
+// `useOn`: puts it down as it is.
+fn put_down(w: mut World, u: Use) -> i32 {
+    if u.player == 0 { return PASS }
+    if u.sneaking { return open(mut w, u.player, u.hand) }
+    let (width, height) = box_size(u.stack)
+    let (r, h) = (f64(width) / 2.0, f64(height))
+    var at = u.hit
+    if u.face == DOWN { at.y -= h + 0.25 } else if is_horizontal(u.face) { at = at + Vec3.unit(u.face) * r }
+    let room = Aabb.new(at.x - r, at.y, at.z - r, at.x + r, at.y + h, at.z + r)
+    if entities_in(w, u.level, room, OWN).any(|e| kind(e) == entity_types.PACKAGE) { return PASS }
+    if put_box(mut w, u.level, at, u.stack.of_count(1)) == 0 { return PASS }
+    hold(mut w, u.player, u.hand, u.stack.less(1))
+    return SUCCESS
+}
+
+// `use`: opens it, or holds it back to throw it.
+fn use_package(w: mut World, player: u64, hand: i32) -> i32 {
+    if sneaking(w, player) { return open(mut w, player, hand) }
+    start_using(w, player, hand)
+    return SUCCESS
+}
+
+fn open(w: mut World, player: u64, hand: i32) -> i32 {
+    let box = held(mut w, player, hand)
+    hold(mut w, player, hand, box.less(1))
+    let l = level_with(mut w, player)
+    let (yaw, pitch) = facing(w, player)
+    let ahead = (feet_of(w, player) + view(yaw, pitch).scaled(Vec3 { x: 1.0, y: 0.0, z: 1.0 }).normalized()).block()
+    for s in contents(mut w, box) {
+        let left = hatched(mut w, l, ahead, s)
+        give(mut w, player, left)
+    }
+    sound_at(w, l, feet_of(w, player).block(), PACKAGE_POP)
+    return SUCCESS
+}
+
+// `releaseUsing`.
+fn throw(w: mut World, u: Using) -> bool {
+    let ticks = u.total - u.left
+    let held_for = f32.nearest(ticks) / 20.0
+    let f = ((held_for * held_for + held_for * 2.0) / 3.0).min(1.0)
+    if ticks < 0 or f < 0.1 { return false }
+    let l = level_with(mut w, u.player)
+    let who = entity(w, body(w, u.player)) else return false
+    sound_named(w, l, feet(who), "minecraft:entity.snowball.throw", SOUND_SOURCE_NEUTRAL, 0.5, 0.5)
+    if not creative(w, u.player) { hold(mut w, u.player, u.hand, u.stack.less(1)) }
+    let (yaw, pitch) = facing(w, u.player)
+    let going = view(yaw, pitch) * f64(f * 2.0)
+    let from = feet(who) + Vec3 { x: 0.0, y: bounds(who).size().y / 2.0, z: 0.0 }
+    _ = put_box(mut w, l, from + going, u.stack, going, u.player)
+    return true
+}
+
+// The entity
+
+/// `fromItemStack`: a package at a place, how it moves, and the player who threw it. Gives its
+/// handle, or 0.
+pub fn put_box(w: mut World, l: usize, at: Vec3, box: Stack, going: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }, by: u64 = 0) -> u64 {
+    let e = spawn_box(w, l, at, box, going, w.random_f32() * 360.0)
+    if e != 0 { w.packages.parcels.insert(e, Parcel { box: box, thrower: by }) }
+    return e
+}
+
+fn spawn_box(w: World, l: usize, at: Vec3, box: Stack, going: Vec3, yaw: f32) -> u64 {
+    let e = spawn(w, l, entity_types.PACKAGE, at, yaw, 0.0, box_data(w, box, HEALTH).bytes())
+    if e == 0 { return 0 }
+    keep(w, e, box_data(w, box, HEALTH))
+    set_motion(w, e, going)
+    fit(w, e, box, HEALTH, yaw)
+    return e
+}
+
+// `addAdditionalSaveData`.
+fn box_data(w: World, box: Stack, health: f32) -> Nbt {
+    var n = Nbt.new()
+    n.put_f32("Health", health)
+    if not box.is_empty() { n.put_compound("Box", save(w, box)) }
+    return n
+}
+
+// `fromDroppedItem`: an item with a package in it isn't one for long.
+fn drop(w: World, l: usize, at: Vec3, box: Stack, going: Vec3) -> u64 {
+    let turn = match w.ctx.random_u64() {
+        ok(n) => f32.nearest(n % 36000) / 100.0,
+        err(_) => 0.0f32,
+    }
+    let yaw = if is_chute(state(w, l, (at + Vec3 { x: 0.0, y: 0.5, z: 0.0 }).block())) { quarter(turn) } else { turn }
+    return spawn_box(w, l, at, box, going * 1.5, yaw)
+}
+
+// `(int) yaw / 90 * 90`.
+fn quarter(yaw: f32) -> f32 { return f32.nearest(i32.saturate(yaw) / 90 * 90) }
+
+fn item_loaded(w: mut World, l: usize, e: u64) {
+    let box = item_of(mut w, e)
+    if not is_box(box) { return }
+    let now = entity(w, e) else return
+    // One that `/give` only shows being picked up: `verifyInitialEntity`.
+    let shows = read(w, e).i32("PickupDelay") == 32767
+    remove(w, e)
+    if not shows { _ = drop(w, l, feet(now), box, motion(now)) }
+}
+
+// `refreshDimensions`, and what the server has to know of it as it comes.
+fn fit(w: World, e: u64, box: Stack, health: f32, yaw: f32) {
+    if let now = entity(w, e) {
+        let (width, height) = box_size(box)
+        set_box(w, e, Aabb.new(now.x - f64(width) / 2.0, now.y, now.z - f64(width) / 2.0, now.x + f64(width) / 2.0, now.y + f64(height), now.z + f64(width) / 2.0))
+    }
+    set_field(w, e, LIVE_FIELD_NO_PHYSICS, 0.0)
+    set_field(w, e, LIVE_FIELD_HEAD_YAW, f64(yaw))
+    set_field(w, e, LIVE_FIELD_BODY_YAW, f64(yaw))
+    show_health(w, e, health)
+}
+
+fn show_health(w: World, e: u64, health: f32) {
+    var out = Writer.new()
+    out.f32(health)
+    set_synced(w, e, 0, out.bytes)
+}
+
+fn loaded(w: mut World, _l: usize, e: u64) {
+    if w.packages.parcels.contains(e) { return }
+    let now = entity(w, e) else return
+    let n = kept(w, e)
+    let box = load(mut w, n.compound("Box"))
+    let health = n.f32("Health", HEALTH)
+    w.packages.parcels.insert(e, Parcel { box: box, health: health })
+    let proof = resists(mut w, box)
+    set_field(w, e, LIVE_FIELD_FIRE_IMMUNE, if proof { 1.0 } else { 0.0 })
+    fit(w, e, box, health, now.yaw)
+}
+
+fn unloaded(w: mut World, _l: usize, e: u64, _gone: bool) { _ = w.packages.parcels.remove(e) }
+
+fn shown(w: mut World, l: usize, e: u64) -> List<u8> {
+    loaded(mut w, l, e)
+    return stream(w, box_in(mut w, e))
+}
+
+// `fireImmune`.
+fn resists(w: mut World, box: Stack) -> bool { return full_component(mut w, box, "minecraft:damage_resistant") != none }
+
+/// `getBox` of an entity, `EMPTY` for one that isn't a package.
+pub fn box_in(w: mut World, e: u64) -> Stack {
+    w.same()
+    if let p = w.packages.parcels.find(e) { return p.box }
+    let now = entity(w, e) else return EMPTY
+    if kind(now) != entity_types.PACKAGE { return EMPTY }
+    let n = kept(w, e)
+    return load(mut w, n.compound("Box"))
+}
+
+fn thrower(w: World, e: u64) -> u64 { return if let p = w.packages.parcels.find(e) { p.thrower } else { 0 } }
+
+// `centerPackage`.
+fn center(w: mut World, e: u64, to: Vec3) -> bool {
+    var p = w.packages.parcels.get(e) else return true
+    let now = entity(w, e) else return true
+    set_motion(w, e, motion(now).scaled(Vec3 { x: 0.75, y: 0.1875, z: 0.75 }))
+    let turn = (quarter(now.yaw) - now.yaw) % 360.0
+    let short = if turn >= 180.0 { turn - 360.0 } else if turn < -180.0 { turn + 360.0 } else { turn }
+    place(w, e, feet(now) + (to - feet(now)) * 0.20000000298023224, now.yaw + short * 0.5, now.pitch)
+    p.delay = (p.delay - 3).max(0)
+    w.packages.parcels.insert(e, p)
+    return p.delay == 0
+}
+
+fn interact(w: mut World, player: u64, hand: i32, e: u64, _at: Vec3) -> i32 {
+    if not held(mut w, player, hand).is_empty() { return PASS }
+    let now = entity(w, e) else return PASS
+    let box = box_in(mut w, e)
+    hold(mut w, player, hand, box)
+    let l = level_with(mut w, player)
+    sound_named(w, l, block_pos(now).center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, 0.75 + w.random_f32())
+    remove(w, e)
+    return SUCCESS
+}
+
+// `tick` with what `LivingEntity` does in it.
+fn tick(w: mut World, l: usize, e: u64) {
+    loaded(mut w, l, e)
+    var p = w.packages.parcels.get(e) else return
+    if not is_box(p.box) {
+        remove(w, e)
+        return
+    }
+    p.delay = (p.delay + 1).min(30)
+    w.packages.parcels.insert(e, p)
+    let now = entity(w, e) else return
+    burn(mut w, l, e, now)
+    if feet(now).y < f64(conditions(w, l).min_y - 64) { _ = hurt(mut w, l, e, "minecraft:out_of_world", 4.0, 0) }
+    if in_wall(w, l, now) { _ = hurt(mut w, l, e, "minecraft:in_wall", 1.0, 0) }
+    if not w.packages.parcels.contains(e) { return }
+    let before = bounds(now)
+    if now.vehicle == 0 { travel(mut w, l, e, now) }
+    let after = entity(w, e) else return
+    touch(mut w, l, e, before.union(bounds(after)), bounds(after))
+    if not w.packages.parcels.contains(e) { return }
+    push_others(mut w, l, e)
+    for r in riders(w, e) {
+        let rider = entity(w, r) else continue
+        let high = bounds(rider).size().y - if is(rider, IS_PLAYER) { 0.6 } else { 0.0 }
+        put_at(w, r, feet(after) + Vec3 { x: 0.0, y: high, z: 0.0 })
+    }
+}
+
+// The burning of `Entity.baseTick`.
+fn burn(w: mut World, l: usize, e: u64, now: LiveEntity) {
+    if not is(now, ON_FIRE) { return }
+    let ticks = read(w, e).i32("Fire")
+    if ticks <= 0 { return }
+    let box = box_in(mut w, e)
+    if resists(mut w, box) {
+        set_field(w, e, LIVE_FIELD_FIRE_TICKS, 0.0)
+        return
+    }
+    if ticks % 20 == 0 and lava_over(w, l, bounds(now)) <= 0.0 { _ = hurt(mut w, l, e, "minecraft:on_fire", 1.0, 0) }
+    set_field(w, e, LIVE_FIELD_FIRE_TICKS, f64(ticks - 1))
+}
+
+fn blocks_in(b: Aabb) -> List<Pos> {
+    var out = List<Pos>()
+    let (from, to) = (b.min.block(), b.max.block())
+    for x in from.x..to.x + 1 { for y in from.y..to.y + 1 { for z in from.z..to.z + 1 { out.push(Pos.new(x, y, z)) } } }
+    return out
+}
+
+// `isInWall`.
+fn in_wall(w: World, l: usize, now: LiveEntity) -> bool {
+    let b = bounds(now)
+    let r = b.size().x * 0.800000011920929 / 2.0
+    let eye = b.min.y + b.size().y * 0.85
+    let at = Aabb.new(now.x - r, eye - 0.0000005, now.z - r, now.x + r, eye + 0.0000005, now.z + r)
+    return blocks_in(at).any(|p| flag(state(w, l, p), SUFFOCATING) and collision(state(w, l, p)).any(|c| c.moved(p.corner()).intersects(at)))
+}
+
+// How far lava is over the bottom of a box: `getFluidHeight`.
+fn lava_over(w: World, l: usize, b: Aabb) -> f64 {
+    var most = 0.0
+    for p in blocks_in(b.grown(-0.001)) {
+        let s = state(w, l, p)
+        if fluid(s) != fluids.LAVA { continue }
+        let level = if has(s, props.LEVEL) { get(s, props.LEVEL) } else { 0 }
+        let full = fluid(state(w, l, p.above())) == fluids.LAVA
+        let top = f64(p.y) + if full { 1.0 } else { f64(if level == 0 or level >= 8 { 8 } else { 8 - level }) / 9.0 }
+        most = most.max(top - b.min.y)
+    }
+    return most
+}
+
+// `onInsideBlock`, and what lava does: `through` is where it's been since the last tick, `b` where it is.
+fn touch(w: mut World, l: usize, e: u64, through: Aabb, b: Aabb) {
+    for p in blocks_in(through.grown(-0.00001)) {
+        let s = state(w, l, p)
+        if block_of(s) == vanilla_blocks.WATER or on(s, props.WATERLOGGED) {
+            destroy(mut w, l, e)
+            return
+        }
+    }
+    let box = box_in(mut w, e)
+    if lava_over(w, l, b) <= 0.0 or resists(mut w, box) { return }
+    set_field(w, e, LIVE_FIELD_FIRE_TICKS, 300.0)
+    wear_down(mut w, l, e)
+}
+
+// `travel`, where nobody steers it.
+fn travel(w: mut World, l: usize, e: u64, now: LiveEntity) {
+    let raw = motion(now)
+    var going = Vec3 { x: if raw.x.abs() < 0.003 { 0.0 } else { raw.x }, y: if raw.y.abs() < 0.003 { 0.0 } else { raw.y }, z: if raw.z.abs() < 0.003 { 0.0 } else { raw.z } }
+    let lava = lava_over(w, l, bounds(now))
+    if lava > 0.0 {
+        let falls = going.y <= 0.0
+        let (after, _) = step(mut w, l, e, now, going) else return
+        if lava > 0.4 {
+            going = after * 0.5
+        } else {
+            going = after.scaled(Vec3 { x: 0.5, y: 0.800000011920929, z: 0.5 })
+            going.y = if falls and (going.y - 0.005).abs() >= 0.003 and (going.y - GRAVITY / 16.0).abs() < 0.003 { -0.003 } else { going.y - GRAVITY / 16.0 }
+        }
+        going.y -= GRAVITY / 4.0
+        set_motion(w, e, going)
+        return
+    }
+    let under = state(w, l, Vec3 { x: now.x, y: now.y - 0.500001, z: now.z }.block())
+    let grip = if is(now, ON_GROUND) { friction(under) } else { 1.0 }
+    let climbs = climbable(mut w, l, block_pos(now))
+    if climbs { going = Vec3 { x: going.x.max(-0.15000000596046448).min(0.15000000596046448), y: going.y.max(-0.15000000596046448), z: going.z.max(-0.15000000596046448).min(0.15000000596046448) } }
+    let (moved, stopped) = step(mut w, l, e, now, going) else return
+    let after = if stopped and climbs { moved.with(Y, 0.2) } else { moved }
+    let slows = f64(grip * 0.91)
+    set_motion(w, e, Vec3 { x: after.x * slows, y: (after.y - GRAVITY) * DRAG, z: after.z * slows })
+}
+
+// `onClimbable`.
+fn climbable(w: mut World, l: usize, p: Pos) -> bool {
+    let s = state(w, l, p)
+    if block_in_tag(mut w, block_of(s), "minecraft:climbable") { return true }
+    let below = state(w, l, p.below())
+    return has(s, props.OPEN) and has(s, props.HALF) and has(s, props.FACING) and block_in_tag(mut w, block_of(s), "minecraft:trapdoors") and on(s, props.OPEN) and block_of(below) == vanilla_blocks.LADDER and get(below, props.FACING) == get(s, props.FACING)
+}
+
+// `move`, which packages below it stop too: `canCollideWith`. Gives its motion then and whether
+// something at its side stopped it, or none where it's gone.
+fn step(w: mut World, l: usize, e: u64, now: LiveEntity, going: Vec3) -> (Vec3, bool)? {
+    w.same()
+    let b = bounds(now)
+    var by = going
+    let below = entities_in(w, l, b.expanded(going).grown(0.0000001), OWN).filter(|o| o.entity != e and kind(o) == entity_types.PACKAGE and o.max_y < b.min.y + 0.125).map(|o| bounds(o))
+    if not below.is_empty() {
+        by.y = limited(b, below, Y, by.y)
+        let first = if by.x.abs() < by.z.abs() { Z } else { X }
+        for axis in [first, if first == X { Z } else { X }] {
+            let moved = b.moved(Vec3 { x: if axis == Z and first == X { by.x } else { 0.0 }, y: by.y, z: if axis == X and first == Z { by.z } else { 0.0 } })
+            by = by.with(axis, limited(moved, below, axis, by.along(axis)))
+        }
+    }
+    set_motion(w, e, going)
+    let went = move_by(w, e, by)
+    let then = entity(w, e) else return none
+    var after = motion(then)
+    if by.x != going.x { after.x = 0.0 }
+    if by.y != going.y { after.y = 0.0 }
+    if by.z != going.z { after.z = 0.0 }
+    if by.y != going.y and going.y < 0.0 { set_field(w, e, LIVE_FIELD_ON_GROUND, 1.0) }
+    return some((after, (went.x - going.x).abs() > 0.00001 or (went.z - going.z).abs() > 0.00001))
+}
+
+// How far a box can go along an axis before it's at one of the others: `Shapes.collide`.
+fn limited(b: Aabb, others: List<Aabb>, axis: i32, by: f64) -> f64 {
+    let near = 0.0000001
+    var far = by
+    for o in others {
+        var beside = false
+        for a in [X, Y, Z] { if a != axis and (o.max.along(a) <= b.min.along(a) + near or o.min.along(a) >= b.max.along(a) - near) { beside = true } }
+        if beside { continue }
+        if far > 0.0 {
+            let gap = o.min.along(axis) - b.max.along(axis)
+            if gap >= -near { far = far.min(gap) }
+        } else if far < 0.0 {
+            let gap = o.max.along(axis) - b.min.along(axis)
+            if gap <= near { far = far.max(gap) }
+        }
+    }
+    return if far.abs() < near { 0.0 } else { far }
+}
+
+// What it rides on in the end: `getRootVehicle`.
+fn root(w: World, e: u64) -> u64 {
+    var at = e
+    loop {
+        let now = entity(w, at) else return at
+        if now.vehicle == 0 { return at }
+        at = now.vehicle
+    }
+}
+
+// `pushEntities`, and what those do that push it in theirs: the server leaves the mod's entities out there.
+fn push_others(w: mut World, l: usize, e: u64) {
+    let now = entity(w, e) else return
+    let near = entities_in(w, l, bounds(now)).filter(|o| o.entity != e and o.flags & (SPECTATOR | GONE) == 0 and (is(o, PUSHABLE) or kind(o) == entity_types.PACKAGE))
+    if near.is_empty() { return }
+    if near.len() > CRAMMING - 1 and w.random(4) == 0 {
+        var n = 0usize
+        for o in near { if o.vehicle == 0 { n += 1 } }
+        if n > CRAMMING - 1 {
+            _ = hurt(mut w, l, e, "minecraft:cramming", 6.0, 0)
+            return
+        }
+    }
+    let top = root(w, e)
+    var mine = motion(now)
+    for o in near {
+        var times = 0
+        if kind(o) == entity_types.PACKAGE {
+            if now.min_y < o.max_y { times = 1 }
+        } else {
+            times = 1
+            if is(o, IS_LIVING) {
+                // It was pushed by someone: `push`.
+                if thrower(w, e) != 0 {
+                    var p = w.packages.parcels.get(e) else return
+                    p.thrower = 0
+                    w.packages.parcels.insert(e, p)
+                }
+                if o.min_y <= now.min_y { times = 2 }
+            }
+        }
+        if times == 0 or root(w, o.entity) == top { continue }
+        var (x, z) = (o.x - now.x, o.z - now.z)
+        var far = x.abs().max(z.abs())
+        if far < 0.009999999776482582 { continue }
+        far = far.sqrt()
+        let by = (1.0 / far).min(1.0) * 0.05000000074505806 * f64(times) / far
+        x *= by
+        z *= by
+        if not is(now, HAS_RIDERS) { mine = mine - Vec3 { x: x, y: 0.0, z: z } }
+        // Players are pushed by their own client.
+        if not is(o, HAS_RIDERS) and not is(o, IS_PLAYER) { set_motion(w, o.entity, motion(o) + Vec3 { x: x, y: 0.0, z: z }) }
+    }
+    set_motion(w, e, mine)
+}
+
+fn damages(w: mut World, damage: u32, tag: str) -> bool { return tagged(mut w, "minecraft:damage_type", String(tag), damage) }
+
+// `hurtServer`. An arrow that pierces goes on through it in Java, which takes knowing what hit it.
+fn hurt(w: mut World, l: usize, e: u64, name: String, _amount: f32, by: u64) -> bool {
+    let p = w.packages.parcels.get(e) else return false
+    let damage = match w.ctx.id_resolve(REGISTRY_DAMAGE_TYPE, name.copy()) {
+        ok(id) => u32.wrap(id.raw & 0xFFFFFFFF),
+        err(_) => 0u32,
+    }
+    if damages(mut w, damage, "minecraft:bypasses_invulnerability") {
+        remove_box(mut w, e)
+        return false
+    }
+    let now = entity(w, e) else return false
+    if name == "minecraft:in_wall" and (now.vehicle != 0 or p.delay < 20) { return false }
+    if damages(mut w, damage, "minecraft:is_fall") { return false }
+    let burns = damages(mut w, damage, "minecraft:is_fire")
+    if (burns and resists(mut w, p.box)) or read(w, e).bool("Invulnerable") { return false }
+    if burns and not damages(mut w, damage, "minecraft:is_explosion") {
+        if is(now, ON_FIRE) { wear_down(mut w, l, e) } else { set_field(w, e, LIVE_FIELD_FIRE_TICKS, 100.0) }
+        return false
+    }
+    let player = if by == 0 { 0u64 } else { player_of(w, by) }
+    if player != 0 and not may_build(w, player) and not damages(mut w, damage, "minecraft:is_explosion") { return false }
+    destroy(mut w, l, e)
+    return false
+}
+
+// `takeDamage` of a little fire.
+fn wear_down(w: mut World, l: usize, e: u64) {
+    var p = w.packages.parcels.get(e) else return
+    p.health -= 0.15
+    if p.health <= 0.5 {
+        destroy(mut w, l, e)
+        return
+    }
+    w.packages.parcels.insert(e, p)
+    keep(w, e, box_data(w, p.box, p.health))
+    show_health(w, e, p.health)
+}
+
+fn remove_box(w: mut World, e: u64) {
+    _ = w.packages.parcels.remove(e)
+    remove(w, e, true)
+}
+
+// `destroy`, and what it held falls out: `dropAllDeathLoot`.
+fn destroy(w: mut World, l: usize, e: u64) {
+    let box = box_in(mut w, e)
+    let now = entity(w, e) else return
+    sound_at(w, l, block_pos(now), PACKAGE_POP)
+    var out = Writer.new()
+    out.vec(bounds(now).center())
+    out.append(stream(w, box))
+    let seen = watchers(w, e)
+    remove_box(mut w, e)
+    for s in contents(mut w, box) {
+        let left = hatched(mut w, l, block_pos(now), s)
+        _ = spawn_item(w, l, feet(now), left, dropped_motion(mut w), 0)
+    }
+    for who in seen { send_payload(w, who, "create:package_destroyed", out.bytes) }
+}
+
+// How `new ItemEntity` moves.
+fn dropped_motion(w: mut World) -> Vec3 { return Vec3 { x: w.random_f64() * 0.2 - 0.1, y: 0.2, z: w.random_f64() * 0.2 - 0.1 } }
