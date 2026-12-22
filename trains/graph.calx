@@ -1,0 +1,271 @@
+/// Looking things up in the graphs of tracks: the parts of `TrackGraph`, `TrackEdge`, `EdgeData` and
+/// `TrackEdgePoint` that change nothing.
+module trains.graph
+
+import core.level.{level_of}
+import core.nbt.{NIL, Uuid}
+import core.pos.{Aabb, Vec3}
+import core.world.{World}
+import data.curve.{Curve, equal, intersect_ranged}
+import data.trains.{Edge, EdgeH, GraphH, GroupH, Loc, NodeH, PointH, SIGNAL}
+
+/// `UUID.randomUUID`.
+pub fn new_uuid(w: mut World) -> Uuid {
+    let most = (u64.wrap(w.random(i32.MAX)) << 33) ^ (u64.wrap(w.random(i32.MAX)) << 16) ^ u64.wrap(w.random(i32.MAX))
+    let least = (u64.wrap(w.random(i32.MAX)) << 33) ^ (u64.wrap(w.random(i32.MAX)) << 16) ^ u64.wrap(w.random(i32.MAX))
+    return Uuid { most: (most & 0xFFFFFFFFFFFF0FFF) | 0x4000, least: (least & 0x3FFFFFFFFFFFFFFF) | 0x8000000000000000 }
+}
+
+/// The place of a level's dimension in `w.trains.dims`.
+pub fn dim_of(w: mut World, l: usize) -> u32 {
+    let name = w.levels[l].name.copy()
+    return w.trains.dim(name)
+}
+
+/// The level of a dimension: `MinecraftServer.getLevel`.
+pub fn level_in(w: mut World, dim: u32) -> usize? {
+    let name = w.trains.dims[usize(dim)].copy()
+    for i in 0..w.levels.len() {
+        if w.levels[i].name == name { return some(i) }
+    }
+    let handle = match w.ctx.world_by_name(name) {
+        ok(h) => h.raw,
+        err(_) => 0,
+    }
+    return if handle == 0 { none } else { some(level_of(mut w, handle)) }
+}
+
+/// `locateNode`.
+pub fn node_at(w: World, g: GraphH, at: Loc) -> NodeH? { return w.trains.graphs[g].nodes.get(at) }
+
+pub fn loc_of(w: World, n: NodeH) -> Loc { return w.trains.nodes[n].loc }
+
+/// `GlobalRailwayManager.getGraph`.
+pub fn graph_at(w: World, at: Loc) -> GraphH? {
+    for g in w.trains.networks.values() {
+        if w.trains.graphs[g].nodes.contains(at) { return some(g) }
+    }
+    return none
+}
+
+/// `getGraphs`.
+pub fn graphs_at(w: World, at: Loc) -> List<GraphH> {
+    var out = List<GraphH>()
+    for g in w.trains.networks.values() {
+        if w.trains.graphs[g].nodes.contains(at) { out.push(g) }
+    }
+    return out
+}
+
+/// `getConnectionsFrom`: the nodes beside one, each with the edge to it.
+pub fn links_from(w: World, g: GraphH, n: NodeH) -> List<(NodeH, EdgeH)> {
+    var out = List<(NodeH, EdgeH)>()
+    if let links = w.trains.graphs[g].links.find(n) {
+        for (to, e) in links { out.push((to, e)) }
+    }
+    return out
+}
+
+/// `getConnection`.
+pub fn edge_to(w: World, g: GraphH, from: NodeH?, to: NodeH?) -> EdgeH? {
+    let a = from else return none
+    let b = to else return none
+    let links = w.trains.graphs[g].links.find(a) else return none
+    return links.get(b)
+}
+
+/// The edge between two places.
+pub fn edge_along(w: World, g: GraphH, ends: (Loc, Loc)) -> EdgeH? { return edge_to(w, g, node_at(w, g, ends.0), node_at(w, g, ends.1)) }
+
+/// `TrackEdge.getLength`.
+pub fn length_of(w: World, e: EdgeH) -> f64 {
+    let edge = w.trains.edges[e]
+    if edge.between { return 0.0 }
+    if let c = edge.turn { return c.length }
+    return loc_of(w, edge.a).vec().distance(loc_of(w, edge.b).vec())
+}
+
+/// `isTurn`.
+pub fn is_turn(w: World, e: EdgeH) -> bool { return w.trains.edges[e].turn != none }
+
+/// `getPosition`. With a graph, tracks between two curves that climb are smoothed.
+pub fn position_on(w: World, g: GraphH?, e: EdgeH, t: f64) -> Vec3 {
+    let edge = w.trains.edges[e]
+    if let c = edge.turn { return c.at(clamped(t)) }
+    let (a, b) = (loc_of(w, edge.a), loc_of(w, edge.b))
+    if let graph = g {
+        if a.up != 0 or b.up != 0 {
+            let from = turn_from(w, graph, edge.a)
+            let to = turn_from(w, graph, edge.b)
+            if from != none and to != none { return between(f32.nearest(t), position_on(w, g, from!, 0.0), position_on(w, g, to!, 0.0)) }
+        }
+    }
+    return between(f32.nearest(t), a.vec(), b.vec())
+}
+
+/// `getNormal`.
+pub fn normal_on(w: World, g: GraphH?, e: EdgeH, t: f64) -> Vec3 {
+    let edge = w.trains.edges[e]
+    if let c = edge.turn { return c.normal(clamped(t)) }
+    if let graph = g {
+        if loc_of(w, edge.a).up != 0 or loc_of(w, edge.b).up != 0 {
+            let from = turn_from(w, graph, edge.a)
+            let to = turn_from(w, graph, edge.b)
+            if from != none and to != none { return between(0.5, normal_on(w, g, from!, 0.0), normal_on(w, g, to!, 0.0)) }
+        }
+    }
+    return w.trains.nodes[edge.a].normal
+}
+
+fn between(t: f32, a: Vec3, b: Vec3) -> Vec3 { return a + (b - a) * f64(t) }
+
+fn clamped(t: f64) -> f64 { return t.max(0.0).min(1.0) }
+
+// The last curve that starts at a node.
+fn turn_from(w: World, g: GraphH, n: NodeH) -> EdgeH? {
+    var found: EdgeH? = none
+    for (_, e) in links_from(w, g, n) {
+        if is_turn(w, e) { found = some(e) }
+    }
+    return found
+}
+
+/// `getDirection` at its start, or its end.
+pub fn direction_of(w: World, e: EdgeH, start: bool) -> Vec3 {
+    let (from, to) = if start { (0.0, 0.25) } else { (0.75, 1.0) }
+    return (position_on(w, none, e, to) - position_on(w, none, e, from)).normalized()
+}
+
+/// `getDirectionAt` a distance along it.
+pub fn direction_at(w: World, e: EdgeH, at: f64) -> Vec3 {
+    let length = length_of(w, e)
+    let step = 0.5 / length
+    let t = at / length
+    return (position_on(w, none, e, (t + step).min(1.0)) - position_on(w, none, e, (t - step).max(0.0))).normalized()
+}
+
+/// `canTravelTo`: whether a train at its end can go on along another.
+pub fn leads_to(w: World, e: EdgeH, other: EdgeH) -> bool {
+    if w.trains.edges[e].between or w.trains.edges[other].between { return true }
+    return direction_of(w, e, false).dot(direction_of(w, other, true)) > 0.875
+}
+
+/// `incrementT`.
+pub fn onward(w: World, e: EdgeH, t: f64, distance: f64) -> f64 {
+    let far = distance.abs() > 5.0
+    let length = length_of(w, e)
+    let part = distance / (if length == 0.0 { 1.0 } else { length })
+    if not far {
+        if let c = w.trains.edges[e].turn { return c.onward(t, part) }
+    }
+    return t + part
+}
+
+/// `getIntersection`: how far along each of two edges they cross.
+pub fn crossings_of(w: World, e: EdgeH, other: EdgeH) -> List<(f64, f64)> {
+    let (one, two) = (w.trains.edges[e], w.trains.edges[other])
+    let (v1, v2) = (loc_of(w, one.a).vec(), loc_of(w, one.b).vec())
+    let (w1, w2) = (loc_of(w, two.a).vec(), loc_of(w, two.b).vec())
+    if one.between or two.between or v1.y != v2.y or v1.y != w1.y or v1.y != w2.y { return [] }
+    if let c = one.turn {
+        if let d = two.turn { return if c.bounds.intersects(d.bounds) { between_curves(c, d, v1, w1) } else { [] } }
+        return with_curve(c, v1, w1, w2)
+    }
+    if let d = two.turn { return with_curve(d, w1, v1, v2).map(|a| (a.1, a.0)) }
+    let hit = intersect_ranged(v1, w1, v2, w2, 1) else return []
+    return [hit]
+}
+
+// A curve and a straight edge.
+fn with_curve(c: Curve, start: Vec3, w1: Vec3, w2: Vec3) -> List<(f64, f64)> {
+    var out = List<(f64, f64)>()
+    if not c.bounds.intersects(Aabb.new(w1.x, w1.y, w1.z, w2.x, w2.y, w2.z)) { return out }
+    var from = start
+    var t = 0.0
+    for _ in 0..c.segments {
+        let before = t
+        t += 0.5
+        let to = c.at(clamped(t / c.length))
+        if let hit = intersect_ranged(from, w1, to, w2, 1) { out.push((hit.0 + before, hit.1)) }
+        from = to
+    }
+    return out
+}
+
+fn between_curves(c: Curve, d: Curve, v1: Vec3, w1: Vec3) -> List<(f64, f64)> {
+    var out = List<(f64, f64)>()
+    var from = v1
+    var t = 0.0
+    for _ in 0..c.segments {
+        let before = t
+        t += 0.5
+        let to = c.at(clamped(t / c.length))
+        var other_from = w1
+        var u = 0.0
+        for _ in 0..d.segments {
+            let other_before = u
+            u += 0.5
+            let other_to = d.at(clamped(u / d.length))
+            if let hit = intersect_ranged(from, other_from, to, other_to, 1) { out.push((hit.0 + before, hit.1 + other_before)) }
+            other_from = other_to
+        }
+        from = to
+    }
+    return out
+}
+
+/// `TrackEdgePoint.isPrimary`: whether a node is the second end it knows.
+pub fn is_first(w: World, p: PointH, n: NodeH) -> bool { return w.trains.points[p].edge.1 == loc_of(w, n) }
+
+/// The place in `Point.sides` for a node: `isPrimary` is the first.
+pub fn side_of(w: World, p: PointH, n: NodeH) -> usize { return if is_first(w, p, n) { 0 } else { 1 } }
+
+/// `getLocationOn`.
+pub fn place_on(w: World, p: PointH, e: EdgeH) -> f64 {
+    let position = w.trains.points[p].position
+    return if is_first(w, p, w.trains.edges[e].a) { length_of(w, e) - position } else { position }
+}
+
+/// `EdgeData.next`: the first point past a place, of one kind or of any.
+pub fn next_point(w: World, e: EdgeH, past: f64, kind: u32? = none) -> PointH? {
+    for p in w.trains.edges[e].points {
+        if kind != none and kind != some(w.trains.points[p].kind) { continue }
+        if place_on(w, p, e) > past { return some(p) }
+    }
+    return none
+}
+
+/// `EdgeData.get`: the one of a kind at a place.
+pub fn point_on(w: World, e: EdgeH, kind: u32, at: f64) -> PointH? {
+    let p = next_point(w, e, at - 0.5, some(kind)) else return none
+    return if equal(place_on(w, p, e), at) { some(p) } else { none }
+}
+
+/// `hasSignalBoundaries`.
+pub fn has_signals(edge: Edge) -> bool { return edge.group == none }
+
+/// `getEffectiveEdgeGroupId`.
+pub fn group_id(w: World, g: GraphH, e: EdgeH) -> Uuid? {
+    let id = w.trains.edges[e].group else return none
+    return if id == NIL { some(w.trains.graphs[g].id) } else { some(id) }
+}
+
+/// `getGroupAtPosition`.
+pub fn group_id_at(w: World, g: GraphH, e: EdgeH, at: f64) -> Uuid? {
+    let edge = w.trains.edges[e]
+    if not has_signals(edge) { return group_id(w, g, e) }
+    let first = next_point(w, e, 0.0, some(SIGNAL)) else return none
+    var id = signal_group(w, first, edge.a)
+    for p in edge.points {
+        if w.trains.points[p].kind != SIGNAL { continue }
+        if place_on(w, p, e) >= at { return id }
+        id = signal_group(w, p, edge.b)
+    }
+    return id
+}
+
+/// `SignalBoundary.getGroup` on a node's side.
+pub fn signal_group(w: World, p: PointH, n: NodeH) -> Uuid? { return w.trains.points[p].sides[side_of(w, p, n)].group }
+
+/// `signalEdgeGroups.get`.
+pub fn group_named(w: World, id: Uuid?) -> GroupH? { return if let i = id { w.trains.signal_groups.get(i) } else { none } }

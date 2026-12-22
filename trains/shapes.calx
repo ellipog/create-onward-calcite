@@ -1,0 +1,82 @@
+/// `TrackShape`, by the codes of the property `shape`.
+module trains.shapes
+
+import core.pos.{EAST, NORTH, SOUTH, Vec3}
+import core.state.{get}
+import gen.props.{SHAPE, SHAPE_AE, SHAPE_AN, SHAPE_AS, SHAPE_AW, SHAPE_CR_D, SHAPE_CR_NDX, SHAPE_CR_NDZ, SHAPE_CR_O, SHAPE_CR_PDX, SHAPE_CR_PDZ, SHAPE_ND, SHAPE_PD, SHAPE_TE, SHAPE_TN, SHAPE_TS, SHAPE_TW, SHAPE_XO, SHAPE_ZO}
+
+const ALONG_X: Vec3 = Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+const ALONG_Z: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+const DIAGONAL: Vec3 = Vec3 { x: 1.0, y: 0.0, z: 1.0 }
+const OTHER_DIAGONAL: Vec3 = Vec3 { x: -1.0, y: 0.0, z: 1.0 }
+
+/// A state's shape.
+pub fn shape_of(s: u32) -> i32 { return get(s, SHAPE) }
+
+/// `getAxes`.
+pub fn axes_of(shape: i32) -> List<Vec3> {
+    if shape == SHAPE_ZO { return [ALONG_Z] }
+    if shape == SHAPE_XO { return [ALONG_X] }
+    if shape == SHAPE_PD { return [DIAGONAL] }
+    if shape == SHAPE_ND { return [OTHER_DIAGONAL] }
+    if shape == SHAPE_AN { return [Vec3.new(0.0, 1.0, -1.0)] }
+    if shape == SHAPE_AS { return [Vec3.new(0.0, 1.0, 1.0)] }
+    if shape == SHAPE_AE { return [Vec3.new(1.0, 1.0, 0.0)] }
+    if shape == SHAPE_AW { return [Vec3.new(-1.0, 1.0, 0.0)] }
+    if shape == SHAPE_TN { return [Vec3.new(0.0, 0.0, -1.0)] }
+    if shape == SHAPE_TS { return [ALONG_Z] }
+    if shape == SHAPE_TE { return [ALONG_X] }
+    if shape == SHAPE_TW { return [Vec3.new(-1.0, 0.0, 0.0)] }
+    if shape == SHAPE_CR_O { return [ALONG_Z, ALONG_X] }
+    if shape == SHAPE_CR_D { return [DIAGONAL, OTHER_DIAGONAL] }
+    if shape == SHAPE_CR_PDX { return [ALONG_X, DIAGONAL] }
+    if shape == SHAPE_CR_PDZ { return [ALONG_Z, DIAGONAL] }
+    if shape == SHAPE_CR_NDX { return [ALONG_X, OTHER_DIAGONAL] }
+    if shape == SHAPE_CR_NDZ { return [ALONG_Z, OTHER_DIAGONAL] }
+    return [Vec3.zero()]
+}
+
+/// `getNormal`: what's up on it.
+pub fn normal_of(shape: i32) -> Vec3 {
+    if shape == SHAPE_AN { return Vec3.new(0.0, 1.0, 1.0).normalized() }
+    if shape == SHAPE_AS { return Vec3.new(0.0, 1.0, -1.0).normalized() }
+    if shape == SHAPE_AE { return Vec3.new(-1.0, 1.0, 0.0).normalized() }
+    if shape == SHAPE_AW { return Vec3.new(1.0, 1.0, 0.0).normalized() }
+    return Vec3.new(0.0, 1.0, 0.0)
+}
+
+/// `isJunction`.
+pub fn is_junction(shape: i32) -> bool { return shape >= SHAPE_CR_O and shape <= SHAPE_CR_NDZ }
+
+/// `isPortal`.
+pub fn is_portal(shape: i32) -> bool { return shape >= SHAPE_TN and shape <= SHAPE_TW }
+
+/// `asPortal`: the shape of a track into a portal on a side.
+pub fn portal_shape(side: i32) -> i32 { return if side == EAST { SHAPE_TE } else if side == NORTH { SHAPE_TN } else if side == SOUTH { SHAPE_TS } else { SHAPE_TW } }
+
+// The other one of a pair, the shape itself where it isn't in any.
+fn swapped(shape: i32, pairs: List<(i32, i32)>) -> i32 {
+    for (a, b) in pairs {
+        if shape == a { return b }
+        if shape == b { return a }
+    }
+    return shape
+}
+
+/// `mirror`: 1 left to right, 2 front to back.
+pub fn mirrored(shape: i32, how: i32) -> i32 {
+    if how == 0 { return shape }
+    let slopes = if how == 2 { (SHAPE_AE, SHAPE_AW) } else { (SHAPE_AN, SHAPE_AS) }
+    return swapped(shape, [(SHAPE_PD, SHAPE_ND), slopes, (SHAPE_CR_PDX, SHAPE_CR_NDX), (SHAPE_CR_PDZ, SHAPE_CR_NDZ)])
+}
+
+/// `rotate` by quarter turns clockwise.
+pub fn turned(shape: i32, turns: i32) -> i32 {
+    var s = shape
+    for _ in 0..turns {
+        s = if s == SHAPE_AE { SHAPE_AS } else if s == SHAPE_AS { SHAPE_AW } else if s == SHAPE_AW { SHAPE_AN } else if s == SHAPE_AN { SHAPE_AE } else {
+            swapped(s, [(SHAPE_PD, SHAPE_ND), (SHAPE_XO, SHAPE_ZO), (SHAPE_CR_PDX, SHAPE_CR_NDZ), (SHAPE_CR_NDX, SHAPE_CR_PDZ)])
+        }
+    }
+    return s
+}

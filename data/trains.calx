@@ -1,10 +1,363 @@
 /// What tracks, graphs, stations, signals and trains keep.
 module data.trains
 
+import core.nbt.{NIL, Nbt, Uuid}
+import core.pos.{Pos, Vec3}
+import core.types.{EMPTY, Slab, Stack}
+import data.curve.{Curve}
+import std.nbt.{Tag}
+
+/// `EdgePointType`, by number.
+pub const SIGNAL: u32 = 0
+pub const STATION: u32 = 1
+pub const OBSERVER: u32 = 2
+pub const POINT_KINDS: [str; 3] = ["create:signal", "create:station", "create:observer"]
+
+/// `SignalType`.
+pub const ENTRY_SIGNAL: u8 = 0
+pub const CROSS_SIGNAL: u8 = 1
+
+/// `SignalState`.
+pub const RED: u8 = 0
+pub const YELLOW: u8 = 1
+pub const GREEN: u8 = 2
+pub const INVALID: u8 = 3
+
+/// `OverlayState`.
+pub const OVERLAY_RENDER: u8 = 0
+pub const OVERLAY_SKIP: u8 = 1
+pub const OVERLAY_DUAL: u8 = 2
+
+pub type GraphH = Handle<Graph>
+pub type NodeH = Handle<Node>
+pub type EdgeH = Handle<Edge>
+pub type PointH = Handle<Point>
+pub type GroupH = Handle<Group>
+pub type TrainH = Handle<Train>
+
+/// `TrackNodeLocation`: a place in half blocks, its dimension's place in `Trains.dims`, and
+/// `yOffsetPixels`.
+pub struct Loc {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub dim: u32
+    pub up: i32 = 0
+}
+
+impl Loc {
+    /// The location nearest to a place.
+    pub fn at(dim: u32, v: Vec3) -> Loc {
+        return Loc { x: i32.saturate((v.x * 2.0 + 0.5).floor()), y: i32.saturate(v.y.floor()) * 2, z: i32.saturate((v.z * 2.0 + 0.5).floor()), dim: dim }
+    }
+
+    /// `getLocation`.
+    pub fn vec(self) -> Vec3 { return Vec3 { x: f64(self.x) / 2.0, y: f64(self.y) / 2.0 + f64(self.up) / 16.0, z: f64(self.z) / 2.0 } }
+
+    /// `allAdjacent`: the blocks it's in or touches.
+    pub fn blocks(self) -> List<Pos> {
+        let v = Vec3 { x: f64(self.x) / 2.0, y: f64(self.y) / 2.0, z: f64(self.z) / 2.0 }
+        var out = List<Pos>()
+        for x in [0.125, -0.125] {
+            for y in [0.125, -0.125] {
+                for z in [0.125, -0.125] {
+                    let p = (v + Vec3 { x: x, y: y, z: z }).block()
+                    if not out.contains(p) { out.push(p) }
+                }
+            }
+        }
+        return out
+    }
+}
+
+/// `TrackNode`.
+pub struct Node {
+    pub net: i32
+    pub loc: Loc
+    pub normal: Vec3
+}
+
+/// `TrackEdge` with its `EdgeData`.
+pub struct Edge {
+    pub a: NodeH
+    pub b: NodeH
+    pub turn: Curve? = none
+    /// `interDimensional`.
+    pub between: bool = false
+    /// `singleSignalGroup`: none where it has signals, `NIL` for its graph's own, `passiveGroup`.
+    pub group: Uuid? = some(NIL)
+    pub points: List<PointH>
+    pub crossings: List<Crossing>
+}
+
+/// `TrackEdgeIntersection`.
+pub struct Crossing {
+    pub id: Uuid
+    pub at: f64
+    pub target: (Loc, Loc)
+    pub target_at: f64
+    pub group: Uuid? = none
+}
+
+/// `TrackGraph`.
+pub struct Graph {
+    pub id: Uuid
+    pub net: i32
+    pub color: i32
+    pub nodes: LinkedMap<Loc, NodeH>
+    pub by_net: LinkedMap<i32, NodeH>
+    /// `connectionsByNode`.
+    pub links: LinkedMap<NodeH, LinkedMap<NodeH, EdgeH>>
+    /// `edgePoints`, by their kind.
+    pub points: List<LinkedMap<Uuid, PointH>>
+    pub checksum: i32 = 0
+    /// `deferredIntersectionUpdates`.
+    pub deferred: List<EdgeH>
+}
+
+/// One side of a `SignalBoundary`.
+pub struct SignalSide {
+    /// `blockEntities`: the signals there, and whether each is powered.
+    pub blocks: LinkedMap<Pos, bool>
+    pub kind: u8 = 0
+    pub group: Uuid? = none
+    pub update: bool = true
+    pub state: u8 = 3
+    /// `chainedSignals`.
+    pub chained: LinkedMap<Uuid, bool>? = none
+}
+
+/// `GlobalPackagePort`.
+pub struct Port {
+    pub address: String
+    /// `offlineBuffer`, a place in `w.invs`.
+    pub inv: usize
+    pub primed: bool = false
+    pub restoring: bool = false
+}
+
+/// A `TrackEdgePoint`: a `SignalBoundary`, a `GlobalStation` or a `TrackObserver`.
+pub struct Point {
+    pub id: Uuid
+    pub kind: u32
+    pub edge: (Loc, Loc)
+    pub position: f64 = 0.0
+    /// `blockEntityPos` and `blockEntityDimension` of the kinds that have one.
+    pub pos: Pos? = none
+    pub dim: u32 = 0
+    /// A signal's sides, the first being `true` in Java.
+    pub sides: List<SignalSide>
+    pub name: String
+    pub assembling: bool = false
+    pub nearest: TrainH? = none
+    pub ports: LinkedMap<Pos, Port>
+    pub activated: i32 = 0
+    pub filter: Stack = EMPTY
+    pub train: Uuid? = none
+}
+
+/// `SignalEdgeGroup`.
+pub struct Group {
+    pub id: Uuid
+    /// The number of an `EdgeGroupColor`.
+    pub color: i32 = 0
+    pub trains: List<TrainH>
+    pub reserved: PointH? = none
+    /// `intersecting`, `intersectingResolved` and `adjacent`.
+    pub crossing: LinkedMap<Uuid, Uuid>
+    pub resolved: List<GroupH>
+    pub adjacent: LinkedSet<Uuid>
+    pub fallback: bool = false
+}
+
+/// `TrackGraphLocation`.
+pub struct Spot {
+    pub graph: GraphH
+    pub edge: (Loc, Loc)
+    pub position: f64
+}
+
+/// `DiscoveredLocation`: a place tracks lead to.
+pub struct Found {
+    pub loc: Loc
+    pub turn: Curve? = none
+    /// `forceNode`.
+    pub force: bool = false
+    pub direction: Vec3? = none
+    pub normal: Vec3
+}
+
+/// `TrackGraphSyncPacket`.
+pub struct GraphPacket {
+    pub graph: Uuid
+    pub net: i32
+    pub deletes: bool = false
+    pub wipe: bool = false
+    pub removed_nodes: List<i32>
+    pub added_nodes: LinkedMap<i32, (Loc, Vec3)>
+    pub added_edges: List<(i32, i32, Curve?)>
+    /// Written as they are once the packet goes out.
+    pub added_points: List<PointH>
+    pub removed_points: List<Uuid>
+    /// The kind of group, then its ID and those of the points.
+    pub edge_data: LinkedMap<(i32, i32), (i32, List<Uuid>)>
+    pub split: LinkedMap<i32, (i32, Uuid)>
+}
+
+/// `TravellingPoint`.
+pub struct Travel {
+    pub a: NodeH? = none
+    pub b: NodeH? = none
+    pub edge: EdgeH? = none
+    pub position: f64 = 0.0
+    pub blocked: bool = false
+    pub upside_down: bool = false
+}
+
+/// `Train`.
+pub struct Train {
+    pub id: Uuid
+    pub graph: GraphH? = none
+    /// `updateSignalBlocks`.
+    pub update_signals: bool = true
+    pub points: List<Travel>
+}
+
+/// `TrackBlockEntity` and its `TrackBlockEntityTilt`.
+pub struct Track {
+    pub curves: LinkedMap<Pos, Curve>
+    pub cancel_drops: bool = false
+    /// `boundLocation`: the other end of a track through a portal.
+    pub bound: (u32, Pos)? = none
+    /// `smoothingAngle` and `previousSmoothingHandles`.
+    pub angle: f64? = none
+    pub handles: List<(Vec3, i32)>? = none
+}
+
+/// `TrackTargetingBehaviour`.
+pub struct Aim {
+    pub kind: u32
+    /// `targetTrack`, from the block itself.
+    pub track: Pos = Pos { x: 0, y: 0, z: 0 }
+    /// `targetBezier`: where the curve goes, and which of its segments.
+    pub curve: (Pos, i32)? = none
+    /// `targetDirection`.
+    pub positive: bool = true
+    pub id: Uuid
+    pub before: Vec3? = none
+    pub rotated: Vec3? = none
+    /// `migrationData`.
+    pub kept: Nbt? = none
+    pub point: PointH? = none
+    pub straight: bool = false
+}
+
+/// `SignalBlockEntity`.
+pub struct Signal {
+    pub state: u8 = 3
+    pub overlay: u8 = 1
+    pub red_in: i32 = 0
+    pub power: bool = false
+}
+
+/// One bogey `StationBlockEntity.refreshAssemblyInfo` found.
+pub struct FoundBogey {
+    pub at: i32
+    /// Its block.
+    pub kind: u32
+    pub upside_down: bool
+}
+
+/// `StationBlockEntity`.
+pub struct Station {
+    pub failed: i32 = -1
+    /// `lastException`: what went wrong, and where.
+    pub problem: Tag? = none
+    pub problem_at: Pos? = none
+    pub imminent: Uuid? = none
+    pub present: bool = false
+    pub backwards: bool = false
+    pub can_disassemble: bool = false
+    pub scheduled: bool = false
+    pub auto_scheduled: bool = false
+    pub old_name: Tag? = none
+    pub old_color: i32 = 0
+    pub direction: i32? = none
+    pub length: i32 = 0
+    /// `bogeyLocations`, `bogeyTypes` and `upsideDownBogeys`, none till they're looked for.
+    pub bogeys: List<FoundBogey>? = none
+}
+
 pub struct Trains {
-    pub any: bool = false
+    pub graphs: SlotMap<Graph>
+    pub nodes: SlotMap<Node>
+    pub edges: SlotMap<Edge>
+    pub points: SlotMap<Point>
+    pub groups: SlotMap<Group>
+    pub trains: SlotMap<Train>
+    /// `trackNetworks`, `signalEdgeGroups` and `trains` of `GlobalRailwayManager`.
+    pub networks: LinkedMap<Uuid, GraphH>
+    pub signal_groups: LinkedMap<Uuid, GroupH>
+    pub by_id: LinkedMap<Uuid, TrainH>
+    pub moving: List<TrainH>
+    pub waiting: List<TrainH>
+    /// The IDs of the dimensions `Loc`s are in.
+    pub dims: List<String>
+    /// `graphNetIdGenerator` and `nodeNetIdGenerator`.
+    pub last_graph: i32 = 0
+    pub last_node: i32 = 0
+    /// `TrackGraphSync`.
+    pub packet: GraphPacket? = none
+    pub payload: i32 = 0
+    pub queued: List<GraphPacket>
+    pub roll_call_in: i32 = 0
+    /// Whether what's saved has been read, and whether it has changed since it was.
+    pub loaded: bool = false
+    pub changed: bool = false
+    /// `StationBlockEntity.assemblyAreas`: two corners for each station, by level and position.
+    pub areas: LinkedMap<(usize, Pos), (Pos, Pos)>
+    pub tracks: Slab<Track>
+    /// `FakeTrackBlockEntity.keepAlive`.
+    pub fakes: Slab<i32>
+    pub aims: Slab<Aim>
+    pub signals: Slab<Signal>
+    pub stations: Slab<Station>
+    /// `bogeyData`.
+    pub bogeys: Slab<Nbt>
 }
 
 impl Trains {
-    pub fn new() -> Trains { return Trains {} }
+    pub fn new() -> Trains {
+        return Trains {
+            graphs: SlotMap<Graph>(),
+            nodes: SlotMap<Node>(),
+            edges: SlotMap<Edge>(),
+            points: SlotMap<Point>(),
+            groups: SlotMap<Group>(),
+            trains: SlotMap<Train>(),
+            networks: LinkedMap<Uuid, GraphH>(),
+            signal_groups: LinkedMap<Uuid, GroupH>(),
+            by_id: LinkedMap<Uuid, TrainH>(),
+            moving: [],
+            waiting: [],
+            dims: [],
+            queued: [],
+            areas: LinkedMap<(usize, Pos), (Pos, Pos)>(),
+            tracks: Slab.new(),
+            fakes: Slab.new(),
+            aims: Slab.new(),
+            signals: Slab.new(),
+            stations: Slab.new(),
+            bogeys: Slab.new(),
+        }
+    }
+
+    /// The place of a dimension in `dims`.
+    pub fn dim(mut self, name: String) -> u32 {
+        for i in 0..self.dims.len() {
+            if self.dims[i] == name { return u32.wrap(i) }
+        }
+        self.dims.push(name.copy())
+        return u32.wrap(self.dims.len() - 1)
+    }
 }

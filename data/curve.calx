@@ -1,0 +1,452 @@
+/// `BezierConnection`: the curve between two tracks, and vanilla's quick sines, which its shape is
+/// worked out with. Clients work it out again from the same few vectors, so the numbers have to be
+/// theirs to the last bit.
+module data.curve
+
+import core.bytes.{Reader, Writer}
+import core.nbt.{Nbt, pos_of, pos_tag, text_tag, vec_of, vec_tag}
+import core.pos.{Aabb, Pos, Vec3}
+import std.java.math
+import std.nbt.{Tag}
+
+/// The one `TrackMaterial` there is.
+pub const MATERIAL: str = "create:andesite"
+
+/// `BezierConnection`: a curve from one track to another.
+pub struct Curve {
+    /// Each pair has what's at its first end, then what's at the other.
+    pub blocks: (Pos, Pos)
+    pub starts: (Vec3, Vec3)
+    pub axes: (Vec3, Vec3)
+    pub normals: (Vec3, Vec3)
+    pub primary: bool
+    pub girder: bool
+    pub smoothing: (i32, i32)? = none
+    /// What's worked out of those, `Runtime`: the handles' ends, the length, `stepLUT`.
+    pub finish1: Vec3 = ORIGIN
+    pub finish2: Vec3 = ORIGIN
+    pub length: f64 = 0.0
+    pub steps: List<f32>
+    pub segments: i32 = 0
+    pub radius: f64 = 0.0
+    pub handle: f64 = 0.0
+    pub bounds: Aabb
+}
+
+/// `BezierConnection.Segment`.
+pub struct CurveSegment {
+    pub index: i32
+    pub at: Vec3
+    /// `derivative`, `faceNormal` and `normal`.
+    pub way: Vec3
+    pub up: Vec3
+    pub side: Vec3
+}
+
+const UP: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+const ORIGIN: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+
+/// `Mth.sin` of a number of radians.
+pub fn sin(a: f64) -> f32 {
+    return if a >= 0.0 { entry(i64.saturate(a * 10430.378350470453 + 0.5)) } else { -entry(i64.saturate(-a * 10430.378350470453 + 0.5)) }
+}
+
+/// `Mth.cos`.
+pub fn cos(a: f64) -> f32 { return entry(i64.saturate(a.abs() * 10430.378350470453 + 16384.0 + 0.5)) }
+
+// An entry of `Mth.SIN`.
+fn entry(at: i64) -> f32 {
+    let i = at & 65535
+    if i == 0 or i == 32768 { return 0.0 }
+    if i == 16384 { return 1.0 }
+    if i == 49152 { return -1.0 }
+    return f32.nearest(math.sin(f64.nearest(i) / 10430.378350470453))
+}
+
+/// `Mth.equal`.
+pub fn equal(a: f64, b: f64) -> bool { return (b - a).abs() < f64(1.0e-5f32) }
+
+/// `Mth.atan2`.
+pub fn atan2(from_y: f64, from_x: f64) -> f64 {
+    var y = from_y
+    var x = from_x
+    let d2 = x * x + y * y
+    let below = y < 0.0
+    if below { y = -y }
+    let behind = x < 0.0
+    if behind { x = -x }
+    let steep = y > x
+    if steep {
+        let t = x
+        x = y
+        y = t
+    }
+    let r = quick_inverse_root(d2)
+    x *= r
+    y *= r
+    let bias = f64.from_bits(4805340802404319232)
+    let yp = bias + y
+    let v = f64.nearest(yp.to_bits() & 0xFFFFFFFF) / 256.0
+    let phi = math.asin(v)
+    let sd = y * math.cos(phi) - x * (yp - bias)
+    var angle = phi + (6.0 + sd * sd) * sd * 0.16666666666666666
+    if steep { angle = math.PI / 2.0 - angle }
+    if behind { angle = math.PI - angle }
+    if below { angle = -angle }
+    return angle
+}
+
+// `Mth.fastInvSqrt`.
+fn quick_inverse_root(x: f64) -> f64 {
+    let guess = f64.from_bits(6910469410427058090 - (x.to_bits() >> 1))
+    return guess * (1.5 - 0.5 * x * guess * guess)
+}
+
+fn lerp(t: f32, from: Vec3, to: Vec3) -> Vec3 { return from + (to - from) * f64(t) }
+
+/// `VecHelper.slerp`.
+pub fn slerp(t: f32, from: Vec3, to: Vec3) -> Vec3 {
+    let theta = math.acos(from.dot(to))
+    let sum = from * (f64(sin(f64(1.0f32 - t))) * theta) + to * f64(sin(f64(f32.nearest(theta * f64(t)))))
+    return sum * f64(1.0f32 / sin(f64(f32.nearest(theta))))
+}
+
+/// `VecHelper.bezier`: the ends, then their handles.
+pub fn bezier(p1: Vec3, p2: Vec3, q1: Vec3, q2: Vec3, t: f32) -> Vec3 {
+    let v1 = lerp(t, p1, q1)
+    let v2 = lerp(t, q1, q2)
+    let v3 = lerp(t, q2, p2)
+    return lerp(t, lerp(t, v1, v2), lerp(t, v2, v3))
+}
+
+/// `VecHelper.bezierDerivative`.
+pub fn derivative(p1: Vec3, p2: Vec3, q1: Vec3, q2: Vec3, t: f32) -> Vec3 {
+    let a = -3.0f32 * t * t + 6.0f32 * t - 3.0f32
+    let b = 9.0f32 * t * t - 12.0f32 * t + 3.0f32
+    let c = -9.0f32 * t * t + 6.0f32 * t
+    let d = 3.0f32 * t * t
+    return p1 * f64(a) + q1 * f64(b) + q2 * f64(c) + p2 * f64(d)
+}
+
+/// `VecHelper.intersect` about an axis: how far along two lines they meet, from a point and a
+/// direction each.
+pub fn intersect(from1: Vec3, from2: Vec3, dir1: Vec3, dir2: Vec3, axis: i32) -> (f64, f64)? {
+    let (p1, p2, r, s) = (flat(from1, axis), flat(from2, axis), flat(dir1, axis), flat(dir2, axis))
+    let q = p2 - p1
+    let rcs = r.x * s.z - r.z * s.x
+    if equal(rcs, 0.0) { return none }
+    let r1 = r * (1.0 / rcs)
+    let s1 = s * (1.0 / rcs)
+    return some((q.x * s1.z - q.z * s1.x, q.x * r1.z - q.z * r1.x))
+}
+
+fn flat(v: Vec3, axis: i32) -> Vec3 { return if axis == 0 { Vec3.new(v.y, 0.0, v.z) } else if axis == 2 { Vec3.new(v.x, 0.0, v.y) } else { v } }
+
+/// `VecHelper.intersectRanged`: where two stretches cross, none where they don't.
+pub fn intersect_ranged(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3, axis: i32) -> (f64, f64)? {
+    let p = p2 - p1
+    let q = q2 - q1
+    let hit = intersect(p1, q1, p.normalized(), q.normalized(), axis) else return none
+    if hit.0 < 0.0 or hit.1 < 0.0 { return none }
+    if hit.0 * hit.0 > p.length_squared() or hit.1 * hit.1 > q.length_squared() { return none }
+    return some(hit)
+}
+
+/// A new curve between two tracks: the blocks, where it starts at each, which way it goes there, and
+/// what's up there.
+pub fn new_curve(blocks: (Pos, Pos), starts: (Vec3, Vec3), axes: (Vec3, Vec3), normals: (Vec3, Vec3), primary: bool, girder: bool, smoothing: (i32, i32)? = none) -> Curve {
+    var c = Curve { blocks: blocks, starts: starts, axes: axes, normals: normals, primary: primary, girder: girder, smoothing: smoothing, steps: [], bounds: Aabb { min: starts.0, max: starts.0 } }
+    work_out(mut c)
+    return c
+}
+
+// `BezierConnection.Runtime`.
+fn work_out(c: mut Curve) {
+    let (end1, end2) = c.starts
+    let axis1 = c.axes.0.normalized()
+    let axis2 = c.axes.1.normalized()
+    let (radius, handle) = handles(end1, end2, axis1, axis2)
+    c.radius = radius
+    c.handle = handle
+    c.finish1 = axis1 * handle + end1
+    c.finish2 = axis2 * handle + end2
+    var length = 0.0
+    var before = end1
+    for i in 0..=16 {
+        let at = bezier(end1, end2, c.finish1, c.finish2, f32.nearest(i) / 16.0f32)
+        length += at.distance(before)
+        before = at
+    }
+    c.length = length
+    c.segments = i32.saturate(length * 2.0)
+    c.steps = [1.0f32]
+    for _ in 0..c.segments { c.steps.push(0.0) }
+    var walked = 0.0f32
+    var bounds = Aabb.new(end1.x, end1.y, end1.z, end2.x, end2.y, end2.z)
+    before = end1
+    for i in 0..=c.segments {
+        let t = f32.nearest(i) / f32.nearest(c.segments)
+        let at = bezier(end1, end2, c.finish1, c.finish2, t)
+        bounds = bounds.union(Aabb { min: at, max: at })
+        if i > 0 {
+            walked = f32.nearest(f64(walked) + at.distance(before) / length)
+            c.steps[usize.wrap(i)] = t / walked
+        }
+        before = at
+    }
+    c.bounds = bounds.grown(1.375)
+}
+
+// `determineHandles`: the radius and how long the handles are.
+fn handles(end1: Vec3, end2: Vec3, axis1: Vec3, axis2: Vec3) -> (f64, f64) {
+    let cross1 = axis1.cross(UP)
+    let cross2 = axis2.cross(UP)
+    let circle = f64(2.0f32 * f32.nearest(math.PI))
+    var angle = (atan2(-axis2.z, -axis2.x) - atan2(axis1.z, axis1.x) + circle) % circle
+    if (circle - angle).abs() < angle.abs() { angle = circle - angle }
+    if equal(angle, 0.0) {
+        if let (a, b) = intersect(end1, end2, axis1, cross2, 1) {
+            let least = a.abs().min(b.abs())
+            let most = a.abs().max(b.abs())
+            if least > 1.2 and most / least > 1.0 and most / least < 3.0 { return (0.0, most - least) }
+        }
+        return (0.0, end2.distance(end1) / 3.0)
+    }
+    let n = circle / angle
+    let factor = 4.0 / 3.0 * math.tan(math.PI / (2.0 * n))
+    let (_, u) = intersect(end1, end2, cross1, cross2, 1) else return (0.0, end2.distance(end1) / 3.0)
+    let radius = u.abs()
+    let handle = radius * factor
+    return (radius, if equal(handle, 0.0) { 1.0 } else { handle })
+}
+
+impl Curve {
+    /// `secondary`: the same curve from its other end.
+    pub fn flipped(self) -> Curve {
+        let smoothing = if let (a, b) = self.smoothing { some((b, a)) } else { none }
+        return new_curve((self.blocks.1, self.blocks.0), (self.starts.1, self.starts.0), (self.axes.1, self.axes.0), (self.normals.1, self.normals.0), not self.primary, self.girder, smoothing)
+    }
+
+    /// `getKey`: the block at its other end.
+    pub fn key(self) -> Pos { return self.blocks.1 }
+
+    /// `equalsSansMaterial`: the same curve, from either end.
+    pub fn same_as(self, o: Curve) -> bool { return self.same_way(o) or self.same_way(o.flipped()) }
+
+    fn same_way(self, o: Curve) -> bool {
+        return self.blocks == o.blocks and near(self.starts, o.starts) and near(self.axes, o.axes) and near(self.normals, o.normals) and self.girder == o.girder
+    }
+
+    /// `yOffsetAt` one of its ends, in sixteenths.
+    pub fn y_offset_at(self, end: Vec3) -> i32 {
+        let (a, b) = self.smoothing else return 0
+        if same_handle(self.starts.0, end) { return a }
+        if same_handle(self.starts.1, end) { return b }
+        return 0
+    }
+
+    /// `getPosition`.
+    pub fn at(self, t: f64) -> Vec3 { return bezier(self.starts.0, self.starts.1, self.finish1, self.finish2, f32.nearest(t)) }
+
+    /// `getSegmentT`.
+    pub fn segment_t(self, i: i32) -> f32 {
+        return if i == self.segments { 1.0f32 } else { f32.nearest(i) * self.steps[usize.wrap(i)] / f32.nearest(self.segments) }
+    }
+
+    /// `incrementT`: how far along it is after going on by a distance.
+    pub fn onward(self, t: f64, distance: f64) -> f64 {
+        let dx = derivative(self.starts.0, self.starts.1, self.finish1, self.finish2, f32.nearest(t)).length() / self.length
+        return t + distance / dx
+    }
+
+    /// `getNormal`.
+    pub fn normal(self, t: f64) -> Vec3 {
+        let small = f32.nearest(t)
+        let way = derivative(self.starts.0, self.starts.1, self.finish1, self.finish2, small).normalized()
+        let side = self.face(small).cross(way).normalized()
+        return way.cross(side)
+    }
+
+    // What's up along it.
+    fn face(self, t: f32) -> Vec3 { return if self.normals.0 == self.normals.1 { self.normals.0 } else { slerp(t, self.normals.0, self.normals.1) } }
+
+    /// Its segments, from its first block's corner and 3/16 up: `iterator`.
+    pub fn segment_list(self) -> List<CurveSegment> {
+        let offset = self.blocks.0.corner() * -1.0 + Vec3.new(0.0, 0.1875, 0.0)
+        let end1 = self.starts.0 + offset
+        let end2 = self.starts.1 + offset
+        let finish1 = self.axes.0 * self.handle + end1
+        let finish2 = self.axes.1 * self.handle + end2
+        var out = List<CurveSegment>()
+        for i in 0..=self.segments {
+            let t = self.segment_t(i)
+            let way = derivative(end1, end2, finish1, finish2, t).normalized()
+            let up = self.face(t)
+            out.push(CurveSegment { index: i, at: bezier(end1, end2, finish1, finish2, t), way: way, up: up, side: up.cross(way).normalized() })
+        }
+        return out
+    }
+
+    /// `getTrackItemCost`.
+    pub fn track_cost(self) -> i32 { return (self.segments + 1) / 2 }
+
+    /// `getGirderItemCost`.
+    pub fn girder_cost(self) -> i32 { return if self.girder { self.track_cost() * 2 } else { 0 } }
+
+    /// `rasterise`: how high its underside is over each column of blocks it passes, from its first
+    /// block.
+    pub fn columns(self) -> LinkedMap<(i32, i32), f64> {
+        var heights = LinkedMap<(i32, i32), f64>()
+        let corner = self.blocks.0.corner()
+        let lift = Vec3.new(0.0, 0.1875, 0.0)
+        let end1 = self.starts.0 - corner + lift
+        let end2 = self.starts.1 - corner + lift
+        let finish1 = self.axes.0 * self.handle + end1
+        let finish2 = self.axes.1 * self.handle + end2
+        let middle = (end1 + end2) * 0.5
+        var prev: (i32, i32)? = none
+        var prev2: (i32, i32)? = none
+        var prev3: (i32, i32)? = none
+        for i in 0..self.segments {
+            let t = ((f32.nearest(i) + 0.5f32) * self.steps[usize.wrap(i)] / f32.nearest(self.segments)).max(0.0f32).min(1.0f32)
+            let at = bezier(end1, end2, finish1, finish2, t)
+            let way = derivative(end1, end2, finish1, finish2, t).normalized()
+            let up = self.face(t)
+            let side = up.cross(way).normalized()
+            let below = at + up * -0.25
+            let rail = ((below + side * f64(0.05f32)) + (below - side * f64(0.05f32))) * 0.5
+            let p = rail.block()
+            let key = (p.x, p.z)
+            let had = heights.get(key)
+            if let y = had {
+                if y <= rail.y { continue }
+            }
+            heights.insert(key, rail.y)
+            if had != none { continue }
+            if let c = prev3 {
+                let (a, b) = (prev!, prev2!)
+                let via_first = corner_at(b, a, key)
+                let via_second = corner_at(c, b, a)
+                let closer = away(a, middle) > away(b, middle)
+                if via_second and (not via_first or not closer) {
+                    _ = heights.remove(b)
+                    prev2 = prev
+                    prev = some(key)
+                    continue
+                }
+                if via_first and via_second and closer {
+                    _ = heights.remove(a)
+                    prev = some(key)
+                    continue
+                }
+            }
+            prev3 = prev2
+            prev2 = prev
+            prev = some(key)
+        }
+        return heights
+    }
+
+    /// `write` for a block entity at `from`, which positions are kept from.
+    pub fn nbt(self, from: Pos) -> Nbt {
+        let c = from.corner()
+        var n = Nbt.new()
+        n.put_bool("Girder", self.girder)
+        n.put_bool("Primary", self.primary)
+        n.put("Positions", Tag.List([pos_tag(self.blocks.0.minus(from)), pos_tag(self.blocks.1.minus(from))]))
+        n.put("Starts", pair_tag((self.starts.0 - c, self.starts.1 - c)))
+        n.put("Axes", pair_tag(self.axes))
+        n.put("Normals", pair_tag(self.normals))
+        n.put("Material", text_tag(MATERIAL))
+        if let (a, b) = self.smoothing { n.put("Smoothing", Tag.List([Tag.Int(a), Tag.Int(b)])) }
+        return n
+    }
+
+    /// `write` to a buffer.
+    pub fn write(self, out: mut Writer) {
+        out.pos(self.blocks.0)
+        out.pos(self.blocks.1)
+        for pair in [self.starts, self.axes, self.normals] {
+            out.vec(pair.0)
+            out.vec(pair.1)
+        }
+        out.bool(self.primary)
+        out.bool(self.girder)
+        out.text(String(MATERIAL))
+        out.bool(self.smoothing != none)
+        if let (a, b) = self.smoothing {
+            out.varint(a)
+            out.varint(b)
+        }
+    }
+}
+
+/// Reads one from NBT, none where a part of it is missing.
+pub fn read_curve(n: Nbt, from: Pos) -> Curve? {
+    let c = from.corner()
+    let blocks = n.list("Positions")
+    if blocks.len() != 2 { return none }
+    let a = pos_of(blocks[0]) else return none
+    let b = pos_of(blocks[1]) else return none
+    let starts = pair_of(n, "Starts") else return none
+    let axes = pair_of(n, "Axes") else return none
+    let normals = pair_of(n, "Normals") else return none
+    return some(new_curve((a.plus(from), b.plus(from)), (starts.0 + c, starts.1 + c), axes, normals, n.bool("Primary"), n.bool("Girder"), int_pair(n, "Smoothing")))
+}
+
+/// Reads one from a buffer.
+pub fn curve_from(r: mut Reader) -> Curve {
+    let blocks = (r.pos(), r.pos())
+    let starts = (r.vec(), r.vec())
+    let axes = (r.vec(), r.vec())
+    let normals = (r.vec(), r.vec())
+    let primary = r.bool()
+    let girder = r.bool()
+    _ = r.text()
+    let smoothing = if r.bool() { some((r.varint(), r.varint())) } else { none }
+    return new_curve(blocks, starts, axes, normals, primary, girder, smoothing)
+}
+
+fn pair_tag(p: (Vec3, Vec3)) -> Tag { return Tag.List([vec_tag(p.0), vec_tag(p.1)]) }
+
+fn pair_of(n: Nbt, key: str) -> (Vec3, Vec3)? {
+    let list = n.list(key)
+    if list.len() != 2 { return none }
+    let a = vec_of(list[0]) else return none
+    let b = vec_of(list[1]) else return none
+    return some((a, b))
+}
+
+fn int_pair(n: Nbt, key: str) -> (i32, i32)? {
+    let t = n.get(key) else return none
+    return match t {
+        List(l) => if l.len() == 2 { some((int_of(l[0]), int_of(l[1]))) } else { none },
+        IntArray(l) => if l.len() == 2 { some((l[0], l[1])) } else { none },
+        _ => none,
+    }
+}
+
+fn int_of(t: Tag) -> i32 { return if let Tag.Int(v) = t { v } else { 0 } }
+
+// `coupleEquals`.
+fn near(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool { return a == b or (a.0.close_to(b.0, 1.0e-6) and a.1.close_to(b.1, 1.0e-6)) }
+
+/// `TrackBlockEntityTilt.compareHandles`: the same place seen from above, to half a block.
+pub fn same_handle(a: Vec3, b: Vec3) -> bool {
+    return half(a.x) == half(b.x) and half(a.z) == half(b.z)
+}
+
+fn away(p: (i32, i32), from: Vec3) -> f64 {
+    let dx = from.x - (f64(p.0) + 0.5)
+    let dz = from.z - (f64(p.1) + 0.5)
+    return dx * dx + dz * dz
+}
+
+// `isLineDoubled`: whether it goes round a corner over three columns.
+fn corner_at(from: (i32, i32), via: (i32, i32), to: (i32, i32)) -> bool {
+    let (x1, z1) = (via.0 - from.0, via.1 - from.1)
+    let (x2, z2) = (to.0 - via.0, to.1 - via.1)
+    return x1.abs() + z1.abs() == 1 and x2.abs() + z2.abs() == 1 and x1 != x2 and z1 != z2
+}
+
+fn half(v: f64) -> f64 { return (v * 2.0 + 0.5).floor() }
