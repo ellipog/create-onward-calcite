@@ -6,6 +6,7 @@ import contraptions.collision.{is_cart}
 import contraptions.entity.{disassemble, movers_in}
 import contraptions.mover.{mover_of, moving, set_coupling}
 import core.bytes.{Reader, Writer}
+import core.effects.{new_carts}
 import core.entity.{by_uuid, close, entity, feet, keep, kept, kind, level_in, motion, move_by, numbered, place, read as read_entity, ride, riders, set_extra, set_motion, shake, spawn_item, uuid, watch}
 import core.level.{loaded as is_loaded, state}
 import core.nbt.{Nbt, Uuid}
@@ -510,7 +511,7 @@ fn pull(w: mut World, l: usize, who: Uuid, link: Coupling) {
     let pair = [who, link.other]
     let length = f64(link.length)
     pull_softly(mut w, l, pair, length)
-    pull_hard(w, pair, length)
+    if not new_carts(w, l) { pull_hard(w, pair, length) }
 }
 
 // `softCollisionStep`: changes where they're about to go.

@@ -177,6 +177,9 @@ pub fn in_border(w: World, l: usize, b: Aabb) -> bool {
 /// The game rule `entity_drops`.
 pub fn entity_drops(w: World, l: usize) -> bool { return l >= VIRTUAL or conditions(w, l).flags & 1024 != 0 }
 
+/// `AbstractMinecart.useExperimentalMovement`: the world has the experiment `minecart_improvements`.
+pub fn new_carts(w: World, l: usize) -> bool { return l < VIRTUAL and conditions(w, l).flags & 4096 != 0 }
+
 /// The game rule `mob_griefing`.
 pub fn mob_griefing(w: World, l: usize) -> bool { return l >= VIRTUAL or conditions(w, l).flags & 2048 != 0 }
 
