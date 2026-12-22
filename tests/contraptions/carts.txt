@@ -1,0 +1,41 @@
+# A cart assembler puts what's over it on the cart that comes by, and another takes it off again.
+forceload add -16 -16 47 31
+tick 5
+fill -4 79 0 24 79 0 minecraft:stone
+fill -4 80 0 24 80 0 minecraft:rail[shape=east_west]
+setblock 4 80 0 create:cart_assembler[shape=east_west,rail_type=regular]
+setblock 4 79 0 minecraft:redstone_block
+setblock 4 81 0 minecraft:oak_planks
+setblock 5 81 0 minecraft:slime_block
+setblock 5 82 0 minecraft:gold_block
+summon minecraft:minecart 1.5 80.0625 0.5 {Motion:[0.4d,0.0d,0.0d]}
+tick 10
+execute if entity @e[type=create:contraption]
+expect passed
+execute if block 4 81 0 minecraft:oak_planks
+expect Test failed
+execute if block 4 80 0 create:cart_assembler
+expect passed
+data get entity @e[type=create:contraption,limit=1]
+expect Type: "create:mounted"
+expect RotationMode: "rotate"
+expect InitialOrientation: "west"
+# The next one isn't powered: it lets go. The cart goes east, and what's on it turned to that.
+setblock 9 80 0 create:cart_assembler[shape=east_west,rail_type=regular]
+tick 20
+data get entity @e[type=minecraft:minecart,limit=1] Pos
+execute as @e[type=minecraft:minecart] run data merge entity @s {Motion:[0.4d,0.0d,0.0d]}
+tick 40
+data get entity @e[type=minecraft:minecart,limit=1] Pos
+execute if entity @e[type=create:contraption]
+expect Test failed
+execute if block 9 80 0 create:cart_assembler
+expect passed
+execute if block 9 81 0 minecraft:oak_planks
+expect passed
+execute if block 10 81 0 minecraft:slime_block
+expect passed
+execute if block 10 82 0 minecraft:gold_block
+expect passed
+execute if entity @e[type=minecraft:minecart]
+expect passed

@@ -267,6 +267,10 @@ pub struct Moving {
     pub was_pitch: f32 = 0.0
     pub coupling: Uuid? = none
     pub facing: i32 = UP
+    /// `nonDamageTicks`, what it rode last, and where that was.
+    pub harmless: i32 = 10
+    pub vehicle: u64 = 0
+    pub rode_at: Vec3? = none
     /// `GantryContraptionEntity`: `movementAxis`, `axisMotion`, `sequencedOffsetLimit`.
     pub gantry_axis: i32 = 0
     pub gantry_motion: f64 = 0.0
@@ -358,6 +362,45 @@ pub struct Carriage {
     pub refusal: Refusal? = none
 }
 
+/// `MinecartController.CouplingData`: the cart that leads, the other, how far apart they're held, and
+/// whether a contraption that stands on both does so.
+pub struct Coupling {
+    pub main: Uuid
+    pub other: Uuid
+    pub length: f32
+    pub contraption: bool
+}
+
+/// `MinecartController.StallData`: how a cart that's held still was going.
+pub struct Stall {
+    pub at: Vec3
+    pub motion: Vec3
+    pub yaw: f32
+    pub pitch: f32
+}
+
+/// `MinecartController`.
+pub struct Cart {
+    pub entity: u64
+    pub level: usize
+    /// Where it was last.
+    pub at: Vec3
+    /// `couplings`: the one it leads, and the one it's led by.
+    pub leads: Coupling? = none
+    pub led: Coupling? = none
+    /// `stallData`: for what it's coupled to, and for what it carries.
+    pub inside: Stall? = none
+    pub outside: Stall? = none
+}
+
+/// `CartAssemblerBlockEntity`.
+pub struct Assembler {
+    /// `ticksSinceMinecartUpdate` and `cartToAssemble`.
+    pub since: i32 = 0
+    pub cart: u64 = 0
+    pub refusal: Refusal? = none
+}
+
 /// `ContraptionMovementSetting`, one above its place there.
 pub const MOVABLE: u8 = 1
 pub const NO_PICKUP: u8 = 2
@@ -394,6 +437,9 @@ pub struct Contraptions {
     pub bearings: Slab<Bearing>
     pub contacts: Slab<Contact>
     pub carriages: Slab<Carriage>
+    pub assemblers: Slab<Assembler>
+    /// `loadedMinecartsByUUID`: the carts that are coupled or held still.
+    pub carts: LinkedMap<Uuid, Cart>
     /// The gantry carriages put down whose block entities haven't ticked yet.
     pub new_carriages: Set<(usize, Pos)>
     /// `LOADED_COLUMNS`.
@@ -425,6 +471,8 @@ impl Contraptions {
             bearings: Slab.new(),
             contacts: Slab.new(),
             carriages: Slab.new(),
+            assemblers: Slab.new(),
+            carts: LinkedMap<Uuid, Cart>(),
             new_carriages: Set<(usize, Pos)>(),
             columns: Map<ColumnAt, Column>(),
         }

@@ -1,0 +1,582 @@
+/// `content/contraptions/minecart`: minecarts coupled to others, and carts held still. A cart that's
+/// neither isn't in `w.contraptions.carts`; its `MinecartController` has nothing to say then.
+module contraptions.carts
+
+import contraptions.collision.{is_cart}
+import contraptions.entity.{disassemble, movers_in}
+import contraptions.mover.{mover_of, moving, set_coupling}
+import core.bytes.{Reader, Writer}
+import core.entity.{CART_CONTROLLER, SYNCED_CONTROLLER, by_uuid, close, entity, feet, keep, kept, kind, level_in, motion, move_by, numbered, place, read as read_entity, ride, riders, set_extra, set_motion, shake, spawn_item, uuid, watch}
+import core.level.{loaded as is_loaded, state}
+import core.nbt.{Nbt, Uuid}
+import core.player.{creative, give, held, level_with, use_up}
+import core.player.{hint}
+import core.pos.{Pos, Vec3}
+import core.stack.{block_in_tag}
+import core.state.{block_of, get, has}
+import core.text.{lang}
+import core.types.{Stack}
+import core.world.{EntityClass, PASS, SUCCESS, World}
+import calcite.{LiveEntity}
+import data.contraptions.{Cart, Coupling, Mover, ORIENTED, Stall}
+import gen.entity_types
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import redstone.rail.{most_speed}
+import std.nbt.{Tag}
+
+const KEY: str = "create:minecart_controller"
+const CARTS: [u32; 7] = [entity_types.MINECART, entity_types.CHEST_MINECART, entity_types.FURNACE_MINECART, entity_types.HOPPER_MINECART, entity_types.TNT_MINECART, entity_types.SPAWNER_MINECART, entity_types.COMMAND_BLOCK_MINECART]
+
+pub fn register(w: mut World) {
+    for t in CARTS {
+        w.entities[usize(t)] = EntityClass { loaded: some(came), unloaded: some(went) }
+        watch(w, t)
+    }
+    w.hooks.level_tick.push(tick)
+    w.hooks.use_entity.push(use_cart)
+    w.packets.insert("create:minecart_coupling_creation", asked_to_couple)
+}
+
+// Which carts there are
+
+// `CapabilityMinecartController.attach`, and what was saved with it.
+fn came(w: mut World, l: usize, e: u64) {
+    let now = entity(w, e) else return
+    take_in(mut w, l, now)
+    show(w, uuid(now))
+    drop_idle(mut w, uuid(now))
+}
+
+fn went(w: mut World, _l: usize, e: u64, for_good: bool) {
+    for (who, c) in w.contraptions.carts.copy() {
+        if c.entity == e { lost(mut w, who, for_good) }
+    }
+}
+
+fn take_in(w: mut World, l: usize, now: LiveEntity) {
+    var c = Cart { entity: now.entity, level: l, at: feet(now) }
+    if let n = kept(w, now.entity).find_compound(KEY) {
+        if let links = n.find_compound("couplings") {
+            c.leads = read_coupling(links, "first")
+            c.led = read_coupling(links, "second")
+        }
+        if let stalls = n.find_compound("stallData") {
+            c.inside = read_stall(stalls, "first")
+            c.outside = read_stall(stalls, "second")
+        }
+    }
+    w.contraptions.carts.insert(uuid(now), c)
+}
+
+/// The controller of a cart, by its UUID, none for what's no cart.
+pub fn cart_of(w: mut World, e: u64) -> Uuid? {
+    let now = entity(w, e) else return none
+    if not is_cart(kind(now)) { return none }
+    let who = uuid(now)
+    if let c = w.contraptions.carts.find(who) {
+        if c.entity == e { return some(who) }
+    }
+    let l = level_in(mut w, now)
+    take_in(mut w, l, now)
+    return some(who)
+}
+
+/// `CapabilityMinecartController.getIfPresent`: whether the cart with a UUID is in the level.
+pub fn cart_named(w: mut World, l: usize, who: Uuid) -> bool {
+    if let c = w.contraptions.carts.find(who) {
+        if c.level == l and entity(w, c.entity) != none { return true }
+    }
+    let e = by_uuid(w, who)
+    if e == 0 or cart_of(mut w, e) == none { return false }
+    return if let c = w.contraptions.carts.find(who) { c.level == l } else { false }
+}
+
+/// The entity of a cart that `cart_named` found.
+pub fn cart_entity(w: World, who: Uuid) -> u64 { return if let c = w.contraptions.carts.find(who) { c.entity } else { 0 } }
+
+fn drop_idle(w: mut World, who: Uuid) {
+    let c = w.contraptions.carts.get(who) else return
+    if c.leads == none and c.led == none and c.inside == none and c.outside == none { _ = w.contraptions.carts.remove(who) }
+}
+
+// `handleKilledMinecart`, or its chunk went.
+fn lost(w: mut World, who: Uuid, killed: bool) {
+    let c = w.contraptions.carts.remove(who) else return
+    if not killed { return }
+    for ahead in [true, false] {
+        let link = (if ahead { c.leads } else { c.led }) else continue
+        let other = if ahead { link.other } else { link.main }
+        if not cart_named(mut w, c.level, other) { continue }
+        remove_connection(mut w, other, not ahead)
+        if link.contraption { continue }
+        let there = entity(w, cart_entity(w, other)) else continue
+        _ = spawn_item(w, c.level, (feet(there) + c.at) * 0.5, Stack.new(items.MINECART_COUPLING, 1))
+    }
+}
+
+// What a controller knows
+
+/// `couplings`: the cart it leads, or the one it's led by.
+pub fn coupling(w: World, who: Uuid, leads: bool) -> Coupling? {
+    let c = w.contraptions.carts.get(who) else return none
+    return if leads { c.leads } else { c.led }
+}
+
+/// `getCoupledCart`.
+pub fn coupled(w: World, who: Uuid, leads: bool) -> Uuid? {
+    let link = coupling(w, who, leads) else return none
+    return some(if leads { link.other } else { link.main })
+}
+
+/// `isFullyCoupled`.
+pub fn fully_coupled(w: World, who: Uuid) -> bool { return coupling(w, who, true) != none and coupling(w, who, false) != none }
+
+/// `isCoupledThroughContraption`.
+pub fn through_contraption(w: World, who: Uuid) -> bool {
+    for leads in [true, false] {
+        if let link = coupling(w, who, leads) {
+            if link.contraption { return true }
+        }
+    }
+    return false
+}
+
+fn is_stalled(w: World, who: Uuid) -> bool { return if let c = w.contraptions.carts.find(who) { c.inside != none or c.outside != none } else { false } }
+
+fn put_coupling(w: mut World, who: Uuid, leads: bool, link: Coupling?) {
+    if not w.contraptions.carts.contains(who) { return }
+    if leads { w.contraptions.carts[who].leads = link } else { w.contraptions.carts[who].led = link }
+}
+
+// `sendData`: keeps it with the cart, and tells who sees that.
+fn send_cart(w: World, who: Uuid) {
+    let c = w.contraptions.carts.get(who) else return
+    var n = kept(w, c.entity)
+    var links = Nbt.new()
+    if let link = c.leads { links.put_compound("first", write_coupling(link)) }
+    if let link = c.led { links.put_compound("second", write_coupling(link)) }
+    var stalls = Nbt.new()
+    if let s = c.inside { stalls.put_compound("first", write_stall(s)) }
+    if let s = c.outside { stalls.put_compound("second", write_stall(s)) }
+    var out = Nbt.new()
+    out.put_compound("stallData", stalls)
+    out.put_compound("couplings", links)
+    n.put_compound(KEY, out)
+    keep(w, c.entity, n)
+    close(w, c.entity, through_contraption(w, who))
+    show(w, who)
+}
+
+// `MINECART_CONTROLLER_HANDLER`.
+fn show(w: World, who: Uuid) {
+    let c = w.contraptions.carts.get(who) else return
+    var out = Writer.new()
+    out.bool(true)
+    for s in [c.inside, c.outside] {
+        out.bool(s != none)
+        if let stall = s {
+            out.vec(stall.at)
+            out.vec(stall.motion)
+            out.f32(stall.yaw)
+            out.f32(stall.pitch)
+        }
+    }
+    for link in [c.leads, c.led] {
+        out.bool(link != none)
+        if let known = link {
+            out.uuid(known.main)
+            out.uuid(known.other)
+            out.f32(known.length)
+            out.bool(known.contraption)
+        }
+    }
+    set_extra(w, c.entity, CART_CONTROLLER, SYNCED_CONTROLLER, out.bytes)
+}
+
+fn write_coupling(link: Coupling) -> Nbt {
+    var n = Nbt.new()
+    n.put_uuid("mainCartID", link.main)
+    n.put_uuid("connectedCartID", link.other)
+    n.put_f32("length", link.length)
+    n.put_bool("contraption", link.contraption)
+    return n
+}
+
+fn read_coupling(links: Nbt, name: str) -> Coupling? {
+    let n = links.find_compound(name) else return none
+    let main = n.find_uuid("mainCartID") else return none
+    let other = n.find_uuid("connectedCartID") else return none
+    return some(Coupling { main: main, other: other, length: n.f32("length"), contraption: n.bool("contraption") })
+}
+
+fn write_stall(s: Stall) -> Nbt {
+    var n = Nbt.new()
+    n.put_vec("position", s.at)
+    n.put_vec("motion", s.motion)
+    n.put_f32("yaw", s.yaw)
+    n.put_f32("pitch", s.pitch)
+    return n
+}
+
+fn read_stall(stalls: Nbt, name: str) -> Stall? {
+    let n = stalls.find_compound(name) else return none
+    return some(Stall { at: n.find_vec("position") ?? Vec3.zero(), motion: n.find_vec("motion") ?? Vec3.zero(), yaw: n.f32("yaw"), pitch: n.f32("pitch") })
+}
+
+// Holding carts still
+
+// `StallData.tick`.
+fn hold(w: World, e: u64, s: Stall) {
+    let now = entity(w, e) else return
+    if now.yaw != s.yaw or now.pitch != s.pitch { place(w, e, feet(now), s.yaw, s.pitch) }
+    if motion(now) != Vec3.zero() { set_motion(w, e, Vec3.zero()) }
+}
+
+/// `setStalledExternally`: what the cart carries stalls, or goes on.
+pub fn stall_cart(w: mut World, e: u64, stalled: bool) {
+    let who = cart_of(mut w, e) else return
+    set_stalled(mut w, who, stalled, false)
+    drop_idle(mut w, who)
+}
+
+// `setStalled`: `inside` for the carts it's coupled to.
+fn set_stalled(w: mut World, who: Uuid, stalled: bool, inside: bool) {
+    let c = w.contraptions.carts.get(who) else return
+    let (mine, other) = if inside { (c.inside, c.outside) } else { (c.outside, c.inside) }
+    if (mine != none) == stalled { return }
+    var next: Stall? = none
+    if stalled {
+        let now = entity(w, c.entity) else return
+        let s = Stall { at: feet(now), motion: motion(now), yaw: now.yaw, pitch: now.pitch }
+        hold(w, c.entity, s)
+        next = some(s)
+    } else if other == none {
+        if let s = mine { set_motion(w, c.entity, s.motion) }
+    }
+    if inside { w.contraptions.carts[who].inside = next } else { w.contraptions.carts[who].outside = next }
+    send_cart(w, who)
+}
+
+// Coupling
+
+/// `getCoupledCartsIfPresent`: the two carts an entity stands on, the one that leads first.
+pub fn carts_of(w: mut World, m: Mover) -> (u64, u64)? {
+    let first = w.contraptions.movers[m].coupling else return none
+    let l = w.contraptions.movers[m].level
+    if not cart_named(mut w, l, first) { return none }
+    let second = coupled(w, first, true) else return none
+    if not cart_named(mut w, l, second) { return none }
+    return some((cart_entity(w, first), cart_entity(w, second)))
+}
+
+// What moves a contraption on a cart, `getPassengers().getFirst()`.
+fn carried(w: World, who: Uuid) -> Mover? {
+    let on_it = riders(w, cart_entity(w, who))
+    return if on_it.is_empty() { none } else { mover_of(w, on_it[0]) }
+}
+
+/// `removeConnection`.
+pub fn remove_connection(w: mut World, who: Uuid, leads: bool) {
+    let link = coupling(w, who, leads)
+    if let known = link {
+        if known.contraption {
+            if let m = carried(w, who) { disassemble(mut w, m) }
+        }
+    }
+    put_coupling(mut w, who, leads, none)
+    send_cart(w, who)
+}
+
+/// `decouple`.
+pub fn decouple(w: mut World, l: usize, who: Uuid) {
+    for leads in [true, false] {
+        let other = coupled(w, who, leads) else continue
+        if not cart_named(mut w, l, other) { continue }
+        remove_connection(mut w, who, leads)
+        remove_connection(mut w, other, not leads)
+    }
+}
+
+// `prepareForCoupling`: turns the row of carts it's in around, where it leads or is led already.
+fn make_room(w: mut World, l: usize, who: Uuid, leads: bool) {
+    if coupling(w, who, leads) == none { return }
+    var row = [who].to_list()
+    var last = who
+    let ahead = coupling(w, who, true) != none
+    for _ in 0..1000 {
+        let next = coupled(w, last, ahead) else break
+        if not cart_named(mut w, l, next) { break }
+        last = next
+        row.push(next)
+    }
+    for one in row {
+        let c = w.contraptions.carts.get(one) else continue
+        w.contraptions.carts[one].leads = flipped(c.led)
+        w.contraptions.carts[one].led = flipped(c.leads)
+        for link in [c.leads, c.led] {
+            let old = link else continue
+            if not old.contraption { continue }
+            let m = carried(w, one) else continue
+            if w.contraptions.movers[m].coupling == some(old.main) {
+                set_coupling(mut w, m, some(old.other))
+            } else if w.contraptions.movers[m].coupling == some(old.other) {
+                set_coupling(mut w, m, some(old.main))
+            }
+        }
+        if one != who { send_cart(w, one) }
+    }
+}
+
+fn flipped(link: Coupling?) -> Coupling? {
+    let known = link else return none
+    return some(Coupling { main: known.other, other: known.main, length: known.length, contraption: known.contraption })
+}
+
+fn refuse(w: World, player: u64, key: str) -> bool {
+    if player != 0 { hint(w, player, lang("minecart_coupling.{key}")) }
+    return false
+}
+
+/// `tryToCoupleCarts`: by a player, or 0 for a contraption that stands on both.
+pub fn couple(w: mut World, player: u64, l: usize, first: u64, second: u64) -> bool {
+    let a = entity(w, first) else return false
+    let b = entity(w, second) else return false
+    if not is_cart(kind(a)) or not is_cart(kind(b)) { return false }
+    let by_contraption = player == 0
+    var apart = i32.saturate(feet(a).distance(feet(b)))
+    if apart < 2 {
+        if by_contraption { return false }
+        apart = 2
+    }
+    if apart > w.config.max_cart_coupling_length { return refuse(w, player, "too_far") }
+    let main = cart_of(mut w, first) else return false
+    let other = cart_of(mut w, second) else return false
+    if not cart_named(mut w, l, main) or not cart_named(mut w, l, other) { return refuse(w, player, "unloaded") }
+    if fully_coupled(w, main) or fully_coupled(w, other) { return refuse(w, player, "two_couplings_max") }
+    if coupled(w, main, true) == some(other) or coupled(w, other, true) == some(main) { return false }
+    for start in [main, other] {
+        var at = start
+        let ahead = coupling(w, at, true) != none
+        var steps = 1000
+        while let next = coupled(w, at, ahead) {
+            steps -= 1
+            if steps < 0 { return false }
+            if not cart_named(mut w, l, next) { return refuse(w, player, "unloaded") }
+            at = next
+            if at == other { return refuse(w, player, "no_loops") }
+        }
+    }
+    if not by_contraption and not creative(w, player) {
+        for hand in [0i32, 1] {
+            if not held(mut w, player, hand).is(items.MINECART_COUPLING) { continue }
+            use_up(mut w, player, hand)
+            break
+        }
+    }
+    make_room(mut w, l, main, true)
+    make_room(mut w, l, other, false)
+    let link = Coupling { main: main, other: other, length: f32.nearest(apart), contraption: by_contraption }
+    put_coupling(mut w, main, true, some(link))
+    send_cart(w, main)
+    put_coupling(mut w, other, false, some(link))
+    send_cart(w, other)
+    return true
+}
+
+fn asked_to_couple(w: mut World, player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let (first, second) = (r.varint(), r.varint())
+    let l = level_with(mut w, player)
+    let (a, b) = (numbered(w, l, first), numbered(w, l, second))
+    if a != 0 and b != 0 { _ = couple(mut w, player, l, a, b) }
+}
+
+// `MinecartCouplingItem.handleInteractionWithMinecart`.
+fn use_cart(w: mut World, player: u64, hand: i32, e: u64) -> i32 {
+    let s = held(mut w, player, hand)
+    if not s.is(items.MINECART_COUPLING) and not s.is(items.WRENCH) { return PASS }
+    let who = cart_of(mut w, e) else return PASS
+    if s.is(items.MINECART_COUPLING) {
+        if fully_coupled(w, who) { _ = refuse(w, player, "two_couplings_max") }
+        return SUCCESS
+    }
+    var count = 0
+    for leads in [true, false] {
+        if coupling(w, who, leads) != none { count += 1 }
+    }
+    if count == 0 { return PASS }
+    for leads in [true, false] {
+        if let link = coupling(w, who, leads) {
+            if link.contraption { count -= 1 }
+        }
+    }
+    _ = refuse(w, player, "removed")
+    let l = level_with(mut w, player)
+    decouple(mut w, l, who)
+    if not creative(w, player) and count > 0 { give(mut w, player, Stack.new(items.MINECART_COUPLING, count)) }
+    return SUCCESS
+}
+
+// Each tick
+
+fn tick(w: mut World, l: usize) {
+    for (who, c) in w.contraptions.carts.copy() {
+        if c.level != l or not w.contraptions.carts.contains(who) { continue }
+        if let now = entity(w, c.entity) {
+            w.contraptions.carts[who].at = feet(now)
+            continue
+        }
+        let killed = is_loaded(w, l, c.at.block())
+        lost(mut w, who, killed)
+    }
+    for (who, c) in w.contraptions.carts.copy() {
+        if c.level != l or not w.contraptions.carts.contains(who) { continue }
+        let link = coupling(w, who, true) else continue
+        if cart_named(mut w, l, link.other) { pull(mut w, l, who, link) }
+    }
+    for (who, c) in w.contraptions.carts.copy() {
+        if c.level == l and w.contraptions.carts.contains(who) { tick_cart(mut w, l, who) }
+    }
+    for m in movers_in(w, l, ORIENTED) { let_off(mut w, l, m) }
+}
+
+// `MinecartController.tick`, which comes right before the cart's own.
+fn tick_cart(w: mut World, l: usize, who: Uuid) {
+    let c = w.contraptions.carts.get(who) else return
+    for s in [c.inside, c.outside] {
+        if let stall = s { hold(w, c.entity, stall) }
+    }
+    var stuck = false
+    for leads in [true, false] {
+        let other = coupled(w, who, leads) else continue
+        if not cart_named(mut w, l, other) or w.contraptions.carts[other].outside != none { stuck = true }
+        drop_idle(mut w, other)
+    }
+    set_stalled(mut w, who, stuck, true)
+    drop_idle(mut w, who)
+}
+
+// `MinecartController.disassemble`: an activator rail takes a contraption off a furnace or chest cart.
+fn let_off(w: mut World, l: usize, m: Mover) {
+    if not moving(w, m) { return }
+    let rider = entity(w, w.contraptions.movers[m].entity) else return
+    let cart = entity(w, rider.vehicle) else return
+    if not is_cart(kind(cart)) or kind(cart) == entity_types.MINECART { return }
+    if block_of(state(w, l, rail_under(mut w, l, cart))) != vanilla_blocks.ACTIVATOR_RAIL { return }
+    disassemble(mut w, m)
+    for e in riders(w, cart.entity) { _ = ride(w, e, 0) }
+    shake(w, cart.entity)
+}
+
+/// `getCurrentRailPosition`: the rail a cart is on, or where it is.
+pub fn rail_under(w: mut World, l: usize, cart: LiveEntity) -> Pos {
+    let p = feet(cart).block()
+    let below = block_of(state(w, l, p.below()))
+    return if block_in_tag(mut w, below, "rails") { p.below() } else { p }
+}
+
+/// The shape of a rail, -1 for other blocks.
+pub fn rail_shape(w: mut World, l: usize, p: Pos) -> i32 {
+    let s = state(w, l, p)
+    return if has(s, props.SHAPE) and block_in_tag(mut w, block_of(s), "rails") { get(s, props.SHAPE) } else { -1 }
+}
+
+/// `MinecartSim2020.getRailVec`.
+pub fn rail_way(shape: i32) -> Vec3 {
+    if [props.SHAPE_NORTH_SOUTH, props.SHAPE_ASCENDING_NORTH, props.SHAPE_ASCENDING_SOUTH].contains(shape) { return Vec3.new(0.0, 0.0, 1.0) }
+    if [props.SHAPE_EAST_WEST, props.SHAPE_ASCENDING_EAST, props.SHAPE_ASCENDING_WEST].contains(shape) { return Vec3.new(1.0, 0.0, 0.0) }
+    if [props.SHAPE_NORTH_EAST, props.SHAPE_SOUTH_WEST].contains(shape) { return Vec3.new(1.0, 0.0, 1.0).normalized() }
+    if [props.SHAPE_NORTH_WEST, props.SHAPE_SOUTH_EAST].contains(shape) { return Vec3.new(1.0, 0.0, -1.0).normalized() }
+    return Vec3.new(0.0, 1.0, 0.0)
+}
+
+/// `VecHelper.project`.
+pub fn project(v: Vec3, onto: Vec3) -> Vec3 { return if onto == Vec3.zero() { onto } else { onto * (v.dot(onto) / onto.length_squared()) } }
+
+// `VecHelper.clamp`.
+fn clamped(v: Vec3, most: f64) -> Vec3 { return if v.length_squared() > most * most { v.normalized() * most } else { v } }
+
+// `canAddMotion`: one that's held still or drives itself isn't pulled along.
+fn can_add(w: World, who: Uuid, now: LiveEntity) -> bool {
+    if kind(now) != entity_types.FURNACE_MINECART { return not is_stalled(w, who) }
+    let n = read_entity(w, now.entity)
+    return n.f64("PushX").abs() < 0.00001 and n.f64("PushZ").abs() < 0.00001
+}
+
+// `tickCoupling`.
+fn pull(w: mut World, l: usize, who: Uuid, link: Coupling) {
+    let pair = [who, link.other]
+    let length = f64(link.length)
+    pull_softly(mut w, l, pair, length)
+    pull_hard(w, pair, length)
+}
+
+// `softCollisionStep`: changes where they're about to go.
+fn pull_softly(w: mut World, l: usize, pair: [Uuid; 2], length: f64) {
+    var carts = List<LiveEntity>()
+    for who in pair {
+        let now = entity(w, cart_entity(w, who)) else return
+        carts.push(now)
+    }
+    let free = [can_add(w, pair[0], carts[0]), can_add(w, pair[1], carts[1])]
+    let most = [most_speed(carts[0]), most_speed(carts[1])]
+    var going = [clamped(motion(carts[0]), 1.0), clamped(motion(carts[1]), 1.0)]
+    let next = [feet(carts[0]) + going[0], feet(carts[1]) + going[1]]
+    let stress = length - next[0].distance(next[1])
+    if stress.abs() < 0.00001 { return }
+    for i in 0..free.len() {
+        if not free[i] { continue }
+        let link = next[1 - i] - next[i]
+        let much = if free[0] == free[1] { -stress / 2.0 } else { -stress }
+        let p = next[i].block()
+        var shape = rail_shape(mut w, l, p.below())
+        if shape < 0 { shape = rail_shape(mut w, l, p) }
+        let by = if shape < 0 { link.normalized() * much } else { along_rail(link, much, rail_way(shape)) }
+        going[i] = going[i] + clamped(by, most[i])
+    }
+    for i in 0..carts.len() { set_motion(w, carts[i].entity, clamped(going[i], most[i])) }
+}
+
+// `followLinkOnRail`: how far along the rail it's as much nearer to the other cart.
+fn along_rail(link: Vec3, nearer: f64, way: Vec3) -> Vec3 {
+    let toward = way.dot(link)
+    if toward.is_nan() or toward == 0.0 or nearer == 0.0 { return Vec3.zero() }
+    let axis = way * (if toward > 0.0 { -1.0 } else { 1.0 })
+    // `intersectSphere` around the other cart.
+    let radius = link.length() - nearer
+    let away = axis.dot(link * -1.0)
+    let delta = away * away - (link.length_squared() - radius * radius)
+    if delta < 0.0 { return project(link, axis) }
+    return axis * (-away + delta.sqrt())
+}
+
+// `hardCollisionStep`: moves them where they're too near or too far.
+fn pull_hard(w: World, given: [Uuid; 2], length: f64) {
+    var pair = given
+    let a = entity(w, cart_entity(w, pair[0])) else return
+    let b = entity(w, cart_entity(w, pair[1])) else return
+    if not can_add(w, pair[1], b) and can_add(w, pair[0], a) { pair = [given[1], given[0]] }
+    var first = true
+    for i in [0usize, 1, 0] {
+        let cart = entity(w, cart_entity(w, pair[i])) else return
+        let other = entity(w, cart_entity(w, pair[1 - i])) else return
+        let stress = length - feet(cart).distance(feet(other))
+        if stress.abs() < 0.125 { continue }
+        var much = if first { -stress / 2.0 } else { -stress }
+        if not can_add(w, pair[i], cart) { much /= 2.0 }
+        let by = clamped((feet(other) - feet(cart)).normalized() * much, most_speed(cart).min(1.75))
+        _ = move_by(w, cart.entity, by)
+        if let now = entity(w, cart.entity) { set_motion(w, cart.entity, motion(now) * 0.95) }
+        first = false
+    }
+}
+
+/// Fuel and push of a furnace cart, as it saves them.
+pub fn push_tag(x: f64, z: f64) -> Nbt {
+    var n = Nbt.new()
+    n.put("PushX", Tag.Double(x))
+    n.put("PushZ", Tag.Double(z))
+    return n
+}

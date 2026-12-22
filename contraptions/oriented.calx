@@ -1,0 +1,218 @@
+/// `OrientedContraptionEntity`: a contraption that rides something, a cart or two, or another
+/// contraption's bearing, and turns the way that goes.
+module contraptions.oriented
+
+import contraptions.carts.{carts_of, project, rail_shape, rail_under, rail_way, stall_cart}
+import contraptions.collision.{is_cart}
+import contraptions.entity.{disassemble, tick_actors}
+import contraptions.mover.{box_now, con_of, first_yaw, mover_of, moving, set_coupling, set_facing, start_at_yaw, view_yaw, yaw_of}
+import contraptions.storage.{attach_cart, fuel_items, store_of}
+import core.entity.{entity, feet, kind, motion, read as read_entity, set_motion, uuid, write as write_entity}
+import core.inventory.{extract}
+import core.lerp.{shortest_turn}
+import core.nbt.{Nbt}
+import core.pos.{Vec3, Y, axis_of, is_horizontal}
+import core.types.{Be, Stack}
+import core.world.{Pick, World}
+import calcite.{LiveEntity}
+import data.contraptions.{Con, MOUNTED, Mover, ORIENTED, STABILIZED}
+import gen.entity_types
+import gen.vanilla_items
+import std.math.{atan2}
+
+/// `CartMovementMode`.
+pub const ROTATE_PAUSED: i32 = 1
+pub const ROTATION_LOCKED: i32 = 2
+
+pub fn register(w: mut World) {
+    w.moving_kinds[usize(ORIENTED)].tick = some(tick)
+    w.moving_kinds[usize(ORIENTED)].write = some(write_oriented)
+    w.moving_kinds[usize(ORIENTED)].read = some(read_oriented)
+}
+
+/// `writeAdditional`.
+pub fn write_oriented(w: World, m: Mover, n: mut Nbt, _client: bool) {
+    n.put_vec("CachedMotion", w.contraptions.movers[m].held_motion)
+    let d = w.contraptions.movers[m].facing
+    if is_horizontal(d) { n.put_direction("InitialOrientation", d) }
+    if w.contraptions.movers[m].force_angle { n.put_f32("ForceYaw", w.contraptions.movers[m].yaw) }
+    n.put_bool("Placed", w.contraptions.movers[m].placed)
+    n.put_f32("Yaw", w.contraptions.movers[m].yaw)
+    n.put_f32("Pitch", w.contraptions.movers[m].pitch)
+    if let who = w.contraptions.movers[m].coupling { n.put_uuid("OnCoupling", who) }
+}
+
+/// `readAdditional`.
+pub fn read_oriented(w: mut World, m: Mover, n: Nbt) {
+    if let d = n.find_direction("InitialOrientation") { set_facing(mut w, m, d) }
+    w.contraptions.movers[m].yaw = n.f32("Yaw")
+    w.contraptions.movers[m].pitch = n.f32("Pitch")
+    w.contraptions.movers[m].placed = n.bool("Placed")
+    let forced = n.f32("ForceYaw", -1.0)
+    if forced != -1.0 { start_at_yaw(mut w, m, forced) }
+    if let v = n.find_vec("CachedMotion") {
+        w.contraptions.movers[m].held_motion = v
+        if v != Vec3.zero() {
+            let yaw = w.contraptions.movers[m].yaw + yaw_of(v)
+            w.contraptions.movers[m].yaw = yaw
+            w.contraptions.movers[m].was_yaw = yaw
+            w.contraptions.movers[m].to_yaw = yaw
+        }
+    }
+    set_coupling(mut w, m, n.find_uuid("OnCoupling"))
+}
+
+// `tickContraption`.
+fn tick(w: mut World, m: Mover) {
+    if w.contraptions.movers[m].harmless > 0 { w.contraptions.movers[m].harmless -= 1 }
+    let c = con_of(w, m) else return
+    let me = entity(w, w.contraptions.movers[m].entity) else return
+    let under = entity(w, me.vehicle) else {
+        // `stopRiding`.
+        if w.contraptions.movers[m].vehicle != 0 { disassemble(mut w, m) }
+        return
+    }
+    w.contraptions.movers[m].vehicle = me.vehicle
+    let kept_level = w.contraptions.all[c].kind == STABILIZED
+    let was_stalled = w.contraptions.movers[m].stalled
+    var riding = under
+    while riding.vehicle != 0 and not kept_level {
+        let next = entity(w, riding.vehicle) else break
+        riding = next
+    }
+    let coupled = w.contraptions.movers[m].coupling != none and is_cart(kind(riding))
+    if not w.contraptions.movers[m].chests {
+        attach_chests(mut w, m, c, riding, coupled)
+        w.contraptions.movers[m].chests = true
+    }
+    let turning = turn_along(mut w, m, c, riding, coupled, was_stalled)
+    let mounted = w.contraptions.all[c].kind == MOUNTED
+    if not turning or not mounted or w.contraptions.all[c].cart_mode != ROTATE_PAUSED { tick_actors(mut w, m) }
+    if not moving(w, m) { return }
+    let stalled = w.contraptions.movers[m].stalled
+    if is_cart(kind(riding)) {
+        if stalled or was_stalled { stall_cart(mut w, riding.entity, stalled) }
+    } else {
+        if stalled {
+            if not was_stalled { w.contraptions.movers[m].held_motion = motion(riding) }
+            set_motion(w, riding.entity, Vec3.zero())
+        }
+        if was_stalled and not stalled {
+            set_motion(w, riding.entity, w.contraptions.movers[m].held_motion)
+            w.contraptions.movers[m].held_motion = Vec3.zero()
+        }
+    }
+    if stalled { return }
+    if not coupled {
+        fuel(mut w, c, riding.entity)
+        return
+    }
+    let (first, second) = carts_of(mut w, m) else return
+    fuel(mut w, c, first)
+    fuel(mut w, c, second)
+}
+
+// `attachInventoriesFromRidingCarts`.
+fn attach_chests(w: mut World, m: Mover, c: Con, riding: LiveEntity, coupled: bool) {
+    if w.contraptions.all[c].kind != MOUNTED { return }
+    var carts = List<u64>()
+    if coupled {
+        let (first, second) = carts_of(mut w, m) else return
+        carts.push(first)
+        carts.push(second)
+    } else {
+        carts.push(riding.entity)
+    }
+    for e in carts {
+        let now = entity(w, e) else continue
+        if kind(now) != entity_types.CHEST_MINECART and kind(now) != entity_types.HOPPER_MINECART { continue }
+        let store = store_of(w, c)
+        attach_cart(mut w, store, e)
+    }
+}
+
+// `updateOrientation`: true while it's still turning to where it goes.
+fn turn_along(w: mut World, m: Mover, c: Con, riding: LiveEntity, coupled: bool, was_stalled: bool) -> bool {
+    if coupled {
+        let (first, second) = carts_of(mut w, m) else return false
+        let a = entity(w, first) else return false
+        let b = entity(w, second) else return false
+        let apart = feet(a) - feet(b)
+        var yaw = f32.nearest(atan2(apart.z, apart.x) * 180.0 / 3.141592653589793)
+        var pitch = f32.nearest(atan2(apart.y, (apart.x * apart.x + apart.z * apart.z).sqrt()) * 180.0 / 3.141592653589793)
+        if w.contraptions.movers[m].coupling == some(uuid(riding)) {
+            pitch = -pitch
+            yaw += 180.0
+        }
+        w.contraptions.movers[m].was_yaw = w.contraptions.movers[m].yaw
+        w.contraptions.movers[m].was_pitch = w.contraptions.movers[m].pitch
+        w.contraptions.movers[m].yaw = yaw
+        w.contraptions.movers[m].pitch = pitch
+        return false
+    }
+    if w.contraptions.all[c].kind == STABILIZED {
+        let parent = mover_of(w, riding.entity) else return false
+        if w.contraptions.movers[parent].class != ORIENTED or axis_of(w.contraptions.all[c].facing) == Y { return false }
+        w.contraptions.movers[m].was_yaw = w.contraptions.movers[m].yaw
+        let from = first_yaw(w.contraptions.movers[m]) - first_yaw(w.contraptions.movers[parent])
+        w.contraptions.movers[m].yaw = shortest_turn(0.0, from) - view_yaw(w.contraptions.movers[parent])
+        return false
+    }
+    w.contraptions.movers[m].was_yaw = w.contraptions.movers[m].yaw
+    let at = feet(riding)
+    let gone = at - (w.contraptions.movers[m].rode_at ?? at)
+    w.contraptions.movers[m].rode_at = some(at)
+    if was_stalled { return false }
+    let on_cart = is_cart(kind(riding))
+    var way = (if on_cart { motion(riding) } else { gone }).normalized()
+    if w.contraptions.all[c].kind == MOUNTED and w.contraptions.all[c].cart_mode == ROTATION_LOCKED { return false }
+    if on_cart {
+        let l = w.contraptions.movers[m].level
+        let rail = rail_under(mut w, l, riding)
+        let shape = rail_shape(mut w, l, rail)
+        if shape >= 0 { way = project(way, rail_way(shape)) }
+    }
+    var yaw = w.contraptions.movers[m].yaw
+    if way.length() > 0.0 {
+        let to = yaw_of(way)
+        w.contraptions.movers[m].to_yaw = if to < 0.0 { to + 360.0 } else { to }
+        if yaw < 0.0 { yaw += 360.0 }
+    }
+    w.contraptions.movers[m].was_yaw = yaw
+    let wide = if let box = box_now(w, m) { box.size().x } else { 0.0 }
+    let most = f32.nearest(way.length() * 12.0 / (wide / 6.0).max(1.0))
+    let to = w.contraptions.movers[m].to_yaw
+    let hint = shortest_turn(yaw, yaw_of(gone))
+    yaw += turn_hinted(yaw, to, hint).max(-most).min(most)
+    let there = shortest_turn(yaw, to).abs() < 1.0
+    w.contraptions.movers[m].yaw = if there { to } else { yaw }
+    return not there
+}
+
+// `AngleHelper.getShortestAngleDiff` with a hint: half a turn goes the way the hint does.
+fn turn_hinted(from: f32, to: f32, hint: f32) -> f32 {
+    let by = shortest_turn(from, to)
+    return if by.abs() == 180.0 and (by < 0.0) != (hint < 0.0) and hint != 0.0 { -by } else { by }
+}
+
+// `powerFurnaceCartWithFuelFromStorage`.
+fn fuel(w: mut World, c: Con, e: u64) {
+    let cart = entity(w, e) else return
+    if kind(cart) != entity_types.FURNACE_MINECART { return }
+    let l = w.contraptions.all[c].world
+    let left = read_entity(w, e).i32("Fuel")
+    let rail = rail_under(mut w, l, cart)
+    if left > 1 and rail_shape(mut w, l, rail) >= 0 { set_motion(w, e, motion(cart).normalized()) }
+    if left >= 5 { return }
+    let store = store_of(w, c)
+    let from = fuel_items(mut w, store) else return
+    if extract(mut w, from, 1, Pick.Test(is_fuel, none, 0)).is_empty() { return }
+    var n = Nbt.new()
+    n.put_i32("Fuel", left + 3600)
+    write_entity(w, e, n)
+}
+
+fn is_fuel(w: mut World, s: Stack, _be: Be?, _n: i64) -> bool {
+    w.same()
+    return s.is(vanilla_items.COAL) or s.is(vanilla_items.CHARCOAL)
+}

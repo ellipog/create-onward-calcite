@@ -323,6 +323,7 @@ pub const DAMAGE_COOLDOWN: u32 = 1004
 
 /// The network IDs of `EntityDataSerializers`: one of vanilla's, and `NBT_COMPOUND_HANDLER` after those.
 pub const SYNCED_BOOL: u32 = 8
+pub const SYNCED_CONTROLLER: u32 = 44
 pub const SYNCED_NBT: u32 = 49
 
 /// `AllSynchedDatas` of a player, by their place after vanilla's own.
@@ -333,6 +334,21 @@ pub const PLAYER_TOOLBOX: u32 = 5
 /// Sets a synched value the mod adds to one of vanilla's entities: its place, its serializer, and the
 /// value as that writes it. The server has no call for it yet, so clients keep what they have.
 pub fn set_extra(_w: World, _e: u64, _place: u32, _serializer: u32, _value: List<u8>) {}
+
+/// `MINECART_CONTROLLER` of a minecart, by its place after vanilla's own.
+pub const CART_CONTROLLER: u32 = 3
+
+/// Has the server tell of a vanilla type of entity as it comes and goes, `EntityClass.loaded` and
+/// `unloaded`. It has no call for it yet, so they aren't called.
+pub fn watch(_w: World, _type_number: u32) {}
+
+/// Whether nothing may start to ride it but what the plugin has ride it. The server has no call for
+/// it yet.
+pub fn close(_w: World, _e: u64, _on: bool) {}
+
+/// `setHurtDir`, `setHurtTime(10)` and `setDamage(50)` of a minecart, which clients see it shake
+/// from. The server has no call for it yet.
+pub fn shake(_w: World, _e: u64) {}
 
 /// `setBoundingBox` of an entity of the mod's, which then moves along with it. The server has no
 /// call for it yet, so it stays the size of its type there.

@@ -254,6 +254,9 @@ pub struct ItemClass {
     /// then, or none for what a click does by itself.
     pub stacked_on: (fn(mut World, SlotClick) -> (Stack, Stack)?)? = none
     pub stacked_on_me: (fn(mut World, SlotClick) -> (Stack, Stack)?)? = none
+    /// `DispenseBehavior.execute`: level, the dispenser, the side it faces, one of what it holds.
+    /// False drops that as an item.
+    pub dispense: (fn(mut World, usize, Pos, i32, Stack) -> bool)? = none
 }
 
 /// Someone using an item over time.

@@ -1,0 +1,131 @@
+/// `MinecartContraptionItem`: a cart with a contraption on it as an item, and the wrench that takes one up.
+module contraptions.cart_items
+
+import contraptions.carts.{rail_shape}
+import contraptions.contraption.{block_count, blocks_in, read_contraption, stop, write_contraption}
+import contraptions.entity.{add_to_level, discard, face, new_mover}
+import contraptions.mover.{mover_of, start_at_yaw}
+import core.awards.{award_player}
+import core.entity.{entity, feet, kind, read as read_entity, remove, ride, riders, spawn}
+import core.player.{creative, give, held, hint, is_stand_in, use_up}
+import core.pos.{DOWN, Pos, Vec3, from_y_rot, step_x, step_y, step_z, to_y_rot}
+import core.level.{state}
+import core.stack.{component, component_nbt, save, with_component}
+import core.state.{block_of, is_air}
+import core.text.{colored, translate}
+import core.types.{Stack}
+import core.world.{FAIL, ItemClass, PASS, SUCCESS, Use, World}
+import data.contraptions.{NO_PICKUP, ORIENTED}
+import gen.entity_types
+import gen.items
+import gen.props
+
+const DATA: str = "create:minecart_contraption_data"
+/// `ContraptionPickupLimiting.LIMIT`.
+const MOST: usize = 2097152 - 20000
+
+/// Each cart's type and its item.
+const CARTS: [(u32, u32); 3] = [(entity_types.MINECART, items.MINECART_CONTRAPTION), (entity_types.FURNACE_MINECART, items.FURNACE_MINECART_CONTRAPTION), (entity_types.CHEST_MINECART, items.CHEST_MINECART_CONTRAPTION)]
+
+pub fn register(w: mut World) {
+    for (_, item) in CARTS { w.items[usize(item)] = ItemClass { use_on: some(put_down), dispense: some(dispense) } }
+    w.hooks.use_entity.push(take_up)
+}
+
+fn cart_type(item: u32) -> u32 {
+    for (type_number, one) in CARTS {
+        if one == item { return type_number }
+    }
+    return entity_types.MINECART
+}
+
+fn is_slope(shape: i32) -> bool { return shape >= props.SHAPE_ASCENDING_EAST and shape <= props.SHAPE_ASCENDING_SOUTH }
+
+// `useOn`.
+fn put_down(w: mut World, u: Use) -> i32 {
+    let shape = rail_shape(mut w, u.level, u.pos)
+    if shape < 0 { return FAIL }
+    let at = u.pos.corner() + Vec3 { x: 0.5, y: if is_slope(shape) { 0.5625 } else { 0.0625 }, z: 0.5 }
+    let cart = place_cart(w, u.level, u.stack, at)
+    if cart == 0 { return FAIL }
+    load(mut w, u.level, u.stack, cart, if u.player == 0 { -1 } else { from_y_rot(f64(u.yaw)) })
+    use_up(mut w, u.player, u.hand)
+    return SUCCESS
+}
+
+// `createMinecart`, and what its stack says of it.
+fn place_cart(w: World, l: usize, s: Stack, at: Vec3) -> u64 {
+    var n = component_nbt(w, s, "minecraft:entity_data")
+    if let name = component(w, s, "minecraft:custom_name") { n.put("CustomName", name) }
+    return spawn(w, l, cart_type(s.item), at, data: if n.is_empty() { [] } else { n.bytes() })
+}
+
+// `addContraptionToMinecart`. `facing` is -1 where nobody put it down.
+fn load(w: mut World, l: usize, s: Stack, cart: u64, facing: i32) {
+    let n = component_nbt(w, s, DATA)
+    if n.is_empty() { return }
+    let now = entity(w, cart) else return
+    let c = read_contraption(mut w, l, n) else return
+    let m = new_mover(mut w, ORIENTED, l, c, feet(now))
+    face(mut w, m, n.find_direction("InitialOrientation") ?? DOWN)
+    if facing >= 0 {
+        start_at_yaw(mut w, m, to_y_rot(facing))
+        w.contraptions.movers[m].placed = true
+    }
+    if add_to_level(mut w, m) { _ = ride(w, w.contraptions.movers[m].entity, cart) }
+}
+
+// `MinecartContraptionDispenseBehavior.execute`: the dispenser, the side it faces. False drops the item.
+fn dispense(w: mut World, l: usize, p: Pos, d: i32, s: Stack) -> bool {
+    let front = p.to(d)
+    let shape = rail_shape(mut w, l, front)
+    let up = if shape >= 0 {
+        if is_slope(shape) { 0.6 } else { 0.1 }
+    } else {
+        let below = rail_shape(mut w, l, front.below())
+        if not is_air(state(w, l, front)) or below < 0 { return false }
+        if d != DOWN and is_slope(below) { -0.4 } else { -0.9 }
+    }
+    let at = Vec3.new(f64(p.x) + 0.5 + f64(step_x(d)) * 1.125, f64(p.y) + f64(step_y(d)) + up, f64(p.z) + 0.5 + f64(step_z(d)) * 1.125)
+    let cart = place_cart(w, l, s, at)
+    if cart == 0 { return false }
+    load(mut w, l, s, cart, d)
+    return true
+}
+
+// `wrenchCanBeUsedToPickUpMinecartContraptions`.
+fn take_up(w: mut World, player: u64, hand: i32, e: u64) -> i32 {
+    if not w.config.survival_contraption_pickup and not creative(w, player) { return PASS }
+    if not held(mut w, player, hand).is(items.WRENCH) or is_stand_in(player) { return PASS }
+    let clicked = entity(w, e) else return PASS
+    let cart = (if mover_of(w, e) != none { entity(w, clicked.vehicle) } else { some(clicked) }) else return PASS
+    let item = CARTS.to_list().find(|c| c.0 == kind(cart)) else return PASS
+    let on_it = riders(w, cart.entity)
+    if on_it.is_empty() { return PASS }
+    let m = mover_of(w, on_it[0]) else return PASS
+    if w.contraptions.movers[m].class != ORIENTED { return PASS }
+    let c = w.contraptions.movers[m].con else return PASS
+    if blocks_in(w, c).any(|b| w.contraptions.settings[usize(block_of(b.1))] == NO_PICKUP) {
+        hint(w, player, colored(translate("create.contraption.minecart_contraption_illegal_pickup"), "red"))
+        return PASS
+    }
+    stop(mut w, c)
+    for i in 0..w.contraptions.all[c].actors.len() {
+        let row = usize(block_of(w.contraptions.all[c].actors[i].state))
+        if not w.movements[row].portable { continue }
+        if let f = w.movements[row].unstall { f(mut w, c, i) }
+    }
+    var n = write_contraption(mut w, c, false)
+    n.put_direction("InitialOrientation", w.contraptions.movers[m].facing)
+    var s = with_component(mut w, Stack.new(item.1), DATA, n.tag())
+    if let name = read_entity(w, cart.entity).get("CustomName") { s = with_component(mut w, s, "minecraft:custom_name", name) }
+    if save(w, s).bytes().len() > MOST {
+        hint(w, player, colored(translate("create.contraption.minecart_contraption_too_big"), "red"))
+        return PASS
+    }
+    if block_count(w, c) > 200 { award_player(w, player, "cart_pickup") }
+    give(mut w, player, s)
+    discard(mut w, m)
+    remove(w, cart.entity)
+    return SUCCESS
+}

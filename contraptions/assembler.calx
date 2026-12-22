@@ -1,0 +1,434 @@
+/// `content/contraptions/mounted`: the cart assembler and what it puts on carts.
+module contraptions.assembler
+
+import contraptions.assembly.{read_refusal, search, take_blocks, write_refusal}
+import contraptions.collision.{is_cart}
+import contraptions.carts.{cart_named, cart_of, carts_of, couple, push_tag, remove_connection, through_contraption}
+import contraptions.checks.{movement_allowed}
+import contraptions.contraption.{add_block, block_count, breaks_blocks, free_contraption, new_contraption, round_bounds, start_moving}
+import contraptions.entity.{add_to_level, disassemble, face, new_mover}
+import contraptions.mover.{mover_of, set_coupling}
+import core.assist.{with_water}
+import core.awards.{award}
+import core.effects.{sound_named, survives_blast}
+import core.entity.{entities_in, entity, feet, kind, motion, place as place_entity, ride, riders, set_motion, write as write_entity}
+import core.level.{UPDATE_CLIENTS, be_of, place_of, powered, send, set_block, state, update_neighbors}
+import core.nbt.{Nbt}
+import core.player.{creative, give, hint, may_build, use_up, uuid}
+import core.pos.{Aabb, NORTH, Pos, SOUTH, Vec3, WEST, X, Y, Z, axis_of, from_y_rot, is_positive, nearest_direction, opposite, to_y_rot}
+import core.stack.{block_in_tag}
+import core.state.{block_of, conductor, default_state, get, has, on, with, with_flag}
+import core.text.{translate}
+import core.types.{Be, Stack}
+import core.values.{add_scroll, scroll}
+import core.world.{BlockClass, Broken, ContraptionClass, FAIL, ItemClass, KindClass, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import calcite.{LiveEntity}
+import data.contraptions.{Assembler, Captured, Con, MOUNTED, ORIENTED, Tried}
+import gen.blocks
+import gen.entity_types
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+import redstone.rail.{drives_to, most_speed, turned as turned_rail, mirrored as mirrored_rail}
+import std.math.{atan2}
+
+/// `assemblyCooldown`.
+const COOLDOWN: i32 = 8
+const MODES: [str; 3] = ["rotate", "rotate_paused", "rotation_locked"]
+
+/// `CartAssembleRailType`: its value, the rail's block and item.
+const RAILS: [(i32, u32, u32); 5] = [
+    (props.RAIL_TYPE_REGULAR, vanilla_blocks.RAIL, vanilla_items.RAIL),
+    (props.RAIL_TYPE_POWERED_RAIL, vanilla_blocks.POWERED_RAIL, vanilla_items.POWERED_RAIL),
+    (props.RAIL_TYPE_DETECTOR_RAIL, vanilla_blocks.DETECTOR_RAIL, vanilla_items.DETECTOR_RAIL),
+    (props.RAIL_TYPE_ACTIVATOR_RAIL, vanilla_blocks.ACTIVATOR_RAIL, vanilla_items.ACTIVATOR_RAIL),
+    (props.RAIL_TYPE_CONTROLLER_RAIL, blocks.CONTROLLER_RAIL, items.CONTROLLER_RAIL),
+]
+
+/// `CartAssemblerAction`.
+enum Action {
+    Assemble
+    Disassemble
+    Accelerate
+    Brake
+    Drive
+    Pass
+}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.CART_ASSEMBLER)] = BlockClass {
+        neighbor: some(neighbor),
+        survives: some(never),
+        use_item: some(use_rail),
+        minecart: some(pass),
+        wrenchable: true,
+        wrench: some(wrench),
+        sneak_wrench: some(take_up),
+        turned: some(turned),
+        mirrored: some(mirrored),
+        drops: some(drops),
+        needs: some(needs),
+    }
+    w.items[usize(items.CART_ASSEMBLER)] = ItemClass { use_on: some(place_on_rail) }
+    w.kinds[usize(ids.BLOCK_ENTITY_CART_ASSEMBLER)] = KindClass { known: true, create: some(create), free: some(free), tick: some(tick), write: some(write), read: some(read) }
+    w.contraption_kinds[usize(MOUNTED)] = ContraptionClass {
+        frontier: some(frontier),
+        captured: some(captured),
+        allowed: some(allowed),
+        places: some(is_anchor),
+        removes: some(is_anchor),
+        stabilizes: some(always),
+        write: some(write_con),
+        read: some(read_con),
+    }
+}
+
+fn axis_with(s: u32) -> i32 { return if get(s, props.SHAPE) == props.SHAPE_NORTH_SOUTH { Z } else { X } }
+
+fn rail_of(s: u32) -> (i32, u32, u32) {
+    for r in RAILS {
+        if r.0 == get(s, props.RAIL_TYPE) { return r }
+    }
+    return RAILS[1]
+}
+
+/// `getHorizontalDirection`.
+fn heading(s: u32) -> i32 {
+    if block_of(s) != blocks.CART_ASSEMBLER { return SOUTH }
+    let d = if get(s, props.SHAPE) == props.SHAPE_EAST_WEST { WEST } else { NORTH }
+    return if on(s, props.BACKWARDS) { opposite(d) } else { d }
+}
+
+/// `canAssembleTo`.
+pub fn takes_contraptions(e: LiveEntity) -> bool { return kind(e) == entity_types.MINECART or kind(e) == entity_types.FURNACE_MINECART or kind(e) == entity_types.CHEST_MINECART }
+
+// `getActionForCart`.
+fn action_for(w: World, s: u32, cart: u64) -> Action {
+    let lit = on(s, props.POWERED)
+    let rail = get(s, props.RAIL_TYPE)
+    if rail == props.RAIL_TYPE_ACTIVATOR_RAIL { return if lit { Action.Disassemble } else { Action.Pass } }
+    if rail == props.RAIL_TYPE_CONTROLLER_RAIL { return if lit { Action.Drive } else { Action.Brake } }
+    if rail == props.RAIL_TYPE_DETECTOR_RAIL { return if riders(w, cart).is_empty() { Action.Accelerate } else { Action.Disassemble } }
+    if rail == props.RAIL_TYPE_POWERED_RAIL { return if lit { Action.Accelerate } else { Action.Brake } }
+    return if lit { Action.Assemble } else { Action.Disassemble }
+}
+
+// `CartAssemblerBlock`
+
+fn never(w: mut World, _l: usize, _p: Pos, _s: u32) -> bool {
+    w.same()
+    return false
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _source: u32, _from: Pos) {
+    let s = state(w, l, p)
+    if block_of(s) != blocks.CART_ASSEMBLER { return }
+    let lit = powered(w, l, p)
+    if on(s, props.POWERED) != lit { _ = set_block(mut w, l, p, with_flag(s, props.POWERED, lit), UPDATE_CLIENTS) }
+}
+
+// `useItemOn`: another rail takes the place of the one under it.
+fn use_rail(w: mut World, u: Use) -> i32 {
+    let old = rail_of(u.state)
+    for (value, _, item) in RAILS {
+        if not u.stack.is(item) or item == old.2 { continue }
+        sound_named(w, u.level, u.pos.center(), "minecraft:entity.item.pickup", 7)
+        _ = set_block(mut w, u.level, u.pos, with(u.state, props.RAIL_TYPE, value))
+        if not creative(w, u.player) {
+            use_up(mut w, u.player, u.hand)
+            give(mut w, u.player, Stack.new(old.2))
+        }
+        return SUCCESS
+    }
+    return TRY_EMPTY
+}
+
+fn pass(w: mut World, l: usize, p: Pos, _s: u32, cart: u64) {
+    let now = entity(w, cart) else return
+    if not takes_contraptions(now) { return }
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_CART_ASSEMBLER) else return
+    let i = w.bes[be].data
+    if w.contraptions.assemblers.at[i].cart == 0 { w.contraptions.assemblers.at[i].cart = cart }
+}
+
+fn as_rail(s: u32) -> u32 { return with_flag(with(default_state(blocks.CONTROLLER_RAIL), props.SHAPE, get(s, props.SHAPE)), props.BACKWARDS, on(s, props.BACKWARDS)) }
+
+fn turned(s: u32, quarters: i32) -> u32 {
+    let rail = turned_rail(as_rail(s), quarters)
+    return with_flag(with(s, props.SHAPE, get(rail, props.SHAPE)), props.BACKWARDS, on(rail, props.BACKWARDS))
+}
+
+fn mirrored(s: u32, how: i32) -> u32 { return with_flag(s, props.BACKWARDS, on(mirrored_rail(as_rail(s), how), props.BACKWARDS)) }
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    _ = set_block(mut w, u.level, u.pos, turned(u.state, 1))
+    update_neighbors(mut w, u.level, u.pos.below(), some(blocks.CART_ASSEMBLER))
+    return SUCCESS
+}
+
+// `onSneakWrenched`: only the rail stays.
+fn take_up(w: mut World, u: Use) -> i32 {
+    if u.player != 0 and not creative(w, u.player) { give(mut w, u.player, Stack.new(items.CART_ASSEMBLER)) }
+    let rail = default_state(rail_of(u.state).1)
+    var s = with(rail, props.SHAPE, get(u.state, props.SHAPE))
+    if has(s, props.BACKWARDS) { s = with_flag(s, props.BACKWARDS, on(u.state, props.BACKWARDS)) }
+    _ = set_block(mut w, u.level, u.pos, s)
+    return SUCCESS
+}
+
+fn drops(w: mut World, b: Broken) -> List<Stack> {
+    var out = List<Stack>()
+    if survives_blast(mut w, b.blast) { out.push(Stack.new(items.CART_ASSEMBLER)) }
+    if survives_blast(mut w, b.blast) { out.push(Stack.new(rail_of(b.state).2)) }
+    return out
+}
+
+fn needs(w: mut World, s: u32, _: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(rail_of(s).2) }, Need { stack: Stack.new(items.CART_ASSEMBLER) }])
+}
+
+// `CartAssemblerBlockItem.tryPlaceAssembler`: goes over a rail that's there.
+fn place_on_rail(w: mut World, u: Use) -> i32 {
+    let s = state(w, u.level, u.pos)
+    if u.player == 0 { return PASS }
+    if not has(s, props.SHAPE) or not block_in_tag(mut w, block_of(s), "rails") {
+        hint(w, u.player, translate("create.block.cart_assembler.invalid"))
+        return PASS
+    }
+    let shape = get(s, props.SHAPE)
+    if shape != props.SHAPE_EAST_WEST and shape != props.SHAPE_NORTH_SOUTH { return PASS }
+    if not may_build(w, u.player) { return FAIL }
+    for (value, block, _) in RAILS {
+        if block_of(s) != block { continue }
+        let backwards = if has(s, props.BACKWARDS) { on(s, props.BACKWARDS) } else { is_positive(from_y_rot(f64(u.yaw))) }
+        let next = with_flag(with(with(default_state(blocks.CART_ASSEMBLER), props.SHAPE, shape), props.RAIL_TYPE, value), props.BACKWARDS, backwards)
+        let wet = with_water(w, u.level, u.pos, next)
+        _ = set_block(mut w, u.level, u.pos, wet)
+        if not creative(w, u.player) { use_up(mut w, u.player, u.hand) }
+        if let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_CART_ASSEMBLER) { w.bes[be].owner = uuid(w, u.player) }
+        sound_named(w, u.level, u.pos.center(), "minecraft:block.stone.place", 4)
+        return SUCCESS
+    }
+    return PASS
+}
+
+// `CartAssemblerBlockEntity`
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.contraptions.assemblers.add(Assembler { since: COOLDOWN })
+    add_scroll(mut w, be, 0, 2)
+}
+
+fn free(w: mut World, i: usize) { w.contraptions.assemblers.give_back(i) }
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    if let why = w.contraptions.assemblers.at[w.bes[be].data].refusal { write_refusal(mut n, why) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) { w.contraptions.assemblers.at[w.bes[be].data].refusal = read_refusal(n) }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.contraptions.assemblers.at[i].since < COOLDOWN { w.contraptions.assemblers.at[i].since += 1 }
+    let cart = w.contraptions.assemblers.at[i].cart
+    w.contraptions.assemblers.at[i].cart = 0
+    if cart != 0 and w.contraptions.assemblers.at[i].since >= COOLDOWN {
+        w.contraptions.assemblers.at[i].since = 0
+        meet(mut w, be, cart)
+    }
+}
+
+// `tryAssemble`.
+fn meet(w: mut World, be: Be, cart: u64) {
+    if entity(w, cart) == none { return }
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    match action_for(w, s, cart) {
+        Action.Assemble => assemble(mut w, be, cart),
+        Action.Disassemble => take_apart(mut w, be, cart),
+        Action.Accelerate => {
+            assemble(mut w, be, cart)
+            let now = entity(w, cart) else return
+            if motion(now).length() <= 1.0 / 128.0 { return }
+            // `getMotionDirection`.
+            var d = nearest_direction(motion(now).with(Y, 0.0))
+            for side in 2..6i32 {
+                if axis_of(side) == axis_with(s) and conductor(state(w, l, p.to(side))) { d = opposite(side) }
+            }
+            set_motion(w, cart, Vec3.unit(d) * most_speed(now))
+        },
+        Action.Drive => {
+            assemble(mut w, be, cart)
+            let now = entity(w, cart) else return
+            set_motion(w, cart, Vec3.unit(drives_to(as_rail(s))) * most_speed(now))
+        },
+        Action.Brake => {
+            take_apart(mut w, be, cart)
+            let now = entity(w, cart) else return
+            let away = p.center() - feet(now)
+            set_motion(w, cart, Vec3.new(away.x / 16.0, 0.0, away.z / 16.0))
+        },
+        Action.Pass => {},
+    }
+}
+
+fn assemble(w: mut World, be: Be, cart: u64) {
+    if not riders(w, cart).is_empty() { return }
+    let who = cart_of(mut w, cart) else return
+    if through_contraption(w, who) { return }
+    let (l, p) = place_of(w, be)
+    let i = w.bes[be].data
+    let c = new_contraption(mut w, MOUNTED, l)
+    w.contraptions.all[c].cart_mode = scroll(w, be)
+    match search(mut w, c, l, p, -1) {
+        Tried.Yes => {},
+        Tried.No => {
+            free_contraption(mut w, c)
+            return
+        },
+        Tried.Refused(why) => {
+            free_contraption(mut w, c)
+            w.contraptions.assemblers.at[i].refusal = some(why)
+            send(mut w, be)
+            return
+        },
+    }
+    let stand = anchor_for(w.bes[be].state)
+    add_block(mut w, c, l, p, Captured { state: stand })
+    if block_count(w, c) == 1 {
+        free_contraption(mut w, c)
+        return
+    }
+    w.contraptions.assemblers.at[i].refusal = none
+    send(mut w, be)
+    let at = p.corner() + Vec3 { x: 0.5, y: 0.0, z: 0.5 }
+    let other = w.contraptions.all[c].cart
+    var d = heading(w.bes[be].state)
+    if other != 0 {
+        put_cart(w, cart, at)
+        if not couple(mut w, 0, l, cart, other) {
+            free_contraption(mut w, c)
+            return
+        }
+        if let there = entity(w, other) {
+            let apart = feet(there) - at
+            d = from_y_rot(atan2(apart.z, apart.x) * 180.0 / 3.141592653589793)
+        }
+    }
+    let works = breaks_blocks(w, c)
+    take_blocks(mut w, c, l, Pos.zero())
+    start_moving(mut w, c)
+    round_bounds(mut w, c, Y)
+    let m = new_mover(mut w, ORIENTED, l, c, at)
+    face(mut w, m, d)
+    if other != 0 { set_coupling(mut w, m, some(who)) }
+    if not add_to_level(mut w, m) { return }
+    _ = ride(w, w.contraptions.movers[m].entity, cart)
+    if let now = entity(w, cart) {
+        if kind(now) == entity_types.FURNACE_MINECART { write_entity(w, cart, push_tag(0.0, 0.0)) }
+    }
+    if works { award(mut w, be, "contraption_actors") }
+}
+
+fn put_cart(w: World, e: u64, at: Vec3) {
+    if let now = entity(w, e) { place_entity(w, e, at, now.yaw, now.pitch) }
+}
+
+// `disassemble`.
+fn take_apart(w: mut World, be: Be, cart: u64) {
+    let on_it = riders(w, cart)
+    if on_it.is_empty() { return }
+    let m = mover_of(w, on_it[0]) else return
+    if w.contraptions.movers[m].class != ORIENTED { return }
+    if w.contraptions.movers[m].coupling == none {
+        w.contraptions.movers[m].yaw = to_y_rot(heading(w.bes[be].state))
+        take_off(mut w, cart)
+        return
+    }
+    let (first, second) = carts_of(mut w, m) else return
+    let l = w.bes[be].level
+    let other = if first == cart { second } else { first }
+    let there = entity(w, other) else return
+    let s = state(w, l, feet(there).block())
+    if block_of(s) != blocks.CART_ASSEMBLER { return }
+    match action_for(w, s, other) {
+        Action.Disassemble | Action.Brake => {},
+        _ => return,
+    }
+    let a = cart_of(mut w, first) else return
+    let b = cart_of(mut w, second) else return
+    remove_connection(mut w, a, true)
+    if cart_named(mut w, l, b) { remove_connection(mut w, b, false) }
+    take_off(mut w, cart)
+}
+
+// `disassembleCart`.
+fn take_off(w: mut World, cart: u64) {
+    for e in riders(w, cart) {
+        if let m = mover_of(w, e) { disassemble(mut w, m) } else { _ = ride(w, e, 0) }
+    }
+    let now = entity(w, cart) else return
+    if kind(now) == entity_types.FURNACE_MINECART { write_entity(w, cart, push_tag(motion(now).x, motion(now).z)) }
+}
+
+// `MountedContraption`
+
+// `createAnchor`.
+fn anchor_for(s: u32) -> u32 { return with(default_state(blocks.MINECART_ANCHOR), props.AXIS, axis_with(s)) }
+
+fn frontier(w: mut World, _c: Con, _l: usize, p: Pos, _forced: i32, out: mut LinkedSet<Pos>) -> Tried {
+    w.same()
+    out.clear()
+    out.insert(p.above())
+    return Tried.Yes
+}
+
+// Whether another place is level with the anchor and in a row with it.
+fn in_row(w: World, c: Con, p: Pos) -> bool {
+    let a = w.contraptions.all[c].anchor
+    return a.y == p.y and (a.x == p.x or a.z == p.z)
+}
+
+// The last cart in a block that a contraption can stand on, 0 for none.
+fn cart_in(w: World, l: usize, p: Pos) -> u64 {
+    var out = 0u64
+    for e in entities_in(w, l, Aabb.block(p)) {
+        if not is_cart(kind(e)) { continue }
+        if not takes_contraptions(e) { break }
+        out = e.entity
+    }
+    return out
+}
+
+fn allowed(w: mut World, c: Con, l: usize, p: Pos, s: u32) -> bool {
+    if p != w.contraptions.all[c].anchor and block_of(s) == blocks.CART_ASSEMBLER { return in_row(w, c, p) and cart_in(w, l, p) != 0 }
+    return movement_allowed(mut w, l, p, s)
+}
+
+fn captured(w: mut World, c: Con, l: usize, p: Pos, got: mut Captured) {
+    if block_of(got.state) != blocks.CART_ASSEMBLER { return }
+    got.state = anchor_for(got.state)
+    got.data = none
+    got.update = none
+    if p == w.contraptions.all[c].anchor or w.contraptions.all[c].cart != 0 or not in_row(w, c, p) { return }
+    let cart = cart_in(w, l, p)
+    if cart == 0 { return }
+    w.contraptions.all[c].cart = cart
+    put_cart(w, cart, p.corner() + Vec3 { x: 0.5, y: 0.0, z: 0.5 })
+}
+
+fn is_anchor(w: mut World, _c: Con, _l: usize, _p: Pos, s: u32) -> bool {
+    w.same()
+    return block_of(s) == blocks.MINECART_ANCHOR
+}
+
+fn always(_w: World, _c: Con, _d: i32, _p: Pos) -> bool { return true }
+
+fn write_con(w: World, c: Con, n: mut Nbt, _client: bool) { n.put_text("RotationMode", String(MODES[usize.wrap(w.contraptions.all[c].cart_mode)])) }
+
+fn read_con(w: mut World, c: Con, n: Nbt, _client: bool) {
+    if let i = MODES.to_list().position(|name| n.text("RotationMode") == name) { w.contraptions.all[c].cart_mode = i32.wrap(i) }
+}

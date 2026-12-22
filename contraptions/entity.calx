@@ -229,7 +229,10 @@ fn keep_all(w: mut World) {
 // `NbtSpawnPacket`: null in place of what's too long to send.
 fn shown(w: mut World, _l: usize, e: u64) -> List<u8> {
     var out = Writer.new()
-    if let m = mover_of(w, e) { out.nbt(write_mover(mut w, m, true)) }
+    if let m = mover_of(w, e) {
+        out.nbt(write_mover(mut w, m, true))
+        w.contraptions.movers[m].force_angle = false
+    }
     return if out.bytes.is_empty() or out.bytes.len() > MOST_SENT { [0] } else { out.bytes }
 }
 
