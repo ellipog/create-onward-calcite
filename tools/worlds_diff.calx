@@ -238,7 +238,7 @@ impl Site for Over {
 
     fn put(mut self, x: i32, y: i32, z: i32, state: u32) { self.placed.push((x, y, z, state)) }
 
-    fn in_tag(self, block: u32, tag: String) -> bool {
+    fn in_tag(mut self, block: u32, tag: String) -> bool {
         return block == block_of(self.stone) and (tag == "minecraft:stone_ore_replaceables" or tag == "minecraft:base_stone_nether")
     }
 }
