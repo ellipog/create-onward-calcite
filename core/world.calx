@@ -22,7 +22,7 @@ import data.processing.{Processing}
 import data.recipes.{Recipes}
 import data.redstone.{Redstone}
 import data.schematics.{Schematics}
-import data.trains.{Trains}
+import data.trains.{PointH, Trains}
 import core.lerp.{Lerped}
 import std.nbt.{Tag}
 
@@ -1152,6 +1152,31 @@ pub struct Links {
     /// `CrafterUnpackingHandler.unpack` for an order with crafting information: a crafter, the stacks
     /// each slot is to get, what's in the package, whether it's only tried. True where all of it went in.
     pub unpack_crafting: (fn(mut World, Be, List<Stack>, List<Stack>, bool) -> bool)? = none
+    /// What trains do with the postboxes of a station.
+    pub postbox: PostboxClass? = none
+    /// What postboxes do with the station they're at. The area of trains fills it in.
+    pub mail: MailClass? = none
+}
+
+/// What trains ask of a `PostboxBlockEntity`. `trains.mail` has `attachPackagePort` and
+/// `removePackagePort`, and `saveOfflineBuffer` for it to call.
+pub struct PostboxClass {
+    /// Its `inventory`: level, position. None where there's no postbox.
+    pub inventory: fn(mut World, usize, Pos) -> Inv?
+    /// `sendMode` of its inventory, and with false `receiveMode`.
+    pub taking: fn(mut World, usize, Pos, bool)
+    /// `spawnParticles`.
+    pub sparkle: fn(mut World, usize, Pos)
+}
+
+/// What a postbox asks of a `GlobalStation`, each with where the postbox is.
+pub struct MailClass {
+    /// `StationBlockEntity.attachPackagePort`: its address, its inventory.
+    pub attach: fn(mut World, PointH, Pos, String, Inv)
+    /// `StationBlockEntity.removePackagePort`.
+    pub remove: fn(mut World, PointH, Pos)
+    /// `GlobalPackagePort.saveOfflineBuffer`: its inventory.
+    pub save: fn(mut World, PointH, Pos, Inv)
 }
 
 /// What links and displays ask of a factory gauge, a `ServerFactoryPanelBehaviour`: each is given the

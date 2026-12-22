@@ -1,0 +1,277 @@
+/// What a chain conveyor knows of its chains and the packages on them, `ChainConveyorBlockEntity`, and which way packages
+/// go from it, `ChainConveyorRoutingTable`. `packages.conveyor` has its tick and its block.
+module packages.chains
+
+import core.address.{address_of, match_address}
+import core.level.{alive, be_of, notify, send}
+import core.pos.{Pos, Vec3, Y}
+import core.entity.{pop, spawn_item}
+import core.types.{Be, Stack}
+import core.world.{World}
+import data.packages.{ChainPort, ChainStats, Conveyor, Hung, Route}
+import gen.ids
+import gen.vanilla_items
+import kinetics.network.{detach, speed}
+import packages.parcels.{put_box}
+import std.math
+
+/// `ENTRY_TIMEOUT` and `PORT_ENTRY_TIMEOUT`.
+const ROUTE_TICKS: i32 = 100
+const PORT_TICKS: i32 = 20
+
+/// How far beside the way to another wheel a chain leaves this one, in degrees.
+pub const OFF_BRANCH: f32 = 35.0
+
+pub const DEGREES: f32 = 57.29578
+
+/// The chain conveyor at a position.
+pub fn conveyor_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_CHAIN_CONVEYOR) }
+
+/// `wrapAngle`.
+pub fn wrapped(angle: f32) -> f32 {
+    let a = angle % 360.0
+    return if a < 0.0 { a + 360.0 } else { a }
+}
+
+/// `getChainCost`.
+pub fn chain_cost(connection: Pos) -> i32 { return i32.saturate((connection.corner().length() / 2.5 + 0.5).floor()).max(1) }
+
+/// `new ChainConveyorPackage`.
+pub fn hang(w: mut World, at: f32, box: Stack) -> Hung {
+    w.packages.hung = i32.wrap(i64(w.packages.hung) + 1)
+    return Hung { at: at, box: box, id: w.packages.hung }
+}
+
+// Where packages are
+
+/// `prepareStats`.
+pub fn prepare(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let turning = speed(w, be)
+    if turning != 0.0 and w.packages.conveyors.at[i].reversed != (turning < 0.0) {
+        w.packages.conveyors.at[i].reversed = turning < 0.0
+        w.packages.conveyors.at[i].stats = none
+    }
+    if w.packages.conveyors.at[i].stats != none { return }
+    var all = LinkedMap<Pos, ChainStats>()
+    for c in w.packages.conveyors.at[i].connections { all.insert(c, stats_of(w.bes[be].pos, c, turning < 0.0)) }
+    w.packages.conveyors.at[i].stats = some(all)
+}
+
+/// The `ConnectionStats` of a connection, none for one that isn't there.
+pub fn stats(w: mut World, be: Be, connection: Pos) -> ChainStats? {
+    prepare(mut w, be)
+    let all = w.packages.conveyors.at[w.bes[be].data].stats else return none
+    return all.get(connection)
+}
+
+// `calculateConnectionStats`.
+fn stats_of(p: Pos, connection: Pos, backwards: bool) -> ChainStats {
+    let way: f32 = if backwards { -1.0 } else { 1.0 }
+    let toward = DEGREES * f32.nearest(math.atan2(f64(connection.x), f64(connection.z)))
+    let angle = wrapped(toward - OFF_BRANCH * way)
+    let facing = wrapped(angle + 180.0 + 2.0 * OFF_BRANCH * way)
+    let start = on_rim(p, 1.25, angle)
+    let end = on_rim(p.plus(connection), 1.25, facing)
+    return ChainStats { angle: angle, length: f32.nearest(start.distance(end)), start: start, end: end }
+}
+
+fn on_rim(p: Pos, radius: f64, angle: f32) -> Vec3 {
+    return p.corner() + Vec3 { x: 0.5, y: 0.375, z: 0.5 } + Vec3 { x: 0.0, y: 0.0, z: radius }.rotated(f64(angle), Y)
+}
+
+/// `getPackagePosition`: along a connection, or on the wheel itself. None for a connection that isn't there.
+pub fn package_place(w: mut World, be: Be, at: f32, connection: Pos?) -> Vec3? {
+    let c = connection else return some(on_rim(w.bes[be].pos, 0.875, at))
+    let s = stats(mut w, be, c) else return none
+    return some(s.start + (s.end - s.start).normalized() * f64(s.length.min(at)))
+}
+
+/// `forPointsAlongChains`: where things go that are spread along both chains of a connection.
+pub fn along_chains(w: mut World, be: Be, connection: Pos, many: i32) -> List<Vec3>? {
+    let s = stats(mut w, be, connection) else return none
+    let way = s.end - s.start
+    let origin = w.bes[be].pos.center()
+    let normal = way.cross(Vec3 { x: 0.0, y: 1.0, z: 0.0 }).normalized()
+    let offset = s.start - origin
+    let other = origin + offset + normal * (-2.0 * normal.dot(offset))
+    var out = List<Vec3>()
+    for (from, steps) in [(s.start, many / 2 + many % 2), (other, many / 2)] {
+        for i in 0..steps { out.push(from + way * ((0.5 + f64(i)) / f64(steps))) }
+    }
+    return some(out)
+}
+
+// What may go on
+
+/// `canAcceptMorePackages`. It counts the connections packages are on, not those packages.
+pub fn has_room(w: World, be: Be) -> bool {
+    let i = w.bes[be].data
+    return i64.wrap(w.packages.conveyors.at[i].looping.len() + w.packages.conveyors.at[i].travelling.len()) < i64(w.config.chain_conveyor_capacity)
+}
+
+/// `canAcceptMorePackagesFromOtherConveyor`.
+pub fn has_room_on_wheel(w: World, be: Be) -> bool { return i64.wrap(w.packages.conveyors.at[w.bes[be].data].looping.len()) < i64(w.config.chain_conveyor_capacity) }
+
+/// `canAcceptPackagesFor`: on the wheel, or on the way to another.
+pub fn has_room_for(w: World, be: Be, connection: Pos?) -> bool {
+    let c = connection else return has_room(w, be)
+    let other = conveyor_at(w, w.bes[be].level, w.bes[be].pos.plus(c)) else return false
+    return has_room(w, other)
+}
+
+/// `addTravellingPackage`.
+pub fn add_travelling(w: mut World, be: Be, h: Hung, connection: Pos) -> bool {
+    let i = w.bes[be].data
+    if not w.packages.conveyors.at[i].connections.contains(connection) { return false }
+    if let all = mut w.packages.conveyors.at[i].travelling.find(connection) {
+        all.push(h)
+    } else {
+        w.packages.conveyors.at[i].travelling.insert(connection, [h])
+    }
+    notify(mut w, be)
+    return true
+}
+
+/// `addLoopingPackage`.
+pub fn add_looping(w: mut World, be: Be, h: Hung) {
+    w.packages.conveyors.at[w.bes[be].data].looping.push(h)
+    notify(mut w, be)
+}
+
+// Connections
+
+/// `addConnectionTo` another at a position in the level.
+pub fn connect(w: mut World, be: Be, to: Pos) -> bool {
+    let i = w.bes[be].data
+    let c = to.minus(w.bes[be].pos)
+    let is_new = not w.packages.conveyors.at[i].connections.contains(c)
+    if is_new {
+        prepare(mut w, be)
+        w.packages.conveyors.at[i].connections.insert(c)
+        notify(mut w, be)
+        let s = stats_of(w.bes[be].pos, c, speed(w, be) < 0.0)
+        if let all = mut w.packages.conveyors.at[i].stats { all.insert(c, s) }
+    }
+    detach(mut w, be)
+    if alive(w, be) { w.bes[be].kin.update_speed = true }
+    return is_new
+}
+
+/// `removeConnectionTo`: what's on it falls.
+pub fn disconnect(w: mut World, be: Be, to: Pos) -> bool {
+    let i = w.bes[be].data
+    let c = to.minus(w.bes[be].pos)
+    if not w.packages.conveyors.at[i].connections.contains(c) { return false }
+    detach(mut w, be)
+    if not alive(w, be) { return true }
+    let fallen: List<Hung> = w.packages.conveyors.at[i].travelling.remove(c) ?? []
+    for h in fallen { drop_hung(mut w, be, h, some(c)) }
+    w.packages.conveyors.at[i].connections.remove(c)
+    if let all = mut w.packages.conveyors.at[i].stats { _ = all.remove(c) }
+    notify(mut w, be)
+    w.bes[be].kin.update_speed = true
+    return true
+}
+
+/// `drop`.
+pub fn drop_hung(w: mut World, be: Be, h: Hung, connection: Pos?) {
+    let at = package_place(mut w, be, h.at, connection) else return
+    let l = w.bes[be].level
+    _ = put_box(mut w, l, at - Vec3 { x: 0.0, y: 0.5, z: 0.0 }, h.box)
+}
+
+/// `chainDestroyed`: a connection goes, maybe with its chains falling, and maybe with clients shown that.
+pub fn chain_gone(w: mut World, be: Be, connection: Pos, drops: bool, shown: bool) {
+    if shown {
+        w.packages.conveyors.at[w.bes[be].data].gone = some(connection)
+        send(mut w, be)
+    }
+    if not drops { return }
+    var n = chain_cost(connection)
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    if let all = along_chains(mut w, be, connection, n) {
+        for at in all {
+            let going = Vec3 { x: w.random_f64() * 0.2 - 0.1, y: 0.2, z: w.random_f64() * 0.2 - 0.1 }
+            _ = spawn_item(w, l, at, Stack.new(vanilla_items.IRON_CHAIN), going, 0)
+        }
+        return
+    }
+    while n > 0 {
+        pop(mut w, l, p, Stack.new(vanilla_items.IRON_CHAIN).of_count(n.min(64)))
+        n -= 64
+    }
+}
+
+// Which way packages go
+
+/// `ChainConveyorRoutingTable.tick`.
+pub fn age_routes(c: mut Conveyor) {
+    c.updated += 1
+    if c.routes.is_empty() { return }
+    for r in mut c.routes { r.timeout -= 1 }
+    let before = c.routes.len()
+    c.routes = c.routes.filter(|r| r.timeout > 0)
+    if c.routes.len() != before { c.changed = true }
+}
+
+/// `shouldAdvertise`.
+pub fn should_advertise(c: Conveyor) -> bool { return c.changed or c.updated > ROUTE_TICKS - 20 }
+
+/// `advertiseTo`: the one at the other end of a connection learns what's reached through this one.
+pub fn advertise(w: mut World, be: Be, connection: Pos, other: Be) {
+    let back = connection.times(-1)
+    let to = w.bes[other].data
+    for r in w.packages.conveyors.at[w.bes[be].data].routes.copy() {
+        if r.last or r.next != connection {
+            insert_route(mut w.packages.conveyors.at[to], Route { port: r.port.copy(), distance: r.distance + 1, next: back, timeout: ROUTE_TICKS, last: false })
+        }
+    }
+    w.packages.conveyors.at[to].routes = w.packages.conveyors.at[to].routes.filter(|r| r.timeout >= ROUTE_TICKS or r.last or r.next != back)
+}
+
+/// `receivePortInfo`: a port here takes packages for an address, from a connection or with none from the wheel.
+pub fn port_here(c: mut Conveyor, filter: String, connection: Pos?) {
+    insert_route(mut c, Route { port: filter.copy(), distance: if filter == "*" { 1000 } else { 0 }, next: connection ?? Pos.zero(), timeout: PORT_TICKS, last: true })
+}
+
+fn insert_route(c: mut Conveyor, r: own Route) {
+    var place_at = 0usize
+    for i in 0..c.routes.len() {
+        if c.routes[i].distance > r.distance { break }
+        if c.routes[i].port == r.port {
+            // One that's known is only kept alive by the same way there; another way waits till it's forgotten.
+            if c.routes[i].distance == r.distance and c.routes[i].next == r.next { c.routes[i].timeout = ROUTE_TICKS }
+            return
+        }
+        place_at = i + 1
+    }
+    c.routes.insert(place_at, r)
+    c.changed = true
+}
+
+/// `getExitFor`: the connection a package leaves by, nothing where no port takes it.
+pub fn exit_for(w: mut World, be: Be, box: Stack) -> Pos {
+    let i = w.bes[be].data
+    if w.packages.conveyors.at[i].routes.is_empty() { return Pos.zero() }
+    let address = address_of(w, box)
+    for k in 0..w.packages.conveyors.at[i].routes.len() {
+        let port = w.packages.conveyors.at[i].routes[k].port.copy()
+        if match_address(mut w, address, port) { return w.packages.conveyors.at[i].routes[k].next }
+    }
+    return Pos.zero()
+}
+
+/// Puts a port in `loopPorts` or `travelPorts`, by where it is from the conveyor.
+pub fn add_port(c: mut Conveyor, at: Pos, port: own ChainPort) {
+    if port.connection == none { c.loop_ports.insert(at, port) } else { c.travel_ports.insert(at, port) }
+}
+
+/// Forgets a port, and that packages for its address end here.
+pub fn remove_port(c: mut Conveyor, at: Pos, filter: String?) {
+    _ = c.loop_ports.remove(at)
+    _ = c.travel_ports.remove(at)
+    let gone = filter else return
+    c.routes = c.routes.filter(|r| not r.last or r.port != gone)
+    c.changed = true
+}
