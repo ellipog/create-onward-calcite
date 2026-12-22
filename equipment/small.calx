@@ -4,8 +4,9 @@ module equipment.small
 import core.effects.{grown_tree}
 import core.level.{break_block, set_block, state}
 import core.player.{add, creative, held, hold, use_up}
+import core.pos.{Pos}
 import core.stack.{block_in_tag}
-import core.state.{block_of, conductor, hardness, no_collision, on}
+import core.state.{block_of, conductor, hardness, has, no_collision, on, with}
 import core.types.{Stack}
 import core.world.{ItemClass, PASS, SUCCESS, Use, Using, World}
 import gen.items
@@ -36,7 +37,15 @@ fn bottle(w: mut World) {
 fn fertilize(w: mut World, u: Use) -> i32 {
     let block = block_of(u.state)
     if not block_in_tag(mut w, block, "minecraft:saplings") or on(u.state, props.HANGING) { return PASS }
-    let tree = grown_tree(w, u.level, u.pos) else return PASS
+    var tree = grown_tree(w, u.level, u.pos) else return PASS
+    // Those of its kind around it that aren't in the tree are left about to grow, as all are where none does.
+    for x in -1..2 {
+        for z in -1..2 {
+            let by = Pos { x: x, y: 0, z: z }
+            let there = state(w, u.level, u.pos.plus(by))
+            if block_of(there) == block and not tree.any(|t| t.0 == by) { tree.push((by, if has(there, props.STAGE) { with(there, props.STAGE, 1) } else { there })) }
+        }
+    }
     for (by, new) in tree {
         let p = u.pos.plus(by)
         let old = state(w, u.level, p)
