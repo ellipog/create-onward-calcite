@@ -1,0 +1,407 @@
+/// The mechanical saw: cuts what lies on it, and breaks trees and plants in front of it.
+module processing.saw
+
+import core.assist.{place_offer}
+import core.awards.{award}
+import core.breaking.{is_breakable}
+import core.entity.{block_pos, entity, spawn_item}
+import core.inventory.{insert_between, new_inv}
+import core.level.{be_of, notify, place_of, send, update_comparators}
+import core.nbt.{Nbt}
+import core.player.{give, may_build, spectator}
+import core.pos.{DOWN, EAST, NORTH, Pos, SOUTH, UP, Vec3, WEST, X, Y, axis_of, is_horizontal, opposite}
+import core.recipes.{RECIPE_CUTTING, RECIPE_STONECUTTING, apply_recipe, assemble, candidates, recipe_takes}
+import core.stack.{component, load_tag, remainder, save_tag}
+import core.state.{cycled, default_state, get, on, with, with_flag}
+import core.transported.{belt_insert_stack, is_package, takes_from, to_belt_funnel}
+import core.types.{Be, EMPTY, Stack}
+import core.values.{add_filter, filter_item, passes}
+import core.world.{BeltInputClass, BlockClass, Filter, Inv, InvKind, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.processing.{Breaker, Saw, Work}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{axis_across, axis_faced, facing_axis_side, facing_axis_state, heading, mirror as plain_mirror, plain_wrenched_state, shaft_across, turn as plain_turn}
+import kinetics.network.{speed}
+import processing.breaking.{break_away, break_on, new_breaker_id, read_breaker, stop_breaking, write_breaker}
+import processing.common.{belt_input_at, cut, cut_inside, drop_all, holds_nothing, is_item, landed, load_work, multiplied, owner, save_work, take_landed}
+import processing.drill.{free_side, shaft_behind}
+import processing.trees.{fell, find_tree, is_sawable}
+import std.nbt.{Tag}
+
+const SLOTS: usize = 32
+const INV: u32 = 53
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.MECHANICAL_SAW)] = BlockClass {
+        placement: some(place),
+        wrenchable: true,
+        rotated: some(wrenched),
+        axis: some(axis),
+        shaft: some(shaft),
+        turned: some(turn),
+        mirrored: some(mirror),
+        impact: 4.0,
+        use_item: some(use_item),
+        inside: some(inside),
+        land: some(land),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_SAW)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        before: some(before),
+        tick: some(tick),
+        lazy_tick: some(lazy_tick),
+        speed_changed: some(speed_changed),
+        destroyed: some(destroyed),
+        closed: some(closed),
+        write: some(write),
+        read: some(read),
+        items: some(items_of),
+        belt_input: some(BeltInputClass { funnels: some(can_process) }),
+    }
+    w.inv_kinds[usize(INV)] = InvKind { may_put: some(may_put), may_take: some(may_take), changed: some(touched) }
+}
+
+// SawBlock
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let d = facing_axis_side(u)
+    let s = facing_axis_state(w, u, default_state(blocks.MECHANICAL_SAW), d, axis_of(heading(u)) == X)
+    return with_flag(s, props.FLIPPED, axis_of(d) == Y and heading(u) & 1 == 1)
+}
+
+fn wrenched(s: u32, side: i32) -> u32 {
+    let next = plain_wrenched_state(s, side)
+    if axis_of(get(next, props.FACING)) != Y or axis_of(side) != Y { return next }
+    return if on(s, props.AXIS_ALONG_FIRST) { next } else { cycled(next, props.FLIPPED) }
+}
+
+/// `rotate`.
+fn turn(s: u32, quarters: i32) -> u32 {
+    let next = plain_turn(s, quarters)
+    if axis_of(get(s, props.FACING)) != Y { return next }
+    let n = quarters & 3
+    if n == 2 or (n & 1 == 1 and (n == 1) != on(s, props.AXIS_ALONG_FIRST)) { return cycled(next, props.FLIPPED) }
+    return next
+}
+
+fn mirror(s: u32, how: i32) -> u32 {
+    let next = plain_mirror(s, how)
+    if axis_of(get(s, props.FACING)) != Y or how != (if on(s, props.AXIS_ALONG_FIRST) { 2 } else { 1 }) { return next }
+    return cycled(next, props.FLIPPED)
+}
+
+fn axis(s: u32) -> i32 { return if is_horizontal(get(s, props.FACING)) { axis_faced(s) } else { axis_across(s) } }
+
+fn shaft(w: World, l: usize, p: Pos, s: u32, d: i32) -> bool { return if is_horizontal(get(s, props.FACING)) { shaft_behind(w, l, p, s, d) } else { shaft_across(w, l, p, s, d) } }
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    if not u.stack.is_empty() and u.stack.item == items.MECHANICAL_SAW and not u.sneaking and may_build(w, u.player) {
+        if let next = free_side(w, u) {
+            var s = default_state(blocks.MECHANICAL_SAW)
+            for prop in [props.FACING, props.AXIS_ALONG_FIRST, props.FLIPPED] { s = with(s, prop, get(u.state, prop)) }
+            if place_offer(mut w, u, some((next, s))) == SUCCESS { return SUCCESS }
+        }
+    }
+    if spectator(w, u.player) or not u.stack.is_empty() or get(u.state, props.FACING) != UP { return TRY_EMPTY }
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_SAW) else return TRY_EMPTY
+    let at = w.bes[be].data
+    for s in w.invs.at[w.processing.saws.at[at].inv].slots.copy() { give(mut w, u.player, s) }
+    empty(mut w, at)
+    notify(mut w, be)
+    return SUCCESS
+}
+
+fn inside(w: mut World, l: usize, p: Pos, _s: u32, e: u64) {
+    w.processing.hears_inside = true
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_SAW) { cut(w, be, e, "create:mechanical_saw") }
+}
+
+/// `onEntityMovement`.
+fn land(w: mut World, l: usize, _p: Pos, _s: u32, e: u64) {
+    w.processing.hears_landing = true
+    let now = entity(w, e) else return
+    let be = be_of(w, l, block_pos(now), ids.BLOCK_ENTITY_SAW) else return
+    if is_item(w, e) and speed(w, be) != 0.0 { insert_item(mut w, be, e) }
+}
+
+// SawBlockEntity
+
+fn create(w: mut World, be: Be) {
+    let id = new_breaker_id(mut w)
+    let most = if w.config.bulk_cutting { 99 } else { 1 }
+    let inv = new_inv(mut w, SLOTS, INV, some(be), most)
+    w.bes[be].data = w.processing.saws.add(Saw { inv: inv, work: Work { left: -1.0 }, breaker: Breaker { id: id } })
+    add_filter(mut w, be, Filter { for_recipes: true })
+}
+
+fn free(w: mut World, at: usize) {
+    w.invs.give_back(w.processing.saws.at[at].inv)
+    w.processing.saws.give_back(at)
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let inv = w.processing.saws.at[w.bes[be].data].inv
+    drop_all(mut w, be, inv)
+}
+
+fn closed(w: mut World, be: Be) {
+    w.same()
+    stop_breaking(w, be, w.processing.saws.at[w.bes[be].data].breaker)
+}
+
+// From below nothing goes in, and nothing ever comes out.
+fn items_of(w: mut World, be: Be, side: i32) -> Inv {
+    w.same()
+    return if side == DOWN { Inv.Nothing } else { Inv.Own(w.processing.saws.at[w.bes[be].data].inv) }
+}
+
+fn may_put(w: mut World, inv: Inv, slot: usize, _s: Stack) -> bool {
+    w.same()
+    let be = owner(w, inv) else return false
+    let at = w.bes[be].data
+    if w.processing.saws.at[at].open { return slot != 0 }
+    return slot == 0 and holds_nothing(w, w.processing.saws.at[at].inv)
+}
+
+fn may_take(w: mut World, _inv: Inv, _slot: usize, _s: Stack) -> bool {
+    w.same()
+    return false
+}
+
+fn touched(w: mut World, inv: Inv) {
+    let be = owner(w, inv) else return
+    if not w.processing.saws.at[w.bes[be].data].open { start(mut w, be) }
+}
+
+/// `ProcessingInventory.clearContent`.
+fn empty(w: mut World, at: usize) {
+    let inv = w.processing.saws.at[at].inv
+    for i in 0..SLOTS { w.invs.at[inv].slots[i] = EMPTY }
+    w.processing.saws.at[at].work = Work {}
+}
+
+/// `canProcess`: whether it lies with its blade up.
+fn can_process(w: World, be: Be) -> bool { return get(w.bes[be].state, props.FACING) == UP }
+
+fn speed_changed(w: mut World, be: Be, _: f32) {
+    let at = w.bes[be].data
+    if w.processing.saws.at[at].breaker.progress == -1 { w.processing.saws.at[at].breaker.next = 1 }
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if w.processing.saws.at[at].breaker.next == -1 { w.processing.saws.at[at].breaker.next = 1 }
+}
+
+// Clients have been told what it cut.
+fn before(w: mut World, be: Be) { if not w.processing.saws.at[w.bes[be].data].event.is_empty() { w.processing.saws.at[w.bes[be].data].event = EMPTY } }
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let facing = get(w.bes[be].state, props.FACING)
+    cut_inside(w, be, "create:mechanical_saw")
+    if is_horizontal(facing) {
+        var was = w.processing.saws.at[at].breaker
+        if was.next < 0 { was.next = 1 }
+        let front = w.bes[be].pos.to(facing)
+        let now = break_on(mut w, be, was, front, breaks, broken)
+        if w.bes.contains(be) { w.processing.saws.at[at].breaker = now }
+        return
+    }
+    let turning = speed(w, be)
+    if facing != UP or turning == 0.0 { return }
+    for e in landed(w, be) { insert_item(mut w, be, e) }
+    let inv = w.processing.saws.at[at].inv
+    let k = w.processing.saws.at[at].work
+    if k.left == -1.0 {
+        if not holds_nothing(w, inv) and not k.applied { start(mut w, be) }
+        return
+    }
+    let left = k.left - (turning.abs() / 24.0).max(1.0).min(128.0)
+    w.processing.saws.at[at].work.left = left
+    if left < 5.0 and not k.applied {
+        w.processing.saws.at[at].event = w.invs.at[inv].slots[0]
+        apply(mut w, be)
+        w.processing.saws.at[at].work = Work { left: 20.0, time: 20.0, applied: true }
+        send(mut w, be)
+        return
+    }
+    if left > 0.0 { return }
+    w.processing.saws.at[at].work.left = 0.0
+    pass_on(mut w, be, turning)
+}
+
+/// `getItemMovementVec`, as the side it goes to.
+fn way_out(s: u32, turning: f32) -> i32 {
+    let forward = turning >= 0.0
+    if on(s, props.AXIS_ALONG_FIRST) { return if forward { NORTH } else { SOUTH } }
+    return if forward { EAST } else { WEST }
+}
+
+// Brings what it holds to a belt funnel, a belt or the like, or throws it out.
+fn pass_on(w: mut World, be: Be, turning: f32) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    let inv = w.processing.saws.at[at].inv
+    let d = way_out(w.bes[be].state, turning)
+    for i in 0..SLOTS {
+        let s = w.invs.at[inv].slots[i]
+        if s.is_empty() { continue }
+        if let left = to_belt_funnel(mut w, be, s, opposite(d), false) {
+            if left.count != s.count {
+                w.invs.at[inv].slots[i] = left
+                notify(mut w, be)
+                return
+            }
+            if not left.is_empty() { return }
+        }
+    }
+    if let next = belt_input_at(w, l, p.to(d)) {
+        if not takes_from(w, next, d) { return }
+        var moved = false
+        for i in 0..SLOTS {
+            let s = w.invs.at[inv].slots[i]
+            if s.is_empty() { continue }
+            let left = belt_insert_stack(mut w, next, s, d, false)
+            if left.count == s.count { continue }
+            w.invs.at[inv].slots[i] = left
+            moved = true
+        }
+        if moved { notify(mut w, be) }
+        return
+    }
+    let out = p.center() + Vec3.unit(d) * 0.5 + Vec3 { x: 0.0, y: 0.5, z: 0.0 }
+    let going = Vec3.unit(d) * 0.0625 + Vec3 { x: 0.0, y: 0.125, z: 0.0 }
+    for s in w.invs.at[inv].slots.copy() { if not s.is_empty() { _ = spawn_item(w, l, out, s, going, 0) } }
+    empty(mut w, at)
+    update_comparators(mut w, l, p)
+    w.processing.saws.at[at].work.left = -1.0
+    send(mut w, be)
+}
+
+/// `insertItem`.
+fn insert_item(w: mut World, be: Be, e: u64) {
+    let at = w.bes[be].data
+    if not can_process(w, be) or not holds_nothing(w, w.processing.saws.at[at].inv) { return }
+    empty(mut w, at)
+    let inv = Inv.Own(w.processing.saws.at[at].inv)
+    take_landed(mut w, e, inv)
+}
+
+/// `start`: works out how long what's in it takes.
+fn start(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let s = w.invs.at[w.processing.saws.at[at].inv].slots[0]
+    if not can_process(w, be) or holds_nothing(w, w.processing.saws.at[at].inv) { return }
+    var time = 10.0f32
+    if let (r, _) = recipe_now(mut w, be, s, true) {
+        let each = if w.recipes.all[r].kind == RECIPE_CUTTING { w.recipes.all[r].time } else { 50 }
+        time = f32.nearest(each * (s.count / 5).max(1))
+    }
+    w.processing.saws.at[at].work = Work { left: time, time: time, applied: false }
+    send(mut w, be)
+}
+
+/// `updateRecipe`: the recipe for a stack, and what it makes if that's known already. Without a
+/// filter it goes through all of those that take it, the next one with `plus`.
+fn recipe_now(w: mut World, be: Be, s: Stack, plus: bool) -> (usize, Stack)? {
+    if s.is_empty() { return none }
+    let at = w.bes[be].data
+    let kinds: List<u32> = if w.config.allow_stonecutting_on_saw { [RECIPE_CUTTING, RECIPE_STONECUTTING] } else { [RECIPE_CUTTING] }
+    let all = candidates(w, kinds, [s.item], []).filter(|r| w.recipes.all[r].automated and recipe_takes(w, r, 0, s))
+    if filter_item(w, be).is_empty() {
+        let index = w.processing.saws.at[at].index
+        if index < i32.wrap(all.len()) {
+            if plus { w.processing.saws.at[at].index += 1 }
+            return some((all[usize.wrap(index)], EMPTY))
+        }
+    } else {
+        for r in all {
+            if w.recipes.all[r].kind == RECIPE_CUTTING {
+                let first = w.recipes.all[r].results[0].stack
+                if passes(mut w, be, first) { return some((r, EMPTY)) }
+            } else {
+                let made = assemble(mut w, r, s)
+                if made.is_empty() { continue }
+                let one = made[0]
+                if passes(mut w, be, one) { return some((r, one)) }
+            }
+        }
+    }
+    w.processing.saws.at[at].index = 0
+    return if filter_item(w, be).is_empty() and not all.is_empty() { some((all[0], EMPTY)) } else { none }
+}
+
+/// `applyRecipe`.
+fn apply(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let inv = w.processing.saws.at[at].inv
+    let s = w.invs.at[inv].slots[0]
+    if s.is_empty() { return }
+    if is_package(s.item) {
+        empty(mut w, at)
+        w.processing.saws.at[at].open = true
+        w.invs.at[inv].limit = 99
+        for one in contents(mut w, s) { _ = insert_between(mut w, Inv.Own(inv), one, 1, SLOTS) }
+        w.invs.at[inv].limit = if w.config.bulk_cutting { 99 } else { 1 }
+        w.processing.saws.at[at].open = false
+        return
+    }
+    let (r, known) = recipe_now(mut w, be, s, false) else return
+    var made = List<Stack>()
+    if w.recipes.all[r].kind == RECIPE_CUTTING { made = apply_recipe(mut w, s.count, r, [s]) } else {
+        let one = if known.is_empty() { assemble(mut w, r, s) } else { [known] }
+        var all = one.copy()
+        all.push(remainder(s))
+        made = multiplied(w, all, s.count)
+    }
+    empty(mut w, at)
+    for i in 0..made.len().min(SLOTS - 1) { w.invs.at[inv].slots[i + 1] = made[i] }
+    award(mut w, be, "saw_processing")
+}
+
+// `PACKAGE_CONTENTS` of a package.
+fn contents(w: mut World, s: Stack) -> List<Stack> {
+    let t = component(w, s, "create:package_contents") else return []
+    let list = if let Tag.List(v) = t { v.copy() } else { List<Tag>() }
+    var out = List<Stack>()
+    for one in list {
+        let n = Nbt.of(one.copy())
+        if let item = n.get("item") { out.push(load_tag(mut w, item)) }
+    }
+    return out
+}
+
+/// `canBreak`.
+fn breaks(w: mut World, s: u32) -> bool { return is_breakable(mut w, s) and is_sawable(mut w, s) }
+
+/// `onBlockBroken`: the block, and the tree or the plant that stood on it.
+fn broken(w: mut World, be: Be, at: Pos, s: u32) {
+    break_away(mut w, be, at)
+    let (l, p) = place_of(w, be)
+    let tree = find_tree(mut w, l, at, s)
+    let away = at.minus(p).corner()
+    for (from, one) in fell(mut w, l, tree) { _ = spawn_item(w, l, from.center(), one, away * (from.distance_squared(at).sqrt() / 20.0), 0) }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let at = w.bes[be].data
+    save_work(w, w.processing.saws.at[at].inv, w.processing.saws.at[at].work, mut n)
+    n.put_i32("RecipeIndex", w.processing.saws.at[at].index)
+    write_breaker(w.processing.saws.at[at].breaker, mut n)
+    if client and not w.processing.saws.at[at].event.is_empty() { n.put("PlayEvent", save_tag(w, w.processing.saws.at[at].event)) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    let inv = w.processing.saws.at[at].inv
+    w.processing.saws.at[at].work = load_work(mut w, inv, n)
+    w.processing.saws.at[at].index = n.i32("RecipeIndex")
+    read_breaker(mut w.processing.saws.at[at].breaker, n)
+}

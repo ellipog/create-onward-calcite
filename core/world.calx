@@ -851,6 +851,10 @@ pub struct Links {
     pub empty_into: (fn(mut World, u64, i32, Stack, Be) -> bool)? = none
     pub fill_from: (fn(mut World, u64, i32, Stack, Be) -> bool)? = none
     pub can_fill: (fn(mut World, Stack) -> bool)? = none
+    /// Of a chute at a position: whether it blows items up, `getItemMotion() > 0`, and `setItem` where
+    /// it's empty.
+    pub chute_lifts: (fn(World, usize, Pos) -> bool)? = none
+    pub chute_give: fn(mut World, usize, Pos, Stack)? = none
     /// `StockTickerInteractionHandler.interactWithLogisticsManagerAt`: player, level, position.
     pub open_stock_ticker: fn(mut World, u64, usize, Pos)? = none
     /// `PackageEntity.getBox` of an entity, `EMPTY` for one that isn't a package.

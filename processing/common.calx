@@ -2,16 +2,18 @@
 module processing.common
 
 import calcite.{REGISTRY_ENTITY_TYPE}
-import core.entity.{ITEMS, ON_GROUND, block_pos, entities_in, entity, is, item_of, remove, scatter_all, set_item}
+import core.entity.{ITEMS, ON_GROUND, block_pos, bounds, entities_in, entity, hurt, is, item_of, remove, scatter_all, set_item}
 import core.inventory.{insert, load_slots}
-import core.level.{be_of, place_of}
+import core.level.{be_at, be_of, place_of}
 import core.nbt.{Nbt}
-import core.pos.{Aabb, Vec3}
+import core.pos.{Aabb, Pos, Vec3}
 import core.recipes.{recipe_for, recipe_takes}
-import core.stack.{save_tag, tagged}
+import core.stack.{max_count, save_tag, tagged}
+import core.transported.{takes_belts}
 import core.types.{Be, Stack}
 import core.world.{Inv, World}
 import data.processing.{Work}
+import kinetics.network.{speed}
 import std.nbt.{Tag}
 
 /// `BlockEntityRecipe`: the recipe used last where it still takes the stack, else the first that does.
@@ -95,4 +97,47 @@ pub fn type_in_tag(w: mut World, id: String, tag: str) -> bool {
         err(_) => return false,
     }
     return tagged(mut w, "minecraft:entity_type", tag, u32.wrap(e.raw))
+}
+
+/// `DirectBeltInputBehaviour` at a position.
+pub fn belt_input_at(w: World, l: usize, p: Pos) -> Be? {
+    let be = be_at(w, l, p) else return none
+    return if takes_belts(w, be) { some(be) } else { none }
+}
+
+/// `multipliedOutput`: so many times each stack, in whole stacks and what's left.
+pub fn multiplied(w: World, all: List<Stack>, count: i32) -> List<Stack> {
+    var out = List<Stack>()
+    for s in all {
+        if s.is_empty() { continue }
+        let most = max_count(w, s)
+        var left = count * s.count
+        while left > 0 {
+            out.push(s.of_count(left.min(most)))
+            left -= most
+        }
+    }
+    return out
+}
+
+/// `DrillBlock.getDamage`: how much touching a saw or a drill hurts at a speed.
+pub fn bite(turning: f32) -> f32 {
+    let n = turning.abs()
+    return ((n / 16.0).min(2.0) + (n / 32.0).min(4.0) + (n / 64.0).min(4.0)).max(1.0).min(10.0)
+}
+
+/// Hurts an entity in a saw or a drill.
+pub fn cut(w: World, be: Be, e: u64, damage: String) {
+    let now = entity(w, e) else return
+    let (_, p) = place_of(w, be)
+    let turning = speed(w, be)
+    if turning == 0.0 or is_item(w, e) or not bounds(now).intersects(Aabb.block(p).grown(f64(-0.1f32))) { return }
+    _ = hurt(w, e, damage, bite(turning))
+}
+
+/// The same for everyone in it, for a server that doesn't tell of them.
+pub fn cut_inside(w: World, be: Be, damage: String) {
+    if w.processing.hears_inside or speed(w, be) == 0.0 { return }
+    let (l, p) = place_of(w, be)
+    for e in entities_in(w, l, Aabb.block(p).grown(f64(-0.1f32))) { cut(w, be, e.entity, damage) }
 }

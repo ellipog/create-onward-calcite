@@ -1,0 +1,110 @@
+/// Breaking blocks as machines and players with a tool of the mod's do: `BlockHelper.destroyBlockAs`.
+module core.breaking
+
+import core.effects.{conditions, drops, level_event, particle, particles}
+import core.entity.{spawn}
+import core.level.{set_block, state}
+import core.nbt.{Nbt}
+import core.player.{count_stat, creative, wear}
+import core.pos.{Pos, Vec3}
+import core.stack.{block_in_tag, enchantment, full_component}
+import core.state.{AIR, block_name, block_of, default_state, fluid, hardness, is_air}
+import core.types.{EMPTY, Stack}
+import core.world.{World}
+import gen.blocks
+import gen.entity_types
+import gen.fluids
+import gen.vanilla_blocks
+
+/// `BlockBehaviour.liquid`: a fluid's own block.
+pub fn is_liquid(s: u32) -> bool {
+    let b = block_of(s)
+    return b == vanilla_blocks.WATER or b == vanilla_blocks.LAVA or b == vanilla_blocks.BUBBLE_COLUMN or b == blocks.HONEY or b == blocks.CHOCOLATE
+}
+
+/// `BlockBreakingKineticBlockEntity.isBreakable`.
+pub fn is_breakable(w: mut World, s: u32) -> bool { return not is_liquid(s) and not is_air(s) and hardness(s) != -1.0 and not block_in_tag(mut w, block_of(s), "create:non_breakable") }
+
+/// `destroyBlockAs`: breaks a block with a tool, for a player or with 0 for none, and gives what it
+/// drops, which is left to the caller. `chance` is how likely it shows particles.
+pub fn destroy_as(w: mut World, l: usize, p: Pos, player: u64 = 0, tool: Stack = EMPTY, chance: f32 = 1.0) -> List<Stack> {
+    let s = state(w, l, p)
+    var left = fluid_block(s)
+    if w.random_f32() < chance { level_event(w, l, p, 2001, i32.wrap(s)) }
+    if player != 0 {
+        if hardness(s) != 0.0 {
+            let t = full_component(mut w, tool, "minecraft:tool")
+            if let rules = t { wear(mut w, player, 0, Nbt.of(rules.copy()).i32("damage_per_block", 1)) }
+        }
+        count_stat(w, player, "minecraft:mined", block_name(block_of(s)))
+    }
+    var out = List<Stack>()
+    if player == 0 or not creative(w, player) {
+        out = drops(mut w, l, p, s, tool, player)
+        if (block_of(s) == vanilla_blocks.ICE or block_of(s) == vanilla_blocks.FROSTED_ICE) and enchantment(w, tool, "minecraft:silk_touch") == 0 and conditions(w, l).flags & 16 == 0 {
+            let below = state(w, l, p.below())
+            if is_liquid(below) or block_in_tag(mut w, block_of(below), "minecraft:ice_melts_when_destroyed_above") { left = default_state(vanilla_blocks.WATER) }
+        }
+        after_break(mut w, l, p, s, tool)
+    }
+    _ = set_block(mut w, l, p, left)
+    return out
+}
+
+/// `FluidState.createLegacyBlock` of a state's fluid: what's there once its block is gone.
+pub fn fluid_block(s: u32) -> u32 {
+    if is_liquid(s) and block_of(s) != vanilla_blocks.BUBBLE_COLUMN { return s }
+    let f = fluid(s)
+    return if f == fluids.WATER { default_state(vanilla_blocks.WATER) } else if f == fluids.LAVA { default_state(vanilla_blocks.LAVA) } else { AIR }
+}
+
+/// `spawnAfterBreak`: experience, and silverfish.
+fn after_break(w: mut World, l: usize, p: Pos, s: u32, tool: Stack) {
+    let b = block_of(s)
+    if (b >= vanilla_blocks.INFESTED_STONE and b <= vanilla_blocks.INFESTED_CHISELED_STONE_BRICKS) or b == vanilla_blocks.INFESTED_DEEPSLATE {
+        let at = Vec3 { x: f64(p.x) + 0.5, y: f64(p.y), z: f64(p.z) + 0.5 }
+        _ = spawn(w, l, entity_types.SILVERFISH, at)
+        particles(w, l, particle("minecraft:poof"), at + Vec3 { x: 0.0, y: 0.15, z: 0.0 }, 20, Vec3 { x: 0.2, y: 0.15, z: 0.2 }, 0.02)
+        return
+    }
+    if b == vanilla_blocks.SPAWNER {
+        let amount = 15 + w.random(15) + w.random(15)
+        give_experience(mut w, l, p.center(), amount)
+        return
+    }
+    let (least, most) = experience(b)
+    if most == 0 or enchantment(w, tool, "minecraft:silk_touch") > 0 { return }
+    let amount = least + w.random(most - least + 1)
+    give_experience(mut w, l, p.center(), amount)
+}
+
+// The least and the most experience a block gives.
+fn experience(b: u32) -> (i32, i32) {
+    if b == vanilla_blocks.COAL_ORE or b == vanilla_blocks.DEEPSLATE_COAL_ORE { return (0, 2) }
+    if b == vanilla_blocks.NETHER_GOLD_ORE { return (0, 1) }
+    if b == vanilla_blocks.LAPIS_ORE or b == vanilla_blocks.DEEPSLATE_LAPIS_ORE or b == vanilla_blocks.NETHER_QUARTZ_ORE { return (2, 5) }
+    if b == vanilla_blocks.DIAMOND_ORE or b == vanilla_blocks.DEEPSLATE_DIAMOND_ORE or b == vanilla_blocks.EMERALD_ORE or b == vanilla_blocks.DEEPSLATE_EMERALD_ORE { return (3, 7) }
+    if b == vanilla_blocks.REDSTONE_ORE or b == vanilla_blocks.DEEPSLATE_REDSTONE_ORE { return (1, 5) }
+    if b == vanilla_blocks.SCULK { return (1, 1) }
+    if b == vanilla_blocks.SCULK_SENSOR or b == vanilla_blocks.CALIBRATED_SCULK_SENSOR or b == vanilla_blocks.SCULK_CATALYST or b == vanilla_blocks.SCULK_SHRIEKER { return (5, 5) }
+    return (0, 0)
+}
+
+/// `ExperienceOrb.award`.
+pub fn give_experience(w: mut World, l: usize, at: Vec3, amount: i32) {
+    w.same()
+    var left = amount
+    while left > 0 {
+        var one = 1
+        for n in [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3] {
+            if left >= n {
+                one = n
+                break
+            }
+        }
+        left -= one
+        var data = Nbt.new()
+        data.put_i32("Value", one)
+        _ = spawn(w, l, entity_types.EXPERIENCE_ORB, at, 0.0, 0.0, data.bytes())
+    }
+}

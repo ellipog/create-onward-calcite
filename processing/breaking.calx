@@ -1,0 +1,86 @@
+/// Saws and drills at work on a block: `BlockBreakingKineticBlockEntity`.
+module processing.breaking
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.breaking.{destroy_as}
+import core.effects.{destroy_progress, sound_named}
+import core.entity.{spawn_item}
+import core.level.{place_of, state}
+import core.nbt.{Nbt}
+import core.placing.{sounds_of}
+import core.pos.{Pos, Vec3}
+import core.state.{block_of, hardness}
+import core.types.{Be}
+import core.world.{World}
+import data.processing.{Breaker}
+import kinetics.network.{speed}
+
+/// A number for something that shows cracks in a block, `breakerId`.
+pub fn new_breaker_id(w: mut World) -> i32 {
+    w.next_id += 1
+    return -i32.wrap(w.next_id)
+}
+
+/// One tick of the work on the block at `at`, of what's now known of it. `can` says whether it's
+/// one it breaks, and `broken` does that.
+pub fn break_on(w: mut World, be: Be, was: Breaker, at: Pos, can: fn(mut World, u32) -> bool, broken: fn(mut World, Be, Pos, u32)) -> Breaker {
+    var b = was
+    let turning = speed(w, be)
+    if turning == 0.0 { return b }
+    b.at = some(at)
+    if b.next < 0 { return b }
+    b.next -= 1
+    if b.next >= 0 { return b }
+    let (l, p) = place_of(w, be)
+    let s = state(w, l, at)
+    if not can(mut w, s) {
+        if b.progress != 0 {
+            b.progress = 0
+            destroy_progress(w, l, b.id, at, -1)
+        }
+        return b
+    }
+    let hard = hardness(s)
+    let pace = (turning / 100.0).abs()
+    b.progress += i32.saturate(pace / hard).max(1).min(10 - b.progress)
+    let set = sounds_of(mut w, block_of(s))
+    sound_named(w, l, p.center(), w.sound_sets[set].hits, SOUND_SOURCE_BLOCKS, 0.25, 1.0)
+    if b.progress >= 10 {
+        broken(mut w, be, at, s)
+        b.progress = 0
+        b.next = -1
+        destroy_progress(w, l, b.id, at, -1)
+        return b
+    }
+    b.next = i32.saturate(hard / pace)
+    destroy_progress(w, l, b.id, at, b.progress)
+    return b
+}
+
+/// `onBlockBroken`: breaks the block, and what it drops lies there.
+pub fn break_away(w: mut World, be: Be, at: Pos) {
+    let (l, _) = place_of(w, be)
+    let mid = at.center()
+    let out = Vec3 { x: mid.x + near(mut w), y: mid.y + near(mut w), z: mid.z + near(mut w) }
+    for s in destroy_as(mut w, l, at) { _ = spawn_item(w, l, out, s) }
+}
+
+fn near(w: mut World) -> f64 { return f64((w.random_f32() - 0.5) * 2.0 * 0.125) }
+
+/// `invalidate`: takes the cracks away.
+pub fn stop_breaking(w: World, be: Be, b: Breaker) {
+    if b.progress == 0 { return }
+    if let at = b.at { destroy_progress(w, w.bes[be].level, b.id, at, -1) }
+}
+
+pub fn write_breaker(b: Breaker, n: mut Nbt) {
+    n.put_i32("Progress", b.progress)
+    n.put_i32("NextTick", b.next)
+    if let at = b.at { n.put_pos("Breaking", at) }
+}
+
+pub fn read_breaker(b: mut Breaker, n: Nbt) {
+    b.progress = n.i32("Progress")
+    b.next = n.i32("NextTick")
+    b.at = n.find_pos("Breaking")
+}

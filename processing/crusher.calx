@@ -12,7 +12,7 @@ import core.player.{creative, player_of}
 import core.pos.{Aabb, DOWN, Pos, UP, Vec3, X, Y, Z, axis_of, axis_step, direction_on, nearest_direction}
 import core.recipes.{RECIPE_CRUSHING, RECIPE_MILLING, apply_recipe, recipe_for}
 import core.state.{AIR, default_state, get, is as is_block, on, replaceable, with, with_flag}
-import core.transported.{belt_insert_stack, takes_belts, takes_from}
+import core.transported.{belt_insert_stack, takes_from}
 import core.types.{Be, EMPTY, Stack}
 import core.world.{BeltInputClass, BlockClass, Inv, InvKind, KindClass, Use, World}
 import data.processing.{Crusher, Work}
@@ -21,7 +21,7 @@ import gen.ids
 import gen.props
 import kinetics.blocks.{pillar, pillar_state}
 import kinetics.network.{speed}
-import processing.common.{drop_all, holds_nothing, load_work, owner, save_work}
+import processing.common.{belt_input_at, drop_all, holds_nothing, load_work, owner, save_work}
 import std.math.{log}
 
 const SLOTS: usize = 32
@@ -310,7 +310,7 @@ fn tick(w: mut World, be: Be) {
     w.processing.crushers.at[at].work.left = 0.0
     if facing != UP {
         let next = if facing == DOWN { p.below() } else { p.below().to(facing) }
-        if let on_to = be_at_belt(w, l, next) {
+        if let on_to = belt_input_at(w, l, next) {
             if not takes_from(w, on_to, facing) { return }
             var moved = false
             for i in 0..SLOTS {
@@ -346,11 +346,6 @@ fn tick(w: mut World, be: Be) {
     }
     empty(mut w, at)
     send(mut w, be)
-}
-
-fn be_at_belt(w: World, l: usize, p: Pos) -> Be? {
-    let be = w.levels[l].at.get(p) else return none
-    return if takes_belts(w, be) { some(be) } else { none }
 }
 
 /// Draws what it's crushing through itself, takes an item in, and hurts everyone else.

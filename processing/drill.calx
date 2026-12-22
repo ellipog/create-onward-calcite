@@ -1,0 +1,173 @@
+/// The mechanical drill.
+module processing.drill
+
+import core.assist.{by_distance, place_offer, sides_off, with_water}
+import core.breaking.{is_breakable}
+import core.effects.{break_effects, drops}
+import core.flow.{is_full_source}
+import core.inventory.{container_at, insert_merging}
+import core.level.{be_of, loaded, place_of, state}
+import core.nbt.{Nbt}
+import core.player.{may_build}
+import core.pos.{HORIZONTALS, Pos, UP, axis_of, opposite}
+import core.state.{AIR, block_of, default_state, fluid, get, replaceable, with}
+import core.transported.{belt_insert_stack}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.processing.{Breaker, Drill}
+import gen.blocks
+import gen.fluids
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import kinetics.blocks.{axis_faced, facing_state, mirror, turn}
+import processing.breaking.{break_away, break_on, new_breaker_id, read_breaker, stop_breaking, write_breaker}
+import processing.common.{belt_input_at, cut, cut_inside}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.MECHANICAL_DRILL)] = BlockClass {
+        placement: some(place),
+        wrenchable: true,
+        axis: some(axis_faced),
+        shaft: some(shaft_behind),
+        turned: some(turn),
+        mirrored: some(mirror),
+        impact: 4.0,
+        neighbor: some(neighbor),
+        use_item: some(use_item),
+        inside: some(inside),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_DRILL)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        lazy_tick: some(lazy_tick),
+        speed_changed: some(speed_changed),
+        closed: some(closed),
+        write: some(write),
+        read: some(read),
+    }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, facing_state(w, u, default_state(blocks.MECHANICAL_DRILL)))
+}
+
+/// `hasShaftTowards` of a drill, and of a saw that lies on its side: only at its back.
+pub fn shaft_behind(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return d == opposite(get(s, props.FACING)) }
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    if u.stack.is_empty() or u.stack.item != items.MECHANICAL_DRILL or u.sneaking or not may_build(w, u.player) { return TRY_EMPTY }
+    let next = free_side(w, u) else return SUCCESS
+    let s = with(default_state(blocks.MECHANICAL_DRILL), props.FACING, get(u.state, props.FACING))
+    _ = place_offer(mut w, u, some((next, s)))
+    return SUCCESS
+}
+
+/// The nearest free place beside a block that faces a way, not in front of it or behind it.
+pub fn free_side(w: World, u: Use) -> Pos? {
+    for d in by_distance(u.pos, u.hit, sides_off(axis_of(get(u.state, props.FACING)))) {
+        if replaceable(state(w, u.level, u.pos.to(d))) { return some(u.pos.to(d)) }
+    }
+    return none
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _source: u32, _from: Pos) {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_DRILL) else return
+    w.processing.drills.at[w.bes[be].data].breaker.next = 1
+}
+
+fn inside(w: mut World, l: usize, p: Pos, _s: u32, e: u64) {
+    w.processing.hears_inside = true
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_DRILL) { cut(w, be, e, "create:mechanical_drill") }
+}
+
+fn create(w: mut World, be: Be) {
+    let id = new_breaker_id(mut w)
+    w.bes[be].data = w.processing.drills.add(Drill { breaker: Breaker { id: id } })
+}
+
+fn free(w: mut World, at: usize) { w.processing.drills.give_back(at) }
+
+fn speed_changed(w: mut World, be: Be, _: f32) {
+    let at = w.bes[be].data
+    if w.processing.drills.at[at].breaker.progress == -1 { w.processing.drills.at[at].breaker.next = 1 }
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if w.processing.drills.at[at].breaker.next == -1 { w.processing.drills.at[at].breaker.next = 1 }
+}
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    cut_inside(w, be, "create:mechanical_drill")
+    let was = w.processing.drills.at[at].breaker
+    let front = w.bes[be].pos.to(get(w.bes[be].state, props.FACING))
+    let now = break_on(mut w, be, was, front, is_breakable, broken)
+    if w.bes.contains(be) { w.processing.drills.at[at].breaker = now }
+}
+
+fn closed(w: mut World, be: Be) {
+    w.same()
+    stop_breaking(w, be, w.processing.drills.at[w.bes[be].data].breaker)
+}
+
+fn broken(w: mut World, be: Be, at: Pos, s: u32) { if not keeps_generating(mut w, be, at, s) { break_away(mut w, be, at) } }
+
+/// `optimiseCobbleGen`: where the block would only come back at once and there's something to take
+/// what it drops, it's left alone.
+fn keeps_generating(w: mut World, be: Be, at: Pos, s: u32) -> bool {
+    let (l, p) = place_of(w, be)
+    let belt = belt_input_at(w, l, at.below())
+    let hopper = block_of(state(w, l, at.below())) == vanilla_blocks.HOPPER
+    let chute = if let f = w.links.chute_lifts { if f(w, l, at.above()) { some(at.above()) } else { none } } else { none }
+    if belt == none and not hopper and chute == none { return false }
+    let mid = p.to(get(w.bes[be].state, props.FACING))
+    var around = List<u32>()
+    for d in 0..6 {
+        if not loaded(w, l, mid.to(d)) { return false }
+        around.push(state(w, l, mid.to(d)))
+    }
+    let row = w.bes[be].data
+    if around != w.processing.drills.at[row].around {
+        w.processing.drills.at[row].output = generated(w, l, mid, around)
+        w.processing.drills.at[row].around = around
+    }
+    let made = w.processing.drills.at[row].output
+    if made == AIR or made != s { return false }
+    for one in drops(mut w, l, at, s) {
+        if let below = belt { _ = belt_insert_stack(mut w, below, one, UP, false) } else if hopper {
+            let inv = container_at(mut w, l, at.below())
+            _ = insert_merging(mut w, inv, one)
+        } else if let f = w.links.chute_give { f(mut w, l, at.above(), one) }
+    }
+    break_effects(w, l, at, s)
+    return true
+}
+
+/// `CobbleGenOptimisation.determineOutput`: what the fluids around a place turn into in it. Only a
+/// source of lava makes anything, as `FluidInteractionRegistry` has it, and as if it flowed there.
+fn generated(w: World, l: usize, p: Pos, around: List<u32>) -> u32 {
+    var lava = -1
+    for d in 0..6 { if fluid(around[usize.wrap(d)]) == fluids.LAVA and is_full_source(around[usize.wrap(d)]) { lava = d } }
+    if lava < 0 { return AIR }
+    for d in HORIZONTALS {
+        if d == lava { continue }
+        let s = state(w, l, p.to(d))
+        let there = if is_full_source(s) { fluid(s) } else { 0 }
+        if there == fluids.WATER { return default_state(vanilla_blocks.COBBLESTONE) }
+        if block_of(state(w, l, p.below())) == vanilla_blocks.SOUL_SOIL and block_of(s) == vanilla_blocks.BLUE_ICE { return default_state(vanilla_blocks.BASALT) }
+        if there == fluids.HONEY { return default_state(blocks.LIMESTONE) }
+        if there == fluids.CHOCOLATE { return default_state(blocks.SCORIA) }
+    }
+    return AIR
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) { write_breaker(w.processing.drills.at[w.bes[be].data].breaker, mut n) }
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) { read_breaker(mut w.processing.drills.at[w.bes[be].data].breaker, n) }

@@ -6,8 +6,10 @@ import processing.basin
 import processing.burner
 import processing.crusher
 import processing.millstone
+import processing.drill
 import processing.mixer
 import processing.press
+import processing.saw
 
 pub fn register(w: mut World) {
     millstone.register(mut w)
@@ -16,4 +18,6 @@ pub fn register(w: mut World) {
     burner.register(mut w)
     press.register(mut w)
     mixer.register(mut w)
+    drill.register(mut w)
+    saw.register(mut w)
 }

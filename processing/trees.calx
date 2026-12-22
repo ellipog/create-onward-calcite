@@ -1,0 +1,214 @@
+/// Cutting down a whole tree or plant: `TreeCutter`.
+module processing.trees
+
+import core.breaking.{destroy_as}
+import core.effects.{conditions}
+import core.level.{state}
+import core.player.{creative, held}
+import core.pos.{DOWN, Pos, UP}
+import core.stack.{block_in_tag}
+import core.state.{block_of, get, has}
+import core.types.{EMPTY, Stack}
+import core.world.{World}
+import gen.props
+import gen.vanilla_blocks
+
+// Places to go to, the first put in first.
+struct Line {
+    list: List<Pos>
+    head: usize
+}
+
+impl Line {
+    fn push(mut self, p: Pos) { self.list.push(p) }
+
+    fn next(mut self) -> Pos? {
+        if self.head >= self.list.len() { return none }
+        self.head += 1
+        return some(self.list[self.head - 1])
+    }
+}
+
+/// `TreeCutter.Tree`.
+pub struct Tree {
+    pub logs: List<Pos>
+    pub leaves: List<Pos>
+    pub attachments: List<Pos>
+}
+
+/// `findTree`: what stands on a block that was cut at a position, which is gone by now, for the
+/// state it had.
+pub fn find_tree(w: mut World, l: usize, p: Pos, broken: u32) -> Tree {
+    var tree = Tree { logs: [], leaves: [], attachments: [] }
+    let above = state(w, l, p.above())
+    if is_vertical_plant(broken) {
+        if not is_vertical_plant(above) { return tree }
+        tree.logs.push(p.above())
+        for i in 1..conditions(w, l).height {
+            let at = p.offset(0, i, 0)
+            if not is_vertical_plant(state(w, l, at)) { break }
+            tree.logs.push(at)
+        }
+        tree.logs.reverse()
+        return tree
+    }
+    var visited = Set<Pos>()
+    var frontier = Line { list: [], head: 0 }
+    if is_chorus(broken) {
+        if not is_chorus(above) { return tree }
+        frontier.push(p.above())
+        while let at = frontier.next() {
+            visited.insert(at)
+            tree.logs.push(at)
+            for d in 0..6 {
+                let next = at.to(d)
+                if not visited.contains(next) and is_chorus(state(w, l, next)) { frontier.push(next) }
+            }
+        }
+        tree.logs.reverse()
+        return tree
+    }
+    if not whole_cut(mut w, l, p) { return tree }
+    visited.insert(p)
+    for at in around(p, 0, 1) { frontier.push(at) }
+    var rooted = false
+    while let at = frontier.next() {
+        if not add(mut visited, at) { continue }
+        let s = state(w, l, at)
+        if is_root(mut w, s) { rooted = true } else if not is_log(mut w, s) { continue }
+        tree.logs.push(at)
+        for next in around(at, 0, 1) { if not visited.contains(next) { frontier.push(next) } }
+    }
+    visited = Set<Pos>()
+    for at in tree.logs {
+        visited.insert(at)
+        frontier.push(at)
+    }
+    if rooted {
+        let before = visited.copy()
+        while let at = frontier.next() {
+            let s = state(w, l, at)
+            if not is_root(mut w, s) { continue }
+            if not before.contains(at) { tree.logs.push(at) }
+            for next in around(at, -1, 0) { if add(mut visited, next) { frontier.push(next) } }
+        }
+        visited = Set<Pos>()
+        for at in tree.logs {
+            visited.insert(at)
+            frontier.push(at)
+        }
+    }
+    while let from = frontier.next() {
+        let near = leaf_distance(state(w, l, from)) ?? 0
+        for at in around(from, -1, 1) {
+            if visited.contains(at) { continue }
+            let s = state(w, l, at)
+            if block_in_tag(mut w, block_of(s), "create:tree_attachments") {
+                tree.attachments.push(at)
+                visited.insert(at)
+                continue
+            }
+            let far = (at.x - p.x).abs().max((at.z - p.z).abs())
+            let stays = far <= lasting_distance(mut w, s)
+            let decays = if let n = leaf_distance(s) { n > near } else { false }
+            if stays or decays {
+                visited.insert(at)
+                tree.leaves.push(at)
+                frontier.push(at)
+            }
+        }
+    }
+    return tree
+}
+
+/// `Tree.destroyBlocks`: breaks all of it, for a player or with 0 for none, and gives what each block
+/// drops.
+pub fn fell(w: mut World, l: usize, tree: Tree, player: u64 = 0) -> List<(Pos, Stack)> {
+    var out = List<(Pos, Stack)>()
+    for (part, chance) in [(tree.attachments.copy(), 1.0f32 / 32.0), (tree.logs.copy(), 0.5), (tree.leaves.copy(), 0.125)] {
+        for p in part {
+            let tool = if player != 0 and not creative(w, player) { held(mut w, player) } else { EMPTY }
+            for s in destroy_as(mut w, l, p, player, tool, chance) { out.push((p, s)) }
+        }
+    }
+    return out
+}
+
+// The places around one, from so far below to so far above it, as `betweenClosed` goes through them.
+fn around(p: Pos, low: i32, high: i32) -> List<Pos> {
+    var out = List<Pos>()
+    for z in -1..=1 { for y in low..=high { for x in -1..=1 { out.push(p.offset(x, y, z)) } } }
+    return out
+}
+
+// Whether a place is new to those that are known.
+fn add(known: mut Set<Pos>, p: Pos) -> bool {
+    if known.contains(p) { return false }
+    known.insert(p)
+    return true
+}
+
+/// `validateCut`: whether no other log holds up the layer above the cut.
+fn whole_cut(w: mut World, l: usize, p: Pos) -> bool {
+    var visited = Set<Pos>()
+    var frontier = Line { list: [], head: 0 }
+    frontier.push(p)
+    frontier.push(p.above())
+    while let at = frontier.next() {
+        visited.insert(at)
+        let lower = at.y == p.y
+        let s = state(w, l, at)
+        if not is_log(mut w, s) and not is_root(mut w, s) { continue }
+        let under = state(w, l, at.below())
+        if not lower and at.below() != p and (is_log(mut w, under) or is_root(mut w, under)) { return false }
+        for d in 0..6 {
+            if d == DOWN or (d == UP and not lower) { continue }
+            let next = at.to(d)
+            // The port only leaves out those it has been to, so it goes to many of them twice.
+            if add(mut visited, next) { frontier.push(next) }
+        }
+    }
+    return true
+}
+
+/// `isChorus`.
+pub fn is_chorus(s: u32) -> bool {
+    let b = block_of(s)
+    return b == vanilla_blocks.CHORUS_PLANT or b == vanilla_blocks.CHORUS_FLOWER
+}
+
+/// `isVerticalPlant`.
+pub fn is_vertical_plant(s: u32) -> bool {
+    let b = block_of(s)
+    return b == vanilla_blocks.BAMBOO or b == vanilla_blocks.CACTUS or b == vanilla_blocks.SUGAR_CANE or b == vanilla_blocks.KELP_PLANT or b == vanilla_blocks.KELP
+}
+
+/// `isRoot`.
+pub fn is_root(w: mut World, s: u32) -> bool { return block_in_tag(mut w, block_of(s), "create:roots") }
+
+/// `isLog`.
+pub fn is_log(w: mut World, s: u32) -> bool {
+    return block_in_tag(mut w, block_of(s), "minecraft:logs") or block_in_tag(mut w, block_of(s), "tconstruct:slimy_logs") or block_of(s) == vanilla_blocks.MUSHROOM_STEM
+}
+
+/// `SawBlockEntity.isSawable`.
+pub fn is_sawable(w: mut World, s: u32) -> bool {
+    let b = block_of(s)
+    if block_in_tag(mut w, b, "minecraft:saplings") { return false }
+    if is_log(mut w, s) or block_in_tag(mut w, b, "minecraft:leaves") or is_root(mut w, s) { return true }
+    return is_vertical_plant(s) or b == vanilla_blocks.CHORUS_PLANT or block_in_tag(mut w, b, "create:solid_crops")
+}
+
+// `nonDecayingLeafDistance`.
+fn lasting_distance(w: mut World, s: u32) -> i32 {
+    let b = block_of(s)
+    if b == vanilla_blocks.RED_MUSHROOM_BLOCK { return 2 }
+    if b == vanilla_blocks.BROWN_MUSHROOM_BLOCK or b == vanilla_blocks.WEEPING_VINES or b == vanilla_blocks.WEEPING_VINES_PLANT { return 3 }
+    return if block_in_tag(mut w, b, "minecraft:wart_blocks") { 3 } else { -1 }
+}
+
+// `getLeafDistance` of what `isLeaf`: how far it is from a log. A scaffolding's distance is another.
+fn leaf_distance(s: u32) -> i32? {
+    if not has(s, props.DISTANCE) or block_of(s) == vanilla_blocks.SCAFFOLDING { return none }
+    return some(get(s, props.DISTANCE))
+}
