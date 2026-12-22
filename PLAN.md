@@ -26,7 +26,7 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | --- | --- | --- |
 | core | `foundation`, `infrastructure` | done, not all of it tried |
 | kinetics | base, relays, cranks, water wheels, gauges, gantry shaft, flywheel, clocks, turntable | base, relays, motor done |
-| belts | belt | |
+| belts | belt | all of it; `entityInside`, `onEntityMovement` and the drops wait for the server's callbacks |
 | processing | basin, burner, mixer, press, millstone, crusher, saw, fan, drill, recipes made of others | |
 | crafting | crafter, deployer, mechanical arm | |
 | items | depot, ejector, funnel, tunnel, chute, vault, filters, crates | |
