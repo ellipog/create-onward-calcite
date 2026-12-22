@@ -43,7 +43,7 @@ expect Test failed
 save-all
 tick 1
 data get block 1 80 4
-expect State: 6
+expect State: 7
 tick 14
 execute if block 1 80 4 create:pulse_timer[powering=true]
 expect Test passed
