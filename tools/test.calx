@@ -20,7 +20,7 @@ struct Args {
     /// How many run at once.
     @short("j")
     jobs: usize = 4
-    /// Has something loaded far away, so that the server ticks two regions side by side.
+    /// Has something loaded far away, so that the server has two regions. `core/far_apart` counts them, and fails then.
     far: bool
     /// Players don't have the mod.
     plain: bool
