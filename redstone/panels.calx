@@ -1,0 +1,135 @@
+/// What factory gauges are linked to: `FactoryPanelSupportBehaviour` of redstone links and display
+/// links.
+module redstone.panels
+
+import core.level.{add_behaviour, behaviour, changed, loaded, place_of}
+import core.nbt.{Nbt, text_tag}
+import core.pos.{Pos}
+import core.types.{BEHAVIOUR_PANEL_SUPPORT, Be}
+import core.world.{BehaviourClass, World}
+import data.redstone.{PanelSupport}
+
+/// `PanelSlot`, by number.
+pub const PANEL_SLOTS: [str; 4] = ["top_left", "top_right", "bottom_left", "bottom_right"]
+
+pub fn register(w: mut World) {
+    w.behaviours[usize(BEHAVIOUR_PANEL_SUPPORT)] = BehaviourClass { tick: some(tick), destroyed: some(destroyed), free: some(free), write: some(write), read: some(read) }
+}
+
+/// Lets gauges be linked to a block entity, in its `create`. Its kind has to have `gauges`.
+pub fn add_panels(w: mut World, be: Be) {
+    let i = w.redstone.panels.add(PanelSupport { panels: [] })
+    add_behaviour(mut w, be, BEHAVIOUR_PANEL_SUPPORT, i)
+}
+
+fn support(w: World, be: Be) -> usize? { return behaviour(w, be, BEHAVIOUR_PANEL_SUPPORT) }
+
+/// `isOutput`.
+pub fn is_output(w: World, be: Be) -> bool { return if let c = w.kinds[usize(w.bes[be].kind)].gauges { (c.gives)(w, be) } else { false } }
+
+/// `shouldPanelBePowered`.
+pub fn powers_panel(w: World, be: Be) -> bool { return if let c = w.kinds[usize(w.bes[be].kind)].gauges { (c.gives)(w, be) and (c.power)(w, be) } else { false } }
+
+/// `notifyLink`.
+pub fn notify_link(w: mut World, be: Be) {
+    let c = w.kinds[usize(w.bes[be].kind)].gauges else return
+    let f = c.told
+    f(mut w, be)
+}
+
+/// `getLinkedPanels`: the gauges it's linked to, by block and `PanelSlot`.
+pub fn linked_panels(w: World, be: Be) -> List<(Pos, i32)> { return if let i = support(w, be) { w.redstone.panels.at[i].panels.copy() } else { List<(Pos, i32)>() } }
+
+/// `connect` and `disconnect` of the gauge at a position and slot.
+pub fn connect_panel(w: mut World, be: Be, p: Pos, slot: i32) {
+    let i = support(w, be) else return
+    if w.redstone.panels.at[i].panels.contains((p, slot)) { return }
+    w.redstone.panels.at[i].panels.push((p, slot))
+    w.redstone.panels.at[i].changed = true
+}
+
+pub fn disconnect_panel(w: mut World, be: Be, p: Pos, slot: i32) {
+    let i = support(w, be) else return
+    drop_panel(mut w, i, (p, slot))
+}
+
+fn drop_panel(w: mut World, i: usize, panel: (Pos, i32)) {
+    w.redstone.panels.at[i].panels = w.redstone.panels.at[i].panels.filter(|x| x != panel)
+    w.redstone.panels.at[i].changed = true
+}
+
+fn is_panel(w: World, l: usize, panel: (Pos, i32)) -> bool { return if let c = w.links.panels { (c.there)(w, l, panel.0, panel.1) } else { false } }
+
+/// `notifyPanels`.
+pub fn notify_panels(w: mut World, be: Be) {
+    let i = support(w, be) else return
+    let l = w.bes[be].level
+    for x in w.redstone.panels.at[i].panels.copy() {
+        if not loaded(w, l, x.0) { continue }
+        if not is_panel(w, l, x) {
+            drop_panel(mut w, i, x)
+        } else if let c = w.links.panels {
+            let f = c.check
+            f(mut w, l, x.0, x.1)
+        }
+    }
+}
+
+/// `shouldBePoweredTristate`: whether a gauge it's linked to is satisfied, or none where one isn't
+/// loaded.
+pub fn powered_by_panels(w: mut World, be: Be) -> bool? {
+    let i = support(w, be) else return some(false)
+    let l = w.bes[be].level
+    for x in w.redstone.panels.at[i].panels.copy() {
+        if not loaded(w, l, x.0) { return none }
+        if not is_panel(w, l, x) {
+            drop_panel(mut w, i, x)
+        } else if let c = w.links.panels {
+            if (c.satisfied)(w, l, x.0, x.1) { return some(true) }
+        }
+    }
+    return some(false)
+}
+
+fn destroyed(w: mut World, be: Be, i: usize) {
+    let (l, p) = place_of(w, be)
+    for x in w.redstone.panels.at[i].panels.copy() {
+        if not loaded(w, l, x.0) or not is_panel(w, l, x) { continue }
+        if let c = w.links.panels {
+            let f = c.unlinked
+            f(mut w, l, x.0, x.1, p)
+        }
+    }
+}
+
+fn free(w: mut World, i: usize) { w.redstone.panels.give_back(i) }
+
+fn tick(w: mut World, be: Be, i: usize) {
+    if not w.redstone.panels.at[i].changed { return }
+    w.redstone.panels.at[i].changed = false
+    if not is_output(w, be) { notify_link(mut w, be) }
+    changed(mut w, be)
+}
+
+fn write(w: World, _: Be, i: usize, n: mut Nbt, _client: bool) {
+    var all = List<Nbt>()
+    for (p, slot) in w.redstone.panels.at[i].panels {
+        var x = Nbt.new()
+        x.put_pos("pos", p)
+        x.put("slot", text_tag(PANEL_SLOTS[usize.wrap(slot)]))
+        all.push(x)
+    }
+    n.put_compounds("LinkedGauges", all)
+}
+
+fn read(w: mut World, _be: Be, i: usize, n: Nbt, _client: bool) {
+    var all = List<(Pos, i32)>()
+    for x in n.compounds("LinkedGauges") {
+        let p = x.find_pos("pos") else continue
+        let name = x.text("slot")
+        for k in 0..4usize {
+            if name == PANEL_SLOTS[k] { all.push((p, i32.wrap(k))) }
+        }
+    }
+    w.redstone.panels.at[i].panels = all
+}

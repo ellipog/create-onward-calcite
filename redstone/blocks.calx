@@ -1,0 +1,50 @@
+/// What the blocks of `content/redstone` have in common: signals by side, the click of a lever, and
+/// blocks that hang on others.
+module redstone.blocks
+
+import core.assist.{nearest_sides}
+import core.effects.{sound_named}
+import core.level.{state}
+import core.pos.{DOWN, Pos, UP, Y, axis_of, from_y_rot, opposite}
+import core.state.{AIR, get, sturdy, with}
+import core.world.{Use, World}
+import gen.props
+
+/// A signal toward every side, and toward one.
+pub fn all_sides(n: i32) -> u32 { return u32.wrap(n) * 0x111111 }
+
+pub fn one_side(n: i32, d: i32) -> u32 { return u32.wrap(n) << u32.wrap(4 * d) }
+
+/// The click of a lever, and no louder than that of a diode.
+pub fn click(w: World, l: usize, p: Pos, volume: f32, pitch: f32) { sound_named(w, l, p.center(), "minecraft:block.lever.click", volume: volume, pitch: pitch) }
+
+/// `FaceAttachedHorizontalDirectionalBlock.getConnectedDirection`: away from what it's on.
+pub fn away(s: u32) -> i32 {
+    let face = get(s, props.FACE)
+    return if face == props.FACE_CEILING { DOWN } else if face == props.FACE_FLOOR { UP } else { get(s, props.FACING) }
+}
+
+/// `canSurvive` of such a block.
+pub fn hangs(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    let d = away(s)
+    return sturdy(state(w, l, p.to(opposite(d))), d)
+}
+
+/// `updateShape` of such a block: it falls off once what it's on is gone.
+pub fn fall_off(w: mut World, l: usize, p: Pos, s: u32, side: i32, _there: u32) -> u32 {
+    return if opposite(away(s)) == side and not hangs(mut w, l, p, s) { AIR } else { s }
+}
+
+/// `getStateForPlacement` of such a block: on the first side they look toward that holds it.
+pub fn hang(w: mut World, u: Use, s: u32) -> u32 {
+    for d in nearest_sides(u) {
+        let tried = if axis_of(d) == Y {
+            with(with(s, props.FACE, if d == UP { props.FACE_CEILING } else { props.FACE_FLOOR }), props.FACING, from_y_rot(f64(u.yaw)))
+        } else {
+            with(with(s, props.FACE, props.FACE_WALL), props.FACING, opposite(d))
+        }
+        if hangs(mut w, u.level, u.pos, tried) { return tried }
+    }
+    return AIR
+}

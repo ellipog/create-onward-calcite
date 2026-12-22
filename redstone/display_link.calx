@@ -1,0 +1,406 @@
+/// The display link: it reads what a `DisplaySource` says of the block it's on and writes it to a
+/// `DisplayTarget`. Areas add theirs to `World.display_sources` and `.display_targets`.
+module redstone.display_link
+
+import contraptions.transform.{apply_in_place}
+import core.awards.{award}
+import core.bytes.{Reader}
+import core.level.{UPDATE_CLIENTS, be_at, be_of, block, loaded, notify, place_of, send, set_block, show, signal_from, state}
+import core.nbt.{Nbt, text_tag}
+import core.placing.{place_item}
+import core.player.{held, hint, hold}
+import core.pos.{Pos, opposite}
+import core.stack.{component_nbt, has_component, with_component, without_component}
+import core.state.{block_of, cycled, default_state, get, on, replaceable, with, with_flag}
+import core.text.{colored, lang, literal}
+import core.types.{Be, Stack}
+import core.values.{configured}
+import core.world.{BlockClass, FAIL, GaugeLinkClass, ItemClass, KindClass, PASS, SUCCESS, Use, World}
+import data.contraptions.{Transform}
+import data.redstone.{DisplayLink}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import redstone.panels.{add_panels, linked_panels}
+import std.nbt.{Tag}
+
+const CLICKED: str = "create:click_to_link_data"
+const BLOCK_DATA: str = "minecraft:block_entity_data"
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.DISPLAY_LINK)] = BlockClass { placement: some(place), neighbor: some(neighbor), use_empty: some(use_empty), wrenchable: true }
+    w.kinds[usize(ids.BLOCK_ENTITY_DISPLAY_LINK)] = KindClass {
+        known: true, create: some(create), free: some(free), tick: some(tick), write: some(write), read: some(read), safe: some(write_safe), transform: some(turned),
+        gauges: some(GaugeLinkClass { gives: |_, _be| false, power: |_, _be| false, told: gather }),
+    }
+    w.items[usize(items.DISPLAY_LINK)] = ItemClass { use_on: some(use_item) }
+    w.hooks.item_first.push(places_first)
+    w.links.displays_changed = some(notify_gatherers)
+    w.packets.insert("create:configure_data_gatherer", configure_packet)
+}
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = with(default_state(blocks.DISPLAY_LINK), props.FACING, u.face)
+    return with_flag(s, props.POWERED, is_powered(w, u.level, u.pos, s))
+}
+
+// `shouldBePowered`: a signal from any side but the block it's on.
+fn is_powered(w: World, l: usize, p: Pos, s: u32) -> bool {
+    for d in 0i32..6 {
+        if opposite(d) != get(s, props.FACING) and signal_from(w, l, p.to(d), d) != 0 { return true }
+    }
+    return false
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, from: Pos) {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_DISPLAY_LINK)
+    if let link = be {
+        if from == p or from == p.to(opposite(get(s, props.FACING))) {
+            if source_id(w, link) == "create:redstone_power" { tick_source(mut w, link) }
+        }
+    }
+    let now = is_powered(w, l, p, s)
+    if now == on(s, props.POWERED) { return }
+    _ = set_block(mut w, l, p, cycled(s, props.POWERED), UPDATE_CLIENTS)
+    if now { return }
+    // `onNoLongerPowered`
+    let link = be else return
+    let i = w.bes[link].data
+    let source = w.redstone.displays.at[i].source else return
+    w.redstone.displays.at[i].ticks = 0
+    if let f = w.display_sources[source].reset { f(mut w, link) }
+    gather(mut w, link)
+}
+
+// What it shows is the client's screen.
+fn use_empty(w: mut World, u: Use) -> i32 {
+    w.same()
+    return if u.sneaking { PASS } else { SUCCESS }
+}
+
+// The links on a block that read from it.
+fn links_at(w: World, l: usize, p: Pos) -> List<Be> {
+    var out = List<Be>()
+    for d in 0i32..6 {
+        let at = p.to(d)
+        let s = state(w, l, at)
+        if block_of(s) != blocks.DISPLAY_LINK or get(s, props.FACING) != d { continue }
+        let be = be_of(w, l, at, ids.BLOCK_ENTITY_DISPLAY_LINK) else continue
+        if w.redstone.displays.at[w.bes[be].data].source != none { out.push(be) }
+    }
+    return out
+}
+
+/// `notifyGatherers`: what a block has to show changed.
+pub fn notify_gatherers(w: mut World, l: usize, p: Pos) { for be in links_at(w, l, p) { tick_source(mut w, be) } }
+
+/// `sendToGatherers`: the links on a block that show a source that `f` is for, unless they're
+/// powered. `amount` is what's passed on to it.
+pub fn send_to_gatherers(w: mut World, l: usize, p: Pos, source: str, amount: i32, f: fn(mut World, Be, i32)) {
+    for be in links_at(w, l, p) {
+        if source_id(w, be) == source and not on(w.bes[be].state, props.POWERED) { f(mut w, be, amount) }
+    }
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let i = w.redstone.displays.add(DisplayLink { offset: Pos.zero(), config: Nbt.new() })
+    w.bes[be].data = i
+    add_panels(mut w, be)
+}
+
+fn free(w: mut World, i: usize) { w.redstone.displays.give_back(i) }
+
+/// Its source's ID, empty without one.
+pub fn source_id(w: World, be: Be) -> String { return if let i = w.redstone.displays.at[w.bes[be].data].source { String(w.display_sources[i].id) } else { String() } }
+
+/// Its target's ID.
+pub fn target_id(w: World, be: Be) -> String { return if let i = w.redstone.displays.at[w.bes[be].data].target { String(w.display_targets[i].id) } else { String() } }
+
+/// `sourceConfig`, what's set for its source.
+pub fn config_of(w: World, be: Be) -> Nbt { return w.redstone.displays.at[w.bes[be].data].config.copy() }
+
+pub fn set_config(w: mut World, be: Be, n: own Nbt) {
+    let i = w.bes[be].data
+    w.redstone.displays.at[i].config = n
+    w.bes[be].changed = true
+}
+
+/// `getSourcePosition`: the block it reads from, or the first gauge it's linked to.
+pub fn source_place(w: World, be: Be) -> Pos {
+    for (p, _) in linked_panels(w, be) { return p }
+    return w.bes[be].pos.to(opposite(get(w.bes[be].state, props.FACING)))
+}
+
+pub fn target_place(w: World, be: Be) -> Pos { return w.bes[be].pos.plus(w.redstone.displays.at[w.bes[be].data].offset) }
+
+/// The block entity it reads from, where it's of a kind.
+pub fn source_entity(w: World, be: Be, kind: u32) -> Be? { return be_of(w, w.bes[be].level, source_place(w, be), kind) }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let due = w.redstone.displays.at[i].pulse
+    if due != 0 and due <= w.ticks {
+        // Whoever comes later doesn't see it flash.
+        w.redstone.displays.at[i].pulse = 0
+        show(w, be, false)
+    }
+    let source = w.redstone.displays.at[i].source else return
+    w.redstone.displays.at[i].ticks += 1
+    if w.redstone.displays.at[i].ticks >= w.display_sources[source].refresh { tick_source(mut w, be) }
+}
+
+/// `tickSource`.
+fn tick_source(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    w.redstone.displays.at[i].ticks = 0
+    if not on(w.bes[be].state, props.POWERED) { gather(mut w, be) }
+}
+
+// `DisplaySource.getAll`: whether a source is one of the block's.
+fn reads(w: World, source: usize, l: usize, p: Pos) -> bool {
+    if w.display_sources[source].blocks.contains(block(w, l, p)) { return true }
+    let there = be_at(w, l, p) else return false
+    return w.display_sources[source].kinds.contains(w.bes[there].kind)
+}
+
+/// `updateGatheredData`: reads its source and writes it to its target.
+pub fn gather(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let l = w.bes[be].level
+    let (from, to) = (source_place(w, be), target_place(w, be))
+    if not loaded(w, l, to) or not loaded(w, l, from) { return }
+    let there = block(w, l, to)
+    var target: usize? = none
+    for t in 0..w.display_targets.len() {
+        let is = w.display_targets[t].is
+        if is(mut w, there) {
+            target = some(t)
+            break
+        }
+    }
+    var tell = false
+    if w.redstone.displays.at[i].target != target {
+        w.redstone.displays.at[i].target = target
+        tell = true
+    }
+    if let source = w.redstone.displays.at[i].source {
+        if not reads(w, source, l, from) {
+            w.redstone.displays.at[i].source = none
+            w.redstone.displays.at[i].config = Nbt.new()
+            tell = true
+        }
+    }
+    if tell { notify(mut w, be) }
+    let source = w.redstone.displays.at[i].source else return
+    let t = target else return
+    transfer(mut w, be, source, t)
+    w.redstone.displays.at[i].pulse = w.ticks + 1
+    send(mut w, be)
+    award(mut w, be, "display_link")
+}
+
+// `provideFlapDisplayText` of `DisplaySource`: each line is one section.
+fn single_parts(lines: List<Nbt>) -> List<List<Nbt>> {
+    var out = List<List<Nbt>>()
+    for t in lines { out.push([t.copy()]) }
+    return out
+}
+
+// `transferData`.
+fn transfer(w: mut World, be: Be, source: usize, target: usize) {
+    let i = w.bes[be].data
+    let line = w.redstone.displays.at[i].line
+    let (measure, accept, accept_flaps, plain) = (w.display_targets[target].stats, w.display_targets[target].accept, w.display_targets[target].accept_flaps, w.display_targets[target].plain)
+    let (read_text, read_flaps) = (w.display_sources[source].text, w.display_sources[source].flaps)
+    w.redstone.displays.at[i].noted = 0
+    let (rows, columns) = measure(mut w, be)
+    if let f = accept_flaps {
+        let lines = if let g = read_flaps {
+            g(mut w, be, rows, columns)
+        } else {
+            single_parts(read_text(mut w, be, rows, columns))
+        }
+        f(mut w, be, line, lines)
+    }
+    var text = read_text(mut w, be, rows, columns)
+    if text.is_empty() { text = [literal("")] }
+    if plain and text.any(|t| clickable(t)) { return }
+    accept(mut w, be, line, text)
+}
+
+// `NBTProcessors.textComponentHasClickEvent`.
+fn clickable(t: Nbt) -> bool {
+    if t.has("click_event") { return true }
+    for part in t.compounds("extra") {
+        if clickable(part) { return true }
+    }
+    return false
+}
+
+// `DisplayHolder`: which link has a line of a sign or a book.
+
+/// `reserve`: takes a line of its target.
+pub fn reserve(w: mut World, be: Be, line: i32) {
+    if line == 0 { return }
+    let key = (w.bes[be].level, target_place(w, be))
+    if not w.redstone.lines.contains(key) { w.redstone.lines.insert(key, Map<i32, Pos>()) }
+    w.redstone.lines[key].insert(line, w.bes[be].pos)
+    w.bes[be].changed = true
+}
+
+/// `isReserved`: another link has a line of its target, one that's still there.
+pub fn is_reserved(w: mut World, be: Be, line: i32) -> bool {
+    let (l, p) = place_of(w, be)
+    let key = (l, target_place(w, be))
+    if not w.redstone.lines.contains(key) { return false }
+    let by = w.redstone.lines[key].get(line) else return false
+    if by != p and block(w, l, by) == blocks.DISPLAY_LINK { return true }
+    _ = w.redstone.lines[key].remove(line)
+    return false
+}
+
+// The lines it has.
+fn lines_of(w: World, be: Be) -> List<i32> {
+    let key = (w.bes[be].level, target_place(w, be))
+    if not w.redstone.lines.contains(key) { return [] }
+    var out = List<i32>()
+    for (line, by) in w.redstone.lines[key] {
+        if by == w.bes[be].pos { out.push(line) }
+    }
+    out.sort()
+    return out
+}
+
+fn write_safe(w: World, be: Be, n: mut Nbt) {
+    let i = w.bes[be].data
+    n.put_pos("TargetOffset", w.redstone.displays.at[i].offset)
+    n.put_i32("TargetLine", w.redstone.displays.at[i].line)
+    if w.redstone.displays.at[i].source != none {
+        var data = w.redstone.displays.at[i].config.copy()
+        data.put_text("Id", source_id(w, be))
+        n.put_compound("Source", data)
+    }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    write_safe(w, be, mut n)
+    if not client {
+        let lines = lines_of(w, be)
+        if not lines.is_empty() { n.put("Lines", Tag.IntArray(lines)) }
+        return
+    }
+    if w.redstone.displays.at[w.bes[be].data].pulse == w.ticks and w.ticks != 0 { n.put_bool("Pulse", true) }
+    let target = target_id(w, be)
+    if not target.is_empty() { n.put_text("TargetType", target) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, client: bool) {
+    let i = w.bes[be].data
+    w.redstone.displays.at[i].offset = n.pos("TargetOffset")
+    w.redstone.displays.at[i].line = n.i32("TargetLine")
+    if let data = n.find_compound("Source") {
+        let source = source_named(w, data.text("Id"))
+        w.redstone.displays.at[i].source = source
+        w.redstone.displays.at[i].config = if source != none { data } else { Nbt.new() }
+    }
+    if client { return }
+    if let Tag.IntArray(lines) = n.get("Lines") ?? Tag.Int(0) {
+        for line in lines { reserve(mut w, be, line) }
+    }
+}
+
+fn turned(w: mut World, be: Be, t: Transform) {
+    let i = w.bes[be].data
+    let offset = w.redstone.displays.at[i].offset
+    w.redstone.displays.at[i].offset = apply_in_place(t, offset.center()).block()
+    notify(mut w, be)
+}
+
+fn source_named(w: World, id: String) -> usize? { return w.display_sources.position(|s| s.id == id) }
+
+fn configure_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let given = r.nbt()
+    let line = r.varint()
+    if r.short { return }
+    let be = configured(mut w, player, p) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_DISPLAY_LINK { return }
+    let i = w.bes[be].data
+    w.redstone.displays.at[i].line = line
+    let source = source_named(w, given.text("Id")) else {
+        notify(mut w, be)
+        return
+    }
+    if w.redstone.displays.at[i].source == some(source) {
+        w.redstone.displays.at[i].config.merge(given)
+    } else {
+        w.redstone.displays.at[i].source = some(source)
+        w.redstone.displays.at[i].config = given
+    }
+    gather(mut w, be)
+    notify(mut w, be)
+}
+
+// The item: `ClickToLinkBlockItem`
+
+// `linkableItemAlwaysPlacesWhenUsed`.
+fn places_first(w: mut World, u: Use) -> bool {
+    w.same()
+    return u.stack.is(items.DISPLAY_LINK) and block_of(u.state) != blocks.DISPLAY_LINK
+}
+
+fn without_choice(w: mut World, s: Stack) -> Stack {
+    let left = without_component(mut w, s, CLICKED)
+    return without_component(mut w, left, BLOCK_DATA)
+}
+
+// Clicking a block chooses it as the target, and the next click places the link.
+fn use_item(w: mut World, u: Use) -> i32 {
+    if u.player == 0 { return FAIL }
+    let chosen = has_component(w, u.stack, CLICKED)
+    if u.sneaking and chosen {
+        hint(w, u.player, lang("display_link.clear"))
+        let next = without_choice(mut w, u.stack)
+        hold(mut w, u.player, u.hand, next)
+        return SUCCESS
+    }
+    let level = w.levels[u.level].name.copy()
+    if not chosen {
+        hint(w, u.player, lang("display_link.set"))
+        var n = Nbt.new()
+        n.put_pos("selected_pos", u.pos)
+        n.put_text("selected_dim", level)
+        let next = with_component(mut w, u.stack, CLICKED, n.tag())
+        hold(mut w, u.player, u.hand, next)
+        return SUCCESS
+    }
+    let n = component_nbt(w, u.stack, CLICKED)
+    let (target, dimension) = (n.pos("selected_pos"), n.text("selected_dim"))
+    let at = if replaceable(u.state) { u.pos } else { u.pos.to(u.face) }
+    if not target.closer_than(at, f64(w.config.display_link_range)) or dimension != level {
+        hint(w, u.player, colored(lang("display_link.too_far"), "red"))
+        return FAIL
+    }
+    var data = Nbt.new()
+    data.put("id", text_tag("create:display_link"))
+    data.put_pos("TargetOffset", target.minus(at))
+    data.put_text("TargetDimension", dimension)
+    var v = u
+    v.stack = with_component(mut w, u.stack, BLOCK_DATA, data.tag())
+    let result = place_item(mut w, v)
+    if result == FAIL { return FAIL }
+    let left = held(mut w, u.player, u.hand)
+    if left.is(items.DISPLAY_LINK) and not left.is_empty() {
+        let next = without_choice(mut w, left)
+        hold(mut w, u.player, u.hand, next)
+    }
+    hint(w, u.player, colored(lang("display_link.success"), "green"))
+    return result
+}

@@ -1,0 +1,202 @@
+/// The nixie tubes.
+module redstone.nixie
+
+import core.assist.{nearest_sides, with_water}
+import core.level.{alive, be_of, best_signal, notify, place_of, schedule, set_block, state}
+import core.nbt.{Nbt, text_tag}
+import core.player.{view}
+import core.pos.{DOWN, Pos, UP, Vec3, Y, axis_of, clockwise, from_y_rot, opposite}
+import core.stack.{component, component_nbt, dye_color}
+import core.state.{block_of, default_state, get, with}
+import core.text.{literal}
+import core.types.{Be, Stack}
+import core.world.{BlockClass, KindClass, Need, SUCCESS, TRY_EMPTY, Use, World}
+import data.redstone.{Nixie}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_items
+import redstone.display_link.{notify_gatherers}
+import std.nbt.{Tag}
+
+const COLORS: u32 = 16
+
+pub fn register(w: mut World) {
+    let row = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        neighbor: some(neighbor),
+        tick: some(tick_block),
+        keeps_entity: true,
+        use_item: some(use_item),
+        wrenchable: true,
+        needs: some(needs),
+    }
+    for c in 0..COLORS { w.blocks[usize(blocks.WHITE_NIXIE_TUBE + c)] = row }
+    w.kinds[usize(ids.BLOCK_ENTITY_NIXIE_TUBE)] = KindClass { known: true, create: some(create), free: some(free), write: some(write), read: some(read) }
+}
+
+/// `NixieTubeBlock`: orange, or one of the other colors.
+pub fn is_nixie(b: u32) -> bool { return b >= blocks.WHITE_NIXIE_TUBE and b < blocks.WHITE_NIXIE_TUBE + COLORS }
+
+// `withColor`.
+fn with_color(s: u32, color: i32) -> u32 {
+    var out = default_state(blocks.WHITE_NIXIE_TUBE + u32.wrap(color))
+    for prop in [props.FACING, props.WATERLOGGED, props.DOUBLE_FACE] { out = with(out, prop, get(s, prop)) }
+    return out
+}
+
+/// `walkNixies`: the tubes of the row one's in, from the first, whatever colors they have.
+pub fn row_of_tubes(w: World, l: usize, start: Pos) -> List<Pos> {
+    let s = state(w, l, start)
+    if not is_nixie(block_of(s)) { return [] }
+    let like = with_color(s, 0)
+    let face = get(s, props.DOUBLE_FACE)
+    let left = if face == props.DOUBLE_FACE_WALL { UP } else if face == props.DOUBLE_FACE_WALL_REVERSED { DOWN } else { opposite(get(s, props.FACING)) }
+    var at = start
+    loop {
+        let next = state(w, l, at.to(left))
+        if not is_nixie(block_of(next)) or with_color(next, 0) != like { break }
+        at = at.to(left)
+    }
+    var out = List<Pos>()
+    loop {
+        out.push(at)
+        at = at.to(opposite(left))
+        let next = state(w, l, at)
+        if not is_nixie(block_of(next)) or with_color(next, 0) != like { break }
+    }
+    return out
+}
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let d = nearest_sides(u)[0]
+    var s = default_state(blocks.NIXIE_TUBE)
+    if axis_of(d) == Y {
+        s = with(with(s, props.DOUBLE_FACE, if d == UP { props.DOUBLE_FACE_CEILING } else { props.DOUBLE_FACE_FLOOR }), props.FACING, clockwise(from_y_rot(f64(u.yaw))))
+    } else {
+        let reversed = view(u.yaw, u.pitch).dot(Vec3.unit(clockwise(d))) < 0.0
+        s = with(with(s, props.DOUBLE_FACE, if reversed { props.DOUBLE_FACE_WALL_REVERSED } else { props.DOUBLE_FACE_WALL }), props.FACING, opposite(d))
+    }
+    return with_water(w, u.level, u.pos, s)
+}
+
+fn placed(w: mut World, l: usize, p: Pos, _: u32, old: u32) { if not is_nixie(block_of(old)) { show_signal(mut w, l, p) } }
+
+fn neighbor(w: mut World, l: usize, p: Pos, _: u32, _source: u32, _from: Pos) {
+    w.same()
+    schedule(w, l, p, 1)
+}
+
+fn tick_block(w: mut World, l: usize, p: Pos, _: u32) { show_signal(mut w, l, p) }
+
+// `updateDisplayedRedstoneValue`.
+fn show_signal(w: mut World, l: usize, p: Pos) {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_NIXIE_TUBE) else return
+    let i = w.bes[be].data
+    if w.redstone.nixies.at[i].text != none { return }
+    w.redstone.nixies.at[i] = Nixie { strength: best_signal(w, l, p) }
+    tell(mut w, be)
+}
+
+fn tell(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    notify_gatherers(mut w, l, p)
+    if alive(w, be) { notify(mut w, be) }
+}
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    if u.sneaking { return TRY_EMPTY }
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_NIXIE_TUBE) else return TRY_EMPTY
+    if u.stack.is_empty() {
+        let i = w.bes[be].data
+        if w.redstone.nixies.at[i].text == none { return TRY_EMPTY }
+        w.redstone.nixies.at[i] = Nixie { strength: w.redstone.nixies.at[i].strength }
+        show_signal(mut w, u.level, u.pos)
+        return SUCCESS
+    }
+    let writes = (u.stack.is(vanilla_items.NAME_TAG) and component(w, u.stack, "minecraft:custom_name") != none) or u.stack.is(items.CLIPBOARD)
+    let dye = dye_color(mut w, u.stack)
+    if not writes and dye < 0 { return TRY_EMPTY }
+    let text = if writes { written_on(w, u.stack) } else { literal("").tag() }
+    for (at, p) in row_of_tubes(w, u.level, u.pos).enumerate() {
+        if writes { show_text(mut w, u.level, p, text, i32.wrap(at)) }
+        if dye >= 0 { _ = set_block(mut w, u.level, p, with_color(u.state, dye)) }
+    }
+    return SUCCESS
+}
+
+// The first line of the page a clipboard was open at, else its name; the name of anything else.
+fn written_on(w: World, s: Stack) -> Tag {
+    if s.is(items.CLIPBOARD) {
+        let n = component_nbt(w, s, "create:clipboard_content")
+        let pages = n.list("pages")
+        if not pages.is_empty() {
+            let page = n.i32("previously_opened_page").max(0).min(i32.wrap(pages.len()) - 1)
+            if let Tag.List(entries) = pages[usize.wrap(page)] {
+                if not entries.is_empty() { return Nbt.of(entries[0].copy()).get("text") ?? text_tag("") }
+            }
+        }
+    }
+    return component(w, s, "minecraft:custom_name") ?? text_tag("")
+}
+
+/// `displayCustomText` of a tube: the text of its row, and which of the row it is.
+pub fn show_text(w: mut World, l: usize, p: Pos, text: Tag, at: i32) {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_NIXIE_TUBE) else return
+    let i = w.bes[be].data
+    if let now = w.redstone.nixies.at[i].text {
+        if now == text { return }
+    }
+    w.redstone.nixies.at[i].text = some(text.copy())
+    w.redstone.nixies.at[i].index = at
+    tell(mut w, be)
+}
+
+fn needs(w: mut World, _s: u32, _be: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(items.NIXIE_TUBE) }])
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let i = w.redstone.nixies.add(Nixie {})
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.redstone.nixies.give_back(i) }
+
+/// `getFullText`.
+pub fn full_text(w: World, be: Be) -> Nbt {
+    let i = w.bes[be].data
+    let text = w.redstone.nixies.at[i].text else return literal("{w.redstone.nixies.at[i].strength}")
+    return match text {
+        String(s) => literal(s),
+        other => Nbt.of(other.copy()),
+    }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let i = w.bes[be].data
+    if let text = w.redstone.nixies.at[i].text {
+        n.put_i32("CustomTextIndex", w.redstone.nixies.at[i].index)
+        n.put("CustomText", text.copy())
+    } else {
+        n.put_i32("RedstoneStrength", w.redstone.nixies.at[i].strength)
+    }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    if let text = n.get("CustomText") {
+        w.redstone.nixies.at[i].text = some(text)
+        w.redstone.nixies.at[i].index = n.i32("CustomTextIndex")
+    } else {
+        w.redstone.nixies.at[i].strength = n.i32("RedstoneStrength")
+    }
+}

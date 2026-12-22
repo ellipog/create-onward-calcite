@@ -1,0 +1,152 @@
+/// The networks redstone links are in: `RedstoneLinkNetworkHandler`.
+module redstone.network
+
+import core.level.{alive, changed, place_of}
+import core.pos.{Pos}
+import core.stack.{component_int}
+import core.types.{BEHAVIOUR_LINK, Be, Stack}
+import core.world.{World}
+import data.redstone.{Frequency, Linked}
+
+/// `Frequency.of`.
+pub fn frequency_of(w: World, s: Stack) -> Frequency {
+    return if s.is_empty() { Frequency { item: 0, color: -1 } } else { Frequency { item: s.item, color: component_int(w, s, "minecraft:dyed_color") ?? -1 } }
+}
+
+// What it needs to know of one: `IRedstoneLinkable`.
+
+fn link_of(w: World, be: Be) -> usize? {
+    for b in w.bes[be].behaviours {
+        if b.kind == BEHAVIOUR_LINK { return some(b.at) }
+    }
+    return none
+}
+
+fn is_there(w: World, x: Linked) -> bool {
+    return match x {
+        Linked.Block(be) => alive(w, be),
+        Linked.Press(i) => w.redstone.presses.at[i].left > 0,
+    }
+}
+
+fn place(w: World, x: Linked) -> (usize, Pos) {
+    return match x {
+        Linked.Block(be) => place_of(w, be),
+        Linked.Press(i) => (w.redstone.presses.at[i].level, w.redstone.presses.at[i].pos),
+    }
+}
+
+/// `getNetworkKey`, after its level.
+pub fn key_of(w: World, x: Linked) -> (usize, Frequency, Frequency) {
+    return match x {
+        Linked.Block(be) => {
+            let l = w.bes[be].level
+            if let i = link_of(w, be) {
+                (l, frequency_of(w, w.redstone.links.at[i].first), frequency_of(w, w.redstone.links.at[i].last))
+            } else {
+                (l, Frequency { item: 0, color: -1 }, Frequency { item: 0, color: -1 })
+            }
+        },
+        Linked.Press(i) => {
+            let p = w.redstone.presses.at[i]
+            (p.level, p.key.0, p.key.1)
+        },
+    }
+}
+
+/// `isListening`.
+pub fn listens(w: World, x: Linked) -> bool {
+    return match x {
+        Linked.Block(be) => if let i = link_of(w, be) { w.redstone.links.at[i].listening } else { false },
+        Linked.Press(_) => false,
+    }
+}
+
+// `getTransmittedStrength`.
+fn strength(w: World, x: Linked) -> i32 {
+    return match x {
+        Linked.Block(be) => if let i = link_of(w, be) { if w.redstone.links.at[i].listening { 0 } else { w.redstone.links.at[i].transmitted } } else { 0 },
+        Linked.Press(i) => if w.redstone.presses.at[i].left > 0 { 15 } else { 0 },
+    }
+}
+
+// `setReceivedStrength`.
+fn receive(w: mut World, x: Linked, power: i32) {
+    let Linked.Block(be) = x else return
+    let i = link_of(w, be) else return
+    let k = w.redstone.links.at[i]
+    if not k.new_position or not k.listening or k.received == power { return }
+    w.redstone.links.at[i].received_changed = true
+    w.redstone.links.at[i].received = power
+    changed(mut w, be)
+}
+
+/// Everything in a network, in the order it came: `getNetworkOf`.
+pub fn members(w: World, key: (usize, Frequency, Frequency)) -> List<Linked> {
+    var out = List<Linked>()
+    if let all = w.redstone.networks.find(key) {
+        for x in all { out.push(x) }
+    }
+    return out
+}
+
+/// `addToNetwork`.
+pub fn join(w: mut World, x: Linked) {
+    let key = key_of(w, x)
+    if not w.redstone.networks.contains(key) { w.redstone.networks.insert(key, LinkedSet<Linked>()) }
+    w.redstone.networks[key].insert(x)
+    update(mut w, x)
+}
+
+/// `removeFromNetwork`.
+pub fn leave(w: mut World, x: Linked) {
+    let key = key_of(w, x)
+    if not w.redstone.networks.contains(key) { return }
+    w.redstone.networks[key].remove(x)
+    if w.redstone.networks[key].is_empty() {
+        _ = w.redstone.networks.remove(key)
+        return
+    }
+    update(mut w, x)
+}
+
+/// `updateNetworkOf`: works out what its network carries near it, and gives it to those that listen.
+pub fn update(w: mut World, x: Linked) {
+    w.redstone.power_version += 1
+    let key = key_of(w, x)
+    let here = place(w, x).1
+    let range = f64(w.config.link_range)
+    var power = 0
+    var near = List<Linked>()
+    for other in members(w, key) {
+        if not is_there(w, other) {
+            w.redstone.networks[key].remove(other)
+            continue
+        }
+        if other != x {
+            if not here.closer_than(place(w, other).1, range) { continue }
+            if listens(w, other) { near.push(other) }
+        }
+        power = power.max(strength(w, other))
+    }
+    if let Linked.Block(be) = x {
+        if let i = link_of(w, be) {
+            if w.redstone.links.at[i].listening {
+                w.redstone.links.at[i].new_position = true
+                receive(mut w, x, power)
+            }
+        }
+    }
+    for other in near { receive(mut w, other, power) }
+}
+
+/// `hasAnyLoadedPower`: whether anything gives a signal at those frequencies, in any level.
+pub fn has_any_power(w: World, first: Stack, last: Stack) -> bool {
+    let (a, b) = (frequency_of(w, first), frequency_of(w, last))
+    for l in 0..w.levels.len() {
+        for x in members(w, (l, a, b)) {
+            if is_there(w, x) and strength(w, x) > 0 { return true }
+        }
+    }
+    return false
+}

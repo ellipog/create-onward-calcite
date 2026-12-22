@@ -1,0 +1,269 @@
+/// The redstone link.
+module redstone.link
+
+import core.bytes.{Reader}
+import core.level.{UPDATE_CLIENTS, add_behaviour, be_at, be_of, behaviour, best_signal, break_block, changed, notify, place_of, powered, schedule, send, set_block, state, update_neighbors}
+import core.nbt.{Nbt}
+import core.player.{held}
+import core.pos.{Pos, opposite}
+import core.stack.{load, save}
+import core.state.{block_of, cycled, default_state, get, on, replaceable, with, with_flag}
+import core.types.{BEHAVIOUR_LINK, Be, Stack}
+import core.values.{configured}
+import core.world.{BehaviourClass, BlockClass, GaugeLinkClass, KindClass, MAIN_HAND, OFF_HAND, PASS, SUCCESS, Use, World}
+import data.redstone.{Link, Linked}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{turn_block}
+import redstone.blocks.{all_sides, one_side}
+import redstone.network.{join, leave, update}
+import redstone.panels.{add_panels, notify_panels, powered_by_panels}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.REDSTONE_LINK)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        neighbor: some(neighbor),
+        survives: some(stands),
+        tick: some(tick_block),
+        use_empty: some(use_empty),
+        signals: some(signals),
+        wrenchable: true,
+        wrench: some(wrench),
+        rotated: some(|s, _| s),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_REDSTONE_LINK)] = KindClass {
+        known: true, create: some(create), free: some(free), tick: some(tick), removed: some(tell), write: some(write), read: some(read),
+        gauges: some(GaugeLinkClass { gives: gives, power: receives, told: panels_changed }),
+    }
+    w.behaviours[usize(BEHAVIOUR_LINK)] = BehaviourClass {
+        ready: some(link_ready), closed: some(link_closed), write: some(write_link), read: some(read_link), safe: true, copies: some(copy_link),
+        pastes: some(paste_link),
+    }
+    w.packets.insert("create:link_settings", frequency_packet)
+}
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with(default_state(blocks.REDSTONE_LINK), props.FACING, u.face)
+}
+
+fn stands(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    return not replaceable(state(w, l, p.to(opposite(get(s, props.FACING)))))
+}
+
+fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) { if block_of(old) != block_of(s) { transmit_signal(mut w, l, p, s) } }
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, from: Pos) {
+    if (from == p or from == p.to(opposite(get(s, props.FACING)))) and not stands(mut w, l, p, s) {
+        _ = break_block(mut w, l, p)
+        return
+    }
+    schedule(w, l, p, 1)
+}
+
+fn tick_block(w: mut World, l: usize, p: Pos, s: u32) {
+    transmit_signal(mut w, l, p, s)
+    if on(s, props.RECEIVER) { return }
+    tell_both(mut w, l, p, s)
+}
+
+// The blocks beside it, and beside what it's on.
+fn tell_both(w: mut World, l: usize, p: Pos, s: u32) {
+    update_neighbors(mut w, l, p)
+    update_neighbors(mut w, l, p.to(opposite(get(s, props.FACING))))
+}
+
+// `updateTransmittedSignal`.
+fn transmit_signal(w: mut World, l: usize, p: Pos, s: u32) {
+    if on(s, props.RECEIVER) { return }
+    var power = best_signal(w, l, p)
+    if let be = be_at(w, l, p) {
+        // Nothing changes while a gauge that may power it isn't loaded.
+        let from_panels = powered_by_panels(mut w, be) else return
+        if from_panels { power = 15 }
+    }
+    if on(s, props.POWERED) != (power > 0) { _ = set_block(mut w, l, p, cycled(s, props.POWERED), UPDATE_CLIENTS) }
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_REDSTONE_LINK) { transmit(mut w, be, power) }
+}
+
+fn transmit(w: mut World, be: Be, power: i32) {
+    let i = w.bes[be].data
+    if w.redstone.links.at[i].transmitted != power {
+        w.redstone.links.at[i].transmitted = power
+        changed(mut w, be)
+    }
+    if w.bes[be].ready { update(mut w, Linked.Block(be)) }
+}
+
+// `toggleMode`.
+fn toggle(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    if be_of(w, l, p, ids.BLOCK_ENTITY_REDSTONE_LINK) == none { return false }
+    let was_receiver = on(s, props.RECEIVER)
+    let power = powered(w, l, p)
+    _ = set_block(mut w, l, p, with_flag(cycled(s, props.RECEIVER), props.POWERED, power))
+    let strength = if was_receiver { 0 } else { best_signal(w, l, p) }
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_REDSTONE_LINK) { transmit(mut w, be, strength) }
+    schedule(w, l, p, 1)
+    return true
+}
+
+fn use_empty(w: mut World, u: Use) -> i32 { return if u.sneaking and toggle(mut w, u.level, u.pos, u.state) { SUCCESS } else { PASS } }
+
+fn wrench(w: mut World, u: Use) -> i32 { return if toggle(mut w, u.level, u.pos, u.state) { SUCCESS } else { turn_block(mut w, u) } }
+
+fn signals(w: mut World, l: usize, p: Pos, s: u32) -> (u32, u32) {
+    w.same()
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_REDSTONE_LINK) else return (0, 0)
+    if not on(s, props.RECEIVER) { return (0, 0) }
+    let n = w.redstone.links.at[w.bes[be].data].received
+    return (all_sides(n), one_side(n, get(s, props.FACING)))
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    add_panels(mut w, be)
+    let i = w.redstone.links.add(Link {})
+    w.bes[be].data = i
+    add_behaviour(mut w, be, BEHAVIOUR_LINK, i)
+}
+
+fn free(w: mut World, i: usize) { w.redstone.links.give_back(i) }
+
+fn gives(w: World, be: Be) -> bool { return w.redstone.links.at[w.bes[be].data].listening }
+
+fn receives(w: World, be: Be) -> bool { return w.redstone.links.at[w.bes[be].data].received > 0 }
+
+fn panels_changed(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    transmit_signal(mut w, l, p, s)
+}
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let s = w.bes[be].state
+    let sends = not on(s, props.RECEIVER)
+    if sends != w.redstone.links.at[i].transmitter {
+        leave(mut w, Linked.Block(be))
+        w.redstone.links.at[i].transmitter = sends
+        w.redstone.links.at[i].listening = not sends
+        w.redstone.links.at[i].new_position = true
+        changed(mut w, be)
+        join(mut w, Linked.Block(be))
+    }
+    if sends { return }
+    if (w.redstone.links.at[i].received > 0) != on(s, props.POWERED) {
+        w.redstone.links.at[i].received_changed = true
+        let (l, p) = place_of(w, be)
+        _ = set_block(mut w, l, p, cycled(s, props.POWERED))
+    }
+    if w.redstone.links.at[i].received_changed { tell(mut w, be) }
+}
+
+// `updateSelfAndAttached`, and what `remove` does.
+fn tell(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let (i, s) = (w.bes[be].data, w.bes[be].state)
+    tell_both(mut w, l, p, s)
+    w.redstone.links.at[i].received_changed = false
+    notify_panels(mut w, be)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let k = w.redstone.links.at[w.bes[be].data]
+    n.put_bool("Transmitter", k.transmitter)
+    n.put_i32("Receive", k.received)
+    n.put_bool("ReceivedChanged", k.received_changed)
+    n.put_i32("Transmit", k.transmitted)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    let sends = n.bool("Transmitter")
+    w.redstone.links.at[i].transmitter = sends
+    w.redstone.links.at[i].listening = not sends
+    w.redstone.links.at[i].received = n.i32("Receive")
+    w.redstone.links.at[i].received_changed = n.bool("ReceivedChanged")
+    if not w.redstone.links.at[i].new_position { w.redstone.links.at[i].transmitted = n.i32("Transmit") }
+}
+
+// `ServerLinkBehaviour`
+
+fn link_ready(w: mut World, be: Be, i: usize) {
+    join(mut w, Linked.Block(be))
+    w.redstone.links.at[i].new_position = true
+}
+
+fn link_closed(w: mut World, be: Be, _: usize) { leave(mut w, Linked.Block(be)) }
+
+/// The stacks its frequencies are of, none where the block entity has no link.
+pub fn frequencies(w: World, be: Be) -> (Stack, Stack)? {
+    let i = behaviour(w, be, BEHAVIOUR_LINK) else return none
+    return some((w.redstone.links.at[i].first, w.redstone.links.at[i].last))
+}
+
+/// `setFrequency`.
+pub fn set_frequency(w: mut World, be: Be, first: bool, s: Stack) {
+    let i = behaviour(w, be, BEHAVIOUR_LINK) else return
+    let one = s.of_count(1)
+    let now = if first { w.redstone.links.at[i].first } else { w.redstone.links.at[i].last }
+    if one.stacks_with(now) { return }
+    leave(mut w, Linked.Block(be))
+    if first { w.redstone.links.at[i].first = one } else { w.redstone.links.at[i].last = one }
+    notify(mut w, be)
+    join(mut w, Linked.Block(be))
+}
+
+fn write_link(w: World, be: Be, i: usize, n: mut Nbt, _: bool) {
+    let k = w.redstone.links.at[i]
+    n.put_compound("FrequencyFirst", save(w, k.first))
+    n.put_compound("FrequencyLast", save(w, k.last))
+    n.put_pos("LastKnownPosition", w.bes[be].pos)
+}
+
+fn read_link(w: mut World, be: Be, i: usize, n: Nbt, _: bool) {
+    w.redstone.links.at[i].new_position = n.find_pos("LastKnownPosition") != some(w.bes[be].pos)
+    let (first, last) = (load(mut w, n.compound("FrequencyFirst")), load(mut w, n.compound("FrequencyLast")))
+    w.redstone.links.at[i].first = first
+    w.redstone.links.at[i].last = last
+}
+
+fn copy_link(w: mut World, _be: Be, i: usize, n: mut Nbt, _side: i32) -> bool {
+    w.same()
+    var kept = Nbt.new()
+    kept.put_compound("First", save(w, w.redstone.links.at[i].first))
+    kept.put_compound("Last", save(w, w.redstone.links.at[i].last))
+    n.put_compound("Frequencies", kept)
+    return true
+}
+
+fn paste_link(w: mut World, be: Be, _at: usize, n: Nbt, _player: u64, _side: i32) -> bool {
+    let kept = n.find_compound("Frequencies") else return false
+    let first = kept.find_compound("First") else return false
+    let last = kept.find_compound("Last") else return false
+    let (a, b) = (load(mut w, first), load(mut w, last))
+    set_frequency(mut w, be, true, a)
+    set_frequency(mut w, be, false, b)
+    return true
+}
+
+// `onLinkSettings`: a player set what they hold as one of a link's frequencies.
+fn frequency_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let first = r.bool()
+    let hand = if r.bool() { MAIN_HAND } else { OFF_HAND }
+    if r.short { return }
+    let be = configured(mut w, player, p) else return
+    if behaviour(w, be, BEHAVIOUR_LINK) == none { return }
+    let s = held(mut w, player, hand)
+    set_frequency(mut w, be, first, s)
+    send(mut w, be)
+    changed(mut w, be)
+}

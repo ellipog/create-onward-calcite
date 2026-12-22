@@ -1,0 +1,118 @@
+/// The redstone contact.
+module redstone.contact
+
+import core.level.{schedule, set_block, state, update_neighbors}
+import core.pos.{Pos, Vec3, is_horizontal, nearest_direction, opposite}
+import core.state.{block_of, copied, cycled, default_state, get, with, with_flag}
+import core.world.{BlockClass, MovementClass, SUCCESS, Use, World}
+import data.contraptions.{Con}
+import gen.blocks
+import gen.props
+import kinetics.blocks.{looking, turn_block}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.REDSTONE_CONTACT)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        shape: some(shape),
+        tick: some(tick),
+
+        wrenchable: true,
+        wrench: some(wrench),
+    }
+    w.movements[usize(blocks.REDSTONE_CONTACT)] = MovementClass {
+        known: true,
+        reach: some(reach),
+        visit: some(visit),
+        stop: some(leave_last),
+        unstall: some(unstall),
+    }
+}
+
+/// `hasValidContact`: whether a contact beside it faces it.
+pub fn touches(w: World, l: usize, p: Pos, d: i32) -> bool {
+    let s = state(w, l, p.to(d))
+    let b = block_of(s)
+    return (b == blocks.REDSTONE_CONTACT or b == blocks.ELEVATOR_CONTACT) and get(s, props.FACING) == opposite(d)
+}
+
+// `RedstoneContactItem`: beside an elevator's column it's an elevator contact.
+fn for_elevator(w: World, l: usize, p: Pos, s: u32) -> u32 {
+    let d = get(s, props.FACING)
+    if not is_horizontal(d) { return s }
+    let f = w.links.elevator_column else return s
+    return if f(w, l, p, d) { copied(s, blocks.ELEVATOR_CONTACT) } else { s }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    let against = opposite(u.face)
+    let d = if u.sneaking or touches(w, u.level, u.pos, against) { against } else { opposite(looking(u)) }
+    let s = with(default_state(blocks.REDSTONE_CONTACT), props.FACING, d)
+    let touched = touches(w, u.level, u.pos, d)
+    w.same()
+    return for_elevator(w, u.level, u.pos, with_flag(s, props.POWERED, touched))
+}
+
+fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) { if old == cycled(s, props.POWERED) { update_neighbors(mut w, l, p) } }
+
+fn shape(w: mut World, l: usize, p: Pos, s: u32, side: i32, _there: u32) -> u32 {
+    w.same()
+    return if side == get(s, props.FACING) { with_flag(s, props.POWERED, touches(w, l, p, side)) } else { s }
+}
+
+fn tick(w: mut World, l: usize, p: Pos, s: u32) {
+    let next = with_flag(s, props.POWERED, touches(w, l, p, get(s, props.FACING)))
+    if next != s { _ = set_block(mut w, l, p, next) }
+}
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    let done = turn_block(mut w, u)
+    if done != SUCCESS { return done }
+    let s = state(w, u.level, u.pos)
+    let next = for_elevator(w, u.level, u.pos, s)
+    if next != s { _ = set_block(mut w, u.level, u.pos, next) }
+    return done
+}
+
+// On a contraption: `ContactMovementBehaviour`
+
+const LAST: str = "lastContact"
+
+fn reach(w: mut World, con: Con, at: usize) -> Vec3 {
+    w.same()
+    return Vec3.unit(get(w.contraptions.all[con].actors[at].state, props.FACING)) * f64(0.65f32)
+}
+
+// `visitNewPosition`: a contact it goes past that faces back at it is powered till it's gone by.
+fn visit(w: mut World, con: Con, at: usize, p: Pos) {
+    if w.contraptions.all[con].actors[at].first { return }
+    leave_last(mut w, con, at)
+    let mover = w.contraptions.all[con].mover else return
+    let l = w.contraptions.movers[mover].level
+    let there = state(w, l, p)
+    let b = block_of(there)
+    if b != blocks.REDSTONE_CONTACT and b != blocks.ELEVATOR_CONTACT { return }
+    let out = Vec3.unit(get(w.contraptions.all[con].actors[at].state, props.FACING))
+    let turned = if let turn = w.moving_kinds[usize(w.contraptions.movers[mover].class)].turn { turn(w, mover, out, 1.0) } else { out }
+    if get(there, props.FACING) != opposite(nearest_direction(turned)) { return }
+    if b == blocks.REDSTONE_CONTACT {
+        _ = set_block(mut w, l, p, with_flag(there, props.POWERED, true))
+    } else if let passed = w.links.floor_passed {
+        passed(mut w, con, l, p)
+    }
+    w.contraptions.all[con].actors[at].data.put_pos(LAST, p)
+}
+
+fn unstall(w: mut World, con: Con, at: usize) {
+    w.contraptions.all[con].actors[at].stall = false
+    leave_last(mut w, con, at)
+}
+
+// `deactivateLastVisitedContact`.
+fn leave_last(w: mut World, con: Con, at: usize) {
+    let last = w.contraptions.all[con].actors[at].data.find_pos(LAST) else return
+    w.contraptions.all[con].actors[at].data.remove(LAST)
+    let mover = w.contraptions.all[con].mover else return
+    let l = w.contraptions.movers[mover].level
+    if block_of(state(w, l, last)) == blocks.REDSTONE_CONTACT { schedule(w, l, last, 1) }
+}

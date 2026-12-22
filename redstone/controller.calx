@@ -1,0 +1,376 @@
+/// The linked controller, in hand and on a lectern, and what players press on it.
+module redstone.controller
+
+import core.bytes.{Reader}
+import core.effects.{sound_at}
+import core.entity.{by_uuid, spawn_item}
+import core.level.{alive, be_at, be_of, notify, place_of, set_block}
+import core.menu.{MENU_LINKED_CONTROLLER, about_item, add_ghosts, add_player_slots, menu_item, new_menu, open_menu, set_menu_item}
+import core.nbt.{Nbt, Uuid, text_tag}
+import core.player.{cooldown, creative, eyes_of, feet_of, held, hold, is_stand_in, level_with, may_build, player, player_of, sneaking, spectator, uuid}
+import core.pos.{Pos, Vec3, step_x, step_z}
+import core.sounds
+import core.stack.{component, full_component, load_tag, save_tag, stream, with_component}
+import core.state.{block_of, default_state, get, on, with}
+import core.text.{literal}
+import core.types.{Be, EMPTY, Stack}
+import core.world.{BlockClass, CONSUME, FAIL, ItemClass, KindClass, MAIN_HAND, MenuKind, Need, OFF_HAND, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import data.redstone.{Frequency, Lectern, Linked, Press}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+import redstone.link.{frequencies}
+import redstone.network.{frequency_of, join, key_of, leave, listens, members}
+import core.awards.{award_player}
+import std.nbt.{Tag}
+
+const BUTTON_ITEMS: str = "create:linked_controller_items"
+// `LinkedControllerServerHandler.TIMEOUT`.
+const HOLDS_FOR: i32 = 30
+
+pub fn register(w: mut World) {
+    w.items[usize(items.LINKED_CONTROLLER)] = ItemClass { use: some(use_controller) }
+    w.hooks.use_block.push(use_on_block)
+    w.hooks.level_tick.push(tick_presses)
+    w.menu_kinds[usize(MENU_LINKED_CONTROLLER)] = MenuKind { repeats: true, closed: some(save_menu) }
+    w.blocks[usize(blocks.LECTERN_CONTROLLER)] = BlockClass { use_item: some(use_lectern), use_empty: some(use_lectern_empty), analog: some(analog), needs: some(needs) }
+    w.kinds[usize(ids.BLOCK_ENTITY_LECTERN_CONTROLLER)] = KindClass {
+        known: true, create: some(create), free: some(free), tick: some(tick), destroyed: some(drop_controller), write: some(write), read: some(read), safe: some(write_safe),
+    }
+    w.packets.insert("create:linked_controller_input", input_packet)
+    w.packets.insert("create:linked_controller_bind", bind_packet)
+    w.packets.insert("create:linked_controller_use_lectern", stop_packet)
+}
+
+// The item
+
+/// `getFrequencyItems`: the stacks of its six buttons, two for each.
+fn button_items(w: mut World, s: Stack) -> List<Stack> {
+    var out = List<Stack>()
+    for _ in 0..12 { out.push(EMPTY) }
+    if let Tag.List(all) = component(w, s, BUTTON_ITEMS) ?? Tag.Int(0) {
+        for t in all {
+            let n = Nbt.of(t.copy())
+            let i = n.i32("slot", -1)
+            let one = n.get("item") else continue
+            if i >= 0 and i < 12 { out[usize.wrap(i)] = load_tag(mut w, one) }
+        }
+    }
+    return out
+}
+
+fn with_button_items(w: mut World, s: Stack, all: List<Stack>) -> Stack {
+    var out = List<Tag>()
+    for (i, one) in all.enumerate() {
+        if one.is_empty() { continue }
+        var n = Nbt.new()
+        n.put_i32("slot", i32.wrap(i))
+        n.put("item", save_tag(w, one))
+        out.push(n.tag())
+    }
+    return with_component(mut w, s, BUTTON_ITEMS, Tag.List(out))
+}
+
+// `LinkedControllerItem.onItemUseFirst`.
+fn use_on_block(w: mut World, u: Use) -> i32 {
+    if not u.stack.is(items.LINKED_CONTROLLER) or u.player == 0 { return PASS }
+    if may_build(w, u.player) {
+        let b = block_of(u.state)
+        if u.sneaking {
+            if b == blocks.LECTERN_CONTROLLER {
+                if let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_LECTERN_CONTROLLER) { swap_controllers(mut w, be, u) }
+                return SUCCESS
+            }
+        } else {
+            if b == blocks.REDSTONE_LINK {
+                cooldown(w, u.player, items.LINKED_CONTROLLER, 2)
+                return CONSUME
+            }
+            if b == vanilla_blocks.LECTERN and not on(u.state, props.HAS_BOOK) {
+                let one = u.stack.of_count(1)
+                if not creative(w, u.player) { hold(mut w, u.player, u.hand, u.stack.less(1)) }
+                replace_lectern(mut w, u.level, u.pos, u.state, one)
+                return SUCCESS
+            }
+            if b == blocks.LECTERN_CONTROLLER { return PASS }
+        }
+    }
+    // The block isn't used either way.
+    return if use_controller(mut w, u.player, u.hand) == PASS { FAIL } else { SUCCESS }
+}
+
+// `use`. The buttons are the client's own.
+fn use_controller(w: mut World, p: u64, hand: i32) -> i32 {
+    if hand == MAIN_HAND {
+        if sneaking(w, p) {
+            if may_build(w, p) and not is_stand_in(p) { open(mut w, p) }
+            return SUCCESS
+        }
+        cooldown(w, p, items.LINKED_CONTROLLER, 2)
+    } else if not held(mut w, p).is(items.LINKED_CONTROLLER) {
+        cooldown(w, p, items.LINKED_CONTROLLER, 2)
+    }
+    return PASS
+}
+
+// The menu
+
+fn open(w: mut World, p: u64) {
+    let s = held(mut w, p)
+    if not s.is(items.LINKED_CONTROLLER) { return }
+    var m = new_menu(p, MENU_LINKED_CONTROLLER)
+    about_item(mut w, mut m)
+    add_player_slots(mut m)
+    add_ghosts(mut w, mut m, 12)
+    let there = button_items(mut w, s)
+    if let ghosts = m.ghosts { w.invs.at[ghosts].slots = there }
+    let title = match full_component(mut w, s, "minecraft:item_name") ?? text_tag("") {
+        String(text) => literal(text),
+        other => Nbt.of(other.copy()),
+    }
+    let data = stream(w, s)
+    _ = open_menu(mut w, m, title, data)
+}
+
+fn save_menu(w: mut World, m: usize) {
+    let ghosts = w.menus[m].ghosts else return
+    let s = menu_item(mut w, m)
+    if s.is_empty() { return }
+    let all = w.invs.at[ghosts].slots.copy()
+    let next = with_button_items(mut w, s, all)
+    set_menu_item(mut w, m, next)
+}
+
+// `LecternControllerBlock`
+
+fn use_lectern(w: mut World, u: Use) -> i32 {
+    if u.sneaking {
+        replace_with_lectern(mut w, u.level, u.pos, u.state)
+        return SUCCESS
+    }
+    if not in_range(w, u.player, u.pos) { return TRY_EMPTY }
+    if let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_LECTERN_CONTROLLER) { start_using(mut w, be, u.player) }
+    return SUCCESS
+}
+
+// `LecternBlock.useWithoutItem`, whose book isn't there to read.
+fn use_lectern_empty(w: mut World, u: Use) -> i32 {
+    w.same()
+    return if on(u.state, props.HAS_BOOK) { SUCCESS } else { CONSUME }
+}
+
+fn analog(w: mut World, _at: usize, _p: Pos, _s: u32) -> i32 {
+    w.same()
+    return 15
+}
+
+fn needs(w: mut World, _s: u32, _be: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(vanilla_items.LECTERN) }, Need { stack: Stack.new(items.LINKED_CONTROLLER) }])
+}
+
+fn replace_lectern(w: mut World, l: usize, p: Pos, s: u32, controller: Stack) {
+    let next = with(with(default_state(blocks.LECTERN_CONTROLLER), props.FACING, get(s, props.FACING)), props.POWERED, get(s, props.POWERED))
+    _ = set_block(mut w, l, p, next)
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_LECTERN_CONTROLLER) { set_controller(mut w, be, controller) }
+}
+
+fn replace_with_lectern(w: mut World, l: usize, p: Pos, s: u32) {
+    sound_at(w, l, p, sounds.CONTROLLER_TAKE)
+    let next = with(with(default_state(vanilla_blocks.LECTERN), props.FACING, get(s, props.FACING)), props.POWERED, get(s, props.POWERED))
+    _ = set_block(mut w, l, p, next)
+}
+
+// `LecternControllerBlockEntity`
+
+fn create(w: mut World, be: Be) {
+    let i = w.redstone.lecterns.add(Lectern { buttons: Tag.List([]) })
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.redstone.lecterns.give_back(i) }
+
+/// `playerInRange`.
+fn in_range(w: World, p: u64, at: Pos) -> bool {
+    let now = player(w, p) else return false
+    return eyes_of(w, p).close_to(at.center(), 0.4 * now.block_reach)
+}
+
+fn is_used_by(w: World, be: Be, p: u64) -> bool { return w.redstone.lecterns.at[w.bes[be].data].user == some(uuid(w, p)) }
+
+fn start_using(w: mut World, be: Be, p: u64) {
+    let i = w.bes[be].data
+    let who = uuid(w, p)
+    if w.redstone.lecterns.at[i].stopped or w.redstone.lecterns.at[i].user != none or w.redstone.at_lectern.contains(who) or not in_range(w, p, w.bes[be].pos) { return }
+    w.redstone.lecterns.at[i].user = some(who)
+    w.redstone.at_lectern.insert(who)
+    notify(mut w, be)
+}
+
+fn stop_using(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if let who = w.redstone.lecterns.at[i].user { w.redstone.at_lectern.remove(who) }
+    w.redstone.lecterns.at[i].user = none
+    w.redstone.lecterns.at[i].stopped = true
+    if alive(w, be) { notify(mut w, be) }
+}
+
+// The player with a UUID in a level, 0 for none.
+fn player_in(w: mut World, l: usize, who: Uuid) -> u64 {
+    let e = by_uuid(w, who)
+    let p = if e == 0 { 0u64 } else { player_of(w, e) }
+    return if p != 0 and level_with(mut w, p) == l { p } else { 0 }
+}
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    w.redstone.lecterns.at[i].stopped = false
+    let who = w.redstone.lecterns.at[i].user else return
+    let (l, at) = place_of(w, be)
+    let p = player_in(mut w, l, who)
+    if p == 0 or not in_range(w, p, at) or not w.redstone.at_lectern.contains(who) { stop_using(mut w, be) }
+}
+
+// `createLinkedController`.
+fn controller_of(w: mut World, be: Be) -> Stack {
+    let buttons = w.redstone.lecterns.at[w.bes[be].data].buttons.copy()
+    return with_component(mut w, Stack.new(items.LINKED_CONTROLLER), BUTTON_ITEMS, buttons)
+}
+
+fn set_controller(w: mut World, be: Be, s: Stack) {
+    let i = w.bes[be].data
+    w.redstone.lecterns.at[i].buttons = component(w, s, BUTTON_ITEMS) ?? Tag.List([])
+    let (l, p) = place_of(w, be)
+    sound_at(w, l, p, sounds.CONTROLLER_PUT)
+    notify(mut w, be)
+}
+
+fn swap_controllers(w: mut World, be: Be, u: Use) {
+    let mine = controller_of(mut w, be)
+    // A stack of controllers is one at most.
+    if w.redstone.lecterns.at[w.bes[be].data].user != none { stop_using(mut w, be) }
+    hold(mut w, u.player, u.hand, mine)
+    set_controller(mut w, be, u.stack)
+}
+
+fn drop_controller(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.redstone.lecterns.at[i].user != none { stop_using(mut w, be) }
+    let (l, p) = place_of(w, be)
+    let d = get(w.bes[be].state, props.FACING)
+    let s = controller_of(mut w, be)
+    let going = Vec3.new(w.random_f64() * 0.2 - 0.1, 0.2, w.random_f64() * 0.2 - 0.1)
+    _ = spawn_item(w, l, Vec3.new(f64(p.x) + 0.5 + 0.25 * f64(step_x(d)), f64(p.y) + 1.0, f64(p.z) + 0.5 + 0.25 * f64(step_z(d))), s, going)
+    w.redstone.lecterns.at[i].buttons = Tag.List([])
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let i = w.bes[be].data
+    n.put("ControllerData", w.redstone.lecterns.at[i].buttons.copy())
+    if let who = w.redstone.lecterns.at[i].user { n.put_uuid("User", who) }
+}
+
+fn write_safe(w: World, be: Be, n: mut Nbt) { n.put("ControllerData", w.redstone.lecterns.at[w.bes[be].data].buttons.copy()) }
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    w.redstone.lecterns.at[i].buttons = n.get("ControllerData") ?? Tag.List([])
+    w.redstone.lecterns.at[i].user = n.find_uuid("User")
+}
+
+// What's pressed: `LinkedControllerServerHandler`
+
+fn tick_presses(w: mut World, l: usize) {
+    for i in w.redstone.pressed.copy() {
+        if w.redstone.presses.at[i].level != l { continue }
+        w.redstone.presses.at[i].left -= 1
+        if w.redstone.presses.at[i].left > 0 { continue }
+        leave(mut w, Linked.Press(i))
+        w.redstone.pressed = w.redstone.pressed.filter(|x| x != i)
+        w.redstone.presses.give_back(i)
+    }
+}
+
+// `receivePressed`.
+fn press(w: mut World, p: u64, l: usize, at: Pos, keys: List<(Frequency, Frequency)>, down: bool) {
+    let who = uuid(w, p)
+    for key in keys {
+        let there = w.redstone.pressed.find(|i| w.redstone.presses.at[i].level == l and w.redstone.presses.at[i].who == who and w.redstone.presses.at[i].key == key)
+        if let i = there {
+            w.redstone.presses.at[i].left = if down { HOLDS_FOR } else { 0 }
+            if down { w.redstone.presses.at[i].pos = at }
+            continue
+        }
+        if not down { continue }
+        let i = w.redstone.presses.add(Press { level: l, pos: at, who: who, key: key, left: HOLDS_FOR })
+        w.redstone.pressed.push(i)
+        join(mut w, Linked.Press(i))
+        if members(w, key_of(w, Linked.Press(i))).any(|x| listens(w, x)) { award_player(w, p, "linked_controller") }
+    }
+}
+
+// The controller they hold, `EMPTY` for none, and in which hand.
+fn controller_held(w: mut World, p: u64) -> (Stack, i32) {
+    let main = held(mut w, p)
+    if main.is(items.LINKED_CONTROLLER) { return (main, MAIN_HAND) }
+    let off = held(mut w, p, OFF_HAND)
+    return if off.is(items.LINKED_CONTROLLER) { (off, OFF_HAND) } else { (EMPTY, MAIN_HAND) }
+}
+
+fn input_packet(w: mut World, p: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    var buttons = List<i32>()
+    for _ in 0..r.varint().min(64) { buttons.push(r.i32()) }
+    let down = r.bool()
+    let lectern = if r.bool() { some(r.pos()) } else { none }
+    if r.short { return }
+    let l = level_with(mut w, p)
+    var s = EMPTY
+    if let at = lectern {
+        let be = be_at(w, l, at) else return
+        if w.bes[be].kind != ids.BLOCK_ENTITY_LECTERN_CONTROLLER or not is_used_by(w, be, p) { return }
+        s = controller_of(mut w, be)
+    } else {
+        s = controller_held(mut w, p).0
+    }
+    if s.is_empty() or (down and spectator(w, p)) { return }
+    let all = button_items(mut w, s)
+    var keys = List<(Frequency, Frequency)>()
+    for b in buttons {
+        if b < 0 or b > 5 { continue }
+        let i = usize.wrap(b) * 2
+        keys.push((frequency_of(w, all[i]), frequency_of(w, all[i + 1])))
+    }
+    let at = feet_of(w, p).block()
+    press(mut w, p, l, at, keys, down)
+}
+
+fn bind_packet(w: mut World, p: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let b = r.varint()
+    let at = r.pos()
+    if r.short or b < 0 or b > 5 or spectator(w, p) { return }
+    let (s, hand) = controller_held(mut w, p)
+    if s.is_empty() { return }
+    let l = level_with(mut w, p)
+    let be = be_at(w, l, at) else return
+    let (first, last) = frequencies(w, be) else return
+    var all = button_items(mut w, s)
+    all[usize.wrap(b) * 2] = first
+    all[usize.wrap(b) * 2 + 1] = last
+    let next = with_button_items(mut w, s, all)
+    hold(mut w, p, hand, next)
+}
+
+// `onLinkedControllerStopLectern`.
+fn stop_packet(w: mut World, p: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let at = r.pos()
+    if r.short { return }
+    let l = level_with(mut w, p)
+    let be = be_of(w, l, at, ids.BLOCK_ENTITY_LECTERN_CONTROLLER) else return
+    if is_used_by(w, be, p) { stop_using(mut w, be) }
+}

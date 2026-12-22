@@ -1,0 +1,706 @@
+/// The display sources of `AllDisplaySources` that read from blocks of the game, kinetics, tunnels,
+/// seats and redstone. Those of other areas are theirs.
+module redstone.sources
+
+import core.address.{address_of}
+import core.entity.{entities_in, entity, entry, kind, read as read_entity, riders}
+import core.inventory.{is_nothing, stacks}
+import core.level.{be_at, block, direct_signal, state}
+import core.nbt.{Nbt}
+import core.player.{name as player_name, player_of}
+import core.pos.{Aabb, Pos, opposite}
+import core.stack.{block_in_tag, component_nbt, component_text, hover_name}
+import core.state.{get, has}
+import core.tanks.{fluid_name, fluids_in, no_tanks}
+import core.targets.{target_inv, target_tanks}
+import core.text.{joined, lang, literal, translate}
+import core.transported.{holds_transported, is_package, lying_near}
+import core.types.{BEHAVIOUR_OBSERVE, Be, Fluid, Stack}
+import core.values.{passes, passes_fluid}
+import core.world.{DisplaySource, FlapLayout, FlapSection, World}
+import core.effects.{conditions}
+import gen.blocks
+import gen.entity_types
+import gen.fluids.{POTION}
+import gen.ids
+import gen.props
+import gen.vanilla_blocks
+import items.attributes.{plain_text}
+import kinetics.network.{speed}
+import redstone.directed.{target_side}
+import redstone.display_link.{config_of, gather, send_to_gatherers, set_config, source_entity, source_id, source_place, target_id}
+import redstone.lines.{LETTER, decimal, list_layout, listed, listed_flaps, on_board, one_line, one_line_flaps, one_line_layout, paged, percent, progress_bar, shortens, values_wanted}
+import redstone.nixie.{full_text}
+import redstone.threshold.{levels_of}
+import calcite.{REGISTRY_ENTITY_TYPE}
+import std.nbt.{Tag}
+
+pub fn register(w: mut World) {
+    var seats = List<u32>()
+    for c in 0u32..16 { seats.push(blocks.WHITE_SEAT + c) }
+    w.display_sources.extend([
+        DisplaySource { id: "create:item_names", blocks: [blocks.BELT, blocks.DEPOT, blocks.WEIGHTED_EJECTOR], text: names_text, flaps: some(names_flaps), layout: some(number_layout), single: true },
+        DisplaySource { id: "create:time_of_day", blocks: [blocks.CUCKOO_CLOCK], text: time_text, flaps: some(time_flaps), layout: some(instant_layout), single: true },
+        DisplaySource { id: "create:stopwatch", blocks: [blocks.CUCKOO_CLOCK], text: stopwatch_text, flaps: some(stopwatch_flaps), layout: some(instant_layout), refresh: 20, reset: some(start_stopwatch), single: true },
+        DisplaySource { id: "create:kinetic_speed", blocks: [blocks.SPEEDOMETER], text: speed_text, flaps: some(speed_flaps), layout: some(number_layout), single: true },
+        DisplaySource { id: "create:kinetic_stress", blocks: [blocks.STRESSOMETER], text: stress_text, flaps: some(stress_flaps), layout: some(stress_layout), single: true },
+        DisplaySource { id: "create:accumulate_items", blocks: [blocks.ANDESITE_TUNNEL, blocks.BRASS_TUNNEL], text: collected_text, flaps: some(collected_flaps), layout: some(number_layout), refresh: 200, reset: some(forget_collected), single: true },
+        DisplaySource { id: "create:item_throughput", blocks: [blocks.ANDESITE_TUNNEL, blocks.BRASS_TUNNEL], text: rate_text, flaps: some(rate_flaps), layout: some(number_layout), refresh: 200, reset: some(forget_collected), single: true },
+        DisplaySource { id: "create:count_items", blocks: [blocks.CONTENT_OBSERVER], text: count_text, flaps: some(count_flaps), layout: some(number_layout), single: true },
+        DisplaySource { id: "create:list_items", blocks: [blocks.CONTENT_OBSERVER], text: items_text, flaps: some(items_flaps), layout: some(items_layout) },
+        DisplaySource { id: "create:count_fluids", blocks: [blocks.CONTENT_OBSERVER], text: amount_text, flaps: some(amount_flaps), layout: some(plain_layout), single: true },
+        DisplaySource { id: "create:list_fluids", blocks: [blocks.CONTENT_OBSERVER], text: fluids_text, flaps: some(fluids_flaps), layout: some(fluids_layout) },
+        DisplaySource { id: "create:read_package_address", blocks: [blocks.CONTENT_OBSERVER], text: address_text, flaps: some(address_flaps), layout: some(plain_layout), single: true },
+        DisplaySource { id: "create:fill_level", blocks: [blocks.STOCKPILE_SWITCH], text: level_text, flaps: some(level_flaps), layout: some(bar_layout), single: true },
+        DisplaySource { id: "create:entity_name", blocks: seats, text: sitting_text, flaps: some(sitting_flaps), layout: some(plain_layout), single: true },
+        DisplaySource { id: "create:death_count", blocks: [vanilla_blocks.RESPAWN_ANCHOR], text: deaths_text, flaps: some(deaths_flaps), layout: some(deaths_layout) },
+        DisplaySource { id: "create:scoreboard", blocks: [vanilla_blocks.COMMAND_BLOCK], text: scores_text, flaps: some(scores_flaps), layout: some(scores_layout) },
+        DisplaySource { id: "create:enchant_power", blocks: [vanilla_blocks.ENCHANTING_TABLE], text: enchant_text, flaps: some(enchant_flaps), layout: some(number_layout), single: true },
+        DisplaySource { id: "create:redstone_power", blocks: [vanilla_blocks.TARGET], text: power_text, flaps: some(power_flaps), layout: some(bar_layout), single: true },
+        DisplaySource { id: "create:nixie_tube", kinds: [ids.BLOCK_ENTITY_NIXIE_TUBE], text: nixie_text, flaps: some(nixie_flaps), layout: some(nixie_layout), single: true },
+    ])
+    w.links.items_counted = some(items_counted)
+}
+
+// Layouts
+
+fn plain_layout(w: mut World, link: Be, _line: i32, columns: i32, _with_gap: i32) -> FlapLayout {
+    w.same()
+    return one_line_layout(w, link, columns, "Default", "alphabet")
+}
+
+fn number_layout(w: mut World, link: Be, _line: i32, columns: i32, _with_gap: i32) -> FlapLayout {
+    w.same()
+    // `ItemNameDisplaySource` only has the name of the layout.
+    let letters = source_id(w, link) == "create:item_names"
+    return one_line_layout(w, link, columns, "Number", if letters { "alphabet" } else { "numeric" })
+}
+
+fn instant_layout(w: mut World, link: Be, _line: i32, columns: i32, _with_gap: i32) -> FlapLayout {
+    w.same()
+    return one_line_layout(w, link, columns, "Instant", "instant")
+}
+
+fn bar_layout(w: mut World, link: Be, _line: i32, columns: i32, _with_gap: i32) -> FlapLayout {
+    w.same()
+    return if config_of(w, link).i32("Mode") != 0 { one_line_layout(w, link, columns, "Progress", "pixel", wide: true) } else { one_line_layout(w, link, columns, "Number", "numeric") }
+}
+
+fn stress_layout(w: mut World, link: Be, _line: i32, columns: i32, _with_gap: i32) -> FlapLayout {
+    w.same()
+    return if config_of(w, link).i32("Mode") == 0 { one_line_layout(w, link, columns, "Progress", "pixel", wide: true) } else { one_line_layout(w, link, columns, "Number", "numeric") }
+}
+
+// Names of items on belts
+
+fn names(w: mut World, link: Be) -> Nbt? {
+    let l = w.bes[link].level
+    let way = opposite(get(w.bes[link].state, props.FACING))
+    var p = source_place(w, link)
+    var all = literal("")
+    for _ in 0..32 {
+        let be = be_at(w, l, p) else break
+        if not holds_transported(w, be) { break }
+        p = p.to(way)
+        var near = lying_near(mut w, be, 0.25)
+        if let last = near.pop() {
+            if not last.stack.is_empty() { all = joined(all, hover_name(mut w, last.stack)) }
+        }
+    }
+    return some(all)
+}
+
+fn names_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    let t = names(mut w, link)
+    return one_line(w, link, t)
+}
+
+fn names_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let t = names(mut w, link)
+    return one_line_flaps(w, link, t)
+}
+
+// Clocks
+
+const NO_TIME: str = "--:--"
+const TICKS_PER_DAY: i64 = 24000
+
+fn time(w: World, link: Be) -> Nbt? {
+    let clock = source_entity(w, link, ids.BLOCK_ENTITY_CUCKOO_CLOCK) else return some(literal(NO_TIME))
+    if speed(w, clock) == 0.0 { return some(literal(NO_TIME)) }
+    let now = i32.wrap(conditions(w, w.bes[link].level).day_time % TICKS_PER_DAY)
+    var hours = (now / 1000 + 6) % 24
+    let minutes = now % 1000 * 60 / 1000 / 5 * 5
+    let suffix = lang(if hours > 11 { "generic.daytime.pm" } else { "generic.daytime.am" })
+    let twelve = config_of(w, link).i32("Cycle") == 0
+    if twelve {
+        hours %= 12
+        if hours == 0 { hours = 12 }
+    }
+    let t = literal("{if hours < 10 { " " } else { "" }}{hours}:{two(minutes)}{if twelve { " " } else { "" }}")
+    return some(if twelve { joined(t, suffix) } else { t })
+}
+
+fn two(n: i32) -> String { return if n < 10 { "0{n}" } else { "{n}" } }
+
+fn time_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    w.same()
+    return one_line(w, link, time(w, link))
+}
+
+fn time_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    w.same()
+    return one_line_flaps(w, link, time(w, link))
+}
+
+fn stopwatch(w: mut World, link: Be) -> Nbt? {
+    let clock = source_entity(w, link, ids.BLOCK_ENTITY_CUCKOO_CLOCK) else return some(literal(NO_TIME))
+    if speed(w, clock) == 0.0 { return some(literal(NO_TIME)) }
+    if not config_of(w, link).has("StartTime") { start_stopwatch(mut w, link) }
+    let seconds = i32.wrap(w.levels[w.bes[link].level].time - config_of(w, link).i64("StartTime")) / 20
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60)
+    let before = if hours == 0 { String() } else if hours < 10 { " {hours}:" } else { "{hours}:" }
+    let gap = if minutes >= 10 { "" } else if hours == 0 { " " } else { "0" }
+    return some(literal("{before}{gap}{minutes}:{two(seconds % 60)}"))
+}
+
+fn start_stopwatch(w: mut World, link: Be) {
+    var n = config_of(w, link)
+    n.put_i64("StartTime", w.levels[w.bes[link].level].time)
+    set_config(mut w, link, n)
+}
+
+fn stopwatch_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    let t = stopwatch(mut w, link)
+    return one_line(w, link, t)
+}
+
+fn stopwatch_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let t = stopwatch(mut w, link)
+    return one_line_flaps(w, link, t)
+}
+
+// Gauges
+
+// `Mth.equal(v, 0)`: what's as good as nothing is written as nothing.
+fn or_zero(v: f32) -> f32 { return if v.abs() < 1.0e-5 { 0.0 } else { v } }
+
+fn turning(w: World, link: Be) -> Nbt? {
+    let gauge = source_entity(w, link, ids.BLOCK_ENTITY_SPEEDOMETER) else return some(literal("0"))
+    let now = or_zero(if config_of(w, link).i32("Directional") == 0 { speed(w, gauge).abs() } else { speed(w, gauge) })
+    return some(joined(joined(literal(decimal(f64(now))), literal(" ")), lang("generic.unit.rpm")))
+}
+
+fn speed_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    w.same()
+    return one_line(w, link, turning(w, link))
+}
+
+fn speed_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    w.same()
+    return one_line_flaps(w, link, turning(w, link))
+}
+
+fn stress(w: World, link: Be, columns: i32) -> Nbt? {
+    let gauge = source_entity(w, link, ids.BLOCK_ENTITY_STRESSOMETER) else return none
+    let (capacity, now) = (w.bes[gauge].kin.capacity, w.bes[gauge].kin.stress)
+    let mode = config_of(w, link).i32("Mode")
+    let v = if capacity == 0.0 {
+        0.0f32
+    } else {
+        match mode {
+            0 | 1 => now / capacity,
+            2 => now,
+            3 => capacity,
+            4 => capacity - now,
+            _ => 0.0f32,
+        }
+    }
+    if mode == 0 { return progress_bar(w, link, v, columns) }
+    if mode == 1 { return some(percent(v)) }
+    var t = literal(decimal(f64(or_zero(v))))
+    if on_board(w, link) { t = joined(t, literal(" ")) }
+    return some(joined(t, lang("generic.unit.stress")))
+}
+
+fn stress_text(w: mut World, link: Be, _rows: i32, columns: i32) -> List<Nbt> {
+    w.same()
+    return one_line(w, link, stress(w, link, columns))
+}
+
+fn stress_flaps(w: mut World, link: Be, _rows: i32, columns: i32) -> List<List<Nbt>> {
+    w.same()
+    return one_line_flaps(w, link, stress(w, link, columns))
+}
+
+// Items through a tunnel
+
+const POOL: usize = 10
+
+fn items_counted(w: mut World, l: usize, p: Pos, amount: i32) {
+    send_to_gatherers(mut w, l, p, "create:accumulate_items", amount, collect)
+    send_to_gatherers(mut w, l, p, "create:item_throughput", amount, measure_rate)
+}
+
+fn collect(w: mut World, link: Be, amount: i32) {
+    var n = config_of(w, link)
+    let sum = n.i32("Collected") + amount
+    n.put_i32("Collected", sum)
+    set_config(mut w, link, n)
+    gather(mut w, link)
+}
+
+fn measure_rate(w: mut World, link: Be, amount: i32) {
+    var n = config_of(w, link)
+    let now = w.levels[w.bes[link].level].time
+    if not n.has("LastReceived") {
+        n.put_i64("LastReceived", now)
+        set_config(mut w, link, n)
+        return
+    }
+    var rates = List<f32>()
+    for t in n.list("PrevRates") { if let Tag.Float(r) = t { rates.push(r) } }
+    if rates.len() != POOL { rates = [-1.0f32; POOL] }
+    let at = usize.wrap(n.i32("Index")) % POOL
+    rates[at] = f32.nearest(f64(amount) / f64.nearest(now - n.i64("LastReceived")))
+    var sum = 0.0f32
+    var valid = 0
+    for r in rates {
+        if r < 0.0 { continue }
+        sum += r
+        valid += 1
+    }
+    if valid > 0 { n.put_f32("Rate", sum / f32.nearest(valid)) } else { n.remove("Rate") }
+    n.remove("Inactive")
+    n.put_i32("LastReceivedAmount", amount)
+    n.put_i64("LastReceived", now)
+    n.put_i32("Index", i32.wrap(at) + 1)
+    n.put_list("PrevRates", rates.map(|r| Tag.Float(r)))
+    set_config(mut w, link, n)
+    gather(mut w, link)
+}
+
+// `onSignalReset` of both.
+fn forget_collected(w: mut World, link: Be) {
+    var n = config_of(w, link)
+    n.remove("Collected")
+    set_config(mut w, link, n)
+}
+
+fn collected(w: World, link: Be) -> Nbt? { return some(literal("{config_of(w, link).i32("Collected")}")) }
+
+fn collected_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    w.same()
+    return one_line(w, link, collected(w, link))
+}
+
+fn collected_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    w.same()
+    return one_line_flaps(w, link, collected(w, link))
+}
+
+fn rate(w: mut World, link: Be) -> Nbt? {
+    var n = config_of(w, link)
+    if n.has("Inactive") { return some(literal("0")) }
+    var interval = 20.0
+    for _ in 0..n.i32("Interval") { interval *= 60.0 }
+    let per = f64(n.f32("Rate")) * interval
+    if per > 0.0 {
+        let since = i32.wrap(w.levels[w.bes[link].level].time - n.i64("LastReceived"))
+        if since > 0 and f64(since) > f64(n.i32("LastReceivedAmount")) / per * 2.0 {
+            n.put_bool("Inactive", true)
+            set_config(mut w, link, n)
+        }
+    }
+    return some(literal(decimal(if per.abs() < 1.0e-5 { 0.0 } else { per })))
+}
+
+fn rate_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    let t = rate(mut w, link)
+    return one_line(w, link, t)
+}
+
+fn rate_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let t = rate(mut w, link)
+    return one_line_flaps(w, link, t)
+}
+
+// What a smart observer sees
+
+// The items its filter lets through, none without an inventory.
+fn seen(w: mut World, link: Be) -> List<Stack>? {
+    let be = source_entity(w, link, ids.BLOCK_ENTITY_CONTENT_OBSERVER) else return none
+    let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+    if is_nothing(inv) { return none }
+    var out = List<Stack>()
+    for s in stacks(mut w, inv) {
+        if not s.is_empty() and passes(mut w, be, s) { out.push(s) }
+    }
+    return some(out)
+}
+
+fn seen_fluids(w: mut World, link: Be) -> List<Fluid>? {
+    let be = source_entity(w, link, ids.BLOCK_ENTITY_CONTENT_OBSERVER) else return none
+    let tanks = target_tanks(mut w, be)
+    if no_tanks(tanks) { return none }
+    var out = List<Fluid>()
+    for f in fluids_in(mut w, tanks) {
+        if not f.is_empty() and passes_fluid(mut w, be, f) { out.push(f) }
+    }
+    return some(out)
+}
+
+fn item_count(w: mut World, link: Be) -> Nbt? {
+    var n = 0
+    for s in seen(mut w, link) ?? List<Stack>() { n += s.count }
+    return some(literal("{n}"))
+}
+
+fn count_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    let t = item_count(mut w, link)
+    return one_line(w, link, t)
+}
+
+fn count_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let t = item_count(mut w, link)
+    return one_line_flaps(w, link, t)
+}
+
+// `CountedItemStackList.getTopNames`.
+fn top_items(w: mut World, link: Be, most: usize) -> List<(i32, Nbt)> {
+    var counted = List<Stack>()
+    for s in seen(mut w, link) ?? List<Stack>() {
+        if let i = counted.position(|c| c.stacks_with(s)) {
+            counted[i] = counted[i].of_count(counted[i].count + s.count)
+        } else {
+            counted.push(s)
+        }
+    }
+    counted.sort_by(|a, b| b.count.cmp(a.count))
+    var out = List<(i32, Nbt)>()
+    for s in counted {
+        if out.len() == most { break }
+        out.push((s.count, hover_name(mut w, s)))
+    }
+    return out
+}
+
+fn items_text(w: mut World, link: Be, rows: i32, _columns: i32) -> List<Nbt> {
+    let most = values_wanted(w, link, rows)
+    let all = top_items(mut w, link, most)
+    return listed(w, link, all, true, shortens(w, link))
+}
+
+fn items_flaps(w: mut World, link: Be, rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let all = top_items(mut w, link, usize.wrap(rows))
+    let short = shortens(w, link)
+    return listed_flaps(mut w, link, all, true, short)
+}
+
+fn items_layout(w: mut World, link: Be, _line: i32, _columns: i32, with_gap: i32) -> FlapLayout {
+    w.same()
+    return list_layout(w, link, with_gap, true, shortens(w, link))
+}
+
+// `FluidFormatter.asComponents`.
+fn fluid_amount(amount: i64, short: bool) -> (String, Nbt) {
+    return if short and amount >= 81000 { ("{amount / 81000}.0", lang("generic.unit.buckets")) } else { ("{amount}", lang("generic.unit.millibuckets")) }
+}
+
+fn all_fluid(w: mut World, link: Be) -> Nbt? {
+    let all = seen_fluids(mut w, link) else return none
+    var n = 0i64
+    for f in all { n += i64(f.amount) }
+    let (number, unit) = fluid_amount(n, false)
+    return some(joined(literal("{number} "), unit))
+}
+
+fn amount_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    let t = all_fluid(mut w, link)
+    return one_line(w, link, t)
+}
+
+fn amount_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let t = all_fluid(mut w, link)
+    return one_line_flaps(w, link, t)
+}
+
+// `FluidStack.getName`.
+fn name_of_fluid(w: World, f: Fluid) -> Nbt {
+    if f.id != POTION { return translate("block.{fluid_name(f.id).replace(":", ".")}") }
+    let s = Stack { item: 1, count: 1, patch: f.patch }
+    let bottle = component_nbt(w, s, "minecraft:potion_contents")
+    if let given = bottle.get("custom_name") { return literal(plain_text(given)) }
+    let potion = bottle.text("potion")
+    let plain = if potion.is_empty() { String("empty") } else { potion.trim_prefix("minecraft:") }
+    let kind_of_bottle = match (component_text(w, s, "create:potion_fluid_bottle_type") ?? String()).to_lower_root() {
+        "splash" => "splash_potion",
+        "lingering" => "lingering_potion",
+        _ => "potion",
+    }
+    let short = if plain.starts_with("long_") { plain[5..] } else if plain.starts_with("strong_") { plain[7..] } else { plain }
+    return translate("item.minecraft.{kind_of_bottle}.effect.{short}")
+}
+
+fn top_fluids(w: mut World, link: Be, most: usize) -> List<(i32, Nbt)> {
+    var counted = List<Fluid>()
+    for f in seen_fluids(mut w, link) ?? List<Fluid>() {
+        if let i = counted.position(|c| c.id == f.id) { counted[i].amount += f.amount } else { counted.push(f) }
+    }
+    counted.sort_by(|a, b| b.amount.cmp(a.amount))
+    var out = List<(i32, Nbt)>()
+    for f in counted {
+        if out.len() == most { break }
+        out.push((f.amount, name_of_fluid(w, f)))
+    }
+    return out
+}
+
+fn fluid_parts(all: List<(i32, Nbt)>, short: bool) -> List<List<Nbt>> {
+    var out = List<List<Nbt>>()
+    for (amount, called) in all {
+        let (number, unit) = fluid_amount(i64(amount), short)
+        out.push([literal(number), unit, joined(called.copy(), literal(" "))])
+    }
+    return out
+}
+
+fn fluids_text(w: mut World, link: Be, rows: i32, _columns: i32) -> List<Nbt> {
+    let most = values_wanted(w, link, rows)
+    let all = top_fluids(mut w, link, most)
+    return paged(w, link, fluid_parts(all, shortens(w, link)))
+}
+
+fn fluids_flaps(w: mut World, link: Be, rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let all = top_fluids(mut w, link, usize.wrap(rows))
+    var highest = 0
+    for (amount, _) in all { highest = highest.max(amount) }
+    let i = w.bes[link].data
+    w.redstone.displays.at[i].noted = highest
+    return fluid_parts(all, shortens(w, link))
+}
+
+fn fluids_layout(w: mut World, link: Be, _line: i32, _columns: i32, with_gap: i32) -> FlapLayout {
+    w.same()
+    let (number, _) = fluid_amount(i64(w.redstone.displays.at[w.bes[link].data].noted), shortens(w, link))
+    // The number, a space and its unit, `mB` or `B`.
+    let length = i32.wrap(number.len()) + if number.ends_with(".0") { 2 } else { 3 }
+    let digits = with_gap.min((length - 2).max(3))
+    return FlapLayout {
+        key: "FluidList_{length}",
+        sections: [
+            FlapSection { width: LETTER * f32.nearest(digits), cycle: "number", right: true },
+            FlapSection { width: LETTER * 2.0, cycle: "fluid_units", single: true, gap: true },
+            FlapSection { width: LETTER * f32.nearest((with_gap - digits - 2).max(0)), cycle: "alphabet" },
+        ],
+    }
+}
+
+fn package_address(w: mut World, link: Be) -> Nbt? {
+    let be = source_entity(w, link, ids.BLOCK_ENTITY_CONTENT_OBSERVER) else return none
+    if let all = seen(mut w, link) {
+        let box = all.find(|s| is_package(s.item)) else return none
+        return some(literal(address_of(w, box)))
+    }
+    let there = be_at(w, w.bes[be].level, w.bes[be].pos.to(target_side(w.bes[be].state))) else return none
+    if w.bes[there].kind != ids.BLOCK_ENTITY_CHAIN_CONVEYOR { return none }
+    let f = w.links.looping_packages else return none
+    for box in f(w, there) {
+        if passes(mut w, be, box) { return some(literal(address_of(w, box))) }
+    }
+    return none
+}
+
+fn address_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    let t = package_address(mut w, link)
+    return one_line(w, link, t)
+}
+
+fn address_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let t = package_address(mut w, link)
+    return one_line_flaps(w, link, t)
+}
+
+// Threshold switches
+
+fn fill_level(w: World, link: Be, columns: i32) -> Nbt? {
+    let be = source_entity(w, link, ids.BLOCK_ENTITY_STOCKPILE_SWITCH) else return none
+    let (least, now, most) = levels_of(w, be)
+    let part = f32.nearest(now - least) / f32.nearest(most - least)
+    let v = if part.is_nan() { part } else { part.max(0.0) }
+    return if config_of(w, link).i32("Mode") != 0 { progress_bar(w, link, v, columns) } else { some(percent(v)) }
+}
+
+fn level_text(w: mut World, link: Be, _rows: i32, columns: i32) -> List<Nbt> {
+    w.same()
+    return one_line(w, link, fill_level(w, link, columns))
+}
+
+fn level_flaps(w: mut World, link: Be, _rows: i32, columns: i32) -> List<List<Nbt>> {
+    w.same()
+    return one_line_flaps(w, link, fill_level(w, link, columns))
+}
+
+// Who sits on a seat
+
+fn sitting(w: World, link: Be) -> Nbt? {
+    for seat in entities_in(w, w.bes[link].level, Aabb.block(source_place(w, link))) {
+        if kind(seat) != entity_types.SEAT { continue }
+        let sitters = riders(w, seat.entity)
+        if sitters.is_empty() { return none }
+        let who = sitters[0]
+        let player = player_of(w, who)
+        if player != 0 { return some(literal(player_name(w, player))) }
+        if let given = read_entity(w, who).get("CustomName") { return some(literal(plain_text(given))) }
+        let e = entity(w, who) else return none
+        let ok(id) = w.ctx.id_name(entry(w, REGISTRY_ENTITY_TYPE, kind(e))) else return none
+        return some(translate("entity.{id.replace(":", ".")}"))
+    }
+    return none
+}
+
+fn sitting_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    w.same()
+    return one_line(w, link, sitting(w, link))
+}
+
+fn sitting_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    w.same()
+    return one_line_flaps(w, link, sitting(w, link))
+}
+
+// Scores
+
+fn top_scores(objective: String, scores: List<(String, i32)>?, most: usize) -> List<(i32, Nbt)> {
+    let all = scores else return [(404, lang("display_source.scoreboard.objective_not_found", [literal(objective)]))]
+    var sorted = all.copy()
+    sorted.sort_by(|a, b| b.1.cmp(a.1))
+    return sorted[..sorted.len().min(most)].map(|s| (s.1, literal(s.0)))
+}
+
+fn objective_scores(w: mut World, link: Be, most: usize) -> List<(i32, Nbt)> {
+    let objective = config_of(w, link).text("Objective")
+    let l = w.bes[link].level
+    let scores = if let f = w.links.scores { f(mut w, l, objective) } else { none }
+    return top_scores(objective, scores, most)
+}
+
+fn scores_text(w: mut World, link: Be, rows: i32, _columns: i32) -> List<Nbt> {
+    let most = values_wanted(w, link, rows)
+    let all = objective_scores(mut w, link, most)
+    return listed(w, link, all, false, shortens(w, link))
+}
+
+fn scores_flaps(w: mut World, link: Be, rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let all = objective_scores(mut w, link, usize.wrap(rows))
+    let short = shortens(w, link)
+    return listed_flaps(mut w, link, all, false, short)
+}
+
+fn scores_layout(w: mut World, link: Be, _line: i32, _columns: i32, with_gap: i32) -> FlapLayout {
+    w.same()
+    return list_layout(w, link, with_gap, false, shortens(w, link))
+}
+
+fn death_scores(w: mut World, link: Be, most: usize) -> List<(i32, Nbt)> {
+    let l = w.bes[link].level
+    let scores = if let f = w.links.stat_scores { f(mut w, l, "create_auto_deaths", lang("display_source.scoreboard.objective.deaths"), "minecraft:deaths") } else { none }
+    return top_scores("create_auto_deaths", scores, most)
+}
+
+fn deaths_text(w: mut World, link: Be, rows: i32, _columns: i32) -> List<Nbt> {
+    let most = values_wanted(w, link, rows)
+    let all = death_scores(mut w, link, most)
+    return listed(w, link, all, false, false)
+}
+
+fn deaths_flaps(w: mut World, link: Be, rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let all = death_scores(mut w, link, usize.wrap(rows))
+    return listed_flaps(mut w, link, all, false, false)
+}
+
+fn deaths_layout(w: mut World, link: Be, _line: i32, _columns: i32, with_gap: i32) -> FlapLayout {
+    w.same()
+    return list_layout(w, link, with_gap, false, false)
+}
+
+// Enchanting tables
+
+// `EnchantmentHelper.getEnchantmentCost` of the third choice, for a diamond pickaxe.
+fn enchant_cost(w: mut World, link: Be) -> Nbt? {
+    let (l, p) = (w.bes[link].level, source_place(w, link))
+    if block(w, l, p) != vanilla_blocks.ENCHANTING_TABLE { return some(literal("0")) }
+    var shelves = 0
+    for x in -2i32..3 {
+        for z in -2i32..3 {
+            if x.abs() != 2 and z.abs() != 2 { continue }
+            for y in 0i32..2 {
+                let (shelf, between) = (block(w, l, p.offset(x, y, z)), block(w, l, p.offset(x / 2, y, z / 2)))
+                if block_in_tag(mut w, shelf, "minecraft:enchantment_power_provider") and block_in_tag(mut w, between, "minecraft:enchantment_power_transmitter") { shelves += 1 }
+            }
+        }
+    }
+    let around = shelves.min(15)
+    let cost = w.random(8) + 1 + (around >> 1) + w.random(around + 1)
+    return some(literal("{cost.max(around * 2)}"))
+}
+
+fn enchant_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    let t = enchant_cost(mut w, link)
+    return one_line(w, link, t)
+}
+
+fn enchant_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let t = enchant_cost(mut w, link)
+    return one_line_flaps(w, link, t)
+}
+
+// Signals
+
+fn power(w: World, link: Be, columns: i32) -> Nbt? {
+    let (l, p) = (w.bes[link].level, source_place(w, link))
+    let s = state(w, l, p)
+    let part = f32.nearest(direct_signal(w, l, p).max(if has(s, props.POWER) { get(s, props.POWER) } else { 0 })) / 15.0
+    return if config_of(w, link).i32("Mode") != 0 { progress_bar(w, link, part, columns) } else { some(literal("{i32.saturate(part * 15.0)}")) }
+}
+
+fn power_text(w: mut World, link: Be, _rows: i32, columns: i32) -> List<Nbt> {
+    w.same()
+    return one_line(w, link, power(w, link, columns))
+}
+
+fn power_flaps(w: mut World, link: Be, _rows: i32, columns: i32) -> List<List<Nbt>> {
+    w.same()
+    return one_line_flaps(w, link, power(w, link, columns))
+}
+
+// Nixie tubes
+
+fn takes_label(w: World, link: Be) -> bool { return target_id(w, link) != "create:nixie_tube" }
+
+// What it shows. A number is noted for the layout.
+fn shown(w: mut World, link: Be) -> Nbt? {
+    let be = source_entity(w, link, ids.BLOCK_ENTITY_NIXIE_TUBE) else return none
+    let t = full_text(w, be)
+    if i32.parse(plain_text(t.copy().tag())) != none {
+        let i = w.bes[link].data
+        w.redstone.displays.at[i].noted = 1
+    }
+    return some(t)
+}
+
+fn nixie_text(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Nbt> {
+    let t = shown(mut w, link)
+    return one_line(w, link, t, labels: takes_label(w, link))
+}
+
+fn nixie_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let t = shown(mut w, link)
+    return one_line_flaps(w, link, t, labels: takes_label(w, link))
+}
+
+fn nixie_layout(w: mut World, link: Be, _line: i32, columns: i32, _with_gap: i32) -> FlapLayout {
+    w.same()
+    let number = w.redstone.displays.at[w.bes[link].data].noted == 1
+    return one_line_layout(w, link, columns, if number { "Number" } else { "Default" }, if number { "numeric" } else { "alphabet" }, labels: takes_label(w, link))
+}

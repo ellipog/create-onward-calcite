@@ -1,0 +1,87 @@
+/// The desk bell.
+module redstone.bell
+
+import core.assist.{with_water}
+import core.effects.{sound}
+import core.level.{be_of, notify, place_of, set_block, show, update_neighbors}
+import core.nbt.{Nbt}
+import core.pos.{Pos, opposite}
+import core.sounds
+import core.state.{default_state, get, on, with, with_flag}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, SUCCESS, Use, World}
+import data.redstone.{Bell}
+import gen.blocks
+import gen.ids
+import gen.props
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.DESK_BELL)] = BlockClass {
+        placement: some(place),
+        removed: some(removed),
+        use_empty: some(ring),
+        wrenchable: true,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_DESK_BELL)] = KindClass {
+        known: true, create: some(create), free: some(free), tick: some(tick), write: some(write), read: some(read),
+    }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, with(default_state(blocks.DESK_BELL), props.FACING, u.face))
+}
+
+fn ring(w: mut World, u: Use) -> i32 {
+    sound(w, u.level, u.pos.center(), sounds.DESK_BELL_USE, 1.0, 1.0, u.player)
+    _ = set_block(mut w, u.level, u.pos, with_flag(u.state, props.POWERED, true))
+    tell(mut w, u.level, u.pos, u.state)
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_DESK_BELL) else return SUCCESS
+    let i = w.bes[be].data
+    w.redstone.bells.at[i] = Bell { timer: 20, rang: true }
+    notify(mut w, be)
+    return SUCCESS
+}
+
+// `updateNeighbours`: those beside it, and beside what it's on.
+fn tell(w: mut World, l: usize, p: Pos, s: u32) {
+    update_neighbors(mut w, l, p, some(s))
+    update_neighbors(mut w, l, p.to(opposite(get(s, props.FACING))), some(s))
+}
+
+fn removed(w: mut World, l: usize, p: Pos, s: u32, _now: u32) { if on(s, props.POWERED) { tell(mut w, l, p, s) } }
+
+fn create(w: mut World, be: Be) {
+    let i = w.redstone.bells.add(Bell {})
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.redstone.bells.give_back(i) }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.redstone.bells.at[i].rang and not w.bes[be].stale {
+        // Clients were told. Those who come later don't hear it.
+        w.redstone.bells.at[i].rang = false
+        show(w, be, false)
+    }
+    if w.redstone.bells.at[i].timer == 0 { return }
+    w.redstone.bells.at[i].timer -= 1
+    w.bes[be].changed = true
+    let s = w.bes[be].state
+    if w.redstone.bells.at[i].timer > 0 or not on(s, props.POWERED) { return }
+    let (l, p) = place_of(w, be)
+    _ = set_block(mut w, l, p, with_flag(s, props.POWERED, false))
+    tell(mut w, l, p, s)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let b = w.redstone.bells.at[w.bes[be].data]
+    if client and b.rang { n.put_bool("Ding", true) }
+    n.put_i32("Timer", b.timer)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    w.redstone.bells.at[i].timer = n.i32("Timer")
+}

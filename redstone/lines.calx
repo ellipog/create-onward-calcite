@@ -1,0 +1,200 @@
+/// What display sources are made of: one line with a label, `SingleLineDisplaySource`,
+/// `PercentOrProgressBarDisplaySource`, and lists of values, `ValueListDisplaySource`; and how
+/// numbers are written.
+module redstone.lines
+
+import core.level.{be_at, block}
+import core.nbt.{Nbt}
+import core.state.{block_name}
+import core.text.{joined, lang, literal}
+import core.types.{Be}
+import core.world.{FlapLayout, FlapSection, World}
+import gen.ids
+import gen.vanilla_blocks
+import redstone.display_link.{config_of, target_place}
+
+/// How wide a letter is on a display board, and one of the wide flaps.
+pub const LETTER: f32 = 7.0
+pub const WIDE_LETTER: f32 = 9.0
+
+const PER_PAGE: i32 = 8
+
+/// What the link writes to: a lectern, a sign or a display board.
+pub fn on_lectern(w: World, link: Be) -> bool { return block(w, w.bes[link].level, target_place(w, link)) == vanilla_blocks.LECTERN }
+
+pub fn on_sign(w: World, link: Be) -> bool { return is_sign(block(w, w.bes[link].level, target_place(w, link))) }
+
+pub fn on_board(w: World, link: Be) -> bool {
+    let there = be_at(w, w.bes[link].level, target_place(w, link)) else return false
+    return w.bes[there].kind == ids.BLOCK_ENTITY_FLAP_DISPLAY
+}
+
+/// Whether a block has a `SignBlockEntity`.
+pub fn is_sign(block_number: u32) -> bool { return block_name(block_number).ends_with("_sign") }
+
+// One line
+
+fn label_of(w: World, link: Be) -> String { return config_of(w, link).text("Label") }
+
+// How many characters Java counts in a text.
+fn length(s: String) -> i32 {
+    var n = 0
+    for c in s.chars() { n += if u32(c) > 0xFFFF { 2 } else { 1 } }
+    return n
+}
+
+/// `provideText` of a line, with the link's label before it. `none` for `EMPTY_LINE`.
+pub fn one_line(w: World, link: Be, line: Nbt?, labels: bool = true) -> List<Nbt> {
+    let t = line else return [literal("")]
+    let label = label_of(w, link)
+    return if labels and not label.is_empty() { [joined(literal("{label} "), t)] } else { [t.copy()] }
+}
+
+/// `provideFlapDisplayText` of it: the label's a section of its own.
+pub fn one_line_flaps(w: World, link: Be, line: Nbt?, labels: bool = true) -> List<List<Nbt>> {
+    let label = label_of(w, link)
+    let t = line.copy() ?? literal("")
+    return if labels and not label.is_empty() { [[literal("{label} "), t]] } else { [[t]] }
+}
+
+/// Its `loadFlapDisplayLayout`, with what `getFlapDisplayLayoutName` and `createSectionForValue` say.
+pub fn one_line_layout(w: World, link: Be, columns: i32, key: str, cycle: str, wide: bool = false, labels: bool = true) -> FlapLayout {
+    let label = label_of(w, link)
+    if not labels or label.is_empty() { return FlapLayout { key: String(key), sections: [section(columns, cycle, wide)] } }
+    let n = length(label)
+    var sections = List<FlapSection>()
+    sections.push(section(columns.min(n + 1), "alphabet"))
+    if n + 1 < columns { sections.push(section(columns - n - 1, cycle, wide)) }
+    return FlapLayout { key: "{n}_Labeled_{key}", sections: sections }
+}
+
+fn section(letters: i32, cycle: str, wide: bool = false) -> FlapSection { return FlapSection { width: f32.nearest(letters) * LETTER, cycle: cycle, wide: wide } }
+
+/// The bar of a `PercentOrProgressBarDisplaySource` that's so far along, in the columns there are.
+/// None where there's no room.
+pub fn progress_bar(w: World, link: Be, part: f32, columns: i32) -> Nbt? {
+    let label = label_of(w, link)
+    var n = (columns - if label.is_empty() { 0 } else { length(label) + 1 }).min(128)
+    if on_sign(w, link) { n = i32.saturate(f32.nearest(n) * 6.0 / 9.0) }
+    if on_board(w, link) { n = i32.saturate(f32.nearest(n) * LETTER / WIDE_LETTER) }
+    if n < 1 { return none }
+    let full = i32.saturate(part.max(0.0).min(1.0) * f32.nearest(n))
+    var bar = String()
+    for i in 0..n { bar.push(if i < full { '█' } else { '▒' }) }
+    return some(literal(bar))
+}
+
+/// `formatNumeric`.
+pub fn percent(part: f32) -> Nbt { return literal("{i32.saturate(part * 100.0).max(0).min(100)}%") }
+
+// Lists
+
+/// How many values fit in so many rows: on a page of a book there are more.
+pub fn values_wanted(w: World, link: Be, rows: i32) -> usize { return usize.wrap(rows * if on_lectern(w, link) { PER_PAGE } else { 1 }) }
+
+/// `shortenNumbers`.
+pub fn shortens(w: World, link: Be) -> bool { return config_of(w, link).i32("Format") == 0 }
+
+fn spaced(t: own Nbt) -> Nbt { return joined(t, literal(" ")) }
+
+/// `createComponentsFromEntry`: a value and its name, in the order they're written.
+fn parts(value: i32, name: Nbt, value_first: bool, short: bool) -> List<Nbt> {
+    let after = spaced(name.copy())
+    if not short {
+        let number = spaced(literal("{value}"))
+        return if value_first { [number, after] } else { [after, number] }
+    }
+    let (number, unit) = if value >= 1000000 {
+        (literal("{value / 1000000}"), spaced(lang("display_source.value_list.million")))
+    } else if value >= 1000 {
+        (literal("{value / 1000}"), spaced(lang("display_source.value_list.thousand")))
+    } else {
+        (literal("{value}"), literal(" "))
+    }
+    return if value_first { [number, unit, after] } else { [after, number, unit] }
+}
+
+/// `provideText` of a list, with as many values as `values_wanted` says.
+pub fn listed(w: World, link: Be, values: List<(i32, Nbt)>, value_first: bool, short: bool) -> List<Nbt> {
+    return paged(w, link, values.map(|v| parts(v.0, v.1, value_first, short)))
+}
+
+/// Each line's parts as one text, and on a lectern the lines of a page as one.
+pub fn paged(w: World, link: Be, lines: List<List<Nbt>>) -> List<Nbt> {
+    var all = List<Nbt>()
+    for line in lines {
+        var whole = line[0].copy()
+        for part in line[1..] { whole = joined(whole, part) }
+        all.push(whole)
+    }
+    if not on_lectern(w, link) { return all }
+    var out = List<Nbt>()
+    var page: Nbt? = none
+    for (i, line) in all.enumerate() {
+        let before = page else {
+            page = some(line.copy())
+            continue
+        }
+        let now = joined(joined(before, literal("\n")), line)
+        if (i32.wrap(i) + 1) % PER_PAGE == 0 {
+            out.push(now)
+            page = none
+        } else {
+            page = some(now)
+        }
+    }
+    if let last = page { out.push(last) }
+    return out
+}
+
+/// `provideFlapDisplayText` of a list. The highest value is noted for the layout.
+pub fn listed_flaps(w: mut World, link: Be, values: List<(i32, Nbt)>, value_first: bool, short: bool) -> List<List<Nbt>> {
+    var highest = 0
+    for (v, _) in values { highest = highest.max(v) }
+    let i = w.bes[link].data
+    w.redstone.displays.at[i].noted = highest
+    return values.map(|v| parts(v.0, v.1, value_first, short))
+}
+
+/// Its `loadFlapDisplayLayout`; `columns` is `getMaxCharCount(1)`.
+pub fn list_layout(w: World, link: Be, columns: i32, value_first: bool, short: bool) -> FlapLayout {
+    let highest = w.redstone.displays.at[w.bes[link].data].noted
+    let digits = if short { 0 } else { i32.wrap("{highest}".len()).max(4) }
+    let number_length = columns.min(digits.max(3))
+    let name_length = (columns - number_length - if short { 1 } else { 0 }).max(0)
+    let name = FlapSection { width: LETTER * f32.nearest(name_length), cycle: "alphabet", gap: not value_first }
+    let number = FlapSection { width: LETTER * f32.nearest(number_length), cycle: "number", gap: not short and value_first, right: true }
+    let unit = FlapSection { width: LETTER, cycle: "shortened_numbers", gap: value_first }
+    let sections: List<FlapSection> = if short {
+        if value_first { [number, unit, name] } else { [name, number, unit] }
+    } else if value_first {
+        [number, name]
+    } else {
+        [name, number]
+    }
+    return FlapLayout { key: "ValueList_{value_first}_{digits}", sections: sections }
+}
+
+// Numbers
+
+/// `NumberFormat.getNumberInstance(Locale.ROOT)`: at most three decimals, thousands apart.
+pub fn decimal(v: f64) -> String {
+    let scaled = v.abs() * 1000.0
+    var n = i64.saturate(scaled.floor())
+    let rest = scaled - scaled.floor()
+    if rest > 0.5 or (rest == 0.5 and n % 2 == 1) { n += 1 }
+    var whole = "{n / 1000}"
+    var grouped = String()
+    while whole.len() > 3 {
+        grouped = ",{whole[whole.len() - 3..]}{grouped}"
+        whole = whole[..whole.len() - 3]
+    }
+    var out = "{if v < 0.0 { "-" } else { "" }}{whole}{grouped}"
+    let part = n % 1000
+    if part != 0 {
+        var digits = "{part + 1000}"
+        while digits.ends_with("0") { digits = digits[..digits.len() - 1] }
+        out = "{out}.{digits[1..]}"
+    }
+    return out
+}

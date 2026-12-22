@@ -1,0 +1,202 @@
+/// The controller rail. How it's laid, turned to the rails beside it and what it stands on is the
+/// server's, as for the other rails.
+module redstone.rail
+
+import core.assist.{with_water}
+import core.entity.{IN_WATER, entity, feet, is, kind, motion, set_motion, write}
+import core.level.{best_signal, set_block, state, update_neighbors}
+import core.nbt.{Nbt}
+import core.pos.{DOWN, EAST, NORTH, Pos, SOUTH, UP, Vec3, WEST, X, Z, axis_of, from_y_rot, is_positive, opposite}
+import core.state.{block_of, cycled, default_state, get, on, rigid_face, with, with_flag}
+import core.turning.{mirrored_rail, turned_rail}
+import core.world.{BlockClass, SUCCESS, Use, World}
+import gen.blocks
+import gen.entity_types
+import gen.props
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.CONTROLLER_RAIL)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        neighbor: some(neighbor),
+        analog: some(analog),
+        wrenchable: true,
+        wrench: some(wrench),
+        turned: some(turned),
+        mirrored: some(mirrored),
+        minecart: some(pass),
+    }
+}
+
+fn is_controller(s: u32) -> bool { return block_of(s) == blocks.CONTROLLER_RAIL }
+
+fn is_slope(s: u32) -> bool { return get(s, props.SHAPE) >= props.SHAPE_ASCENDING_EAST }
+
+// `getPointingTowards`.
+fn points_to(s: u32) -> i32 {
+    let shape = get(s, props.SHAPE)
+    return if shape == props.SHAPE_ASCENDING_WEST or shape == props.SHAPE_EAST_WEST {
+        WEST
+    } else if shape == props.SHAPE_ASCENDING_EAST {
+        EAST
+    } else if shape == props.SHAPE_ASCENDING_SOUTH {
+        SOUTH
+    } else {
+        NORTH
+    }
+}
+
+/// `getAccelerationVector`: the side it drives minecarts to.
+fn drives_to(s: u32) -> i32 {
+    let shape = get(s, props.SHAPE)
+    let reversed = shape == props.SHAPE_ASCENDING_SOUTH or shape == props.SHAPE_ASCENDING_EAST
+    return if on(s, props.BACKWARDS) != reversed { opposite(points_to(s)) } else { points_to(s) }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let d = from_y_rot(f64(u.yaw))
+    let s = with(default_state(blocks.CONTROLLER_RAIL), props.SHAPE, if axis_of(d) == X { props.SHAPE_EAST_WEST } else { props.SHAPE_NORTH_SOUTH })
+    return with_water(w, u.level, u.pos, with_flag(s, props.BACKWARDS, is_positive(d)))
+}
+
+// The server has turned it to its neighbors by now. One that was turned by a quarter goes the way
+// of the ones it joins, `updateDir`.
+fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
+    if is_controller(old) { return }
+    let now = state(w, l, p)
+    if not is_controller(now) { return }
+    if axis_of(points_to(s)) != axis_of(points_to(now)) {
+        var next = now
+        let d = points_to(now)
+        for side in [opposite(d), d] {
+            let beside = p.to(side)
+            for at in [beside, beside.to(DOWN), beside.to(UP)] {
+                let there = state(w, l, at)
+                if not is_controller(there) or axis_of(points_to(there)) != axis_of(d) { continue }
+                next = with_flag(next, props.BACKWARDS, on(there, props.BACKWARDS))
+            }
+        }
+        if next != now { _ = set_block(mut w, l, p, next) }
+    }
+    update_power(mut w, l, p)
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, _: u32, _source: u32, _from: Pos) { update_power(mut w, l, p) }
+
+// `updateState`.
+fn update_power(w: mut World, l: usize, p: Pos) {
+    let s = state(w, l, p)
+    if not is_controller(s) { return }
+    let power = power_at(w, l, p)
+    if get(s, props.POWER) != power { put(mut w, l, p, with(s, props.POWER, power)) }
+}
+
+// `placeAndNotify`.
+fn put(w: mut World, l: usize, p: Pos, s: u32) {
+    _ = set_block(mut w, l, p, s)
+    update_neighbors(mut w, l, p.to(DOWN))
+    if is_slope(s) { update_neighbors(mut w, l, p.to(UP)) }
+}
+
+// `findNextRail`.
+fn next_rail(w: World, l: usize, from: Pos, back: bool) -> Pos? {
+    let s = state(w, l, from)
+    if not is_controller(s) { return none }
+    let d = drives_to(s)
+    let beside = from.to(if back { opposite(d) } else { d })
+    for at in [beside, beside.to(DOWN), beside.to(UP)] {
+        if at.y > from.y and not is_slope(s) { continue }
+        let there = state(w, l, at)
+        if is_controller(there) and drives_to(there) == d { return some(at) }
+    }
+    return none
+}
+
+// How far the first rail with a signal is that way, up to 15, and the signal.
+fn signal_along(w: World, l: usize, p: Pos, back: bool) -> (i32, i32) {
+    var at = p
+    var distance = 0
+    for _ in 0..15 {
+        let next = next_rail(w, l, at, back) else return (distance, 0)
+        at = next
+        distance += 1
+        let power = best_signal(w, l, at)
+        if power != 0 { return (distance, power) }
+    }
+    return (distance, 0)
+}
+
+// `calculatePower`: that of its own signal, or between those of the nearest rails with one.
+fn power_at(w: World, l: usize, p: Pos) -> i32 {
+    let own_power = best_signal(w, l, p)
+    if own_power != 0 { return own_power }
+    let (ahead, power_ahead) = signal_along(w, l, p, false)
+    let (behind, power_behind) = signal_along(w, l, p, true)
+    if ahead > 8 and behind > 8 { return 0 }
+    if power_behind == 0 and ahead <= 8 { return power_ahead }
+    if power_ahead == 0 and behind <= 8 { return power_behind }
+    if power_behind == 0 or power_ahead == 0 { return 0 }
+    return i32.saturate((f64(power_behind * ahead + power_ahead * behind) / f64(ahead + behind)).ceil())
+}
+
+fn analog(w: mut World, _l: usize, _p: Pos, s: u32) -> i32 {
+    w.same()
+    return get(s, props.POWER)
+}
+
+fn stable(w: World, l: usize, p: Pos, s: u32) -> bool {
+    return rigid_face(state(w, l, p.to(DOWN)), UP) and (not is_slope(s) or rigid_face(state(w, l, p.to(points_to(s))), UP))
+}
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    for quarters in 1i32..4 {
+        let s = turned(u.state, quarters)
+        if stable(w, u.level, u.pos, s) {
+            put(mut w, u.level, u.pos, s)
+            return SUCCESS
+        }
+    }
+    let s = cycled(u.state, props.BACKWARDS)
+    if stable(w, u.level, u.pos, s) { put(mut w, u.level, u.pos, s) }
+    return SUCCESS
+}
+
+fn turned(s: u32, quarters: i32) -> u32 {
+    let n = quarters & 3
+    if n == 0 { return s }
+    var out = s
+    for _ in 0..n { out = with(out, props.SHAPE, turned_rail(get(out, props.SHAPE))) }
+    return if n == 2 or (axis_of(points_to(out)) == Z) == (n == 3) { cycled(out, props.BACKWARDS) } else { out }
+}
+
+fn mirrored(s: u32, how: i32) -> u32 {
+    if how == 0 { return s }
+    let out = with(s, props.SHAPE, mirrored_rail(get(s, props.SHAPE), how))
+    return if (axis_of(points_to(out)) == Z) == (how == 1) { cycled(out, props.BACKWARDS) } else { out }
+}
+
+// `onMinecartPass`: drives it at a speed set by the power, or stops it in the middle.
+fn pass(w: mut World, _l: usize, p: Pos, s: u32, cart: u64) {
+    w.same()
+    let e = entity(w, cart) else return
+    let way = Vec3.unit(drives_to(s))
+    let furnace = kind(e) == entity_types.FURNACE_MINECART
+    let wet = is(e, IN_WATER)
+    let most = if furnace { if wet { 0.15 } else { 0.2 } } else if wet { 0.2 } else { 0.4 }
+    let speed = most * f64(get(s, props.POWER)) / 15.0
+    let going = motion(e)
+    let drives = (going.dot(way) >= 0.0 or going.dot(going) < 0.0001) and speed > 0.0
+    if furnace {
+        var n = Nbt.new()
+        n.put_f64("PushX", if drives { way.x } else { 0.0 })
+        n.put_f64("PushZ", if drives { way.z } else { 0.0 })
+        write(w, cart, n)
+    }
+    if drives {
+        set_motion(w, cart, way * speed)
+        return
+    }
+    let away = p.center() - feet(e)
+    set_motion(w, cart, Vec3.new(away.x / 16.0, 0.0, away.z / 16.0))
+}

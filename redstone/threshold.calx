@@ -1,0 +1,243 @@
+/// The threshold switch.
+module redstone.threshold
+
+import core.bytes.{Reader}
+import core.inventory.{container_at, is_nothing, limit, stacks}
+import core.level.{UPDATE_ALL, UPDATE_CLIENTS, alive, be_at, be_of, block, changed, notify, place_of, schedule, send, set_block, set_lazy_rate, update_neighbors}
+import core.nbt.{Nbt}
+import core.pos.{Pos, opposite}
+import core.state.{block_of, default_state, with}
+import core.tanks.{capacity, fluid_in, no_tanks, tank_count, tanks_at}
+import core.targets.{add_target, add_version_tracker, await_version, find_target, forget_version, has_target, still_waiting, target_inv, target_tanks}
+import core.types.{BEHAVIOUR_OBSERVE, BEHAVIOUR_TANK_OBSERVE, Be, Stack}
+import core.values.{add_filter, configured, passes, passes_fluid}
+import core.world.{BlockClass, Filter, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.redstone.{Threshold}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+import redstone.blocks.{all_sides, one_side}
+import redstone.directed.{target_side, toward, transformed, wrenched}
+import redstone.display_link.{notify_gatherers}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.STOCKPILE_SWITCH)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        tick: some(tick_block),
+        use_item: some(use_item),
+        signals: some(signals),
+        wrenchable: true,
+        rotated: some(wrenched),
+        transform: some(transformed),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_STOCKPILE_SWITCH)] = KindClass {
+        known: true, create: some(create), free: some(free), lazy_tick: some(update_level), write: some(write), read: some(read), safe: some(write_safe), value_changed: some(filter_changed),
+    }
+    w.packets.insert("create:configure_stockswitch", configure_packet)
+}
+
+/// `currentMinLevel`, `currentLevel` and `currentMaxLevel`.
+pub fn levels_of(w: World, be: Be) -> (i32, i32, i32) {
+    let t = w.redstone.thresholds.at[w.bes[be].data]
+    return (t.least, t.now, t.most)
+}
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 { return toward(mut w, u, default_state(blocks.STOCKPILE_SWITCH), holds_things) }
+
+fn holds_things(w: mut World, l: usize, p: Pos) -> bool { return not is_nothing(container_at(mut w, l, p)) or not no_tanks(tanks_at(mut w, l, p)) }
+
+fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
+    if block_of(old) == block_of(s) { return }
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_STOCKPILE_SWITCH) { update_level(mut w, be) }
+}
+
+fn tick_block(w: mut World, l: usize, p: Pos, _: u32) { if let be = be_of(w, l, p, ids.BLOCK_ENTITY_STOCKPILE_SWITCH) { update_power(mut w, be) } }
+
+// What's set on it is the client's screen.
+fn use_item(w: mut World, u: Use) -> i32 {
+    w.same()
+    return if u.stack.is(items.WRENCH) { TRY_EMPTY } else { SUCCESS }
+}
+
+fn signals(w: mut World, l: usize, p: Pos, s: u32) -> (u32, u32) {
+    w.same()
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_STOCKPILE_SWITCH) else return (0, 0)
+    if not w.redstone.thresholds.at[w.bes[be].data].gives { return (0, 0) }
+    return (all_sides(15) ^ one_side(15, opposite(target_side(s))), 0)
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let i = w.redstone.thresholds.add(Threshold {})
+    w.bes[be].data = i
+    set_lazy_rate(mut w, be, 10)
+    add_filter(mut w, be, Filter {})
+    add_version_tracker(mut w, be)
+    add_target(mut w, be, BEHAVIOUR_OBSERVE, target_side, any_side: true, accepts: some(suits))
+    add_target(mut w, be, BEHAVIOUR_TANK_OBSERVE, target_side, any_side: true)
+}
+
+fn free(w: mut World, i: usize) { w.redstone.thresholds.give_back(i) }
+
+// `isSuitableInventory`.
+fn suits(w: mut World, l: usize, p: Pos, there: Be?) -> bool {
+    w.same()
+    let be = there else return block(w, l, p) != vanilla_blocks.COMPOSTER
+    let kind = w.bes[be].kind
+    return kind != ids.BLOCK_ENTITY_STOCK_TICKER and kind != ids.BLOCK_ENTITY_SAW and kind != ids.BLOCK_ENTITY_CRUSHING_WHEEL_CONTROLLER
+}
+
+fn filter_changed(w: mut World, be: Be, _: u32) {
+    update_level(mut w, be)
+    if alive(w, be) { forget_version(mut w, be) }
+}
+
+fn write_safe(w: World, be: Be, n: mut Nbt) {
+    let t = w.redstone.thresholds.at[w.bes[be].data]
+    n.put_f32("OnAboveAmount", f32.nearest(t.on_above))
+    n.put_f32("OffBelowAmount", f32.nearest(t.off_below))
+    n.put_bool("Inverted", t.inverted)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    write_safe(w, be, mut n)
+    let t = w.redstone.thresholds.at[w.bes[be].data]
+    n.put_i32("CurrentAmount", t.now)
+    n.put_i32("CurrentMinAmount", t.least)
+    n.put_i32("CurrentMaxAmount", t.most)
+    n.put_bool("InStacks", t.in_stacks)
+    n.put_bool("Powered", t.powered)
+    n.put_bool("PoweredAfterDelay", t.gives)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    w.redstone.thresholds.at[i] = Threshold {
+        on_above: i32.saturate(n.f32("OnAboveAmount")),
+        off_below: i32.saturate(n.f32("OffBelowAmount")),
+        now: n.i32("CurrentAmount"),
+        least: n.i32("CurrentMinAmount"),
+        most: n.i32("CurrentMaxAmount"),
+        in_stacks: n.bool("InStacks"),
+        powered: n.bool("Powered"),
+        inverted: n.bool("Inverted"),
+        gives: n.bool("PoweredAfterDelay"),
+    }
+}
+
+/// `updateCurrentLevel`.
+fn update_level(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    let (before, was_powered) = (w.redstone.thresholds.at[i].now, w.redstone.thresholds.at[i].powered)
+    find_target(mut w, be, BEHAVIOUR_OBSERVE)
+    find_target(mut w, be, BEHAVIOUR_TANK_OBSERVE)
+    let (least, count, most) = measured(mut w, be) else {
+        w.redstone.thresholds.at[i].least = -1
+        w.redstone.thresholds.at[i].most = -1
+        if before == -1 { return }
+        w.redstone.thresholds.at[i].now = -1
+        w.redstone.thresholds.at[i].powered = false
+        notify(mut w, be)
+        _ = set_block(mut w, l, p, with(s, props.LEVEL, 0), UPDATE_ALL)
+        schedule(w, l, p, 2)
+        return
+    }
+    let now = count.max(least).min(most)
+    var powered = was_powered
+    if powered and now <= w.redstone.thresholds.at[i].off_below {
+        powered = false
+    } else if not powered and now >= w.redstone.thresholds.at[i].on_above {
+        powered = true
+    }
+    w.redstone.thresholds.at[i].least = least
+    w.redstone.thresholds.at[i].now = now
+    w.redstone.thresholds.at[i].most = most
+    w.redstone.thresholds.at[i].powered = powered
+    let full = f32.nearest(now - least) / f32.nearest(most - least)
+    let shown = if now > 0 { i32.saturate(1.0 + full * 4.0) } else { 0 }
+    let update = powered != was_powered
+    _ = set_block(mut w, l, p, with(s, props.LEVEL, shown), if update { UPDATE_ALL } else { UPDATE_CLIENTS })
+    if update { schedule(w, l, p, 2) }
+    if now != before or update {
+        notify_gatherers(mut w, l, p)
+        if alive(w, be) { notify(mut w, be) }
+    }
+}
+
+// The least there can be of what it looks at, how much there is and the most, or none where it
+// has no such thing.
+fn measured(w: mut World, be: Be) -> (i32, i32, i32)? {
+    let i = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    if let there = be_at(w, l, p.to(target_side(w.bes[be].state))) {
+        if let f = w.kinds[usize(w.bes[there].kind)].threshold { return some(f(w, there)) }
+    }
+    let (has_items, has_fluids) = (has_target(w, be, BEHAVIOUR_OBSERVE), has_target(w, be, BEHAVIOUR_TANK_OBSERVE))
+    if not has_items and not has_fluids { return none }
+    var count = 0
+    var most = 0
+    if has_items {
+        let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+        if still_waiting(mut w, be, inv) {
+            count = w.redstone.thresholds.at[i].now
+            most = w.redstone.thresholds.at[i].most
+        } else {
+            await_version(mut w, be, inv)
+            for (slot, s) in stacks(mut w, inv).enumerate() {
+                let space = limit(mut w, inv, slot, if s.is_empty() { Stack.new(vanilla_items.STONE) } else { s })
+                if space == 0 { continue }
+                most += space
+                if passes(mut w, be, s) { count += s.count }
+            }
+        }
+    }
+    if has_fluids {
+        let tanks = target_tanks(mut w, be)
+        for tank in 0..tank_count(mut w, tanks) {
+            let space = capacity(mut w, tanks, tank)
+            if space == 0 { continue }
+            most += space
+            let fluid = fluid_in(mut w, tanks, tank)
+            if passes_fluid(mut w, be, fluid) { count += fluid.amount }
+        }
+    }
+    return some((0, count, most))
+}
+
+// `updatePowerAfterDelay`.
+fn update_power(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    w.redstone.thresholds.at[i].gives = w.redstone.thresholds.at[i].inverted != w.redstone.thresholds.at[i].powered
+    changed(mut w, be)
+    let (l, p) = place_of(w, be)
+    update_neighbors(mut w, l, p)
+    if alive(w, be) { send(mut w, be) }
+}
+
+fn configure_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let (off, above) = (r.i32(), r.i32())
+    let (invert, in_stacks) = (r.bool(), r.bool())
+    if r.short { return }
+    let be = configured(mut w, player, p) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_STOCKPILE_SWITCH { return }
+    let i = w.bes[be].data
+    w.redstone.thresholds.at[i].off_below = off
+    w.redstone.thresholds.at[i].on_above = above
+    w.redstone.thresholds.at[i].in_stacks = in_stacks
+    if w.redstone.thresholds.at[i].inverted != invert {
+        w.redstone.thresholds.at[i].inverted = invert
+        update_power(mut w, be)
+    }
+    if alive(w, be) { notify(mut w, be) }
+}

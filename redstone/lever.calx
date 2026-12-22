@@ -1,0 +1,95 @@
+/// The analog lever.
+module redstone.lever
+
+import core.level.{be_at, be_of, notify, place_of, update_neighbors}
+import core.nbt.{Nbt}
+import core.pos.{Pos, opposite}
+import core.state.{block_of, default_state}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, MAIN_HAND, PASS, SUCCESS, Use, World}
+import data.redstone.{Lever}
+import gen.blocks
+import gen.ids
+import gen.items
+import redstone.blocks.{all_sides, away, click, fall_off, hang, hangs, one_side}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.ANALOG_LEVER)] = BlockClass {
+        placement: some(place),
+        shape: some(fall_off),
+        survives: some(hangs),
+        use_item: some(pull),
+        signals: some(signals),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_ANALOG_LEVER)] = KindClass {
+        known: true, create: some(create), free: some(free), tick: some(tick), destroyed: some(destroyed),
+        write: some(write), read: some(read),
+    }
+    // `onBlockActivated`: sneaking turns it down, whatever they hold.
+    w.hooks.block_first.push(works_sneaking)
+}
+
+fn place(w: mut World, u: Use) -> u32 { return hang(mut w, u, default_state(blocks.ANALOG_LEVER)) }
+
+fn works_sneaking(w: mut World, u: Use) -> bool {
+    w.same()
+    return u.hand == MAIN_HAND and not u.stack.is(items.WRENCH) and block_of(u.state) == blocks.ANALOG_LEVER
+}
+
+/// `getState`.
+pub fn level_of(w: World, be: Be) -> i32 { return w.redstone.levers.at[w.bes[be].data].state }
+
+fn pull(w: mut World, u: Use) -> i32 {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_ANALOG_LEVER) else return PASS
+    let i = w.bes[be].data
+    let was = w.redstone.levers.at[i].state
+    let now = (if u.sneaking { was - 1 } else { was + 1 }).max(0).min(15)
+    w.redstone.levers.at[i].state = now
+    if now != was { w.redstone.levers.at[i].tell_in = 15 }
+    notify(mut w, be)
+    click(w, u.level, u.pos, 0.2, 0.25 + f32.nearest(now + 5) / 15.0 * 0.5)
+    return SUCCESS
+}
+
+fn signals(w: mut World, l: usize, p: Pos, s: u32) -> (u32, u32) {
+    w.same()
+    let be = be_at(w, l, p) else return (0, 0)
+    let n = level_of(w, be)
+    return (all_sides(n), one_side(n, away(s)))
+}
+
+fn create(w: mut World, be: Be) {
+    let i = w.redstone.levers.add(Lever {})
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.redstone.levers.give_back(i) }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.redstone.levers.at[i].tell_in == 0 { return }
+    w.redstone.levers.at[i].tell_in -= 1
+    w.bes[be].changed = true
+    if w.redstone.levers.at[i].tell_in == 0 { tell(mut w, be) }
+}
+
+fn destroyed(w: mut World, be: Be) { if level_of(w, be) != 0 { tell(mut w, be) } }
+
+// `updateOutput`.
+fn tell(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    update_neighbors(mut w, l, p, some(s))
+    update_neighbors(mut w, l, p.to(opposite(away(s))), some(s))
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let v = w.redstone.levers.at[w.bes[be].data]
+    n.put_i32("State", v.state)
+    n.put_i32("ChangeTimer", v.tell_in)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    w.redstone.levers.at[i] = Lever { state: n.i32("State"), tell_in: n.i32("ChangeTimer") }
+}

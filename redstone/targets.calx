@@ -1,0 +1,176 @@
+/// The display targets: signs, lecterns and nixie tubes. The display board is the trains'.
+module redstone.targets
+
+import core.level.{host}
+import core.nbt.{Nbt, text_tag}
+import core.pos.{Pos}
+import core.text.{literal}
+import core.types.{Be}
+import core.world.{DisplayTarget, World}
+import gen.vanilla_blocks
+import items.attributes.{plain_text}
+import redstone.display_link.{is_reserved, reserve, target_place}
+import redstone.lines.{is_sign}
+import redstone.nixie.{is_nixie, row_of_tubes, show_text}
+import std.nbt.{Tag}
+
+const PAGES: usize = 50
+
+pub fn register(w: mut World) {
+    w.display_targets.extend([
+        DisplayTarget { id: "create:sign", is: sign_there, stats: sign_stats, accept: write_sign, plain: true },
+        DisplayTarget { id: "create:lectern", is: lectern_there, stats: lectern_stats, accept: write_book, plain: true },
+        DisplayTarget { id: "create:nixie_tube", is: nixie_there, stats: nixie_stats, accept: write_nixies },
+    ])
+}
+
+// The data of one of the server's own block entities.
+fn read_there(w: World, l: usize, p: Pos) -> Nbt? {
+    return match w.ctx.live_block_entity_read(host(w, l), p.x, p.y, p.z) {
+        ok(bytes) => some(Nbt.read(bytes)),
+        err(_) => none,
+    }
+}
+
+fn write_there(w: World, l: usize, p: Pos, n: Nbt) {
+    if let err(x) = w.ctx.live_block_entity_write(host(w, l), p.x, p.y, p.z, n.bytes(), [], true) { w.failed("live_block_entity_write", x) }
+}
+
+// Signs
+
+fn sign_there(w: mut World, b: u32) -> bool {
+    w.same()
+    return is_sign(b)
+}
+
+fn sign_stats(w: mut World, _link: Be) -> (i32, i32) {
+    w.same()
+    return (4, 15)
+}
+
+// What a line of a sign gets. The server can't look up a translated text, so that's left to clients.
+fn sign_line(t: Nbt) -> Tag {
+    if translated(t) { return t.copy().tag() }
+    var short = String()
+    var room = 90
+    let whole = plain_text(t.copy().tag())
+    for r in whole.runes() {
+        if room == 0 { break }
+        short.push(r)
+        room -= 1
+    }
+    return literal(short).tag()
+}
+
+fn translated(t: Nbt) -> bool { return t.has("translate") or t.compounds("extra").any(|part| translated(part)) }
+
+fn write_sign(w: mut World, link: Be, line: i32, text: List<Nbt>) {
+    let (l, p) = (w.bes[link].level, target_place(w, link))
+    var n = read_there(w, l, p) else return
+    var last = line
+    for i in 0..i32.wrap(text.len()) {
+        if i + line >= 4 { break }
+        if i == 0 { reserve(mut w, link, line) }
+        if i > 0 and is_reserved(mut w, link, i + line) { break }
+        last += 1
+    }
+    if last == line { return }
+    for side in ["front_text", "back_text"] {
+        var there = n.compound(side)
+        for key in ["messages", "filtered_messages"] {
+            if key == "filtered_messages" and not there.has(key) { continue }
+            // Every line as a compound: a list has one type.
+            var lines = there.list(key).map(|t| if let Tag.String(s) = t { literal(s).tag() } else { t.copy() })
+            while lines.len() < 4 { lines.push(literal("").tag()) }
+            for i in line.max(0)..last { lines[usize.wrap(i)] = sign_line(text[usize.wrap(i - line)]) }
+            there.put_list(key, lines)
+        }
+        n.put_compound(side, there)
+    }
+    write_there(w, l, p, n)
+}
+
+// Lecterns
+
+fn lectern_there(w: mut World, b: u32) -> bool {
+    w.same()
+    return b == vanilla_blocks.LECTERN
+}
+
+fn lectern_stats(w: mut World, _link: Be) -> (i32, i32) {
+    w.same()
+    return (i32.wrap(PAGES), 256)
+}
+
+fn raw(t: own Tag) -> Tag {
+    var n = Nbt.new()
+    n.put("raw", t)
+    return n.tag()
+}
+
+// `signBook`: what a book and quill's pages are once it's signed.
+fn signed(pages: List<Tag>) -> Nbt {
+    var n = Nbt.new()
+    n.put("title", raw(text_tag("Printed Book")))
+    n.put("author", text_tag("Data Gatherer"))
+    n.put_i32("generation", 0)
+    n.put_list("pages", pages.map(|page| if let Tag.Compound(_) = page { raw(Nbt.of(page.copy()).get("raw") ?? text_tag("")) } else { raw(page.copy()) }))
+    n.put_bool("resolved", true)
+    return n
+}
+
+fn write_book(w: mut World, link: Be, line: i32, text: List<Nbt>) {
+    let (l, p) = (w.bes[link].level, target_place(w, link))
+    var n = read_there(w, l, p) else return
+    var book = n.find_compound("Book") else return
+    var parts = book.compound("components")
+    if book.text("id") == "minecraft:writable_book" {
+        let pages = parts.compound("minecraft:writable_book_content").list("pages")
+        book = Nbt.new()
+        book.put("id", text_tag("minecraft:written_book"))
+        book.put_i32("count", 1)
+        parts = Nbt.new()
+        parts.put_compound("minecraft:written_book_content", signed(pages))
+    }
+    if book.text("id") != "minecraft:written_book" { return }
+    var content = parts.compound("minecraft:written_book_content")
+    var pages = content.list("pages")
+    var i = 0
+    while i - line < i32.wrap(text.len()) and i < i32.wrap(PAGES) {
+        let at = usize.wrap(i)
+        if pages.len() <= at {
+            pages.push(raw(if i < line { literal("").tag() } else { text[usize.wrap(i - line)].copy().tag() }))
+        } else if i >= line {
+            if i == line { reserve(mut w, link, i) }
+            if i > line and is_reserved(mut w, link, i - line) { break }
+            pages[at] = raw(text[usize.wrap(i - line)].copy().tag())
+        }
+        i += 1
+    }
+    if not content.has("title") { content.put("title", raw(text_tag(""))) }
+    if not content.has("author") { content.put("author", text_tag("")) }
+    content.put_list("pages", pages.map(|page| if let Tag.Compound(_) = page { if Nbt.of(page.copy()).has("raw") { page.copy() } else { raw(page.copy()) } } else { raw(page.copy()) }))
+    content.put_bool("resolved", false)
+    parts.put_compound("minecraft:written_book_content", content)
+    book.put_compound("components", parts)
+    n.put_compound("Book", book)
+    n.put_i32("Page", 0)
+    write_there(w, l, p, n)
+}
+
+// Nixie tubes
+
+fn nixie_there(w: mut World, b: u32) -> bool {
+    w.same()
+    return is_nixie(b)
+}
+
+fn nixie_stats(w: mut World, link: Be) -> (i32, i32) {
+    w.same()
+    return (1, i32.wrap(row_of_tubes(w, w.bes[link].level, target_place(w, link)).len()) * 2)
+}
+
+fn write_nixies(w: mut World, link: Be, _line: i32, text: List<Nbt>) {
+    let l = w.bes[link].level
+    for (at, p) in row_of_tubes(w, l, target_place(w, link)).enumerate() { show_text(mut w, l, p, text[0].copy().tag(), i32.wrap(at)) }
+}

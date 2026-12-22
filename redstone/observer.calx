@@ -1,0 +1,180 @@
+/// The smart observer.
+module redstone.observer
+
+import core.inventory.{container_at, is_empty, is_nothing, stacks}
+import core.level.{UPDATE_CLIENTS, be_at, be_of, block, has_behaviour, place_of, schedule, set_block, state, update_neighbors}
+import core.nbt.{Nbt}
+import core.pos.{Pos, opposite}
+import core.stack.{block_in_tag, item_of_block, save_tag, with_component}
+import core.state.{block_of, default_state, on, with_flag}
+import core.tanks.{no_tanks, tanks_at}
+import core.targets.{add_target, add_version_tracker, await_version, filter_asks, forget_version, has_target, still_waiting, target_changed, target_drain, target_extract, target_inv}
+import core.transported.{holds_transported, lying_near}
+import core.types.{BEHAVIOUR_OBSERVE, BEHAVIOUR_PIPE, BEHAVIOUR_TANK_OBSERVE, Be, EMPTY, Stack}
+import core.values.{add_filter, filter_item, passes, passes_fluid}
+import core.world.{BlockClass, Filter, KindClass, Pick, Use, World}
+import data.redstone.{Observer}
+import gen.blocks
+import gen.ids
+import gen.props
+import redstone.directed.{target_side, toward, transformed, wrenched}
+import std.nbt.{Tag}
+
+// `DEFAULT_DELAY`.
+const LASTS: i32 = 6
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.CONTENT_OBSERVER)] = BlockClass {
+        placement: some(place),
+        neighbor: some(neighbor),
+        tick: some(tick_block),
+        wrenchable: true,
+        rotated: some(wrenched),
+        transform: some(transformed),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_CONTENT_OBSERVER)] = KindClass {
+        known: true, create: some(create), free: some(free), tick: some(tick), write: some(write), read: some(read), value_changed: some(filter_changed),
+    }
+    w.links.funnel_moved = some(funnel_moved)
+}
+
+fn place(w: mut World, u: Use) -> u32 { return toward(mut w, u, default_state(blocks.CONTENT_OBSERVER), can_detect) }
+
+fn can_detect(w: mut World, l: usize, p: Pos) -> bool {
+    if let be = be_at(w, l, p) {
+        if holds_transported(w, be) or has_behaviour(w, be, BEHAVIOUR_PIPE) or w.bes[be].kind == ids.BLOCK_ENTITY_FUNNEL { return true }
+    }
+    return not is_nothing(container_at(mut w, l, p)) or not no_tanks(tanks_at(mut w, l, p))
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, _: u32, _source: u32, from: Pos) { target_changed(mut w, l, p, from) }
+
+fn tick_block(w: mut World, l: usize, p: Pos, s: u32) {
+    _ = set_block(mut w, l, p, with_flag(s, props.POWERED, false), UPDATE_CLIENTS)
+    update_neighbors(mut w, l, p)
+}
+
+fn create(w: mut World, be: Be) {
+    let i = w.redstone.observers.add(Observer {})
+    w.bes[be].data = i
+    w.bes[be].lazy_rate = 20
+    add_filter(mut w, be, Filter {})
+    add_version_tracker(mut w, be)
+    add_target(mut w, be, BEHAVIOUR_OBSERVE, target_side, any_side: true)
+    add_target(mut w, be, BEHAVIOUR_TANK_OBSERVE, target_side, any_side: true)
+}
+
+fn free(w: mut World, i: usize) { w.redstone.observers.give_back(i) }
+
+fn filter_changed(w: mut World, be: Be, _: u32) { forget_version(mut w, be) }
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) { n.put_i32("TurnOff", w.redstone.observers.at[w.bes[be].data].off_in) }
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    w.redstone.observers.at[i].off_in = n.i32("TurnOff")
+}
+
+fn activate(w: mut World, be: Be, ticks: i32 = LASTS) {
+    let i = w.bes[be].data
+    w.redstone.observers.at[i].off_in = ticks
+    w.bes[be].changed = true
+    let s = w.bes[be].state
+    if on(s, props.POWERED) { return }
+    let (l, p) = place_of(w, be)
+    _ = set_block(mut w, l, p, with_flag(s, props.POWERED, true))
+    update_neighbors(mut w, l, p)
+}
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    if w.redstone.observers.at[i].off_in > 0 {
+        w.redstone.observers.at[i].off_in -= 1
+        w.bes[be].changed = true
+        if w.redstone.observers.at[i].off_in == 0 { schedule(w, l, p, 1) }
+    }
+    let at = p.to(target_side(w.bes[be].state))
+    if not filter_item(w, be).is_empty() {
+        let s = as_item(mut w, l, at)
+        if passes(mut w, be, s) {
+            activate(mut w, be, 3)
+            return
+        }
+    }
+    if let there = be_at(w, l, at) {
+        if holds_transported(w, there) {
+            for t in lying_near(mut w, there, 0.45) {
+                if passes(mut w, be, t.stack) and w.redstone.observers.at[i].off_in != LASTS { activate(mut w, be) }
+            }
+            return
+        }
+        if has_behaviour(w, there, BEHAVIOUR_PIPE) {
+            let f = w.links.pipe_flows else return
+            for fluid in f(w, there) {
+                if passes_fluid(mut w, be, fluid) {
+                    activate(mut w, be)
+                    return
+                }
+            }
+            return
+        }
+        if w.bes[there].kind == ids.BLOCK_ENTITY_CHAIN_CONVEYOR {
+            let f = w.links.looping_packages else return
+            for box in f(w, there) {
+                if passes(mut w, be, box) {
+                    activate(mut w, be)
+                    return
+                }
+            }
+            return
+        }
+    }
+    if has_target(w, be, BEHAVIOUR_OBSERVE) {
+        let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+        let waits = still_waiting(mut w, be, inv)
+        await_version(mut w, be, inv)
+        if waits and w.redstone.observers.at[i].stays { w.redstone.observers.at[i].off_in = LASTS }
+        if not waits {
+            w.redstone.observers.at[i].stays = false
+            let (most, exact) = filter_asks(w, be)
+            if not target_extract(mut w, be, BEHAVIOUR_OBSERVE, if most < 0 { i32.MAX } else { most }, exact, Pick.Any, simulate: true).is_empty() {
+                w.redstone.observers.at[i].stays = true
+                activate(mut w, be)
+                return
+            }
+        }
+    }
+    if not target_drain(mut w, be, true).is_empty() { activate(mut w, be) }
+}
+
+// The block it looks at as an item, a shulker box with what's in it.
+fn as_item(w: mut World, l: usize, at: Pos) -> Stack {
+    let b = block(w, l, at)
+    let item = item_of_block(b)
+    if item == 0 { return EMPTY }
+    let s = Stack.new(item)
+    if not block_in_tag(mut w, b, "minecraft:shulker_boxes") { return s }
+    let inv = container_at(mut w, l, at)
+    if is_nothing(inv) or is_empty(mut w, inv) { return s }
+    var held = List<Tag>()
+    for (slot, one) in stacks(mut w, inv).enumerate() {
+        if one.is_empty() { continue }
+        var n = Nbt.new()
+        n.put_i32("slot", i32.wrap(slot))
+        n.put("item", save_tag(w, one))
+        held.push(n.tag())
+    }
+    return with_component(mut w, s, "minecraft:container", Tag.List(held))
+}
+
+// `onFunnelTransfer`.
+fn funnel_moved(w: mut World, l: usize, funnel: Pos, s: Stack) {
+    for d in 0i32..6 {
+        let p = funnel.to(d)
+        let there = state(w, l, p)
+        if block_of(there) != blocks.CONTENT_OBSERVER or target_side(there) != opposite(d) { continue }
+        let be = be_of(w, l, p, ids.BLOCK_ENTITY_CONTENT_OBSERVER) else continue
+        if passes(mut w, be, s) { activate(mut w, be, 4) }
+    }
+}

@@ -1,0 +1,57 @@
+/// `DirectedDirectionalBlock`: a block that points up, down or to a side, as the smart observer and
+/// the threshold switch do.
+module redstone.directed
+
+import core.assist.{nearest_sides}
+import core.pos.{DOWN, Pos, UP, Y, axis_of, clockwise_about, from_y_rot, is_positive, opposite}
+import core.state.{get, with}
+import core.turning.{mirrored_side, turned_side}
+import core.world.{Use, World}
+import gen.props
+import kinetics.blocks.{looking, plain_wrenched_state}
+
+/// `getTargetDirection`: the side it points at.
+pub fn target_side(s: u32) -> i32 {
+    let target = get(s, props.TARGET)
+    return if target == props.TARGET_CEILING { UP } else if target == props.TARGET_FLOOR { DOWN } else { get(s, props.FACING) }
+}
+
+// The state that points at a side; one that points up or down faces as it did.
+fn pointed(s: u32, d: i32) -> u32 {
+    return if axis_of(d) == Y {
+        with(s, props.TARGET, if d == UP { props.TARGET_CEILING } else { props.TARGET_FLOOR })
+    } else {
+        with(with(s, props.TARGET, props.TARGET_WALL), props.FACING, d)
+    }
+}
+
+/// `getStateForPlacement` of both, on `s`: toward the first block beside it `wanted` agrees to, else
+/// away from who places it, or the other way round while they're sneaking.
+pub fn toward(w: mut World, u: Use, s: u32, wanted: fn(mut World, usize, Pos) -> bool) -> u32 {
+    var d = if u.sneaking { looking(u) } else { opposite(looking(u)) }
+    for side in nearest_sides(u) {
+        if wanted(mut w, u.level, u.pos.to(side)) {
+            d = side
+            break
+        }
+    }
+    let out = pointed(s, d)
+    return if axis_of(d) == Y { with(out, props.FACING, from_y_rot(f64(u.yaw))) } else { out }
+}
+
+/// `getRotatedBlockState`.
+pub fn wrenched(s: u32, side: i32) -> u32 {
+    let about = axis_of(side)
+    if about == Y { return plain_wrenched_state(s, side) }
+    let d = clockwise_about(target_side(s), about)
+    return pointed(s, if is_positive(side) { d } else { opposite(d) })
+}
+
+/// `transform`.
+pub fn transformed(s: u32, quarters: i32, axis: i32, how: i32) -> u32 {
+    let out = with(s, props.FACING, mirrored_side(get(s, props.FACING), how))
+    if axis == Y { return with(out, props.FACING, turned_side(get(out, props.FACING), quarters)) }
+    var d = target_side(out)
+    for _ in 0..quarters & 3 { d = clockwise_about(d, axis) }
+    return pointed(out, d)
+}

@@ -1,0 +1,124 @@
+/// The rose quartz lamp: lit one at a time in a cluster of them.
+module redstone.lamp
+
+import core.level.{UPDATE_CLIENTS, powered, refresh_signals, schedule, set_block, state, update_neighbors}
+import core.pos.{Pos, opposite}
+import core.state.{block_of, cycled, default_state, on, with_flag}
+import core.world.{BlockClass, Use, World, consumes}
+import gen.blocks
+import gen.props
+import gen.vanilla_blocks
+import kinetics.blocks.{turn_block, with_power}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.ROSE_QUARTZ_LAMP)] = BlockClass {
+        placement: some(place),
+        placed: some(changed),
+        removed: some(changed),
+        neighbor: some(neighbor),
+        tick: some(tick),
+        signals: some(signals),
+        wrenchable: true,
+        wrench: some(wrench),
+        rotated: some(|s, _| cycled(s, props.POWERING)),
+    }
+}
+
+fn is_lamp(s: u32) -> bool { return block_of(s) == blocks.ROSE_QUARTZ_LAMP }
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_power(w, u, default_state(blocks.ROSE_QUARTZ_LAMP))
+}
+
+// What comparators read of the lamps in a row with it depends on it.
+fn changed(w: mut World, l: usize, p: Pos, _s: u32, _other: u32) {
+    for d in 0..6i32 {
+        for n in 1..15i32 {
+            let at = p.toward(d, n)
+            if not is_lamp(state(w, l, at)) { break }
+            refresh_signals(mut w, l, at)
+        }
+    }
+}
+
+// The lamps that touch one another from one on, no farther than 16 from it: `forEachInCluster`.
+fn cluster(w: World, l: usize, from: Pos) -> List<Pos> {
+    var seen = Set<Pos>()
+    seen.insert(from)
+    var out: List<Pos> = [from]
+    var i = 0usize
+    while i < out.len() {
+        for d in 0..6i32 {
+            let p = out[i].to(d)
+            if p.manhattan(from) > 16 or seen.contains(p) { continue }
+            seen.insert(p)
+            if is_lamp(state(w, l, p)) { out.push(p) }
+        }
+        i += 1
+    }
+    return out[1..].copy()
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, _from: Pos) {
+    // A comparator may stand beside it now.
+    refresh_signals(mut w, l, p)
+    let on_now = on(s, props.POWERED)
+    if on_now == powered(w, l, p) { return }
+    if on_now {
+        _ = set_block(mut w, l, p, cycled(s, props.POWERED), UPDATE_CLIENTS)
+        return
+    }
+    for at in cluster(w, l, p) {
+        let there = state(w, l, at)
+        if not is_lamp(there) { continue }
+        _ = set_block(mut w, l, at, with_flag(there, props.POWERING, false), UPDATE_CLIENTS)
+        schedule(w, l, at, 1)
+    }
+    _ = set_block(mut w, l, p, with_flag(with_flag(with_flag(s, props.POWERED, true), props.POWERING, true), props.ACTIVATE, true), UPDATE_CLIENTS)
+    update_neighbors(mut w, l, p)
+    schedule(w, l, p, 1)
+}
+
+fn tick(w: mut World, l: usize, p: Pos, s: u32) {
+    let next = on(s, props.ACTIVATE)
+    if next or on(s, props.POWERING) { _ = set_block(mut w, l, p, with_flag(with_flag(s, props.ACTIVATE, false), props.POWERING, next), UPDATE_CLIENTS) }
+    update_neighbors(mut w, l, p)
+}
+
+fn signals(w: mut World, l: usize, p: Pos, s: u32) -> (u32, u32) {
+    w.same()
+    var out = 0u32
+    for d in 0..6i32 {
+        let to = state(w, l, p.to(opposite(d)))
+        let n = if is_lamp(to) {
+            0
+        } else if block_of(to) == vanilla_blocks.COMPARATOR {
+            distance_to_powering(w, l, p, d)
+        } else if on(s, props.POWERING) {
+            15
+        } else {
+            0
+        }
+        out |= u32.wrap(n) << u32.wrap(4 * d)
+    }
+    return (out, 0)
+}
+
+// `getDistanceToPowered`: 15 less how far the first lit one in the row is.
+fn distance_to_powering(w: World, l: usize, p: Pos, d: i32) -> i32 {
+    for n in 0..15i32 {
+        let s = state(w, l, p.toward(d, n))
+        if not is_lamp(s) { return 0 }
+        if on(s, props.POWERING) { return 15 - n }
+    }
+    return 0
+}
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    let done = turn_block(mut w, u)
+    if consumes(done) {
+        for p in cluster(w, u.level, u.pos) { update_neighbors(mut w, u.level, p) }
+    }
+    return done
+}
