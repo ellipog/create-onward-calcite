@@ -60,6 +60,7 @@ enum Action {
 pub fn register(w: mut World) {
     w.blocks[usize(blocks.CART_ASSEMBLER)] = BlockClass {
         neighbor: some(neighbor),
+        placement: some(nowhere),
         survives: some(never),
         use_item: some(use_rail),
         minecart: some(pass),
@@ -120,6 +121,12 @@ fn action_for(w: World, s: u32, cart: u64) -> Action {
 fn never(w: mut World, _l: usize, _p: Pos, _s: u32) -> bool {
     w.same()
     return false
+}
+
+// Only over a rail, which `place_on_rail` does.
+fn nowhere(w: mut World, _u: Use) -> u32 {
+    w.same()
+    return 0
 }
 
 fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _source: u32, _from: Pos) {

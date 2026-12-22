@@ -1,0 +1,30 @@
+# A cart assembler goes over a rail and nowhere else, and the item stays where it can't.
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+join Ann
+gamemode survival Ann
+tp Ann 2.5 80 2.5
+fill -4 79 -4 8 79 8 minecraft:stone
+tick 5
+item replace entity Ann weapon.mainhand with create:cart_assembler 2
+look 10 40
+use 4 79 0 up 0.3 1.0 0.7
+tick 2
+execute if block 4 80 0 minecraft:air
+expect passed
+data get entity Ann SelectedItem
+expect count: 2
+setblock 4 80 0 minecraft:powered_rail[shape=east_west]
+tick 2
+use 4 80 0 up 0.3 0.1 0.7
+tick 2
+execute if block 4 80 0 create:cart_assembler[shape=east_west,rail_type=powered_rail]
+expect passed
+data get entity Ann SelectedItem
+expect count: 1
+# Nor on top of one that's there.
+use 4 80 0 up 0.3 1.0 0.7
+tick 2
+execute if block 4 81 0 minecraft:air
+expect passed
