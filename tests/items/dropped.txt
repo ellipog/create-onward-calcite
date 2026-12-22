@@ -1,0 +1,86 @@
+# Items dropped on depots, chutes and funnels, with no chests in it.
+forceload add -16 -16 16 16
+tick 20
+# A depot takes what falls on it.
+setblock 0 80 0 create:depot
+summon item 0.5 81.2 0.5 {Item:{id:"minecraft:iron_ingot",count:7}}
+tick 20
+data get block 0 80 0
+expect HeldItem
+expect iron_ingot
+expect count: 7
+execute if entity @e[type=item]
+expect Test failed
+# Through two chutes to a depot.
+setblock 4 80 0 create:depot
+setblock 4 81 0 create:chute
+setblock 4 82 0 create:chute
+tick 2
+summon item 4.5 83.3 0.5 {Item:{id:"minecraft:gold_ingot",count:20}}
+tick 100
+data get block 4 80 0
+expect gold_ingot
+expect count: 20
+data get block 4 82 0
+expect-not gold_ingot
+# Through one with nothing under it.
+setblock 8 82 0 create:chute
+setblock 8 79 0 minecraft:stone
+tick 2
+summon item 8.5 83.3 0.5 {Item:{id:"minecraft:diamond",count:16}}
+tick 40
+execute as @e[type=item,x=8,y=80,z=0,distance=..4] run data get entity @s Item
+expect diamond
+expect count: 16
+data get block 8 82 0
+expect-not diamond
+kill @e[type=item]
+# On a full block it stays inside, half way down, and drops when the chute goes.
+setblock 8 81 0 minecraft:stone
+summon item 8.5 83.3 0.5 {Item:{id:"minecraft:diamond",count:16}}
+tick 40
+data get block 8 82 0
+expect diamond
+expect ItemPosition: 0.5f
+setblock 8 82 0 minecraft:air
+tick 2
+execute as @e[type=item,x=8,y=82,z=0,distance=..4] run data get entity @s Item
+expect diamond
+kill @e[type=item]
+# A slanting one passes on to the one under it.
+setblock 0 80 8 create:depot
+setblock 0 81 8 create:chute
+setblock 1 82 8 create:chute[facing=east]
+tick 3
+summon item 1.5 83.3 8.5 {Item:{id:"minecraft:emerald",count:3}}
+tick 60
+data get block 0 80 8
+expect emerald
+# A funnel on a depot takes what falls in it.
+setblock 4 80 8 create:depot
+setblock 4 81 8 create:andesite_funnel[facing=up,extracting=false]
+tick 2
+summon item 4.5 82.3 8.5 {Item:{id:"minecraft:coal",count:5}}
+tick 40
+data get block 4 80 8
+expect coal
+# A smart chute passes everything while there's no filter, and nothing while it's powered.
+setblock 8 80 8 create:depot
+setblock 8 81 8 create:smart_chute[powered=false]
+tick 2
+summon item 8.5 82.3 8.5 {Item:{id:"minecraft:apple",count:5}}
+tick 40
+data get block 8 80 8
+expect apple
+setblock 9 81 8 minecraft:redstone_block
+tick 3
+execute if block 8 81 8 create:smart_chute[powered=true]
+expect Test passed
+# A fan below blows up what's in a chute.
+setblock -8 80 8 create:encased_fan[facing=up]
+setblock -8 79 8 create:creative_motor[facing=up]
+setblock -8 81 8 create:chute
+setblock -8 82 8 create:chute
+tick 5
+data get block -8 82 8
+expect Push: 16.0f

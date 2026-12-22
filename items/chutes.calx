@@ -1,7 +1,6 @@
 /// `content/logistics/chute`: chutes and smart chutes.
 module items.chutes
 
-import core.air.{flow_limit}
 import core.assist.{with_water}
 import core.awards.{award, award_player}
 import core.effects.{break_effects, sound_named}
@@ -27,6 +26,7 @@ import gen.props
 import items.funnel_states.{funnel_facing}
 import kinetics.blocks.{mirror, turn}
 import kinetics.network.{speed}
+import processing.air.{flow_limit}
 
 /// The row of `w.inv_kinds` for `ChuteItemHandler`.
 const KIND_CHUTE: u32 = 102
@@ -75,7 +75,7 @@ pub fn register(w: mut World) {
     smart_kind.value_changed = some(filter_changed)
     w.kinds[usize(ids.BLOCK_ENTITY_SMART_CHUTE)] = smart_kind
     w.items[usize(items.CHUTE)].use_on = some(use_item_on)
-    w.links.chute_air = some(air_changed)
+    w.links.fan_at_chute = some(air_changed)
     w.links.chute_lifts = some(lifts)
     w.links.chute_give = some(give_at)
 }
@@ -671,9 +671,9 @@ fn inputs(w: World, be: Be) -> List<Be> {
 
 // For fans and drills
 
-fn air_changed(w: mut World, l: usize, p: Pos, pulled: bool) {
+fn air_changed(w: mut World, l: usize, p: Pos, pushed: bool) {
     let be = chute_at(w, l, p) else return
-    if pulled { update_pull(mut w, be) } else { update_push(mut w, be, 1) }
+    if pushed { update_push(mut w, be, 1) } else { update_pull(mut w, be) }
 }
 
 fn lifts(w: World, l: usize, p: Pos) -> bool { return if let be = chute_at(w, l, p) { item_motion(w, be) > 0.0 } else { false } }

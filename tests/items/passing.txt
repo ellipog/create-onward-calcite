@@ -1,0 +1,92 @@
+# Items go between depots, chutes, funnels and tunnels, with no chests in it.
+forceload add -16 -16 16 16
+tick 20
+# Through two chutes to a depot.
+setblock 4 80 0 create:depot
+setblock 4 81 0 create:chute
+setblock 4 82 0 create:chute
+tick 2
+data merge block 4 82 0 {Item:{id:"minecraft:gold_ingot",count:20},ItemPosition:0.5f}
+tick 60
+data get block 4 80 0 HeldItem
+expect gold_ingot
+expect count: 20
+data get block 4 82 0
+expect-not gold_ingot
+# Through one with nothing under it.
+setblock 8 82 0 create:chute
+setblock 8 79 0 minecraft:stone
+tick 2
+data merge block 8 82 0 {Item:{id:"minecraft:diamond",count:16},ItemPosition:0.5f}
+tick 40
+execute as @e[type=item,x=8,y=80,z=0,distance=..4] run data get entity @s Item
+expect diamond
+expect count: 16
+data get block 8 82 0
+expect-not diamond
+kill @e[type=item]
+# On a full block it stays inside, half way down, and drops when the chute goes.
+setblock 8 81 0 minecraft:stone
+tick 2
+data merge block 8 82 0 {Item:{id:"minecraft:diamond",count:16},ItemPosition:1.0f}
+tick 40
+data get block 8 82 0
+expect diamond
+expect ItemPosition: 0.5f
+setblock 8 82 0 minecraft:air
+tick 2
+execute as @e[type=item,x=8,y=82,z=0,distance=..4] run data get entity @s Item
+expect diamond
+kill @e[type=item]
+# A slanting one passes on to the one under it.
+setblock 0 80 8 create:depot
+setblock 0 81 8 create:chute
+setblock 1 82 8 create:chute[facing=east]
+tick 3
+data merge block 1 82 8 {Item:{id:"minecraft:emerald",count:3},ItemPosition:0.5f}
+tick 60
+data get block 0 80 8 HeldItem
+expect emerald
+# A smart chute with a filter takes that only, and as many as it says.
+setblock 8 80 8 create:depot
+setblock 8 81 8 create:smart_chute[powered=false]
+setblock 8 82 8 create:chute
+tick 2
+data merge block 8 81 8 {Filter:{id:"minecraft:apple",count:1},FilterAmount:2,UpTo:0b}
+data merge block 8 82 8 {Item:{id:"minecraft:apple",count:5},ItemPosition:0.5f}
+tick 60
+data get block 8 80 8
+expect apple
+data merge block 8 82 8 {Item:{id:"minecraft:dirt",count:5},ItemPosition:0.5f}
+tick 60
+data get block 8 82 8
+expect dirt
+setblock 9 81 8 minecraft:redstone_block
+tick 3
+execute if block 8 81 8 create:smart_chute[powered=true]
+expect Test passed
+# A fan below blows up what's in a chute.
+setblock -8 80 8 create:encased_fan[facing=up]
+setblock -8 79 8 create:creative_motor[facing=up]
+setblock -8 81 8 create:chute
+setblock -8 82 8 create:chute
+tick 5
+data get block -8 82 8 "calcite:client"
+expect Push: 16.0f
+data merge block -8 82 8 {Item:{id:"minecraft:feather",count:4},ItemPosition:0.5f,Push:16.0f}
+tick 60
+execute as @e[type=item,x=-8,y=84,z=8,distance=..6] run data get entity @s Item
+expect feather
+# A funnel puts what a chute drops into a depot, out of another depot.
+setblock 4 80 8 create:depot
+setblock 4 79 8 create:andesite_funnel[facing=down,extracting=true]
+setblock 4 77 8 create:depot
+tick 2
+data merge block 4 80 8 {HeldItem:{Item:{id:"minecraft:coal",count:3},Pos:0.5f,PrevPos:0.5f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"}}
+tick 10
+execute as @e[type=item,x=4,y=78,z=8,distance=..3] run data get entity @s Item
+expect coal
+expect count: 1
+tick 60
+data get block 4 80 8
+expect-not coal
