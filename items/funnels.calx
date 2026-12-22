@@ -266,7 +266,7 @@ fn export_to_belt_funnel(w: mut World, be: Be, s: Stack, side: i32, simulate: bo
     if not is_belt_funnel(above) or get(above, props.SHAPE) != props.SHAPE_PULLING { return none }
     if side >= 0 and funnel_facing(above) != side { return none }
     if be_of(w, l, p.above(), ids.BLOCK_ENTITY_FUNNEL) == none { return none }
-    if on(above, props.POWERED) { return some(s) }
+    if on(above, props.POWERED) { return none }
     return some(insert_at(mut w, l, p.above(), s, simulate))
 }
 

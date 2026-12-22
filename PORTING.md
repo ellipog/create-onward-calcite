@@ -171,6 +171,8 @@ Docs are in `/home/elliot/Documents/Github/calx/docs`; start with `guide/from-py
   a server runs and what's timed is built with `calx build --plugin --release create.calx -o create.so`: it's five times as fast.
 - `bash /home/elliot/.cache/gearwright-sw/try.sh tests/AREA/*.txt` runs test scripts on a real Calcite server in one process, with the
   log of each in `run/logs/`.
+- Everything the `World` keeps has `@marks` (`core/marks.calx`), which finds the components of stacks that are still used. A new struct
+  or enum in `data/` needs it. A patch's number goes in a field named `patch`, never in one of another name or in a key.
 - Commit small, on your branch, with a plain message ("Add the mechanical press"). To land: rebase on `main`, build, run your tests and
   those in `tests/core`, then `git -C /home/elliot/Documents/Github/gearwright-calcite merge --ff-only AREA`. If `main` moved, rebase
   again. Land whenever a piece works; don't hold everything back to the end. Never leave `main` not building. Nothing is pushed.
