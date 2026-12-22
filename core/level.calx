@@ -642,7 +642,10 @@ pub fn tick(w: mut World, l: usize) {
         ticks.insert(k, on)
         if on { tick_one(mut w, be) }
     }
-    for _ in kept..count { _ = w.levels[l].ticking.remove(kept) }
+    let made = w.levels[l].ticking.len() - count
+    if kept == count { return }
+    for i in 0..made { w.levels[l].ticking[kept + i] = w.levels[l].ticking[count + i] }
+    w.levels[l].ticking.truncate(kept + made)
 }
 
 fn tick_one(w: mut World, be: Be) {
