@@ -112,6 +112,18 @@ fn text(v: Json, key: str) -> String {
     return (v.get(String(key)) ?? Json.Null).as_str() ?? ""
 }
 
+/// The block entity type of each of the mod's blocks. A block's own entry says nothing where its
+/// default state has none, as with tracks and the blaze burner.
+fn entity_kinds(root: Json) -> Map<String, String> {
+    var out = Map<String, String>()
+    for e in array(root, "block_entity_types") {
+        let id = text(e, "id")
+        if not id.starts_with("create:") { continue }
+        for b in array(e, "blocks") { out.insert(b.as_str()!, id.copy()) }
+    }
+    return out
+}
+
 fn int(v: Json, key: str) -> i64 {
     return (v.get(String(key)) ?? Json.Null).as_i64() ?? panic("no number {key}")
 }
@@ -204,6 +216,7 @@ fn blocks(root: Json, out: mut Out) ! Error {
     var flags = List<u8>()
     let item_ids = ids(root, "items")
     let kinds = ids(root, "block_entity_types")
+    let entities = entity_kinds(root)
     let fluid_ids = ids(root, "fluids")
     let pushes: List<String> = ["push_pull", "push", "popped", "immoveable", "ignore_entity"]
     let instruments = instrument_names(list)
@@ -219,7 +232,7 @@ fn blocks(root: Json, out: mut Out) ! Error {
         u32s(mut first, u32.wrap(total))
         u16s(mut default, usize.wrap(int(b, "default")))
         u16s(mut block_item, item_ids.get(text(b, "item")) ?? 0)
-        let kind = text(b, "block_entity")
+        let kind = if entities.contains(id) { entities[id].copy() } else { text(b, "block_entity") }
         u16s(mut block_kind, if kind.is_empty() { 65535usize } else { kinds.get(kind)! })
         let sound_set = text(b, "sound")
         let known = sound_sets.position(|s| s == sound_set)
@@ -474,7 +487,7 @@ fn definitions(root: Json, out: mut Out) ! Error {
             }
             continue
         }
-        define(mut bytes, "block", id, block_definition(b, shapes, templates, template_properties))
+        define(mut bytes, "block", id, block_definition(b, shapes, templates, template_properties, entity_kinds(root)))
         count += 1
     }
     for e in array(root, "block_entity_types") {
@@ -565,7 +578,7 @@ fn covered(shapes: List<Json>, index: i64) -> i32 {
     return out
 }
 
-fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<LinkedMap<String, Tag>>>, template_properties: Map<String, String>) -> Tag {
+fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<LinkedMap<String, Tag>>>, template_properties: Map<String, String>, entities: Map<String, String>) -> Tag {
     var m = LinkedMap<String, Tag>()
     let class = text(b, "class")
     var template = String("minecraft:stone")
@@ -582,7 +595,7 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     if bounce != 0.0 { m.insert("bounce", Tag.Float(f32.nearest(bounce))) }
     let loot = text(b, "loot")
     if not loot.is_empty() { m.insert("loot_table", Tag.String(loot)) }
-    let kind = text(b, "block_entity")
+    let kind = if entities.contains(text(b, "id")) { entities[text(b, "id")].copy() } else { text(b, "block_entity") }
     if not kind.is_empty() { m.insert("block_entity", Tag.String(kind.copy())) }
     let item = text(b, "item")
     if item != "minecraft:air" { m.insert("item", Tag.String(item)) }

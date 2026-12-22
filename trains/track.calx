@@ -1,0 +1,466 @@
+/// The block entities of tracks, which hold the curves that start there: `TrackBlockEntity`,
+/// `TrackBlockEntityTilt`, which levels out a track between two that climb, and `FakeTrackBlock`, the
+/// invisible blocks under curves that keep other blocks out of the way.
+module trains.track
+
+import core.assist.{with_water}
+import core.bytes.{Writer}
+import core.effects.{block_particle, particles}
+import core.entity.{handles, spawn_item}
+import core.level.{alive, be_of, break_block, changed, host, notify, place_of, remove_block, schedule, set_block, set_lazy_rate, state}
+import core.nbt.{Nbt}
+import core.player.{give, send_payload}
+import core.pos.{Pos, Vec3, Y}
+import core.stack.{block_in_tag}
+import core.state.{block_of, default_state, fluid, is, on, replaceable, with_flag}
+import core.types.{Be, Stack}
+import core.world.{BlockClass, KindClass, World}
+import data.contraptions.{Transform}
+import data.curve.{Curve, atan2, read_curve}
+import data.trains.{Loc, Track}
+import gen.blocks
+import gen.fluids.{EMPTY, WATER}
+import gen.ids
+import gen.items
+import gen.props
+import trains.graph.{dim_of, level_in}
+import trains.shapes.{axes_of, is_portal, shape_of}
+import trains.walk.{is_track, rail_added, rail_removed}
+
+// Degrees in a radian.
+const DEGREES: f64 = 57.29577951308232
+
+pub fn register(w: mut World) {
+    w.kinds[usize(ids.BLOCK_ENTITY_TRACK)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        tick: some(undo_smoothing),
+        lazy_tick: some(lazy_tick),
+        removed: some(removed),
+        destroyed: some(destroyed),
+        write: some(write),
+        read: some(read),
+        safe: some(write_safe),
+        transform: some(transform),
+    }
+    w.blocks[usize(blocks.FAKE_TRACK)] = BlockClass { random_tick: some(wear) }
+    w.kinds[usize(ids.BLOCK_ENTITY_FAKE_TRACK)] = KindClass { known: true, create: some(create_fake), free: some(free_fake) }
+}
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.trains.tracks.add(Track { curves: LinkedMap<Pos, Curve>() })
+    set_lazy_rate(mut w, be, 100)
+}
+
+fn free(w: mut World, at: usize) { w.trains.tracks.give_back(at) }
+
+fn create_fake(w: mut World, be: Be) { w.bes[be].data = w.trains.fakes.add(3) }
+
+fn free_fake(w: mut World, at: usize) { w.trains.fakes.give_back(at) }
+
+// `FakeTrackBlockEntity.randomTick`.
+fn wear(w: mut World, l: usize, p: Pos, _: u32) {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_FAKE_TRACK) else return
+    let at = w.bes[be].data
+    w.trains.fakes.at[at] -= 1
+    if w.trains.fakes.at[at] <= 0 { _ = remove_block(mut w, l, p) }
+}
+
+/// The curves of a track.
+pub fn curves_of(w: World, be: Be) -> List<Curve> {
+    var out = List<Curve>()
+    for c in w.trains.tracks.at[w.bes[be].data].curves.values() { out.push(c.copy()) }
+    return out
+}
+
+/// `isTilted`.
+pub fn is_tilted(w: World, l: usize, p: Pos) -> bool {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_TRACK) else return false
+    return w.trains.tracks.at[w.bes[be].data].angle != none
+}
+
+fn track_there(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_TRACK) }
+
+fn lazy_tick(w: mut World, be: Be) {
+    let l = w.bes[be].level
+    for c in curves_of(w, be) {
+        if c.primary { cover(mut w, l, c, false) }
+    }
+}
+
+/// `validateConnections`: makes sure the curves' other ends know of them, and drops those that have none.
+pub fn validate(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    var invalid = List<Pos>()
+    for (key, c) in w.trains.tracks.at[w.bes[be].data].curves.copy() {
+        if key != c.key() or p != c.blocks.0 {
+            invalid.push(key)
+            continue
+        }
+        let s = state(w, l, key)
+        if is_track(s) and not on(s, props.TURN) {
+            for v in axes_of(shape_of(s)) {
+                let end = c.axes.1
+                if v.distance(end) < 1.0 / 1024.0 or v.distance(end * -1.0) < 1.0 / 1024.0 { _ = set_block(mut w, l, key, with_flag(s, props.TURN, true)) }
+            }
+        }
+        let other = track_there(w, l, key) else {
+            invalid.push(key)
+            continue
+        }
+        if not w.trains.tracks.at[w.bes[other].data].curves.contains(p) {
+            add_curve(mut w, other, c.flipped())
+            try_smooth(mut w, other)
+        }
+    }
+    for at in invalid { remove_curve(mut w, be, at) }
+}
+
+/// `addConnection`.
+pub fn add_curve(w: mut World, be: Be, curve: own Curve) {
+    let at = w.bes[be].data
+    let key = curve.key()
+    if let old = w.trains.tracks.at[at].curves.find(key) {
+        if curve.same_as(old) { return }
+    }
+    let (l, p) = place_of(w, be)
+    w.trains.tracks.at[at].curves.insert(key, curve.copy())
+    schedule(w, l, p, 1)
+    notify(mut w, be)
+    if curve.primary { cover(mut w, l, curve, false) }
+}
+
+/// `removeConnection`.
+pub fn remove_curve(w: mut World, be: Be, target: Pos) {
+    let at = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    if w.trains.tracks.at[at].angle != none { keep_handles(mut w, at) }
+    let gone = w.trains.tracks.at[at].curves.remove(target)
+    notify(mut w, be)
+    if let c = gone { cover(mut w, l, c, true) }
+    if not alive(w, be) { return }
+    if not w.trains.tracks.at[at].curves.is_empty() or is_portal(shape_of(w.bes[be].state)) { return }
+    let s = state(w, l, p)
+    if is_track(s) { _ = set_block(mut w, l, p, with_flag(s, props.TURN, false)) }
+    tell_gone(w, l, p)
+}
+
+// `RemoveBlockEntityPacket` to those who see the chunk.
+fn tell_gone(w: World, l: usize, p: Pos) {
+    var out = Writer.new()
+    out.pos(p)
+    let seen = match w.ctx.live_chunk_watchers(host(w, l), p.x >> 4, p.z >> 4) {
+        ok(bytes) => handles(bytes),
+        err(_) => List<u64>(),
+    }
+    for player in seen { send_payload(w, player, "create:remove_te", out.bytes) }
+}
+
+/// `removeInboundConnections`: the other ends of its curves lose them; with `discard` they break.
+pub fn remove_inbound(w: mut World, be: Be, discard: bool) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    for c in curves_of(w, be) {
+        let other = track_there(w, l, c.key()) else return
+        remove_curve(mut w, other, c.blocks.0)
+        if not discard { continue }
+        if not w.trains.tracks.at[at].cancel_drops { drop_items(mut w, l, c) }
+        show_break(w, l, c)
+    }
+    if discard { tell_gone(w, l, p) }
+}
+
+/// Breaks its curves without dropping anything.
+pub fn discard_curves(w: mut World, be: Be) {
+    w.trains.tracks.at[w.bes[be].data].cancel_drops = true
+    remove_inbound(mut w, be, true)
+}
+
+// `spawnItems`.
+fn drop_items(w: mut World, l: usize, c: Curve) {
+    let origin = c.blocks.0.corner()
+    for s in c.segment_list() {
+        if s.index % 2 != 0 or s.index == c.segments { continue }
+        let near = Vec3.new(f64(w.random_f32()) - 0.5, f64(w.random_f32()) - 0.5, f64(w.random_f32()) - 0.5) * 0.25
+        let at = s.at + near + origin
+        drop_one(mut w, l, at, items.TRACK)
+        if not c.girder { continue }
+        for _ in 0..2 { drop_one(mut w, l, at, items.METAL_GIRDER) }
+    }
+}
+
+fn drop_one(w: mut World, l: usize, at: Vec3, item: u32) {
+    let going = Vec3.new(w.random_f64() * 0.2 - 0.1, 0.2, w.random_f64() * 0.2 - 0.1)
+    _ = spawn_item(w, l, at, Stack.new(item), going)
+}
+
+// `spawnDestroyParticles`.
+fn show_break(w: World, l: usize, c: Curve) {
+    let origin = c.blocks.0.corner()
+    let rail = block_particle("minecraft:block", default_state(blocks.TRACK))
+    let girder = block_particle("minecraft:block", default_state(blocks.METAL_GIRDER))
+    for s in c.segment_list() {
+        for way in [0.875, -0.875] {
+            let at = s.at + s.side * way + origin
+            particles(w, l, rail, at, 1, Vec3.zero())
+            if c.girder { particles(w, l, girder, at - Vec3.new(0.0, 0.5, 0.0), 1, Vec3.zero()) }
+        }
+    }
+}
+
+/// `addItemsToPlayer`: what a curve was made of.
+pub fn give_back(w: mut World, player: u64, c: Curve) {
+    for (item, count) in [(items.TRACK, c.track_cost()), (items.METAL_GIRDER, c.girder_cost())] {
+        for s in stacks_of(item, count) { give(mut w, player, s) }
+    }
+}
+
+/// So many of an item, in stacks of up to 64.
+pub fn stacks_of(item: u32, count: i32) -> List<Stack> {
+    var out = List<Stack>()
+    var left = count
+    while left > 0 {
+        out.push(Stack.new(item, left.min(64)))
+        left -= 64
+    }
+    return out
+}
+
+/// `bind`: the other end of a track that goes through a portal.
+pub fn bind(w: mut World, be: Be, other: usize, at: Pos) {
+    let dim = dim_of(mut w, other)
+    w.trains.tracks.at[w.bes[be].data].bound = some((dim, at))
+    changed(mut w, be)
+}
+
+/// `manageFakeTracksAlong`: puts the invisible blocks along a curve, or takes them away.
+fn cover(w: mut World, l: usize, c: Curve, remove: bool) {
+    for (column, height) in c.columns() {
+        let p = Pos.new(column.0, i32.saturate(height.floor()) + 1, column.1).plus(c.blocks.0)
+        let s = state(w, l, p)
+        let present = is(s, blocks.FAKE_TRACK)
+        if remove {
+            if present { _ = remove_block(mut w, l, p) }
+            continue
+        }
+        let wet = fluid(s)
+        if wet != EMPTY and wet != WATER { continue }
+        if not present and replaceable(s) {
+            let fake = with_water(w, l, p, default_state(blocks.FAKE_TRACK))
+            _ = set_block(mut w, l, p, fake)
+        }
+        if let be = be_of(w, l, p, ids.BLOCK_ENTITY_FAKE_TRACK) { w.trains.fakes.at[w.bes[be].data] = 3 }
+    }
+}
+
+// `preRemoveSideEffects`.
+fn destroyed(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    if is_track(state(w, l, p)) { w.trains.tracks.at[w.bes[be].data].cancel_drops = true }
+    remove_inbound(mut w, be, true)
+    // While the curves that start here can still be read; the block does the same for tracks without any.
+    rail_removed(mut w, l, p, s)
+}
+
+// `remove`.
+fn removed(w: mut World, be: Be) {
+    let l = w.bes[be].level
+    let bound = w.trains.tracks.at[w.bes[be].data].bound
+    for c in curves_of(w, be) { cover(mut w, l, c, true) }
+    let b = bound else return
+    let other = level_in(mut w, b.0) else return
+    let there = block_of(state(w, other, b.1))
+    if block_in_tag(mut w, there, "create:tracks") { _ = break_block(mut w, other, b.1, false) }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let t = w.bes[be].data
+    write_curves(w, be, mut n, curves_of(w, be))
+    if let a = w.trains.tracks.at[t].angle { n.put_f64("Smoothing", a) }
+    if let b = w.trains.tracks.at[t].bound {
+        n.put_pos("BoundLocation", b.1)
+        n.put_text("BoundDimension", w.trains.dims[usize(b.0)].copy())
+    }
+}
+
+fn write_safe(w: World, be: Be, n: mut Nbt) {
+    var all = List<Curve>()
+    for c in curves_of(w, be) { all.push(unbent(c)) }
+    write_curves(w, be, mut n, all)
+}
+
+// `writeTurns`.
+fn write_curves(w: World, be: Be, n: mut Nbt, all: List<Curve>) {
+    let p = w.bes[be].pos
+    n.put_compounds("Connections", all.map(|c| c.nbt(p)))
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let (at, p) = (w.bes[be].data, w.bes[be].pos)
+    w.trains.tracks.at[at].curves.clear()
+    for one in n.compounds("Connections") {
+        let c = read_curve(one, p) else continue
+        w.trains.tracks.at[at].curves.insert(c.key(), c)
+    }
+    w.trains.tracks.at[at].angle = n.find_f64("Smoothing")
+    let bound = n.find_pos("BoundLocation") else return
+    let name = n.find_text("BoundDimension") else return
+    let dim = w.trains.dim(name)
+    w.trains.tracks.at[at].bound = some((dim, bound))
+}
+
+/// `accept`: takes over the curves of another track, as a schematic puts one on it.
+pub fn merge(w: mut World, be: Be, n: Nbt) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    for one in n.compounds("Connections") {
+        let c = read_curve(one, p) else continue
+        w.trains.tracks.at[at].curves.insert(c.key(), c)
+    }
+    validate(mut w, be)
+    schedule(w, l, p, 1)
+}
+
+// `applyWithoutOffsetUncentered`.
+fn turned(t: Transform, v: Vec3) -> Vec3 {
+    let m = if t.mirror == 1 { Vec3.new(v.x, v.y, -v.z) } else if t.mirror == 2 { Vec3.new(-v.x, v.y, v.z) } else { v }
+    return if t.axis < 0 { m } else { m.rotated(f64(t.angle), t.axis) }
+}
+
+fn transform(w: mut World, be: Be, t: Transform) {
+    let (at, p) = (w.bes[be].data, w.bes[be].pos)
+    let middle = p.center()
+    var out = LinkedMap<Pos, Curve>()
+    for (key, old) in w.trains.tracks.at[at].curves.copy() {
+        var c = unbent(unbent(old.flipped()).flipped())
+        if t.axis != Y {
+            out.insert(key, c)
+            continue
+        }
+        c.normals = (turned(t, c.normals.0), turned(t, c.normals.1))
+        c.axes = (turned(t, c.axes.0), turned(t, c.axes.1))
+        let diff = c.blocks.1.minus(c.blocks.0)
+        c.blocks = (c.blocks.0, (c.blocks.0.center() + turned(t, diff.corner())).block())
+        let start = turned(t, c.starts.0 - middle) + middle
+        let end = turned(t, c.starts.1 - c.starts.0) + start
+        c.starts = (snapped(start), snapped(end))
+        out.insert(c.key(), c.fresh())
+    }
+    w.trains.tracks.at[at].curves = out
+    w.trains.tracks.at[at].angle = none
+}
+
+// The nearest place a node can be at.
+fn snapped(v: Vec3) -> Vec3 { return Loc.at(0, v).vec() }
+
+// `restoreToOriginalCurve`, with its shape worked out again.
+fn unbent(c: Curve) -> Curve {
+    var out = c.copy()
+    straighten(mut out)
+    return out.fresh()
+}
+
+// `restoreToOriginalCurve`: its start as it was before it was smoothed. The shape stays as it was.
+fn straighten(c: mut Curve) {
+    if let (_, b) = c.smoothing { c.smoothing = if b == 0 { none } else { some((0, b)) } }
+    c.starts = (snapped(c.starts.0), c.starts.1)
+    c.axes = (Vec3.new(c.axes.0.x, 0.0, c.axes.0.z).normalized(), c.axes.1)
+}
+
+/// `tryApplySmoothing`: a level track between a curve that goes down and one that goes up is tilted to
+/// make one slope of them.
+pub fn try_smooth(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let s = w.bes[be].state
+    let (l, p) = place_of(w, be)
+    if w.trains.tracks.at[at].angle != none or not is_track(s) { return }
+    let axes = axes_of(shape_of(s))
+    if axes.len() != 1 or axes[0].y != 0.0 or w.trains.tracks.at[at].bound != none { return }
+    var slopes = List<Curve>()
+    var axis = Vec3.zero()
+    for c in curves_of(w, be) {
+        if c.starts.0.y == c.starts.1.y { continue }
+        let way = c.axes.0.normalized()
+        if slopes.is_empty() {
+            axis = way
+        } else if slopes.len() == 2 or way.dot(axis) > -1.0 + 1.0 / 64.0 {
+            return
+        }
+        slopes.push(c.copy())
+    }
+    if slopes.len() != 2 { return }
+    if slopes[0].starts.1.y > slopes[1].starts.1.y { slopes.swap(0, 1) }
+    let (low, high) = (slopes[0].starts, slopes[1].starts)
+    if low.1.y > low.0.y or high.1.y < high.0.y { return }
+    remove_inbound(mut w, be, false)
+    w.trains.tracks.at[at].curves.clear()
+    rail_removed(mut w, l, p, s)
+    let distance = slopes[0].length + slopes[1].length
+    let base = slopes[0].axes.0
+    let base_length = if base.x != 0.0 and base.z != 0.0 { 2.0f64.sqrt() } else { 1.0 }
+    let m = (high.1.y - low.1.y) / distance
+    let diff = high.0 - low.0
+    let flips = diff.dot(Vec3.new(1.0, 0.0, 2.0).normalized()) <= 0.0
+    w.trains.tracks.at[at].angle = some(atan2(m, 1.0) * DEGREES * (if flips { -1.0 } else { 1.0 }))
+    let up = i32.saturate(m * base_length * 16.0).max(0).min(15)
+    let raise = (diff.normalized() + Vec3.new(0.0, m.max(0.0).min(1.0 - 1.0 / 512.0), 0.0)).normalized() * base_length
+    slopes[1].starts = (low.0 + raise, high.1)
+    for i in 0usize..2 {
+        var c = slopes[i].copy()
+        let other_end = if let (_, b) = c.smoothing { b } else { 0 }
+        c.smoothing = some((if i == 0 { 0 } else { up }, other_end))
+        c.axes = ((c.axes.0 + Vec3.new(0.0, if i == 0 { -m } else { m }, 0.0)).normalized(), c.axes.1)
+        join(mut w, l, be, c)
+    }
+}
+
+// Puts a curve at both its ends again.
+fn join(w: mut World, l: usize, be: Be, c: Curve) {
+    let there = state(w, l, c.key())
+    if not is_track(there) { return }
+    _ = set_block(mut w, l, c.key(), with_flag(there, props.TURN, true))
+    let other = track_there(w, l, c.key()) else return
+    add_curve(mut w, be, c.copy())
+    add_curve(mut w, other, c.flipped())
+}
+
+// `captureSmoothingHandles`: the last curve's place counts for the second.
+fn keep_handles(w: mut World, at: usize) {
+    var kept = List<(Vec3, i32)>()
+    for c in w.trains.tracks.at[at].curves.values() {
+        if kept.len() == 2 { _ = kept.pop() }
+        kept.push((c.starts.0, if let (a, _) = c.smoothing { a } else { 0 }))
+    }
+    w.trains.tracks.at[at].handles = some(kept)
+}
+
+/// `undoSmoothing`: once a tilted track has lost one of its curves, it's level again.
+pub fn undo_smoothing(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if w.trains.tracks.at[at].angle == none or w.trains.tracks.at[at].handles == none or w.trains.tracks.at[at].curves.len() == 2 { return }
+    let s = w.bes[be].state
+    let (l, p) = place_of(w, be)
+    var valid = List<Curve>()
+    for c in curves_of(w, be) {
+        let other = track_there(w, l, c.key()) else continue
+        if w.trains.tracks.at[w.bes[other].data].curves.contains(p) { valid.push(c.copy()) }
+    }
+    remove_inbound(mut w, be, false)
+    rail_removed(mut w, l, p, s)
+    w.trains.tracks.at[at].curves.clear()
+    w.trains.tracks.at[at].angle = none
+    for old in valid {
+        var c = old.copy()
+        straighten(mut c)
+        add_curve(mut w, be, c.copy())
+        let there = state(w, l, c.key())
+        if not is_track(there) { continue }
+        _ = set_block(mut w, l, c.key(), with_flag(there, props.TURN, true))
+        if let other = track_there(w, l, c.key()) { add_curve(mut w, other, c.flipped()) }
+    }
+    notify(mut w, be)
+    w.trains.tracks.at[at].handles = none
+    _ = rail_added(mut w, l, p, s)
+}

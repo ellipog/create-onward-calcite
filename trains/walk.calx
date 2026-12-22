@@ -1,0 +1,388 @@
+/// Following tracks from block to block: `ITrackBlock`, `TrackPropagator`, which keeps the graphs in
+/// step with the tracks that are there, and `TrackGraphHelper`.
+module trains.walk
+
+import core.level.{be_of, state}
+import core.pos.{Pos, Vec3}
+import core.stack.{block_in_tag}
+import core.state.{block_of, is, on}
+import core.world.{World}
+import data.curve.{Curve, equal, same_handle}
+import data.trains.{Found, GraphH, Loc, NodeH, Spot}
+import gen.blocks
+import gen.ids
+import gen.props
+import trains.graph.{dim_of, direction_of, edge_to, graph_at, graphs_at, length_of, level_in, links_from, loc_of, new_uuid, node_at}
+import trains.groups.{node_came}
+import trains.network.{add_node, connect, drop_graph, move_all, new_graph, put_graph_with_group, remove_node, split_up}
+import trains.shapes.{axes_of, normal_of, shape_of}
+import trains.sync.{node_removed}
+
+/// Whether a state is a track: `ITrackBlock`.
+pub fn is_track(s: u32) -> bool { return is(s, blocks.TRACK) }
+
+/// `getElevationAtCenter`.
+pub fn elevation(s: u32) -> f64 { return if axes_of(shape_of(s))[0].y != 0.0 { 0.5 } else { 0.0 } }
+
+/// `getCurveStart`: the end of a track along one of its axes.
+pub fn curve_start(p: Pos, axis: Vec3) -> Vec3 { return p.center() + Vec3.new(0.0, if axis.y != 0.0 { 0.0 } else { -0.5 }, 0.0) + axis * 0.5 }
+
+/// `getNearestTrackAxis`: the axis nearest to where someone looks, and whether it's the positive way.
+pub fn nearest_axis(s: u32, look: Vec3) -> (Vec3, bool) {
+    var best = Vec3.zero()
+    var least = f64.MAX
+    for axis in axes_of(shape_of(s)) {
+        for way in [1.0, -1.0] {
+            let away = axis.normalized().distance(look * way)
+            if away > least { continue }
+            least = away
+            best = axis
+        }
+    }
+    return (best, look.dot(Vec3.new(best.x, 0.0, best.z).normalized()) < 0.0)
+}
+
+/// The place of a track's data in `w.trains.tracks`, none where it has no block entity.
+pub fn track_at(w: World, l: usize, p: Pos) -> usize? {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_TRACK) else return none
+    return some(w.bes[be].data)
+}
+
+/// `getYOffsetAt`, with `getYOffsetForAxisEnd`: how far a tilted track's end is raised.
+fn raised(w: World, track: usize?, end: Vec3) -> i32 {
+    let at = track else return 0
+    if w.trains.tracks.at[at].angle == none { return 0 }
+    for c in w.trains.tracks.at[at].curves.values() {
+        if same_handle(c.starts.0, end) { return c.y_offset_at(end) }
+    }
+    if let handles = w.trains.tracks.at[at].handles {
+        for h in handles {
+            if same_handle(h.0, end) { return h.1 }
+        }
+    }
+    return 0
+}
+
+// The bottom of a block's middle.
+fn foot(p: Pos) -> Vec3 { return Vec3.new(f64(p.x) + 0.5, f64(p.y), f64(p.z) + 0.5) }
+
+// `addToListIfConnected`: the two ends of a piece of track but for the one it's looked at from. Nothing
+// where that is neither.
+fn add_ends(out: mut List<Found>, seen_from: Loc?, one: own Found, other: own Found) {
+    var a = one
+    var b = other
+    if a.loc.dim != b.loc.dim {
+        a.force = true
+        b.force = true
+    }
+    let first = seen_from == some(a.loc)
+    let second = seen_from == some(b.loc)
+    if seen_from != none and not first and not second { return }
+    if not first { out.push(a) }
+    if not second { out.push(b) }
+}
+
+fn found(dim: u32, at: Vec3, normal: Vec3, direction: Vec3?, up: i32, turn: Curve?) -> Found {
+    var loc = Loc.at(dim, at)
+    loc.up = up
+    return Found { loc: loc, turn: turn.copy(), force: turn != none, direction: if let d = direction { some(d.normalized()) } else { none }, normal: normal }
+}
+
+/// `getConnected`: the places a track leads to. With `linear`, without its curves and portals; seen from
+/// one of its ends, only those that can be reached from there.
+pub fn connected(w: mut World, given: usize, p: Pos, s: u32, linear: bool, seen_from: Loc? = none) -> List<Found> {
+    var out = List<Found>()
+    var l = given
+    if let from = seen_from {
+        let there = level_in(mut w, from.dim) else return out
+        l = there
+    }
+    let dim = dim_of(mut w, l)
+    let shape = shape_of(s)
+    let normal = normal_of(shape)
+    let axes = axes_of(shape)
+    let center = foot(p) + Vec3.new(0.0, elevation(s), 0.0)
+    let track = track_at(w, l, p)
+    if axes.len() > 1 {
+        for axis in axes {
+            for way in [-0.5, 0.5] { add_ends(mut out, seen_from, found(dim, center, normal, some(axis), 0, none), found(dim, axis * way + center, normal, some(axis), 0, none)) }
+        }
+    } else {
+        for axis in axes {
+            let (a, b) = (axis * 0.5 + center, axis * -0.5 + center)
+            add_ends(mut out, seen_from, found(dim, a, normal, some(axis), raised(w, track, a), none), found(dim, b, normal, some(axis), raised(w, track, b), none))
+        }
+    }
+    if linear or not on(s, props.TURN) { return out }
+    let at = track else return out
+    for c in w.trains.tracks.at[at].curves.values() {
+        add_ends(
+            mut out,
+            seen_from,
+            found(dim, c.starts.0, c.normals.0, none, c.y_offset_at(c.starts.0), some(c.copy())),
+            found(dim, c.starts.1, c.normals.1, none, c.y_offset_at(c.starts.1), some(c.copy())),
+        )
+    }
+    let bound = w.trains.tracks.at[at].bound else return out
+    let other = level_in(mut w, bound.0) else return out
+    let there = state(w, other, bound.1)
+    if not block_in_tag(mut w, block_of(there), "create:tracks") { return out }
+    let far_center = foot(bound.1) + Vec3.new(0.0, elevation(there), 0.0)
+    let far_shape = shape_of(there)
+    let far_axis = axes_of(far_shape)[0]
+    for axis in axes {
+        add_ends(mut out, seen_from, found(dim, axis * 0.5 + center, normal, some(axis), 0, none), found(bound.0, far_axis * 0.5 + far_center, normal_of(far_shape), some(axis), 0, none))
+    }
+    return out
+}
+
+/// `walkConnectedTracks`: where the tracks at a place lead.
+pub fn walk_on(w: mut World, from: Loc, linear: bool) -> List<Found> {
+    var out = List<Found>()
+    let l = level_in(mut w, from.dim) else return out
+    for p in from.blocks() {
+        let s = state(w, l, p)
+        if is_track(s) { out.extend(connected(mut w, l, p, s, linear, some(from))) }
+    }
+    return out
+}
+
+// `FrontierEntry`.
+struct Step {
+    parent: Loc? = none
+    before: Loc? = none
+    here: Found
+}
+
+// What a step leads to but the place it came from.
+fn beyond(w: mut World, step: Step) -> List<Found> {
+    var ends = walk_on(mut w, step.here.loc, false)
+    if let before = step.before {
+        if let i = ends.position(|f| f.loc == before) { _ = ends.remove(i) }
+    }
+    return ends
+}
+
+// `continueSearch`.
+fn go_on(frontier: mut Deque<Step>, visited: mut Set<Loc>, step: Step, ends: own List<Found>) {
+    for f in ends {
+        if visited.contains(f.loc) { continue }
+        visited.insert(f.loc)
+        frontier.push_last(Step { before: some(step.here.loc), here: f.copy() })
+    }
+}
+
+// `isValidGraphNodeLocation`: whether there's a node here, where tracks meet, end, bend, or go over a
+// 16th block.
+fn is_node(f: Found, next: List<Found>, first: bool) -> bool {
+    if i64.wrap(next.len()) - (if first { 1 } else { 0 }) != 1 { return true }
+    if f.force or next.any(|n| n.force) { return true }
+    if let way = f.direction {
+        if next.any(|n| if let d = n.direction { way.dot(d).max(way.dot(d * -1.0)) < 0.875 } else { false }) { return true }
+    }
+    let v = f.loc.vec()
+    let (x, z) = ((v.x + 0.5).floor(), (v.z + 0.5).floor())
+    let along_z = not equal(v.x, x)
+    let along_x = not equal(v.z, z)
+    return i32.saturate(if along_z and not along_x { z } else { x }) % 16 == 0
+}
+
+/// `TrackPropagator.onRailRemoved`: takes a track out of its graph.
+pub fn rail_removed(w: mut World, l: usize, p: Pos, s: u32) {
+    if not is_track(s) { return }
+    let ends = connected(mut w, l, p, s, false)
+    for f in ends {
+        for g in graphs_at(w, f.loc) {
+            let n = node_at(w, g, f.loc) else continue
+            _ = remove_node(mut w, some(l), g, f.loc)
+            node_removed(mut w, g, n)
+            if w.trains.graphs[g].nodes.is_empty() { drop_graph(mut w, g) }
+        }
+    }
+    var around = LinkedSet<Pos>()
+    for f in ends {
+        for b in f.loc.blocks() { around.insert(b) }
+    }
+    var graphs = LinkedSet<GraphH>()
+    for b in around {
+        if b == p { continue }
+        let there = state(w, l, b)
+        if let g = rail_added(mut w, l, b, there) { graphs.insert(g) }
+    }
+    for g in graphs { split_up(mut w, g) }
+    w.trains.changed = true
+}
+
+/// `TrackPropagator.onRailAdded`: builds the graph again around a track.
+pub fn rail_added(w: mut World, l: usize, p: Pos, s: u32) -> GraphH? {
+    if not is_track(s) { return none }
+    // The nodes that can be reached go.
+    var frontier = Deque<Step>()
+    var visited = Set<Loc>()
+    var graphs = LinkedSet<GraphH>()
+    for f in connected(mut w, l, p, s, false) { frontier.push_last(Step { here: f.copy() }) }
+    for _ in 0..1000 {
+        let step = frontier.pop_first() else break
+        let there = graphs_at(w, step.here.loc)
+        for g in there {
+            let n = node_at(w, g, step.here.loc) else continue
+            _ = remove_node(mut w, some(l), g, step.here.loc)
+            node_removed(mut w, g, n)
+            graphs.insert(g)
+        }
+        if not there.is_empty() { continue }
+        let ends = beyond(mut w, step)
+        go_on(mut frontier, mut visited, step, ends)
+    }
+    let g = one_of(mut w, mut graphs)
+    // The nearest place for a node.
+    frontier.clear()
+    visited.clear()
+    var start: Found? = none
+    for f in connected(mut w, l, p, s, true) { frontier.push_last(Step { here: f.copy() }) }
+    for _ in 0..1000 {
+        let step = frontier.pop_first() else break
+        let ends = beyond(mut w, step)
+        if is_node(step.here, ends, step.before == none) {
+            start = some(step.here)
+            break
+        }
+        go_on(mut frontier, mut visited, step, ends)
+    }
+    let first = start else return some(g)
+    // And the graph from there, node by node.
+    frontier.clear()
+    var added = LinkedSet<NodeH>()
+    _ = add_node(mut w, g, first.loc, first.normal)
+    let origin = first.loc
+    frontier.push_last(Step { parent: some(origin), here: first })
+    for _ in 0..1000 {
+        let step = frontier.pop_first() else break
+        var parent = step.parent ?? origin
+        let ends = beyond(mut w, step)
+        if step.before != none and is_node(step.here, ends, false) {
+            let at = step.here.loc
+            let is_new = add_node(mut w, g, at, step.here.normal)
+            connect(mut w, g, parent, at, step.here.turn)
+            if let n = node_at(w, g, at) { added.insert(n) }
+            parent = at
+            if not is_new { continue }
+        }
+        for f in ends { frontier.push_last(Step { parent: some(parent), before: some(step.here.loc), here: f.copy() }) }
+    }
+    w.trains.changed = true
+    for n in added { node_came(mut w, g, n) }
+    return some(g)
+}
+
+// The graph those a track belonged to come together in, a new one if there were none.
+fn one_of(w: mut World, graphs: mut LinkedSet<GraphH>) -> GraphH {
+    for g in graphs.copy() {
+        if not w.trains.graphs[g].nodes.is_empty() or graphs.len() == 1 { continue }
+        drop_graph(mut w, g)
+        graphs.remove(g)
+    }
+    var kept: GraphH? = none
+    for g in graphs {
+        if let to = kept {
+            move_all(mut w, g, to)
+            drop_graph(mut w, g)
+        } else {
+            kept = some(g)
+        }
+    }
+    if let g = kept { return g }
+    let id = new_uuid(mut w)
+    let g = new_graph(mut w, id)
+    put_graph_with_group(mut w, g)
+    return g
+}
+
+fn level(v: Vec3) -> Vec3 { return Vec3.new(v.x, 0.0, v.z) }
+
+/// `getGraphLocationAt`: the edge a track's middle is on, and where on it.
+pub fn spot_at(w: mut World, l: usize, p: Pos, positive: bool, along: Vec3) -> Spot? {
+    let near = 1.0 / 4096.0
+    let s = state(w, l, p)
+    if not is_track(s) { return none }
+    let axis = along * (if positive { 1.0 } else { -1.0 })
+    let length = axis.length()
+    let middle = foot(p) + Vec3.new(0.0, elevation(s), 0.0)
+    let dim = dim_of(mut w, l)
+    // A node in the middle.
+    let here = Loc.at(dim, middle)
+    var graph = graph_at(w, here)
+    if let g = graph {
+        if let n = node_at(w, g, here) {
+            for (back, e) in links_from(w, g, n) {
+                if (direction_of(w, e, true) * length).distance_squared(axis * -1.0) > near { continue }
+                return some(Spot { graph: g, edge: (here, loc_of(w, back)), position: 0.0 })
+            }
+        }
+    }
+    // The middle between two nodes.
+    var front: NodeH? = none
+    var rear: NodeH? = none
+    var position = 0.0
+    var single = true
+    for end in connected(mut w, l, p, s, true) {
+        let side = level((end.loc.vec() - middle).normalized() * length).normalized()
+        let forward = side.distance_squared(level(axis * -1.0).normalized()) < near
+        let backward = side.distance_squared(level(axis).normalized()) < near
+        if not forward and not backward { continue }
+        let way = if forward { axis * -1.0 } else { axis }
+        var at = end.loc
+        var distance = 0.0
+        for _ in 0..100 {
+            if distance >= 32.0 { break }
+            if graph == none { graph = graph_at(w, at) }
+            let n = if let g = graph { node_at(w, g, at) } else { none }
+            if n != none {
+                if forward { front = n }
+                if backward {
+                    rear = n
+                    position = distance + axis.length() / 2.0
+                }
+                break
+            }
+            single = false
+            let from = at
+            for next in walk_on(mut w, from, true) {
+                let diff = next.loc.vec() - from.vec()
+                if way.distance_squared(diff.normalized() * length) > near { continue }
+                at = next.loc
+                distance += diff.length()
+                break
+            }
+            if at == from { break }
+        }
+    }
+    let g = graph else return none
+    let a = rear else return none
+    let b = front else return none
+    if single { position = loc_of(w, b).vec().distance(loc_of(w, a).vec()) / 2.0 }
+    return some(Spot { graph: g, edge: (loc_of(w, a), loc_of(w, b)), position: position })
+}
+
+/// `getBezierGraphLocationAt`: the edge along a curve from a track, and where a segment is on it.
+pub fn curve_spot(w: mut World, l: usize, p: Pos, positive: bool, curve: (Pos, i32)) -> Spot? {
+    let s = state(w, l, p)
+    if not is_track(s) { return none }
+    let track = track_at(w, l, p) else return none
+    let dim = dim_of(mut w, l)
+    var target = Loc.at(dim, Vec3.zero())
+    if let c = w.trains.tracks.at[track].curves.find(curve.0) {
+        if not c.primary { return none }
+        target = Loc.at(dim, c.starts.1)
+        if let (_, up) = c.smoothing { target.up = up }
+    } else {
+        return none
+    }
+    for end in connected(mut w, l, p, s, true) {
+        let g = graph_at(w, end.loc) else continue
+        let e = edge_to(w, g, node_at(w, g, end.loc), node_at(w, g, target)) else continue
+        let at = f64(f32.nearest(curve.1 + 1) / 2.0f32)
+        return some(if positive { Spot { graph: g, edge: (target, end.loc), position: length_of(w, e) - at } } else { Spot { graph: g, edge: (end.loc, target), position: at } })
+    }
+    return none
+}

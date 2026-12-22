@@ -1,0 +1,485 @@
+/// Laying tracks: `TrackBlockItem`, `TrackPlacement`, which joins two tracks with straight tracks and
+/// curves, and `TrackPaver`, which puts blocks under them.
+module trains.placing
+
+import core.assist.{with_water}
+import core.bytes.{Reader}
+import core.effects.{sound, sound_named}
+import core.level.{be_of, set_block, state}
+import core.nbt.{Nbt}
+import core.placing.{place_item, place_sound, place_use, placement}
+import core.player.{creative, feet_of, hand_slot, held, hint, hold, set_stack_in, sneaking, stack_in, view}
+import core.pos.{EAST, NORTH, Pos, SOUTH, Vec3, WEST, X, Y, Z, axis_of}
+import core.sounds
+import core.stack.{block_in_tag, block_of_item, component, component_nbt, has_component, in_tag, with_component, without_component}
+import core.state.{block_of, copied, default_state, is, is_air, kind_of, no_collision, replaceable, values, with, with_flag}
+import core.text.{colored, translate}
+import core.types.{Stack}
+import core.world.{FAIL, ItemClass, MAIN_HAND, OFF_HAND, PASS, SUCCESS, Use, World}
+import data.curve.{Curve, atan2, equal, intersect, new_curve}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import std.java.math
+import std.nbt.{Tag}
+import trains.shapes.{is_junction, normal_of, shape_of}
+import trains.track.{add_curve, is_tilted, try_smooth}
+import trains.track_block.{overlay}
+import trains.walk.{curve_start, is_track, nearest_axis}
+
+const FROM: str = "create:track_connecting_from"
+const EXTENDED: str = "create:track_extend_curve"
+
+pub fn register(w: mut World) {
+    w.items[usize(items.TRACK)] = ItemClass { use_on: some(use_on), use: some(use_in_air) }
+    w.packets.insert("create:place_curved_track", extend_packet)
+}
+
+// `AllHandle.onPlaceExtendedCurve`.
+fn extend_packet(w: mut World, player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let hand = if r.bool() { MAIN_HAND } else { OFF_HAND }
+    let s = held(mut w, player, hand)
+    if not in_tag(mut w, s.item, "create:tracks") { return }
+    let longer = with_component(mut w, s, EXTENDED, Tag.Byte(1))
+    hold(mut w, player, hand, longer)
+}
+
+fn use_in_air(w: mut World, player: u64, hand: i32) -> i32 {
+    let s = held(mut w, player, hand)
+    if not sneaking(w, player) or not has_component(w, s, FROM) { return PASS }
+    return let_go(mut w, player, hand, s)
+}
+
+// `clearSelection`.
+fn let_go(w: mut World, player: u64, hand: i32, s: Stack) -> i32 {
+    hint(w, player, translate("create.track.selection_cleared"))
+    let cleared = without_component(mut w, s, FROM)
+    hold(mut w, player, hand, cleared)
+    return SUCCESS
+}
+
+// `useOn`.
+fn use_on(w: mut World, u: Use) -> i32 {
+    if u.player == 0 or u.hand == OFF_HAND { return place_item(mut w, u) }
+    let look = view(u.yaw, u.pitch)
+    if not has_component(w, u.stack, FROM) {
+        if is_track(u.state) {
+            if is_junction(shape_of(u.state)) {
+                hint(w, u.player, colored(translate("create.track.junction_start"), "red"))
+                return SUCCESS
+            }
+            if is_tilted(w, u.level, u.pos) {
+                hint(w, u.player, colored(translate("create.track.turn_start"), "red"))
+                return SUCCESS
+            }
+            let s = with_component(mut w, u.stack, FROM, start_of(u.pos, u.state, look))
+            hold(mut w, u.player, u.hand, s)
+            sound_named(w, u.level, u.pos.center(), "minecraft:entity.item_frame.add_item", volume: 0.75)
+            return SUCCESS
+        }
+        return place_item(mut w, u)
+    }
+    if u.sneaking { return let_go(mut w, u.player, u.hand, u.stack) }
+    let most = component(w, u.stack, EXTENDED) == some(Tag.Byte(1))
+    let s = without_component(mut w, u.stack, EXTENDED)
+    hold(mut w, u.player, u.hand, s)
+    var (p, there) = (u.pos, u.state)
+    if not is_track(there) {
+        let v = place_use(w, u)
+        p = v.pos
+        there = placement(mut w, block_of_item(s.item), v)
+        if is_air(there) { return FAIL }
+    }
+    let off = held(mut w, u.player, OFF_HAND)
+    let laid = join(mut w, Laying { player: u.player, level: u.level, pos: p, state: there, stack: s, look: look, girder: off.is(items.METAL_GIRDER), most: most })
+    if laid != "" {
+        hint(w, u.player, translate("create.track.{laid}"))
+        sound(w, u.level, feet_of(w, u.player), sounds.DENY)
+        return FAIL
+    }
+    let left = held(mut w, u.player)
+    if in_tag(mut w, left.item, "create:tracks") {
+        let bare = without_component(mut w, left, FROM)
+        let cleared = without_component(mut w, bare, EXTENDED)
+        hold(mut w, u.player, u.hand, cleared)
+    }
+    place_sound(mut w, u.level, p, block_of(there))
+    return SUCCESS
+}
+
+// `select`: a `ConnectingFrom` for the end of a track someone looks away from.
+fn start_of(p: Pos, s: u32, look: Vec3) -> Tag {
+    let (nearest, positive) = nearest_axis(s, look)
+    let axis = nearest * (if positive { -1.0 } else { 1.0 })
+    var n = Nbt.new()
+    n.put_pos("pos", p)
+    n.put_vec("axis", axis)
+    n.put_vec("normal", normal_of(shape_of(s)).normalized())
+    n.put_vec("end", curve_start(p, axis))
+    return n.tag()
+}
+
+/// What `tryConnect` is given: who lays tracks, to where, with which stack, whether girders go under
+/// the curve, and whether it's to be as wide as can be.
+struct Laying {
+    player: u64
+    level: usize
+    pos: Pos
+    state: u32
+    stack: Stack
+    look: Vec3
+    girder: bool
+    most: bool
+}
+
+/// `PlacementInfo`: straight tracks from both ends, `extents` of them, and a curve between.
+struct Plan {
+    curve: Curve? = none
+    extents: (i32, i32) = (0, 0)
+    spots: (Pos, Pos)
+    axes: (Vec3, Vec3)
+    states: (u32, u32)
+}
+
+// `tryConnect`: lays the tracks, or tells what's wrong, "" for nothing.
+fn join(w: mut World, u: Laying) -> str {
+    let from = component_nbt(w, u.stack, FROM)
+    let p1 = from.pos("pos")
+    let state1 = state(w, u.level, p1)
+    let (plan, why) = plan_of(w, u, from, state1)
+    let made = plan else return why
+    let needed = tracks_for(mut w, u.level, made)
+    let off = held(mut w, u.player, OFF_HAND)
+    let block = block_of_item(off.item)
+    let paves = not off.is_empty() and block != 0 and not in_tag(mut w, off.item, "create:invalid_for_track_paving")
+    let paving = if paves { pave_tracks(mut w, u.level, made, block, true) } else { 0 }
+    if not creative(w, u.player) {
+        for simulate in [true, false] {
+            let (tracks, blocks_found) = take(mut w, u, needed, paving, if paves { off.item } else { 0 }, simulate)
+            if tracks < needed { return "not_enough_tracks" }
+            if blocks_found < paving { return "not_enough_pavement" }
+        }
+    }
+    if paves { _ = pave_tracks(mut w, u.level, made, block, false) }
+    lay(mut w, u.level, made)
+    return ""
+}
+
+// How many tracks a plan takes.
+fn tracks_for(w: mut World, l: usize, plan: Plan) -> i32 {
+    var count = 0
+    for first in [true, false] {
+        for p in along(plan, first) {
+            let there = state(w, l, p)
+            if replaceable(there) or block_in_tag(mut w, block_of(there), "minecraft:flowers") { count += 1 }
+        }
+    }
+    let c = plan.curve else return count
+    let a = be_of(w, l, c.blocks.0, ids.BLOCK_ENTITY_TRACK)
+    let b = be_of(w, l, c.blocks.1, ids.BLOCK_ENTITY_TRACK)
+    if a != none and b != none and w.trains.tracks.at[w.bes[a!].data].curves.contains(c.blocks.1) { return count }
+    return count + c.track_cost()
+}
+
+// The blocks the straight tracks from one end go in.
+fn along(plan: Plan, first: bool) -> List<Pos> {
+    let count = (if first { plan.extents.0 } else { plan.extents.1 }) + (if plan.curve != none { 1 } else { 0 })
+    let axis = if first { plan.axes.0 } else { plan.axes.1 }
+    let from = if first { plan.spots.0 } else { plan.spots.1 }
+    var out = List<Pos>()
+    for i in 0..count { out.push(from.plus((axis * f64(i)).block())) }
+    return out
+}
+
+// `placeTracks`.
+fn lay(w: mut World, l: usize, plan: Plan) {
+    for first in [true, false] {
+        var s = with_flag(if first { plan.states.0 } else { plan.states.1 }, props.TURN, false)
+        let shape = shape_of(s)
+        if shape == props.SHAPE_TE or shape == props.SHAPE_TW { s = with(s, props.SHAPE, props.SHAPE_XO) }
+        if shape == props.SHAPE_TN or shape == props.SHAPE_TS { s = with(s, props.SHAPE, props.SHAPE_ZO) }
+        for p in along(plan, first) {
+            let there = state(w, l, p)
+            var put = copied(s, blocks.TRACK)
+            var can = replaceable(there) or block_in_tag(mut w, block_of(there), "minecraft:flowers")
+            if is_track(there) {
+                put = overlay(there, put)
+                can = true
+            }
+            if can {
+                let wet = with_water(w, l, p, put)
+                _ = set_block(mut w, l, p, wet)
+            }
+        }
+    }
+    let c = plan.curve else return
+    for (p, given) in [(c.blocks.0, plan.states.0), (c.blocks.1, plan.states.1)] {
+        let there = state(w, l, p)
+        let is_there = block_in_tag(mut w, block_of(there), "create:tracks")
+        let turning = with_flag(if is_there { there } else { copied(given, blocks.TRACK) }, props.TURN, true)
+        let wet = with_water(w, l, p, turning)
+        _ = set_block(mut w, l, p, wet)
+    }
+    let a = be_of(w, l, c.blocks.0, ids.BLOCK_ENTITY_TRACK) else return
+    let b = be_of(w, l, c.blocks.1, ids.BLOCK_ENTITY_TRACK) else return
+    add_curve(mut w, a, c.copy())
+    add_curve(mut w, b, c.flipped())
+    try_smooth(mut w, a)
+    try_smooth(mut w, b)
+}
+
+// Counts the tracks and the paving someone has, up to what's needed, and unless it's only to see takes
+// them out. The hand selected and the offhand come last.
+fn take(w: mut World, u: Laying, tracks: i32, paving: i32, pave_item: u32, simulate: bool) -> (i32, i32) {
+    let selected = hand_slot(w, u.player, MAIN_HAND)
+    var order = List<u32>()
+    for i in 0u32..36 {
+        if i != selected { order.push(i) }
+    }
+    order.push(selected)
+    order.push(hand_slot(w, u.player, OFF_HAND))
+    var (found_tracks, found_paving) = (0, 0)
+    for slot in order {
+        let s = stack_in(mut w, u.player, slot)
+        if s.is_empty() { continue }
+        let is_rail = s.item == u.stack.item and in_tag(mut w, s.item, "create:tracks")
+        if not is_rail and (pave_item == 0 or s.item != pave_item) { continue }
+        if (if is_rail { found_tracks >= tracks } else { found_paving >= paving }) { continue }
+        if not simulate {
+            let left = s.count - (if is_rail { tracks - found_tracks } else { paving - found_paving }).min(s.count)
+            let bare = if slot == selected { without_component(mut w, s, FROM) } else { s }
+            set_stack_in(mut w, u.player, slot, bare.of_count(left))
+        }
+        if is_rail { found_tracks += s.count } else { found_paving += s.count }
+    }
+    return (found_tracks, found_paving)
+}
+
+// `(int) Math.round`.
+fn round(v: f64) -> i32 { return i32.saturate((v + 0.5).floor()) }
+
+// Half of the tracks a curve doesn't need goes to each end, the odd one to the first.
+fn halves(n: i32, most: bool) -> (i32, i32) { return if most { (0, 0) } else { (n / 2 + n % 2, n / 2) } }
+
+// What `tryConnect` works out before anything is counted or laid: the plan, or what's wrong.
+fn plan_of(w: World, u: Laying, from: Nbt, state1: u32) -> (Plan?, str) {
+    let (nearest, positive) = nearest_axis(u.state, u.look)
+    var axis2 = nearest * (if positive { -1.0 } else { 1.0 })
+    let normal2 = normal_of(shape_of(u.state)).normalized()
+    var way2 = axis2.normalized()
+    var end2 = curve_start(u.pos, axis2)
+    let (p1, p2) = (from.pos("pos"), u.pos)
+    var axis1 = from.vec("axis")
+    var way1 = axis1.normalized()
+    var end1 = from.vec("end")
+    let normal1 = from.vec("normal")
+    let far = f64(w.config.max_track_placement_length)
+    if p1 == p2 { return (none, "second_point") }
+    if p1.distance_squared(p2) > far * far { return (none, "too_far") }
+    if not is_track(state1) { return (none, "original_missing") }
+    if is_tilted(w, u.level, p2) { return (none, "turn_start") }
+    if axis1.dot(end2 - end1) < 0.0 {
+        axis1 = axis1 * -1.0
+        way1 = way1 * -1.0
+        end1 = curve_start(p1, axis1)
+    }
+    let first_hit = intersect(end1, end2, way1, way2, Y)
+    let in_parallel = first_hit == none
+    let backward = if let hit = first_hit { hit.0 < 0.0 or hit.1 < 0.0 } else { way1.dot(way2) > 0.0 }
+    if backward {
+        axis2 = axis2 * -1.0
+        way2 = way2 * -1.0
+        end2 = curve_start(p2, axis2)
+    }
+    let angle = atan2(way2.z, way2.x) - atan2(way1.z, way1.x)
+    let ascend = (end2 - end1).y
+    let climb = ascend.abs()
+    let slope = normal1 != normal2
+    var straight = false
+    var distance = 0.0
+    var (ex1, ex2) = (0, 0)
+    // An S, or straight on.
+    if in_parallel {
+        if let (s, side) = intersect(end1, end2, way1, way2.cross(Vec3.new(0.0, 1.0, 0.0)), Y) {
+            let (t, off) = (s.abs(), side.abs())
+            straight = equal(off, 0.0)
+            if not straight and s < 0.0 { return (none, "perpendicular") }
+            if straight {
+                distance = p1.center().distance(p2.center())
+                ex1 = round((distance + 1.0) / axis1.length())
+            } else {
+                if not equal(ascend, 0.0) or way1.y != 0.0 { return (none, "ascending_s_curve") }
+                let target = if off <= 1.0 { 3.0 } else { off * 2.0 }
+                if t < target { return (none, "too_sharp") }
+                if t > target {
+                    let (a, b) = halves(i32.saturate((t - target) / axis1.length()), u.most)
+                    ex1 = a
+                    ex2 = b
+                }
+            }
+        }
+    }
+    if slope {
+        if not straight { return (none, "slope_turn") }
+        if equal(normal1.dot(normal2), 0.0) { return (none, "opposing_slopes") }
+        if (axis1.y < 0.0 or axis2.y > 0.0) and ascend > 0.0 { return (none, "leave_slope_ascending") }
+        if (axis1.y > 0.0 or axis2.y < 0.0) and ascend < 0.0 { return (none, "leave_slope_descending") }
+        straight = false
+        ex1 = 0
+        ex2 = 0
+        let hit = intersect(end1, end2, way1, way2, if equal(axis1.x, 0.0) { X } else { Z }) else return (none, "too_sharp")
+        let a = (hit.0 / axis1.length()).abs()
+        let b = (hit.1 / axis2.length()).abs()
+        if a > b { ex1 = round(a - b) }
+        if b > a { ex2 = round(b - a) }
+        let size = a.min(b)
+        if hit.0 < 0.0 or hit.1 < 0.0 or size < 2.0 { return (none, "too_sharp") }
+        if size > 2.0 and not u.most {
+            ex1 = i32.saturate(f64(ex1) + (size - 2.0))
+            ex2 = i32.saturate(f64(ex2) + (size - 2.0))
+        }
+    }
+    // Straight, but up or down.
+    if straight and not equal(ascend, 0.0) {
+        if axis1.y == 0.0 or not equal(climb + 1.0, distance / axis1.length()) {
+            if axis1.y != 0.0 and axis1.y == -axis2.y { return (none, "ascending_s_curve") }
+            let across = f64(ex1)
+            ex1 = 0
+            let least = (if climb < 4.0 { climb * 4.0 } else { climb * 3.0 }).max(6.0) / axis1.length()
+            if across < least { return (none, "too_steep") }
+            if across > least {
+                let (a, b) = halves(i32.saturate(across - least), u.most)
+                ex1 = a
+                ex2 = b
+            }
+            straight = false
+        }
+    }
+    if not in_parallel {
+        let turn = degrees(angle).abs()
+        if turn < 60.0f32 or turn > 300.0f32 { return (none, "turn_90") }
+        let hit = intersect(end1, end2, way1, way2, Y) else return (none, "too_sharp")
+        let (a, b) = (hit.0.abs(), hit.1.abs())
+        var more1 = if a > b { f32.nearest((a - b) / axis1.length()) } else { 0.0f32 }
+        var more2 = if b > a { f32.nearest((b - a) / axis2.length()) } else { 0.0f32 }
+        let size = a.min(b) - 0.1
+        let square = (turn + 0.25f32) % 90.0f32 < 1.0f32
+        if hit.0 < 0.0 or hit.1 < 0.0 { return (none, "too_sharp") }
+        let least = if square { 7.0 } else { 3.25 }
+        let fit = least + (if square { (climb - 3.0).max(0.0) * 2.0 } else { (climb - 1.5).max(0.0) * 1.5 })
+        if size < least { return (none, "too_sharp") }
+        if size < fit { return (none, "too_steep") }
+        if not u.most {
+            more1 = f32.nearest(f64(more1) + (size - fit) / axis1.length())
+            more2 = f32.nearest(f64(more2) + (size - fit) / axis2.length())
+        }
+        ex1 = i32.saturate(more1.floor())
+        ex2 = i32.saturate(more2.floor())
+    }
+    let (off1, off2) = (axis1 * f64(ex1), axis2 * f64(ex2))
+    var plan = Plan { extents: (ex1, ex2), spots: (p1, p2), axes: (axis1, axis2), states: (state1, u.state) }
+    if not straight { plan.curve = some(new_curve((p1.plus(off1.block()), p2.plus(off2.block())), (end1 + off1, end2 + off2), (way1, way2), (normal1, normal2), true, u.girder)) }
+    return (some(plan), "")
+}
+
+// `AngleHelper.deg`.
+fn degrees(a: f64) -> f32 { return f32.nearest(a * 180.0 / math.PI) }
+
+// `paveTracks`: how many blocks go under the tracks. Nothing for a block that has a block entity or
+// that nobody can stand on.
+fn pave_tracks(w: mut World, l: usize, plan: Plan, block: u32, simulate: bool) -> i32 {
+    if kind_of(block) != none or no_collision(default_state(block)) { return 0 }
+    var seen = Set<Pos>()
+    var count = 0
+    for first in [true, false] {
+        let extent = (if first { plan.extents.0 } else { plan.extents.1 }) + (if plan.curve != none { 1 } else { 0 })
+        let axis = if first { plan.axes.0 } else { plan.axes.1 }
+        let from = if first { plan.spots.0 } else { plan.spots.1 }
+        count += pave_straight(mut w, l, from.below(), axis, extent, block, simulate, mut seen)
+    }
+    if let c = plan.curve { count += pave_curve(mut w, l, c, block, simulate, mut seen) }
+    return count
+}
+
+fn is_slab(block: u32) -> bool { return values(block, props.TYPE).contains(props.TYPE_DOUBLE) }
+
+// `isWallLike`.
+fn is_wall(w: mut World, block: u32) -> bool { return block == blocks.METAL_GIRDER or block_in_tag(mut w, block, "minecraft:walls") }
+
+// `paveStraight`.
+fn pave_straight(w: mut World, l: usize, from: Pos, direction: Vec3, extent: i32, block: u32, simulate: bool, seen: mut Set<Pos>) -> i32 {
+    var s = default_state(block)
+    let slab = is_slab(block)
+    let wall = is_wall(mut w, block)
+    if slab { s = with(s, props.TYPE, props.TYPE_DOUBLE) }
+    if block == blocks.METAL_GIRDER {
+        for d in [NORTH, EAST, SOUTH, WEST] {
+            if Vec3.unit(d) != direction { continue }
+            s = with(with_flag(with_flag(s, props.TOP, false), props.BOTTOM, false), props.AXIS, axis_of(d))
+            s = with_flag(s, if axis_of(d) == X { props.X } else { props.Z }, true)
+        }
+    }
+    var spots = LinkedSet<Pos>()
+    let start = from.center()
+    let across = direction.cross(Vec3.new(0.0, 1.0, 0.0))
+    let side = across.normalized() * f64(0.45f32)
+    let on_way = direction.normalized() * f64(0.45f32)
+    for i in 0..extent {
+        let at = start + direction * f64(i)
+        spots.insert((at + across).block())
+        spots.insert((at - across).block())
+        if wall { continue }
+        spots.insert(at.block())
+        for way in [1.0, -1.0] {
+            if i < extent - 1 { spots.insert((at + side * way + on_way).block()) }
+        }
+        for way in [1.0, -1.0] {
+            if i > 0 { spots.insert((at + side * way - on_way).block()) }
+        }
+    }
+    var count = 0
+    for p in spots {
+        if seen.contains(p) { continue }
+        seen.insert(p)
+        if pave(mut w, l, p, s, simulate) { count += if slab { 2 } else { 1 } }
+    }
+    return count
+}
+
+// `paveCurve`: full blocks or slabs just under it, the lowest of each column.
+fn pave_curve(w: mut World, l: usize, c: Curve, block: u32, simulate: bool, seen: mut Set<Pos>) -> i32 {
+    let slab = is_slab(block)
+    if is_wall(mut w, block) { return if block == blocks.METAL_GIRDER { c.track_cost() * 2 } else { 0 } }
+    let s = if slab { with(default_state(block), props.TYPE, props.TYPE_DOUBLE) } else { default_state(block) }
+    var heights = LinkedMap<(i32, i32), f64>()
+    for v in c.under() {
+        let p = v.block()
+        if (heights.get((p.x, p.z)) ?? f64.MAX) > v.y { heights.insert((p.x, p.z), v.y) }
+    }
+    var count = 0
+    for (column, y) in heights {
+        let floor = y.floor()
+        let half = slab and y - floor >= 0.5
+        let p = Pos.new(column.0, i32.saturate(floor) + (if half { 1 } else { 0 }), column.1).plus(c.blocks.0)
+        if seen.contains(p) { continue }
+        seen.insert(p)
+        if pave(mut w, l, p, if half { with(s, props.TYPE, props.TYPE_BOTTOM) } else { s }, simulate) { count += if half { 1 } else { 2 } }
+        if not half or seen.contains(p.below()) { continue }
+        seen.insert(p.below())
+        if pave(mut w, l, p.below(), with(s, props.TYPE, props.TYPE_TOP), simulate) { count += 1 }
+    }
+    return count
+}
+
+// `placeBlockIfFree`.
+fn pave(w: mut World, l: usize, p: Pos, s: u32, simulate: bool) -> bool {
+    let there = state(w, l, p)
+    if is(there, block_of(s)) or not replaceable(there) { return false }
+    if not simulate {
+        let wet = with_water(w, l, p, s)
+        _ = set_block(mut w, l, p, wet)
+    }
+    return true
+}

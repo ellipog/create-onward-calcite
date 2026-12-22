@@ -1,0 +1,17 @@
+# Tracks laid by hand: joining straight, a curve between two tracks, what it takes, and the graph.
+forceload add -32 -32 48 48
+tick 20
+join Ann
+gamemode survival Ann
+tp Ann 0.5 -60 2.5
+tick 5
+give Ann create:track 64
+tick 2
+# Looking south: a track that goes north and south.
+look 0 60
+use 0 -61 0 1
+tick 5
+execute if block 0 -60 0 create:track[shape=zo,turn=false]
+expect Test passed
+got create:sync_rail_graph
+got create:sync_edge_group

@@ -1,0 +1,257 @@
+/// `TrackBlock`: the block of tracks.
+module trains.track_block
+
+import core.assist.{with_water}
+import core.level.{be_of, break_block, level_of, remove_entity, schedule, set_block, state}
+import core.player.{creative, player, players, tell, view}
+import core.pos.{EAST, NORTH, Pos, SOUTH, Vec3, WEST, X, Y, Z}
+import core.state.{default_state, is, on, replaceable, sturdy, with, with_flag}
+import core.text.{colored, joined, literal, number, translate}
+import core.types.{Be}
+import core.world.{BlockClass, Need, SUCCESS, Use, World}
+import data.curve.{equal}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks.{AIR, NETHER_PORTAL}
+import kinetics.blocks.{pick_up}
+import trains.shapes.{axes_of, is_portal, mirrored, portal_shape, shape_of, turned}
+import trains.track.{bind, curves_of, discard_curves, give_back, stacks_of, undo_smoothing, validate}
+import trains.walk.{is_track, rail_added, rail_removed}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.TRACK)] = BlockClass {
+        placement: some(place),
+        placed_by: some(placed_by),
+        placed: some(placed),
+        removed: some(removed),
+        shape: some(updated),
+        tick: some(tick),
+        has_entity: some(has_entity),
+        survives: some(survives),
+        wrenchable: true,
+        wrench: some(wrench),
+        sneak_wrench: some(sneak_wrench),
+        turned: some(turn),
+        mirrored: some(mirror),
+        before_break: some(before_break),
+        needs: some(needs),
+    }
+}
+
+fn has_entity(s: u32) -> bool { return on(s, props.TURN) }
+
+fn turn(s: u32, turns: i32) -> u32 { return with(s, props.SHAPE, turned(shape_of(s), turns)) }
+
+fn mirror(s: u32, how: i32) -> u32 { return with(s, props.SHAPE, mirrored(shape_of(s), how)) }
+
+// `getStateForPlacement`.
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = with_water(w, u.level, u.pos, default_state(blocks.TRACK))
+    if u.player == 0 { return s }
+    let at = view(u.yaw, u.pitch)
+    var look = Vec3.new(at.x, 0.0, at.z)
+    if equal(look.length(), 0.0) { look = Vec3.new(0.0, 0.0, 1.0).rotated(-f64(u.yaw), Y) }
+    look = look.normalized()
+    var best = props.SHAPE_ZO
+    var least = f64(f32.MAX)
+    for shape in props.SHAPE_NONE..=props.SHAPE_AW {
+        let axis = axes_of(shape)[0]
+        let away = axis.distance_squared(look).min((axis.normalized() * -1.0).distance_squared(look))
+        if away > least { continue }
+        least = away
+        best = shape
+    }
+    let axis = axes_of(best)[0]
+    if axis.length_squared() != 1.0 { return with(s, props.SHAPE, best) }
+    for back in [true, false] {
+        let beside = u.pos.plus((axis * (if back { -1.0 } else { 1.0 })).block())
+        if not sturdy(state(w, u.level, beside), 1) or sturdy(state(w, u.level, beside.above()), 0) { continue }
+        if best == props.SHAPE_XO { best = if back { props.SHAPE_AW } else { props.SHAPE_AE } }
+        if best == props.SHAPE_ZO { best = if back { props.SHAPE_AN } else { props.SHAPE_AS } }
+    }
+    return with(s, props.SHAPE, best)
+}
+
+fn placed_by(w: mut World, u: Use) {
+    if let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_TRACK) { validate(mut w, be) }
+}
+
+// `playerWillDestroy`.
+fn before_break(w: mut World, l: usize, p: Pos, _: u32, who: u64) {
+    if not creative(w, who) { return }
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_TRACK) { discard_curves(mut w, be) }
+}
+
+// `onPlace`.
+fn placed(w: mut World, l: usize, p: Pos, s: u32, before: u32) {
+    if is_track(before) {
+        let lost = on(before, props.TURN) and not on(s, props.TURN)
+        if lost {
+            if let be = be_of(w, l, p, ids.BLOCK_ENTITY_TRACK) { discard_curves(mut w, be) }
+        }
+        let same = with_flag(s, props.TURN, true) == with_flag(before, props.TURN, true)
+        if not same { rail_removed(mut w, l, p, before) }
+        if lost { remove_entity(mut w, l, p) }
+        if same { return }
+    }
+    schedule(w, l, p, 1)
+    update_girders(w, l, p, s)
+}
+
+// `affectNeighborsAfterRemoval`.
+fn removed(w: mut World, l: usize, p: Pos, s: u32, _: u32) {
+    rail_removed(mut w, l, p, s)
+    update_girders(w, l, p, s)
+}
+
+// `updateGirders`: the girders under its rails join up with it.
+fn update_girders(w: World, l: usize, p: Pos, s: u32) {
+    for axis in axes_of(shape_of(s)) {
+        if axis.length() > 1.0 or axis.y != 0.0 { continue }
+        for side in [1.0, -1.0] {
+            let at = p.below().plus(Vec3.new(axis.z * side, 0.0, axis.x * side).block())
+            if is(state(w, l, at), blocks.METAL_GIRDER) { schedule(w, l, at, 1) }
+        }
+    }
+}
+
+fn tick(w: mut World, l: usize, p: Pos, s: u32) {
+    _ = rail_added(mut w, l, p, s)
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_TRACK) { undo_smoothing(mut w, be) }
+    if not is_portal(shape_of(s)) { join_portal(mut w, l, p, s) }
+}
+
+/// `PortalTrackProvider.isSupportedPortal`.
+pub fn is_way(s: u32) -> bool { return is(s, NETHER_PORTAL) }
+
+/// `PortalTrackProvider.getOtherSide` of a track beside a portal: the level, the place for the other
+/// end and the side its portal is on. None where the portal leads nowhere.
+fn other_side(w: mut World, l: usize, p: Pos, side: i32) -> (usize, Pos, i32)? {
+    w.same()
+    _ = (l, p, side)
+    return none
+}
+
+// `connectToPortal`.
+fn join_portal(w: mut World, l: usize, p: Pos, s: u32) {
+    let shape = shape_of(s)
+    if shape != props.SHAPE_XO and shape != props.SHAPE_ZO { return }
+    let sides = if shape == props.SHAPE_XO { [EAST, WEST] } else { [SOUTH, NORTH] }
+    var pops = false
+    var fault = ""
+    var fault_at: Pos? = none
+    for d in sides {
+        if not is_way(state(w, l, p.to(d))) { continue }
+        pops = true
+        let far = other_side(mut w, l, p, d) else {
+            fault = "missing"
+            continue
+        }
+        let (other, at, face) = far
+        if not replaceable(state(w, other, at)) {
+            fault = "blocked"
+            fault_at = some(at)
+            continue
+        }
+        _ = set_block(mut w, l, p, with_flag(with(s, props.SHAPE, portal_shape(d)), props.TURN, true))
+        if let be = be_of(w, l, p, ids.BLOCK_ENTITY_TRACK) { bind(mut w, be, other, at) }
+        let beyond = with_water(w, other, at, with_flag(with(s, props.SHAPE, portal_shape(face)), props.TURN, true))
+        _ = set_block(mut w, other, at, beyond)
+        if let be = be_of(w, other, at, ids.BLOCK_ENTITY_TRACK) { bind(mut w, be, l, p) }
+        pops = false
+    }
+    if not pops { return }
+    _ = break_block(mut w, l, p, true)
+    if fault == "" { return }
+    let who = nearest_player(mut w, l, p.corner(), 10.0) else return
+    let failed = translate("create.portal_track.failed")
+    tell(w, who, colored(joined(literal("<!> "), failed), "gold"))
+    let why = if let at = fault_at { translate("create.portal_track.{fault}", [number(at.x), number(at.y), number(at.z)]) } else { translate("create.portal_track.{fault}") }
+    tell(w, who, joined(colored(literal(" - "), "gray"), colored(why, "#FFD3B4")))
+}
+
+// `getNearestPlayer`.
+fn nearest_player(w: mut World, l: usize, at: Vec3, within: f64) -> u64? {
+    var least = within * within
+    var found: u64? = none
+    for p in players(w) {
+        let now = player(w, p) else continue
+        if level_of(mut w, now.world) != l { continue }
+        let away = Vec3.new(now.x, now.y, now.z).distance_squared(at)
+        if away >= least { continue }
+        least = away
+        found = some(p)
+    }
+    return found
+}
+
+// `updateShape`: a track into a portal goes with the portal.
+fn updated(w: mut World, _l: usize, _p: Pos, s: u32, side: i32, there: u32) -> u32 {
+    w.same()
+    let shape = shape_of(s)
+    if not is_portal(shape) or side < 2 or portal_shape(side) != shape or is_way(there) { return s }
+    return AIR
+}
+
+// `canSurvive`: not on top of another.
+fn survives(w: mut World, l: usize, p: Pos, _: u32) -> bool {
+    w.same()
+    return not is_track(state(w, l, p.below()))
+}
+
+fn wrench(w: mut World, _: Use) -> i32 {
+    w.same()
+    return SUCCESS
+}
+
+// `onSneakWrenched`.
+fn sneak_wrench(w: mut World, u: Use) -> i32 {
+    if not creative(w, u.player) and on(u.state, props.TURN) {
+        if let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_TRACK) {
+            w.trains.tracks.at[w.bes[be].data].cancel_drops = true
+            for c in curves_of(w, be) { give_back(mut w, u.player, c) }
+        }
+    }
+    return pick_up(mut w, u)
+}
+
+/// `getRequiredItems`: itself, and what its curves are made of.
+fn needs(w: mut World, _: u32, be: Be?) -> List<Need>? {
+    w.same()
+    var tracks = 1
+    var girders = 0
+    if let b = be {
+        for c in curves_of(w, b) {
+            if not c.primary { continue }
+            tracks += c.track_cost()
+            girders += c.girder_cost()
+        }
+    }
+    var out = List<Need>()
+    for s in stacks_of(items.TRACK, tracks) { out.push(Need { stack: s }) }
+    for s in stacks_of(items.METAL_GIRDER, girders) { out.push(Need { stack: s }) }
+    return some(out)
+}
+
+/// `overlay`: a track with another laid across it, or itself where they don't cross.
+pub fn overlay(there: u32, over: u32) -> u32 {
+    if not is_track(over) { return there }
+    let pair = (shape_of(there), shape_of(over))
+    for (a, b, both) in [
+        (props.SHAPE_XO, props.SHAPE_ZO, props.SHAPE_CR_O),
+        (props.SHAPE_PD, props.SHAPE_ND, props.SHAPE_CR_D),
+        (props.SHAPE_XO, props.SHAPE_PD, props.SHAPE_CR_PDX),
+        (props.SHAPE_ZO, props.SHAPE_PD, props.SHAPE_CR_PDZ),
+        (props.SHAPE_XO, props.SHAPE_ND, props.SHAPE_CR_NDX),
+        (props.SHAPE_ZO, props.SHAPE_ND, props.SHAPE_CR_NDZ),
+    ] {
+        if pair == (a, b) or pair == (b, a) { return with(there, props.SHAPE, both) }
+    }
+    return there
+}
+
+/// `getBogeyAnchor`: the bogey that goes on a track as one is made.
+pub fn bogey_for(s: u32) -> u32 { return with(default_state(blocks.SMALL_BOGEY), props.AXIS, if shape_of(s) == props.SHAPE_XO { X } else { Z }) }

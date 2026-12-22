@@ -227,6 +227,9 @@ impl Curve {
         return new_curve((self.blocks.1, self.blocks.0), (self.starts.1, self.starts.0), (self.axes.1, self.axes.0), (self.normals.1, self.normals.0), not self.primary, self.girder, smoothing)
     }
 
+    /// The same curve with its shape worked out again, for one whose ends were moved.
+    pub fn fresh(self) -> Curve { return new_curve(self.blocks, self.starts, self.axes, self.normals, self.primary, self.girder, self.smoothing) }
+
     /// `getKey`: the block at its other end.
     pub fn key(self) -> Pos { return self.blocks.1 }
 
@@ -283,6 +286,29 @@ impl Curve {
             let way = derivative(end1, end2, finish1, finish2, t).normalized()
             let up = self.face(t)
             out.push(CurveSegment { index: i, at: bezier(end1, end2, finish1, finish2, t), way: way, up: up, side: up.cross(way).normalized() })
+        }
+        return out
+    }
+
+    /// Where paving goes under it, from its first block: both rails and the middle between them, for
+    /// each segment. `TrackPaver.paveCurve`.
+    pub fn under(self) -> List<Vec3> {
+        let lift = self.blocks.0.corner() * -1.0 + Vec3.new(0.0, 0.1875, 0.0)
+        let end1 = self.starts.0 + lift
+        let end2 = self.starts.1 + lift
+        let finish1 = self.axes.0 * self.handle + end1
+        let finish2 = self.axes.1 * self.handle + end2
+        var out = List<Vec3>()
+        for i in 0..self.segments {
+            let t = self.segment_t(i) + 0.5f32 / f32.nearest(self.segments)
+            let way = derivative(end1, end2, finish1, finish2, t).normalized()
+            let up = self.face(t)
+            let side = up.cross(way).normalized() * f64(0.97f32)
+            let below = bezier(end1, end2, finish1, finish2, t) + up * -1.125
+            let (a, b) = (below + side, below - side)
+            out.push(a)
+            out.push(b)
+            out.push((a + b) * 0.5)
         }
         return out
     }

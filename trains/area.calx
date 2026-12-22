@@ -1,8 +1,15 @@
-/// `content/trains`.
+/// Tracks, signals, stations, observers, schedules and trains: `content/trains`.
 module trains.area
 
 import core.world.{World}
+import trains.placing
+import trains.railway
+import trains.track
+import trains.track_block
 
 pub fn register(w: mut World) {
-    w.same()
+    track.register(mut w)
+    track_block.register(mut w)
+    placing.register(mut w)
+    railway.register(mut w)
 }

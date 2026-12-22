@@ -1,0 +1,52 @@
+/// `GlobalRailwayManager`: what the railways do each tick, as players join, and as the server starts and
+/// saves.
+module trains.railway
+
+import core.world.{World}
+import data.trains.{GraphH}
+import trains.network.{resolve_crossings, tick_points}
+import trains.save.{load, save, sweep}
+import trains.sync.{send_graph, send_groups, sync_tick}
+
+pub fn register(w: mut World) {
+    w.hooks.started.push(load)
+    w.hooks.saved.push(saved)
+    w.hooks.joined.push(joined)
+    w.hooks.level_tick.push(tick)
+    w.hooks.server_tick.push(sync_tick)
+}
+
+fn saved(w: mut World) {
+    save(mut w)
+    sweep(mut w)
+}
+
+fn networks(w: World) -> List<GraphH> {
+    var out = List<GraphH>()
+    for g in w.trains.networks.values() { out.push(g) }
+    return out
+}
+
+// `playerLogin`.
+fn joined(w: mut World, player: u64) {
+    load(mut w)
+    for g in networks(w) { send_graph(w, g, player) }
+    send_groups(w, player)
+}
+
+// `tick`, once a tick for all the levels.
+fn tick(w: mut World, l: usize) {
+    if w.levels[l].name != "minecraft:overworld" { return }
+    load(mut w)
+    for h in w.trains.signal_groups.values() {
+        let group = mut w.trains.groups.find(h) else continue
+        group.trains.clear()
+        group.reserved = none
+    }
+    let all = networks(w)
+    for g in all {
+        tick_points(mut w, g, true)
+        resolve_crossings(mut w, g)
+    }
+    for g in all { tick_points(mut w, g, false) }
+}
