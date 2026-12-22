@@ -216,13 +216,13 @@ pub fn filter_pick(w: World, be: Be, side: i32 = -1) -> Pick {
 /// Whether an item is one of the mod's filters, `FilterItem`.
 pub fn is_filter_item(item: u32) -> bool { return item == items.FILTER or item == items.ATTRIBUTE_FILTER or item == items.PACKAGE_FILTER }
 
-/// `setFilter`. False where it doesn't take that item.
+/// `setFilter`. False where it doesn't take that item, or has no filter on that side.
 pub fn set_filter(w: mut World, be: Be, s: Stack, side: i32 = -1) -> bool {
     let at = behaviour(w, be, BEHAVIOUR_FILTER) else return false
-    let i = filter_place(w, be, side) else return w.filters.at[at].sided
+    let i = filter_place(w, be, side) else return false
     if not s.is_empty() {
         if let f = w.filters.at[at].accepts {
-            if not f(mut w, be, s) { return w.filters.at[at].sided }
+            if not f(mut w, be, s) { return false }
         }
     }
     w.filters.at[i].item = s
@@ -391,16 +391,17 @@ pub fn tap_filter(w: mut World, be: Be, player: u64, hand: i32, side: i32) {
     if not takes { return }
     let (l, p) = place_of(w, be)
     let before = filter_item(w, be, side)
-    if is_filter_item(before.item) and (not creative(w, player) or not stacks_of(mut w, player).any(|o| o.item == before.item and o.patch == before.patch)) { give(mut w, player, before) }
+    let returns = is_filter_item(before.item) and (not creative(w, player) or not stacks_of(mut w, player).any(|o| o.item == before.item and o.patch == before.patch))
     if not set_filter(mut w, be, if is_filter_item(s.item) { s.of_count(1) } else { s }, side) {
         refuse_filter(mut w, player)
         return
     }
     if is_filter_item(s.item) and not creative(w, player) {
-        // The one that was there may have gone on top of these.
         let now = held(mut w, player, hand)
         hold(mut w, player, hand, now.less(1))
     }
+    // Only now, as one that's refused leaves the old one where it is. It may go on top of those in the hand.
+    if returns { give(mut w, player, before) }
     sound_named(w, l, p.center(), "minecraft:entity.item_frame.add_item", SOUND_SOURCE_BLOCKS, 0.25, 0.1)
 }
 
