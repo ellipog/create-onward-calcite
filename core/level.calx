@@ -496,9 +496,11 @@ pub fn saved(w: World, l: usize, p: Pos) -> Nbt? {
     let known = Nbt.read(bytes)
     let be = be_at(w, l, p) else return some(known)
     var n = write(w, be, false)
-    for key in ["id", "x", "y", "z", "components"] {
+    for key in ["id", "x", "y", "z"] {
         if let t = known.get(key) { n.put(key, t) }
     }
+    // A clipboard has them itself.
+    if let t = known.get("components") { if not n.has("components") { n.put("components", t) } }
     return some(n)
 }
 

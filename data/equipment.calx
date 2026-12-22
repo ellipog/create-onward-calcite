@@ -113,6 +113,12 @@ pub struct Shot {
     pub deflected: u64 = 0
 }
 
+/// `ClipboardBlockEntity`: the components its item had, and who last wrote on it.
+pub struct Clipboard {
+    pub components: Nbt
+    pub editor: Uuid
+}
+
 pub struct Equipment {
     pub bells: Slab<Bell>
     pub backtanks: Slab<Backtank>
@@ -131,6 +137,7 @@ pub struct Equipment {
     pub potato_types: List<PotatoType>
     /// By projectile.
     pub shots: Map<u64, Shot>
+    pub clipboards: Slab<Clipboard>
 }
 
 impl Equipment {
@@ -147,6 +154,7 @@ impl Equipment {
             wands: [],
             potato_types: [],
             shots: Map<u64, Shot>(),
+            clipboards: Slab.new(),
         }
     }
 }

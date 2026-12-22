@@ -1,0 +1,398 @@
+/// Clipboards: the block, the item, the pages in them, and copying what's set on one block to
+/// another: `ClipboardBlock`, `ClipboardBlockEntity`, `ClipboardBlockItem`,
+/// `ClipboardValueSettingsHandler`.
+module equipment.clipboard
+
+import core.assist.{nearest_sides, with_water}
+import core.bytes.{Reader}
+import core.entity.{pop}
+import core.level.{be_at, be_of, break_block, changed, level_of, loaded, notify, place_of, set_block, state}
+import core.nbt.{NIL, Nbt}
+import core.placing.{place_item}
+import core.player.{cooldown, give, held, hint, hold, is_stand_in, player, reaches, set_stack_in, spectator, stack_in, uuid}
+import core.pos.{Pos, UP, Y, axis_of, from_y_rot, opposite}
+import core.stack.{component_nbt, patch_nbt, save_tag, unstream, with_component, with_patch, without_component}
+import core.state.{AIR, block_name, block_of, default_state, is, on, replaceable, with, with_flag}
+import core.text.{colored, translate}
+import core.types.{Be, Stack}
+import core.world.{BlockClass, Broken, FAIL, ItemClass, KindClass, MAIN_HAND, Need, OFF_HAND, PASS, SUCCESS, Use, World}
+import data.equipment.{Clipboard}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import items.attributes.{plain_text}
+import kinetics.blocks.{mirror, turn}
+import redstone.blocks.{away}
+import schematics.safe.{clicks}
+import std.nbt.{Tag}
+
+const CONTENT: str = "create:clipboard_content"
+/// How many lines a page takes before new ones go on another.
+const FULL: usize = 12
+/// `ClipboardType`, in its order.
+const TYPES: [str; 3] = ["empty", "written", "editing"]
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.CLIPBOARD)] = BlockClass {
+        placement: some(place),
+        placed_by: some(placed_by),
+        survives: some(hangs),
+        shape: some(shape),
+        use_empty: some(use_empty),
+        attack: some(collect),
+        before_break: some(before_break),
+        drops: some(drops),
+        picked: some(picked),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+        needs: some(needs),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_CLIPBOARD)] = KindClass {
+        known: true, create: some(create), free: some(free), ready: some(show_written), write: some(write), read: some(read),
+    }
+    w.items[usize(items.CLIPBOARD)] = ItemClass { use_on: some(use_on), use: some(open), placed: some(keep_components) }
+    w.hooks.use_block.push(copy_from)
+    w.hooks.attack_block.push(paste_to)
+    w.packets.insert("create:clipboard_edit", edited)
+}
+
+// What's written
+
+// `ClipboardContent.EMPTY`.
+fn empty() -> Nbt {
+    var n = Nbt.new()
+    n.put_text("type", "empty")
+    n.put_list("pages", [])
+    n.put_bool("read_only", false)
+    n.put_i32("previously_opened_page", 0)
+    return n
+}
+
+/// What a clipboard has in it, `ClipboardContent`.
+pub fn content(w: World, s: Stack) -> Nbt {
+    let n = component_nbt(w, s, CONTENT)
+    return if n.is_empty() { empty() } else { n }
+}
+
+/// `ClipboardEntry.readAll`: the pages, each with its entries.
+pub fn pages_of(n: Nbt) -> List<List<Tag>> {
+    return n.list("pages").map(|page| if let Tag.List(entries) = page { entries.copy() } else { List<Tag>() })
+}
+
+/// `ClipboardEntry.getLastViewedEntries`.
+pub fn last_viewed(w: World, s: Stack) -> List<Tag> {
+    let n = component_nbt(w, s, CONTENT)
+    let pages = pages_of(n)
+    if pages.is_empty() { return [] }
+    return pages[usize.wrap(n.i32("previously_opened_page").max(0)).min(pages.len() - 1)].copy()
+}
+
+/// The text of an entry, `entry.text.getString()`.
+pub fn text_of(entry: Tag) -> String { return plain_text(Nbt.of(entry.copy()).get("text") ?? Tag.Int(0)) }
+
+/// `new ClipboardEntry`.
+pub fn new_entry(checked: bool, text: own Tag) -> Tag { return made(checked, text, Nbt.new().tag(), 0) }
+
+fn made(checked: bool, text: own Tag, icon: own Tag, amount: i32) -> Tag {
+    var n = Nbt.new()
+    n.put_bool("checked", checked)
+    n.put("text", text)
+    n.put("icon", icon)
+    n.put_i32("item_amount", amount)
+    return n.tag()
+}
+
+/// Writes an entry on the first page with room for it, or a new one.
+pub fn write_entry(pages: mut List<List<Tag>>, entry: own Tag) {
+    if let i = pages.position(|page| page.len() < FULL) { pages[i].push(entry) } else { pages.push([entry]) }
+}
+
+/// The clipboard with these pages, and its type where that changes.
+pub fn with_pages(w: mut World, s: Stack, pages: List<List<Tag>>, kind: str = "") -> Stack {
+    var n = content(w, s)
+    if kind != "" { n.put_text("type", String(kind)) }
+    n.put_list("pages", pages.map(|page| Tag.List(page.copy())))
+    return with_component(mut w, s, CONTENT, n.tag())
+}
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    let heading = from_y_rot(f64(u.yaw))
+    let plain = with_flag(default_state(blocks.CLIPBOARD), props.WRITTEN, u.stack.patch != 0)
+    for d in nearest_sides(u) {
+        let s = if axis_of(d) != Y {
+            with(with(plain, props.FACE, props.FACE_WALL), props.FACING, opposite(d))
+        } else {
+            with(with(plain, props.FACE, if d == UP { props.FACE_CEILING } else { props.FACE_FLOOR }), props.FACING, opposite(heading))
+        }
+        if hangs(mut w, u.level, u.pos, s) { return with_water(w, u.level, u.pos, s) }
+    }
+    return AIR
+}
+
+fn hangs(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    return not replaceable(state(w, l, p.to(opposite(away(s)))))
+}
+
+fn shape(w: mut World, l: usize, p: Pos, s: u32, d: i32, _: u32) -> u32 { return if opposite(away(s)) == d and not hangs(mut w, l, p, s) { AIR } else { s } }
+
+fn board_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_CLIPBOARD) }
+
+fn placed_by(w: mut World, u: Use) { if let be = board_at(w, u.level, u.pos) { notify(mut w, be) } }
+
+fn use_empty(w: mut World, u: Use) -> i32 {
+    if u.sneaking {
+        collect(mut w, u.level, u.pos, u.state, u.player)
+        return SUCCESS
+    }
+    // The client shows its screen by itself.
+    return if board_at(w, u.level, u.pos) == none { PASS } else { SUCCESS }
+}
+
+// `breakAndCollect`: takes it off in hand.
+fn collect(w: mut World, l: usize, p: Pos, s: u32, who: u64) {
+    if is_stand_in(who) { return }
+    let board = picked(mut w, l, p, s, true)
+    _ = break_block(mut w, l, p, false)
+    if state(w, l, p) == s { return }
+    if held(mut w, who).is_empty() { hold(mut w, who, MAIN_HAND, board) } else { give(mut w, who, board) }
+}
+
+fn picked(w: mut World, l: usize, p: Pos, _: u32, _with_data: bool) -> Stack {
+    let be = board_at(w, l, p)
+    return board_from(mut w, be)
+}
+
+// `applyComponentsToDropStack`.
+fn board_from(w: mut World, be: Be?) -> Stack {
+    let board = Stack.new(items.CLIPBOARD)
+    let there = be else return board
+    let kept = w.equipment.clipboards.at[w.bes[there].data].components.copy()
+    return with_patch(mut w, board, kept)
+}
+
+fn before_break(w: mut World, l: usize, p: Pos, _: u32, who: u64) {
+    let be = board_at(w, l, p) else return
+    let now = player(w, who) else return
+    // `isCreative`.
+    if now.game_mode == 1 { return }
+    let board = board_from(mut w, some(be))
+    pop(mut w, l, p, board)
+}
+
+// Its loot table is empty, so without its block entity nothing drops.
+fn drops(w: mut World, b: Broken) -> List<Stack> {
+    if b.be == none { return [] }
+    return [board_from(mut w, b.be)]
+}
+
+fn needs(w: mut World, _: u32, be: Be?) -> List<Need>? { return some([Need { stack: board_from(mut w, be), loose: [CONTENT] }]) }
+
+// The block entity
+
+fn create(w: mut World, be: Be) { w.bes[be].data = w.equipment.clipboards.add(Clipboard { components: Nbt.new(), editor: NIL }) }
+
+fn free(w: mut World, i: usize) { w.equipment.clipboards.give_back(i) }
+
+// `applyComponents`: a block keeps the components its item had, but not those that were taken off it.
+fn keep_components(w: mut World, u: Use) {
+    let be = board_at(w, u.level, u.pos) else return
+    var kept = Nbt.new()
+    for (id, t) in patch_nbt(w, u.stack).tags {
+        if not id.starts_with("!") and id != "minecraft:block_entity_data" and id != "minecraft:block_state" { kept.tags.insert(id.copy(), t.copy()) }
+    }
+    w.equipment.clipboards.at[w.bes[be].data].components = kept
+    changed(mut w, be)
+}
+
+// `updateWrittenState`.
+fn show_written(w: mut World, be: Be) {
+    let s = w.bes[be].state
+    if not is(s, blocks.CLIPBOARD) { return }
+    let written = w.equipment.clipboards.at[w.bes[be].data].components.has(CONTENT)
+    if on(s, props.WRITTEN) == written { return }
+    let (l, p) = place_of(w, be)
+    _ = set_block(mut w, l, p, with_flag(s, props.WRITTEN, written))
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let now = w.equipment.clipboards.at[w.bes[be].data].copy()
+    n.put_compound("components", now.components)
+    if not now.editor.is_nil() { n.put_uuid("LastEdit", now.editor) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    w.equipment.clipboards.at[w.bes[be].data] = Clipboard { components: n.compound("components"), editor: n.find_uuid("LastEdit") ?? NIL }
+}
+
+// The item
+
+fn use_on(w: mut World, u: Use) -> i32 {
+    if u.player == 0 { return FAIL }
+    if u.sneaking { return place_item(mut w, u) }
+    // Nothing more comes of it: it isn't placed.
+    return if open(mut w, u.player, u.hand) == SUCCESS { SUCCESS } else { FAIL }
+}
+
+// `use`: the client opens its screen by itself.
+fn open(w: mut World, p: u64, hand: i32) -> i32 {
+    if hand == OFF_HAND { return PASS }
+    cooldown(w, p, items.CLIPBOARD, 10)
+    let s = held(mut w, p, hand)
+    var n = content(w, s)
+    n.put_text("type", "editing")
+    let board = with_component(mut w, s, CONTENT, n.tag())
+    hold(mut w, p, hand, board)
+    return SUCCESS
+}
+
+// Copying and pasting
+
+// `rightClickToCopy`.
+fn copy_from(w: mut World, u: Use) -> i32 {
+    if not takes_part(w, u) { return PASS }
+    let be = be_at(w, u.level, u.pos) else return PASS
+    if w.bes[be].kind == ids.BLOCK_ENTITY_CLIPBOARD { return copy_pages(mut w, u, be) }
+    var all = Nbt.new()
+    let (valid, done) = copy_settings(mut w, be, u.face, mut all)
+    if not valid { return PASS }
+    if not done { return SUCCESS }
+    say(w, u, "create.clipboard.copied_from")
+    var n = content(w, u.stack)
+    n.put_text("type", "written")
+    n.put_compound("copied_values", all)
+    let board = with_component(mut w, u.stack, CONTENT, n.tag())
+    hold(mut w, u.player, u.hand, board)
+    return SUCCESS
+}
+
+// `leftClickToPaste`.
+fn paste_to(w: mut World, u: Use) -> bool {
+    if not takes_part(w, u) { return false }
+    let be = be_at(w, u.level, u.pos) else return false
+    if w.bes[be].kind == ids.BLOCK_ENTITY_CLIPBOARD { return copy_pages(mut w, u, be) == SUCCESS }
+    let n = content(w, u.stack).find_compound("copied_values") else return false
+    let (valid, done) = paste_settings(mut w, be, u.player, u.face, n)
+    if done { say(w, u, "create.clipboard.pasted_to") }
+    return valid
+}
+
+fn takes_part(w: World, u: Use) -> bool { return u.stack.is(items.CLIPBOARD) and not spectator(w, u.player) and not u.sneaking }
+
+fn say(w: World, u: Use, key: str) {
+    let name = translate("block.{block_name(block_of(state(w, u.level, u.pos))).replace(":", ".")}")
+    hint(w, u.player, colored(translate(String(key), [colored(name, "white")]), "green"))
+}
+
+// Whether anything on the block can be copied, and whether something was.
+fn copy_settings(w: mut World, be: Be, side: i32, all: mut Nbt) -> (bool, bool) {
+    var (valid, done) = (false, false)
+    for b in w.bes[be].behaviours.copy() {
+        let f = w.behaviours[usize(b.kind)].copies else continue
+        valid = true
+        if f(mut w, be, b.at, mut all, side) { done = true }
+    }
+    if let f = w.kinds[usize(w.bes[be].kind)].copies {
+        valid = true
+        if f(mut w, be, mut all, side) { done = true }
+    }
+    return (valid, done)
+}
+
+fn paste_settings(w: mut World, be: Be, who: u64, side: i32, all: Nbt) -> (bool, bool) {
+    var (valid, done) = (false, false)
+    for b in w.bes[be].behaviours.copy() {
+        let f = w.behaviours[usize(b.kind)].pastes else continue
+        valid = true
+        if f(mut w, be, b.at, all, who, side) { done = true }
+    }
+    if let f = w.kinds[usize(w.bes[be].kind)].pastes {
+        valid = true
+        if f(mut w, be, all, who, side) { done = true }
+    }
+    return (valid, done)
+}
+
+// Takes over the lines of a clipboard on a wall that the one in hand doesn't have.
+fn copy_pages(w: mut World, u: Use, be: Be) -> i32 {
+    let from = pages_of(w.equipment.clipboards.at[w.bes[be].data].components.compound(CONTENT))
+    var to = pages_of(content(w, u.stack))
+    var added: List<Tag> = []
+    for page in from {
+        for one in page {
+            let text = text_of(one)
+            if to.any(|there| there.any(|old| text_of(old) == text)) { continue }
+            let n = Nbt.of(one.copy())
+            added.push(new_entry(n.bool("checked"), n.get("text") ?? Tag.String(String())))
+        }
+    }
+    for one in added { write_entry(mut to, one.copy()) }
+    let board = with_pages(mut w, u.stack, to, if added.is_empty() { "" } else { "written" })
+    hold(mut w, u.player, u.hand, board)
+    say(w, u, "create.clipboard.copied_from_clipboard")
+    return SUCCESS
+}
+
+// What a screen sends
+
+// `ClipboardContent.STREAM_CODEC`.
+fn read_content(w: mut World, r: mut Reader) -> Nbt {
+    var n = Nbt.new()
+    let kind = r.varint()
+    if kind < 0 or kind > 2 { r.short = true } else { n.put_text("type", String(TYPES[usize.wrap(kind)])) }
+    var pages: List<Tag> = []
+    for _ in 0..r.varint() {
+        var page: List<Tag> = []
+        for _ in 0..r.varint() {
+            let checked = r.bool()
+            let text = r.tag() ?? Tag.Int(0)
+            let icon = unstream(mut w, mut r)
+            let amount = r.i32()
+            if r.short { return n }
+            page.push(if icon.is_empty() { new_entry(checked, text) } else { made(checked, text, save_tag(w, icon), amount) })
+        }
+        if r.short { return n }
+        pages.push(Tag.List(page))
+    }
+    n.put_list("pages", pages)
+    n.put_bool("read_only", r.bool())
+    n.put_i32("previously_opened_page", r.varint())
+    if r.bool() { n.put_compound("copied_values", r.nbt()) }
+    return n
+}
+
+// `clipboardProcessor`: nothing at all where a line does something as it's clicked.
+fn harmless(n: Nbt) -> bool {
+    return not pages_of(n).any(|page| page.any(|one| clicks(Nbt.of(one.copy()).get("text") ?? Tag.Int(0))))
+}
+
+// `onClipboardEdit`.
+fn edited(w: mut World, who: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let slot = r.varint()
+    let sent = if r.bool() { some(read_content(mut w, mut r)) } else { none }
+    let at = if r.bool() { some(r.pos()) } else { none }
+    if r.short { return }
+    let kept = if let n = sent { if harmless(n) { some(n.copy()) } else { none } } else { none }
+    if let p = at {
+        let now = player(w, who) else return
+        let l = level_of(mut w, now.world)
+        if not loaded(w, l, p) or not reaches(w, who, p, 20.0) { return }
+        let be = board_at(w, l, p) else return
+        let i = w.bes[be].data
+        if let n = kept { w.equipment.clipboards.at[i].components.put_compound(CONTENT, n.copy()) } else { w.equipment.clipboards.at[i].components.remove(CONTENT) }
+        w.equipment.clipboards.at[i].editor = uuid(w, who)
+        notify(mut w, be)
+        show_written(mut w, be)
+        return
+    }
+    if slot < 0 or slot > 40 { return }
+    let s = stack_in(mut w, who, u32.wrap(slot))
+    if not s.is(items.CLIPBOARD) { return }
+    let board = if let n = kept { with_component(mut w, s, CONTENT, n.copy().tag()) } else { without_component(mut w, s, CONTENT) }
+    set_stack_in(mut w, who, u32.wrap(slot), board)
+}

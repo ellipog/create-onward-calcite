@@ -4,6 +4,7 @@ module equipment.area
 import core.world.{World}
 import equipment.backtank
 import equipment.bells
+import equipment.clipboard
 import equipment.extendo_grip
 import equipment.potato
 import equipment.potato_cannon
@@ -19,6 +20,7 @@ pub fn register(w: mut World) {
     wrench.register(mut w)
     // `ServerClicks.leftClickBlock`: this, the clipboard, then the sword.
     worldshaper.register(mut w)
+    clipboard.register(mut w)
     bells.register(mut w)
     backtank.register(mut w)
     worn.register(mut w)

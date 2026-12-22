@@ -1,0 +1,89 @@
+# Writing on a clipboard, hanging it up, copying its lines and what's set on blocks.
+forceload add -16 -16 16 16
+tick 20
+fill -4 79 -4 8 79 8 minecraft:stone
+join Ada
+gamemode survival Ada
+tp Ada 2 80 3
+tick 5
+item replace entity Ada hotbar.0 with create:clipboard
+slot 0
+use-item 0 0
+tick 1
+data get entity Ada SelectedItem.components
+expect type: "editing"
+payload create:clipboard_edit 00010101020008000548656c6c6f000000000001080005576f726c64000000000000000000
+tick 1
+data get entity Ada SelectedItem.components
+expect type: "written"
+expect text: "Hello"
+expect text: "World"
+expect checked: 1b
+# Clicking a block without sneaking opens it in place of hanging it up.
+tick 10
+use 1 79 0 up
+tick 1
+execute if block 1 80 0 minecraft:air
+expect Test passed
+tick 10
+sneak on
+use 1 79 0 up
+sneak off
+tick 2
+execute if block 1 80 0 create:clipboard[face=floor,written=true]
+expect Test passed
+data get block 1 80 0
+expect text: "Hello"
+data get entity Ada SelectedItem
+expect Found no elements
+# Lines another one has already aren't copied again.
+item replace entity Ada hotbar.0 with create:clipboard[create:clipboard_content={type:"written",pages:[[{checked:0b,text:"World",icon:{},item_amount:0}]],read_only:0b,previously_opened_page:0}]
+tick 10
+use 1 80 0 up
+tick 1
+data get entity Ada SelectedItem.components."create:clipboard_content".pages
+expect [[{icon: {}, checked: 0b, item_amount: 0, text: "World"}, {icon: {}, checked: 0b, item_amount: 0, text: "Hello"}]]
+# A line that runs a command empties what was sent; on the block, it's no longer written.
+payload create:clipboard_edit 0001010101000a0800047465787400017a0a000b636c69636b5f6576656e74080006616374696f6e000b72756e5f636f6d6d616e6400000000000000000000010000004000000050
+tick 2
+data get block 1 80 0
+expect LastEdit
+expect-not pages
+execute if block 1 80 0 create:clipboard[written=false]
+expect Test passed
+# Hitting it takes it off.
+item replace entity Ada hotbar.0 with minecraft:air
+hit 1 80 0 up
+tick 2
+execute if block 1 80 0 minecraft:air
+expect Test passed
+data get entity Ada SelectedItem
+expect create:clipboard
+# Speed of a motor goes from one to another.
+setblock 4 80 0 create:creative_motor[facing=east]{ScrollValue:48}
+setblock 4 80 4 create:creative_motor[facing=east]
+tick 3
+item replace entity Ada hotbar.0 with create:clipboard
+tick 10
+use 4 80 0 up
+tick 1
+data get entity Ada SelectedItem.components
+expect copied_values: {
+expect Value: 48
+expect type: "written"
+hit 4 80 4 up
+tick 2
+data get block 4 80 4
+expect ScrollValue: 48
+# Without what it hangs on, it falls with all that's in it.
+kill @e[type=item]
+setblock -2 80 2 minecraft:stone
+setblock -2 80 3 create:clipboard[facing=south,face=wall]{components:{"create:clipboard_content":{type:"written",pages:[[{checked:0b,text:"Wall",icon:{},item_amount:0}]],read_only:0b,previously_opened_page:0}}}
+tick 3
+execute if block -2 80 3 create:clipboard[written=true]
+expect Test passed
+setblock -2 80 2 minecraft:air
+tick 3
+data get entity @e[type=item,limit=1] Item
+expect create:clipboard
+expect text: "Wall"
