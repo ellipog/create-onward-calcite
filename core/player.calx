@@ -99,6 +99,12 @@ pub fn creative(w: World, p: u64) -> bool { return flag(w, p, INSTABUILD) }
 
 pub fn may_build(w: World, p: u64) -> bool { return flag(w, p, MAY_BUILD) }
 
+/// `Level.mayInteract`: outside the spawn's protection, or they're an operator, and within the world border.
+pub fn may_change(w: World, p: u64, at: Pos) -> bool {
+    if is_stand_in(p) { return true }
+    return if let ok(may) = w.ctx.live_may_build(Player { raw: p }, at.x, at.y, at.z) { may != 0 } else { false }
+}
+
 pub fn spectator(w: World, p: u64) -> bool { return if let now = player(w, p) { now.game_mode == 3 } else { false } }
 
 /// Their entity's handle, 0 for a stand-in.
