@@ -199,10 +199,6 @@ fn left(w: mut World, p: u64) {
     w.schematics.later.retain(|one| one.player != p)
 }
 
-/// Looks at a player's folder anew, for what someone else changed in it.
-pub fn look_again(w: mut World, owner: String) {
-    if let there = disk_name(owner) { ask(mut w, there) }
-}
 
 // Payloads
 

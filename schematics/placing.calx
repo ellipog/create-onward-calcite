@@ -2,6 +2,7 @@
 /// put down in the world.
 module schematics.placing
 
+import contraptions.glue.{add_glue}
 import core.entity.{keep, spawn}
 import core.effects.{drops}
 import core.level.{UPDATE_CLIENTS, be_at, load_into, restore, saved, schedule, set_block, signal_from, state, update_one, write, write_safe}
@@ -16,6 +17,7 @@ import core.world.{Use, World}
 import core.entity.{scatter_all}
 import fluids.liquids.{evaporates, hiss}
 import gen.blocks
+import gen.entity_types
 import gen.props
 import gen.vanilla_blocks
 import schematics.safe.{safe_data}
@@ -131,9 +133,13 @@ fn set_placed(w: mut World, l: usize, p: Pos, s: u32, stack: Stack) {
 }
 
 /// `addFreshEntity` of one that's saved like this.
-pub fn place_entity(w: World, l: usize, n: Nbt) {
+pub fn place_entity(w: mut World, l: usize, n: Nbt) {
     let kind = type_of(w, n) else return
     let at = n.find_vec("Pos") else return
+    if kind == entity_types.SUPER_GLUE {
+        if let box = n.find_box("Box") { _ = add_glue(mut w, l, box.moved(at)) }
+        return
+    }
     var turn = [0.0f32, 0.0]
     if let List(both) = n.get("Rotation") ?? Tag.Int(0) {
         for i in 0..both.len().min(2) { turn[i] = f32.nearest(both[i].as_float() ?? 0.0) }

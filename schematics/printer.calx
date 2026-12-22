@@ -49,8 +49,32 @@ pub fn reset(w: mut World, i: usize) {
     w.schematics.printers.at[i] = Printer.new()
 }
 
-const TURNS: [str; 4] = ["none", "clockwise_90", "180", "counterclockwise_90"]
-const MIRRORS: [str; 3] = ["none", "left_right", "front_back"]
+/// `Rotation` and `Mirror` as an item has them.
+pub const TURNS: [str; 4] = ["none", "clockwise_90", "180", "counterclockwise_90"]
+pub const MIRRORS: [str; 3] = ["none", "left_right", "front_back"]
+const STAGES: [str; 3] = ["blocks", "deferred_blocks", "entities"]
+
+/// `write`, of a cannon.
+pub fn write_printer(w: World, i: usize) -> Nbt {
+    let p = w.schematics.printers.at[i].copy()
+    var n = Nbt.new()
+    if let at = p.current { n.put_pos("CurrentPos", at) }
+    if let at = p.anchor { n.put_pos("Anchor", at) }
+    n.put_i32("EntityProgress", p.entity)
+    n.put_text("PrintStage", String(STAGES[usize(p.stage)]))
+    n.put_positions("DeferredBlocks", p.deferred)
+    return n
+}
+
+/// `read`: how far it was, which it forgets once it has the schematic again.
+pub fn read_printer(w: mut World, i: usize, n: Nbt) {
+    reset(mut w, i)
+    let stage = n.text("PrintStage")
+    w.schematics.printers.at[i].current = n.find_pos("CurrentPos")
+    w.schematics.printers.at[i].entity = n.i32("EntityProgress")
+    w.schematics.printers.at[i].stage = if stage == "entities" { STAGE_ENTITIES } else if stage == "deferred_blocks" { STAGE_DEFERRED } else { STAGE_BLOCKS }
+    w.schematics.printers.at[i].deferred = n.positions("DeferredBlocks")
+}
 
 fn place_of_name(names: List<str>, name: String?) -> i32 {
     let given = name else return 0
@@ -99,7 +123,7 @@ pub fn is_empty(w: World, i: usize) -> bool {
 
 /// `getCurrentTarget`.
 pub fn target(w: World, i: usize) -> Pos? {
-    if not w.schematics.printers.at[i].loaded or w.schematics.printers.at[i].errored { return none }
+    if not w.schematics.printers.at[i].loaded { return none }
     let anchor = w.schematics.printers.at[i].anchor else return none
     let current = w.schematics.printers.at[i].current else return none
     return some(anchor.plus(current))
@@ -216,6 +240,12 @@ pub fn mark_entities(w: mut World, i: usize, list: mut Checklist) {
         if needs.is_empty() { return }
         require(mut list, needs)
     }
+}
+
+/// Whether a place in the world is within its bounds.
+pub fn holds(w: World, i: usize, at: Pos) -> bool {
+    let anchor = w.schematics.printers.at[i].anchor else return false
+    return inside(w.schematics.printers.at[i], at.minus(anchor))
 }
 
 fn inside(p: Printer, at: Pos) -> bool { return at.x >= p.min.x and at.x <= p.max.x and at.y >= p.min.y and at.y <= p.max.y and at.z >= p.min.z and at.z <= p.max.z }

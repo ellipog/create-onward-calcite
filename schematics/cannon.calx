@@ -1,0 +1,613 @@
+/// The schematicannon: it shoots what a schematic is made of to where it goes, with items from the
+/// containers beside it, and writes down what it needs.
+module schematics.cannon
+
+import core.bytes.{Reader}
+import core.effects.{sound_at, survives_blast}
+import core.inventory.{container_at, extract_all, extract_slot, is_nothing, load_slots, mark, new_inv, save_slots, set, stacks}
+import core.level.{alive, be_of, block as block_at, changed, free_loose, loaded, send}
+import core.menu.{MENU_SCHEMATICANNON, menu_of_kind, move_to, open_block_menu, set_slot, slot_stack}
+import core.nbt.{Nbt}
+import core.pos.{Pos}
+import core.sounds.{SCHEMATICANNON_FINISH}
+import core.stack.{component, damaged, item_of_block, load as load_stack, max_count, max_damage, save_tag, with_component}
+import core.state.{block_of, conductor, get as part_of, has, is_air, kind_of}
+import core.types.{Be, EMPTY, Stack}
+import core.world.{BlockClass, Broken, Inv, InvKind, ItemClass, KindClass, MenuKind, Need, Pick, SUCCESS, Use, World}
+import data.schematics.{Cannon, Checklist, PAUSED, RUNNING, STOPPED}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+import processing.common.{drop_all, owner}
+import schematics.checklist.{collect, written_book, written_clipboard}
+import schematics.launched.{launch_belt, launch_block, launch_entity, read_flying, tick_flying, write_flying}
+import schematics.placing.{safe_part, zero_age}
+import schematics.printer.{Placing, advance, at_entities, current_entity, current_needs, free_printer, is_empty, is_loaded, load, mark_blocks, mark_entities, new_printer, planned, planned_entity, read_printer, reset, should_place_current, target, wake_water, write_printer}
+import schematics.requirement.{fits, needs_of}
+
+const INV: u32 = 430
+const OPTIONS: str = "create:schematicannon_options"
+const NEIGHBOUR_CHECKING: i32 = 100
+const MAX_ANCHOR_DISTANCE: f64 = 256.0
+/// `replaceMode`s.
+const REPLACE_SOLID: i32 = 1
+const REPLACE_ANY: i32 = 2
+const REPLACE_EMPTY: i32 = 3
+const STATES: [str; 3] = ["stopped", "paused", "running"]
+
+const BLUEPRINT: usize = 0
+const BLUEPRINT_OUT: usize = 1
+const BOOK: usize = 2
+const BOOK_OUT: usize = 3
+const FUEL: usize = 4
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.SCHEMATICANNON)] = BlockClass {
+        placed_by: some(placed_by),
+        use_empty: some(use_empty),
+        neighbor: some(neighbor),
+        drops: some(drops),
+        picked: some(picked),
+    }
+    w.items[usize(items.SCHEMATICANNON)] = ItemClass { placed: some(options_from_item) }
+    w.kinds[usize(ids.BLOCK_ENTITY_SCHEMATICANNON)] = KindClass {
+        known: true, create: some(create), free: some(free), tick: some(tick), lazy_tick: some(find_sides), destroyed: some(destroyed), write: some(write), read: some(read),
+    }
+    w.inv_kinds[usize(INV)] = InvKind { may_put: some(may_put), changed: some(touched) }
+    w.menu_kinds[usize(MENU_SCHEMATICANNON)] = MenuKind { quick: some(quick) }
+    w.packets.insert("create:configure_schematicannon", configure)
+}
+
+// The block
+
+fn placed_by(w: mut World, u: Use) {
+    if u.player == 0 { return }
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_SCHEMATICANNON) else return
+    let yaw = u.yaw + if u.sneaking { 180.0 } else { 0.0 }
+    let sixteenth = -i32.saturate((yaw * 16.0 / 360.0 + 0.5).floor()) & 15
+    w.schematics.cannons.at[w.bes[be].data].yaw = f32.nearest(sixteenth) * 360.0 / 16.0
+    send(mut w, be)
+}
+
+fn use_empty(w: mut World, u: Use) -> i32 {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_SCHEMATICANNON) else return SUCCESS
+    let inv = w.schematics.cannons.at[w.bes[be].data].inv
+    open_block_menu(mut w, u.player, be, MENU_SCHEMATICANNON, inv, "create.gui.schematicannon.title")
+    return SUCCESS
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _block: u32, _from: Pos) {
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_SCHEMATICANNON) { w.schematics.cannons.at[w.bes[be].data].check_in = 0 }
+}
+
+fn with_options(w: mut World, be: Be?) -> Stack {
+    let plain = Stack.new(item_of_block(blocks.SCHEMATICANNON))
+    let there = be else return plain
+    let options = options_of(w.schematics.cannons.at[w.bes[there].data])
+    return with_component(mut w, plain, OPTIONS, options.tag())
+}
+
+fn drops(w: mut World, b: Broken) -> List<Stack> { return if survives_blast(mut w, b.blast) { [with_options(mut w, b.be)] } else { [] } }
+
+fn picked(w: mut World, l: usize, p: Pos, _s: u32, with_data: bool) -> Stack {
+    let be = if with_data { be_of(w, l, p, ids.BLOCK_ENTITY_SCHEMATICANNON) } else { none }
+    return with_options(mut w, be)
+}
+
+// `applyImplicitComponents`.
+fn options_from_item(w: mut World, u: Use) {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_SCHEMATICANNON) else return
+    let i = w.bes[be].data
+    if let t = component(w, u.stack, OPTIONS) {
+        set_options(mut w.schematics.cannons.at[i], Nbt.of(t))
+    } else {
+        w.schematics.cannons.at[i].replace = REPLACE_ANY
+        w.schematics.cannons.at[i].skip_missing = true
+        w.schematics.cannons.at[i].replace_entities = false
+    }
+    changed(mut w, be)
+}
+
+fn options_of(c: Cannon) -> Nbt {
+    var n = Nbt.new()
+    n.put_i32("replace_mode", c.replace)
+    n.put_bool("skip_missing", c.skip_missing)
+    n.put_bool("replace_block_entities", c.replace_entities)
+    return n
+}
+
+fn set_options(c: mut Cannon, n: Nbt) {
+    c.replace = n.i32("replace_mode")
+    c.skip_missing = n.bool("skip_missing")
+    c.replace_entities = n.bool("replace_block_entities")
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let inv = new_inv(mut w, 5, INV, some(be))
+    let i = new_printer(mut w)
+    w.bes[be].data = w.schematics.cannons.add(Cannon { inv: inv, printer: i, sides: [], flying: [], checklist: Checklist.new(), status: "idle" })
+    w.bes[be].lazy_rate = 30
+    w.bes[be].lazy_count = 30
+}
+
+fn free(w: mut World, i: usize) {
+    let (inv, p) = (w.schematics.cannons.at[i].inv, w.schematics.cannons.at[i].printer)
+    w.invs.give_back(inv)
+    free_printer(mut w, p)
+    w.schematics.cannons.give_back(i)
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let inv = w.schematics.cannons.at[w.bes[be].data].inv
+    drop_all(mut w, be, inv)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let i = w.bes[be].data
+    let c = w.schematics.cannons.at[i].copy()
+    if not client {
+        n.put("Inventory", save_slots(w, c.inv))
+        if c.state == RUNNING { n.put_bool("Running", true) }
+    }
+    n.put_f32("Progress", c.progress)
+    n.put_f32("PaperProgress", c.book)
+    n.put_i32("RemainingFuel", c.fuel)
+    n.put_text("Status", c.status.copy())
+    n.put_text("State", String(STATES[usize(c.state)]))
+    n.put_i32("AmountPlaced", c.placed)
+    n.put_i32("AmountToPlace", c.to_place)
+    if let s = c.missing { n.put("MissingItem", save_tag(w, s)) }
+    n.put_compound("Options", options_of(c))
+    n.put_compound("Printer", write_printer(w, c.printer))
+    n.put_compounds("FlyingBlocks", c.flying.map(|b| write_flying(w, b)))
+    n.put_f32("DefaultYaw", c.yaw)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, client: bool) {
+    let i = w.bes[be].data
+    let (inv, p) = (w.schematics.cannons.at[i].inv, w.schematics.cannons.at[i].printer)
+    if not client { load_slots(mut w, inv, n.get("Inventory")) }
+    let missing: Stack? = if let t = n.get("MissingItem") { some(load_stack(mut w, Nbt.of(t))) } else { none }
+    let flying = read_flying(mut w, n.compounds("FlyingBlocks"))
+    read_printer(mut w, p, n.compound("Printer"))
+    let named = n.text("State")
+    let c = Cannon {
+        inv: inv,
+        printer: p,
+        sides: w.schematics.cannons.at[i].sides.copy(),
+        flying: flying,
+        checklist: w.schematics.cannons.at[i].checklist.copy(),
+        status: n.text("Status"),
+        progress: n.f32("Progress"),
+        book: n.f32("PaperProgress"),
+        fuel: n.i32("RemainingFuel"),
+        state: if named == "running" { RUNNING } else if named == "paused" { PAUSED } else { STOPPED },
+        placed: n.i32("AmountPlaced"),
+        to_place: n.i32("AmountToPlace"),
+        missing: missing,
+        yaw: n.f32("DefaultYaw"),
+    }
+    w.schematics.cannons.at[i] = c
+    if let options = n.find_compound("Options") { set_options(mut w.schematics.cannons.at[i], options) }
+}
+
+fn may_put(w: mut World, _inv: Inv, slot: usize, s: Stack) -> bool {
+    w.same()
+    return match slot {
+        BLUEPRINT => s.is(items.SCHEMATIC),
+        BOOK => s.is(items.CLIPBOARD) or s.is(vanilla_items.BOOK) or s.is(vanilla_items.WRITTEN_BOOK),
+        FUEL => s.is(vanilla_items.GUNPOWDER),
+        _ => false,
+    }
+}
+
+fn touched(w: mut World, inv: Inv) { if let be = owner(w, inv) { changed(mut w, be) } }
+
+/// `findInventories`.
+fn find_sides(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    w.schematics.cannons.at[i].creative = false
+    w.schematics.cannons.at[i].sides.clear()
+    for d in 0..6 {
+        let there = p.to(d)
+        if not loaded(w, l, there) { continue }
+        if block_at(w, l, there) == blocks.CREATIVE_CRATE { w.schematics.cannons.at[i].creative = true }
+        if not is_nothing(container_at(mut w, l, there, d)) { w.schematics.cannons.at[i].sides.push(d) }
+    }
+}
+
+// `attachedInventories`: each once, though it's at more than one side.
+fn stores(w: mut World, be: Be) -> List<Inv> {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    var out: List<Inv> = []
+    for d in w.schematics.cannons.at[w.bes[be].data].sides.copy() {
+        let inv = container_at(mut w, l, p.to(d), d)
+        if not is_nothing(inv) and not out.contains(inv) { out.push(inv) }
+    }
+    return out
+}
+
+// Printing
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.schematics.cannons.at[i].state != STOPPED {
+        w.schematics.cannons.at[i].check_in -= 1
+        if w.schematics.cannons.at[i].check_in < 0 {
+            w.schematics.cannons.at[i].check_in = NEIGHBOUR_CHECKING
+            find_sides(mut w, be)
+        }
+    }
+    tick_flying(mut w, be)
+    if not alive(w, be) { return }
+    tick_paper(mut w, be)
+    refill(mut w, be)
+    var left = 1000
+    w.schematics.cannons.at[i].skipped = true
+    while w.schematics.cannons.at[i].skipped and left > 0 {
+        left -= 1
+        step(mut w, be)
+    }
+    let (placed, all) = (w.schematics.cannons.at[i].placed, w.schematics.cannons.at[i].to_place)
+    w.schematics.cannons.at[i].progress = if all > 0 { f32.nearest(placed) / f32.nearest(all) } else { 0.0 }
+    w.bes[be].changed = true
+    if w.schematics.cannons.at[i].sends {
+        w.schematics.cannons.at[i].sends = false
+        send(mut w, be)
+    }
+}
+
+fn say(c: mut Cannon, state: u8, status: str) {
+    c.state = state
+    c.status = String(status)
+    c.sends = true
+}
+
+/// `tickPrinter`.
+fn step(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let l = w.bes[be].level
+    let (inv, p) = (w.schematics.cannons.at[i].inv, w.schematics.cannons.at[i].printer)
+    let blueprint = w.invs.at[inv].slots[BLUEPRINT]
+    w.schematics.cannons.at[i].skipped = false
+    if blueprint.is_empty() and w.schematics.cannons.at[i].status != "idle" and w.invs.at[inv].slots[BLUEPRINT_OUT].is_empty() {
+        say(mut w.schematics.cannons.at[i], STOPPED, "idle")
+        return
+    }
+    if w.schematics.cannons.at[i].state == STOPPED {
+        if is_loaded(w, p) { reset_printer(mut w, i) }
+        return
+    }
+    if w.schematics.cannons.at[i].state == PAUSED and not w.schematics.cannons.at[i].not_loaded and w.schematics.cannons.at[i].missing == none and w.schematics.cannons.at[i].fuel > 0 { return }
+    if not is_loaded(w, p) {
+        begin(mut w, be, blueprint)
+        return
+    }
+    if w.schematics.cannons.at[i].cooldown > 0 {
+        w.schematics.cannons.at[i].cooldown -= 1
+        return
+    }
+    if w.schematics.cannons.at[i].fuel <= 0 and not w.schematics.cannons.at[i].creative {
+        refill(mut w, be)
+        if w.schematics.cannons.at[i].fuel <= 0 {
+            say(mut w.schematics.cannons.at[i], PAUSED, "noGunpowder")
+            return
+        }
+    }
+    if w.schematics.cannons.at[i].creative {
+        w.schematics.cannons.at[i].fuel = 0
+        if w.schematics.cannons.at[i].missing != none { found_missing(mut w.schematics.cannons.at[i]) }
+    }
+    if w.schematics.cannons.at[i].missing == none and not w.schematics.cannons.at[i].not_loaded {
+        if not advance(mut w, p) {
+            finish(mut w, be)
+            return
+        }
+        w.schematics.cannons.at[i].sends = true
+    }
+    let at = target(w, p) else return
+    if not loaded(w, l, at) {
+        w.schematics.cannons.at[i].not_loaded = true
+        w.schematics.cannons.at[i].status = "targetNotLoaded"
+        w.schematics.cannons.at[i].state = PAUSED
+        return
+    }
+    if w.schematics.cannons.at[i].not_loaded {
+        w.schematics.cannons.at[i].not_loaded = false
+        w.schematics.cannons.at[i].state = RUNNING
+    }
+    let asked = current_needs(mut w, p)
+    if asked == none or not should_place_current(mut w, p, l, some(be), some(wanted)) {
+        w.schematics.cannons.at[i].sends = w.schematics.cannons.at[i].status != "searching"
+        w.schematics.cannons.at[i].status = "searching"
+        w.schematics.cannons.at[i].skipped = true
+        return
+    }
+    let needs = asked ?? List<Need>()
+    for need in needs {
+        if grab(mut w, be, need, true) { continue }
+        if w.schematics.cannons.at[i].skip_missing {
+            w.schematics.cannons.at[i].status = "skipping"
+            w.schematics.cannons.at[i].skipped = true
+            if w.schematics.cannons.at[i].missing != none { found_missing(mut w.schematics.cannons.at[i]) }
+            return
+        }
+        w.schematics.cannons.at[i].missing = some(need.stack)
+        w.schematics.cannons.at[i].state = PAUSED
+        w.schematics.cannons.at[i].status = "missingBlock"
+        return
+    }
+    for need in needs { _ = grab(mut w, be, need, false) }
+    w.schematics.cannons.at[i].state = RUNNING
+    let icon = if needs.is_empty() { EMPTY } else { needs[0].stack }
+    if at_entities(w, p) {
+        w.schematics.cannons.at[i].status = "placing"
+        let n = current_entity(w, p)
+        launch_entity(mut w, be, at, icon, n)
+    } else {
+        let plan = planned(w, p, at)
+        let s = zero_age(mut w, plan)
+        w.schematics.cannons.at[i].status = if block_of(s) != vanilla_blocks.AIR { "placing" } else { "clearing" }
+        launch(mut w, be, at, icon, s)
+    }
+    w.schematics.cannons.at[i].cooldown = w.config.schematicannon_delay
+    w.schematics.cannons.at[i].fuel -= 1
+    w.schematics.cannons.at[i].sends = true
+    w.schematics.cannons.at[i].missing = none
+}
+
+fn found_missing(c: mut Cannon) {
+    c.missing = none
+    c.state = RUNNING
+}
+
+/// `initializePrinter`.
+fn begin(w: mut World, be: Be, blueprint: Stack) {
+    let i = w.bes[be].data
+    let (inv, p) = (w.schematics.cannons.at[i].inv, w.schematics.cannons.at[i].printer)
+    if component(w, blueprint, "create:schematic_anchor") == none {
+        say(mut w.schematics.cannons.at[i], STOPPED, "schematicInvalid")
+        return
+    }
+    let deployed = if let t = component(w, blueprint, "create:schematic_deployed") { t.as_int() == some(1) } else { false }
+    if not deployed {
+        say(mut w.schematics.cannons.at[i], STOPPED, "schematicNotPlaced")
+        return
+    }
+    if not load(mut w, p, blueprint, true) or not is_loaded(w, p) { return }
+    if is_empty(w, p) {
+        w.invs.at[inv].slots[BLUEPRINT] = EMPTY
+        w.invs.at[inv].slots[BLUEPRINT_OUT] = Stack.new(items.EMPTY_SCHEMATIC)
+        reset(mut w, p)
+        say(mut w.schematics.cannons.at[i], STOPPED, "schematicExpired")
+        return
+    }
+    if not (w.schematics.printers.at[p].anchor ?? Pos.zero()).closer_than(w.bes[be].pos, MAX_ANCHOR_DISTANCE) {
+        reset(mut w, p)
+        say(mut w.schematics.cannons.at[i], STOPPED, "targetOutsideRange")
+        return
+    }
+    say(mut w.schematics.cannons.at[i], PAUSED, "ready")
+    update_checklist(mut w, be)
+    w.schematics.cannons.at[i].to_place += w.schematics.cannons.at[i].placed
+}
+
+/// `finishedPrinting`.
+fn finish(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (l, at) = (w.bes[be].level, w.bes[be].pos)
+    let (inv, p) = (w.schematics.cannons.at[i].inv, w.schematics.cannons.at[i].printer)
+    if w.schematics.cannons.at[i].replace == REPLACE_EMPTY { wake_water(mut w, p, l) }
+    w.invs.at[inv].slots[BLUEPRINT] = EMPTY
+    let there = w.invs.at[inv].slots[BLUEPRINT_OUT]
+    w.invs.at[inv].slots[BLUEPRINT_OUT] = Stack.new(items.EMPTY_SCHEMATIC, 1 + if there.is_empty() { 0 } else { there.count })
+    say(mut w.schematics.cannons.at[i], STOPPED, "finished")
+    reset_printer(mut w, i)
+    sound_at(w, l, at, SCHEMATICANNON_FINISH)
+}
+
+fn reset_printer(w: mut World, i: usize) {
+    let p = w.schematics.cannons.at[i].printer
+    reset(mut w, p)
+    w.schematics.cannons.at[i].missing = none
+    w.schematics.cannons.at[i].sends = true
+    w.schematics.cannons.at[i].progress = 0.0
+    w.schematics.cannons.at[i].placed = 0
+    w.schematics.cannons.at[i].to_place = 0
+}
+
+/// `grabItemsFromAttachedInventories`: takes what's needed, or only tells whether it's there.
+fn grab(w: mut World, be: Be, need: Need, simulate: bool) -> bool {
+    if w.schematics.cannons.at[w.bes[be].data].creative { return true }
+    let all = stores(mut w, be)
+    if need.damages {
+        for inv in all {
+            for (slot, s) in stacks(mut w, inv).enumerate() {
+                if s.is_empty() or not fits(mut w, need, s) or max_damage(mut w, s) <= 0 { continue }
+                if not simulate {
+                    let worn = damaged(mut w, s, 1)
+                    set(mut w, inv, slot, worn)
+                    mark(mut w, inv)
+                }
+                return true
+            }
+        }
+        return false
+    }
+    var left = need.stack.count
+    for inv in all {
+        if left == 0 { break }
+        for (slot, s) in stacks(mut w, inv).enumerate() {
+            if left == 0 { break }
+            if s.is_empty() or not fits(mut w, need, s) { continue }
+            left -= if simulate { s.count.min(left) } else { extract_slot(mut w, inv, slot, left, false).count }
+        }
+    }
+    return left == 0
+}
+
+/// `shouldPlace`.
+fn wanted(w: mut World, be: Be, at: Placing) -> bool {
+    let i = w.bes[be].data
+    if at.pos.closer_than(w.bes[be].pos, 2.0) { return false }
+    if not w.schematics.cannons.at[i].replace_entities and (kind_of(block_of(at.there)) != none or (if let o = at.other { kind_of(block_of(o)) != none } else { false })) { return false }
+    if ignored(mut w, at) { return false }
+    let mode = w.schematics.cannons.at[i].replace
+    if mode == REPLACE_EMPTY { return true }
+    if is_air(at.state) { return false }
+    if mode == REPLACE_ANY { return true }
+    let soft = not conductor(at.there) and (if let o = at.other { not conductor(o) } else { true })
+    return (mode == REPLACE_SOLID and at.whole) or soft
+}
+
+// `shouldIgnoreBlockState`: what comes with another block by itself.
+fn ignored(w: mut World, at: Placing) -> bool {
+    let (s, b) = (at.state, block_of(at.state))
+    if b == vanilla_blocks.STRUCTURE_VOID { return true }
+    let needs = needs_of(mut w, s, at.be, at.data) else return false
+    if needs.is_empty() { return false }
+    if has(s, props.HALF) and part_of(s, props.HALF) == props.HALF_UPPER { return true }
+    if b == blocks.BELT { return part_of(s, props.PART) == props.PART_MIDDLE }
+    if has(s, props.PART) and part_of(s, props.PART) == props.PART_HEAD { return true }
+    return b == vanilla_blocks.PISTON_HEAD
+}
+
+/// `launchBlockOrBelt`.
+fn launch(w: mut World, be: Be, at: Pos, icon: Stack, s: u32) {
+    let p = w.schematics.cannons.at[w.bes[be].data].printer
+    if block_of(s) == blocks.BELT {
+        launch_belt(mut w, be, p, at, icon, s)
+        return
+    }
+    let (planned_be, data) = planned_entity(mut w, p, at)
+    let kept = safe_part(mut w, s, planned_be, data)
+    if let there = planned_be { free_loose(mut w, there) }
+    launch_block(mut w, be, at, icon, s, kept)
+}
+
+// Fuel, books and the checklist
+
+fn refill(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.schematics.cannons.at[i].creative { return }
+    let shots = w.config.schematicannon_shots_per_gunpowder
+    if w.schematics.cannons.at[i].fuel > shots {
+        w.schematics.cannons.at[i].fuel = shots
+        w.schematics.cannons.at[i].sends = true
+        return
+    }
+    if w.schematics.cannons.at[i].fuel > 0 { return }
+    let inv = w.schematics.cannons.at[i].inv
+    let powder = w.invs.at[inv].slots[FUEL]
+    if not powder.is_empty() {
+        w.invs.at[inv].slots[FUEL] = powder.less(1)
+    } else {
+        var found = false
+        for store in stores(mut w, be) {
+            if extract_all(mut w, store, 1, Pick.Item(vanilla_items.GUNPOWDER)) == 0 { continue }
+            found = true
+            break
+        }
+        if not found { return }
+    }
+    w.schematics.cannons.at[i].fuel += shots
+    if w.schematics.cannons.at[i].status == "noGunpowder" {
+        if w.schematics.cannons.at[i].placed > 0 { w.schematics.cannons.at[i].state = RUNNING }
+        w.schematics.cannons.at[i].status = "ready"
+    }
+    w.schematics.cannons.at[i].sends = true
+}
+
+/// `tickPaperPrinter`.
+fn tick_paper(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (inv, p) = (w.schematics.cannons.at[i].inv, w.schematics.cannons.at[i].printer)
+    let (blueprint, paper, output) = (w.invs.at[inv].slots[BLUEPRINT], w.invs.at[inv].slots[BOOK], w.invs.at[inv].slots[BOOK_OUT])
+    if not is_loaded(w, p) {
+        if not blueprint.is_empty() { begin(mut w, be, blueprint) }
+        return
+    }
+    if paper.is_empty() or (not output.is_empty() and output.count == max_count(w, output)) {
+        if w.schematics.cannons.at[i].book != 0.0 { w.schematics.cannons.at[i].sends = true }
+        w.schematics.cannons.at[i].book = 0.0
+        w.schematics.cannons.at[i].keep_checklist = false
+        return
+    }
+    w.schematics.cannons.at[i].sends = true
+    if w.schematics.cannons.at[i].book < 1.0 {
+        w.schematics.cannons.at[i].book += 0.05
+        return
+    }
+    w.schematics.cannons.at[i].book = 0.0
+    if not w.schematics.cannons.at[i].keep_checklist { update_checklist(mut w, be) }
+    w.schematics.cannons.at[i].keep_checklist = true
+    let list = w.schematics.cannons.at[i].checklist.copy()
+    let written = if paper.is(items.CLIPBOARD) { written_clipboard(mut w, list) } else { written_book(mut w, list) }
+    w.invs.at[inv].slots[BOOK] = EMPTY
+    w.invs.at[inv].slots[BOOK_OUT] = written.of_count(1 + if output.is_empty() { 0 } else { output.count })
+    mark(mut w, Inv.Own(inv))
+}
+
+/// `updateChecklist`.
+fn update_checklist(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let p = w.schematics.cannons.at[i].printer
+    var list = Checklist.new()
+    if is_loaded(w, p) {
+        let l = w.bes[be].level
+        let more = mark_blocks(mut w, p, l, mut list, some(be), some(wanted))
+        w.schematics.cannons.at[i].to_place = w.schematics.cannons.at[i].placed + more
+        mark_entities(mut w, p, mut list)
+    }
+    find_sides(mut w, be)
+    for inv in stores(mut w, be) {
+        for s in stacks(mut w, inv) { collect(mut list, s) }
+    }
+    w.schematics.cannons.at[i].checklist = list
+    w.schematics.cannons.at[i].sends = true
+}
+
+// The menu
+
+fn quick(w: mut World, m: usize, slot: usize) -> Stack {
+    let s = slot_stack(mut w, m, slot)
+    if s.is_empty() { return EMPTY }
+    var left = s
+    if slot < 5 {
+        let end = w.menus[m].slots.len()
+        left = move_to(mut w, m, s, 5, end, true)
+    } else {
+        for to in [BLUEPRINT, BOOK, FUEL] {
+            left = move_to(mut w, m, s, to, to + 1, false)
+            if left.count != s.count { break }
+        }
+    }
+    if left.count != s.count { set_slot(mut w, m, slot, left) }
+    return EMPTY
+}
+
+/// `ConfigureSchematicannonPacket`.
+fn configure(w: mut World, p: u64, data: List<u8>) {
+    let m = menu_of_kind(w, p, MENU_SCHEMATICANNON) else return
+    let be = w.menus[m].be else return
+    var r = Reader.new(data.copy())
+    let option = r.varint()
+    let on = r.bool()
+    let i = w.bes[be].data
+    match option {
+        0..4 => w.schematics.cannons.at[i].replace = option,
+        4 => w.schematics.cannons.at[i].skip_missing = on,
+        5 => w.schematics.cannons.at[i].replace_entities = on,
+        6 => say(mut w.schematics.cannons.at[i], RUNNING, "running"),
+        7 => say(mut w.schematics.cannons.at[i], PAUSED, "paused"),
+        8 => say(mut w.schematics.cannons.at[i], STOPPED, "stopped"),
+        _ => {},
+    }
+    w.schematics.cannons.at[i].sends = true
+}

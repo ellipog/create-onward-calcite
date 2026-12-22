@@ -6,10 +6,11 @@ module core.menu
 import calcite.{LIVE_MENU_INPUT_CLONE, LIVE_MENU_INPUT_PICKUP, LIVE_MENU_INPUT_PICKUP_ALL, LIVE_MENU_INPUT_QUICK_CRAFT, LIVE_MENU_INPUT_QUICK_MOVE, LIVE_MENU_INPUT_SWAP, LIVE_MENU_INPUT_THROW, Player, REGISTRY_MENU, RegistryEntry}
 import core.bytes.{Reader, Writer}
 import core.inventory.{get, limit, may_put, new_inv, set}
-import core.level.{add_behaviour, alive, behaviour, send}
+import core.level.{add_behaviour, alive, behaviour, send, write}
 import core.nbt.{Nbt}
 import core.player.{add, creative, give, player, send_payload, set_stack_in, spectator, stack_in, stacks_of, throw_out}
 import core.stack.{max_count, pack, pack_all, unstream}
+import core.text.{translate}
 import core.types.{BEHAVIOUR_ANIMATED_CONTAINER, Be, EMPTY, Stack}
 import core.world.{BehaviourClass, Inv, MenuCalls, MenuSlot, OpenCount, OpenMenu, World}
 
@@ -122,6 +123,18 @@ pub fn open_menu(w: mut World, m: own OpenMenu, title: Nbt, data: List<u8>) -> b
     let last = w.menus.len() - 1
     send_menu(mut w, last)
     return true
+}
+
+/// `openHandledScreen` of a block entity with a menu of the slots of one inventory and the player's:
+/// the client gets what `SmartBlockEntity.sendToMenu` writes, where it is and what it shows.
+pub fn open_block_menu(w: mut World, p: u64, be: Be, kind: u32, inv: usize, title: str) {
+    var m = new_menu(p, kind, some(be))
+    add_slots(mut m, Inv.Own(inv), 0, w.invs.at[inv].slots.len())
+    add_player_slots(mut m)
+    var out = Writer.new()
+    out.pos(w.bes[be].pos)
+    out.nbt(write(w, be, true))
+    _ = open_menu(mut w, m, translate(title), out.bytes)
 }
 
 /// Opens a menu whose type is vanilla's, such as `minecraft:generic_9x3`.

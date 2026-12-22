@@ -1,0 +1,45 @@
+/// `SchematicItem`: the item a schematic is in.
+module schematics.item
+
+import core.nbt.{pos_tag, text_tag}
+import core.player.{held, sneaking}
+import core.pos.{Pos}
+import core.stack.{has_component, with_component}
+import core.types.{Stack}
+import core.world.{ItemClass, MAIN_HAND, PASS, SUCCESS, Use, World}
+import gen.items
+import std.nbt.{Tag}
+
+pub const DEPLOYED: str = "create:schematic_deployed"
+pub const OWNER: str = "create:schematic_owner"
+pub const FILE: str = "create:schematic_file"
+pub const ANCHOR: str = "create:schematic_anchor"
+pub const ROTATION: str = "create:schematic_rotation"
+pub const MIRROR: str = "create:schematic_mirror"
+pub const BOUNDS: str = "create:schematic_bounds"
+pub const HASH: str = "create:schematic_hash"
+
+pub fn register(w: mut World) { w.items[usize(items.SCHEMATIC)] = ItemClass { use_on: some(use_on), use: some(use_item) } }
+
+/// `create` with `writeSize`: the item for a file of a player's, whose schematic is that large.
+pub fn new_schematic(w: mut World, file: String, owner: String, size: Pos) -> Stack {
+    var s = Stack.new(items.SCHEMATIC)
+    s = with_component(mut w, s, DEPLOYED, Tag.Byte(0))
+    s = with_component(mut w, s, OWNER, Tag.String(owner.copy()))
+    s = with_component(mut w, s, FILE, Tag.String(file.copy()))
+    s = with_component(mut w, s, ANCHOR, pos_tag(Pos.zero()))
+    s = with_component(mut w, s, ROTATION, text_tag("none"))
+    s = with_component(mut w, s, MIRROR, text_tag("none"))
+    return with_component(mut w, s, BOUNDS, pos_tag(size))
+}
+
+fn use_on(w: mut World, u: Use) -> i32 { return if u.player == 0 or opens(mut w, u.player, u.hand) { SUCCESS } else { PASS } }
+
+fn use_item(w: mut World, p: u64, hand: i32) -> i32 { return if opens(mut w, p, hand) { SUCCESS } else { PASS } }
+
+// `onItemUse`: the client opens a screen to set it with.
+fn opens(w: mut World, p: u64, hand: i32) -> bool {
+    if not sneaking(w, p) or hand != MAIN_HAND { return false }
+    let s = held(mut w, p, hand)
+    return has_component(w, s, FILE)
+}

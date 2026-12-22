@@ -4,6 +4,7 @@ module data.schematics
 import core.nbt.{Nbt}
 import core.pos.{Pos, Vec3}
 import core.types.{Slab, Stack}
+import data.contraptions.{Con}
 
 /// `StructureTemplate.StructureBlockInfo`.
 pub struct SavedBlock {
@@ -39,7 +40,6 @@ pub const STAGE_ENTITIES: u8 = 2
 /// at the places they go in the world.
 pub struct Printer {
     pub loaded: bool = false
-    pub errored: bool = false
     pub level: usize? = none
     /// `getBounds`, from the anchor.
     pub min: Pos
@@ -71,6 +71,22 @@ pub struct Fetch {
     pub done: bool
     pub found: Template?
     pub tick: i64
+}
+
+/// One of `SchematicInstances`: a printer with the schematic of the items with these components.
+pub struct Instance {
+    pub level: usize
+    pub patch: u32
+    pub printer: usize
+    /// When something last asked for it.
+    pub used: i64
+}
+
+/// A block a deployer on a contraption is to print once the schematic is read.
+pub struct ToPrint {
+    pub contraption: Con
+    pub at: Pos
+    pub stack: Stack
 }
 
 /// `ServerSchematicLoader.SchematicUploadEntry`, with what came so far.
@@ -160,6 +176,8 @@ pub struct Schematics {
     pub tables: Slab<Table>
     pub cannons: Slab<Cannon>
     pub printers: Slab<Printer>
+    pub instances: List<Instance>
+    pub to_print: List<ToPrint>
     /// By the file's path.
     pub fetches: LinkedMap<String, Fetch>
     /// `activeUploads`, by player and file, `name/file.nbt`.
@@ -180,6 +198,8 @@ impl Schematics {
             tables: Slab.new(),
             cannons: Slab.new(),
             printers: Slab.new(),
+            instances: [],
+            to_print: [],
             fetches: LinkedMap<String, Fetch>(),
             uploads: LinkedMap<String, Upload>(),
             folders: Map<String, List<String>>(),

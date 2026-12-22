@@ -18,11 +18,10 @@ import gen.entity_types
 import gen.props
 import gen.vanilla_blocks
 import schematics.safe.{safe_data, safe_stack}
+import schematics.updater.{DATA_VERSION}
 import std.bytes.{u32_le}
 import std.nbt.{Tag}
 
-/// The version a file is written with, `SharedConstants`' data version.
-pub const DATA_VERSION: i32 = 5141
 
 // `UPDATE_SHAPE_ORDER`.
 const SHAPE_ORDER: [i32; 6] = [WEST, EAST, NORTH, SOUTH, DOWN, UP]
