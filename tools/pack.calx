@@ -1,9 +1,12 @@
 /// Writes `pack/`, the plugin's data pack, from the Fabric port's data folder:
 /// `calx tools/pack.calx <port>/src/main/resources/data`.
 ///
-/// Left out are the recipes only the plugin runs (`gen/recipes.bin` has them) with the
-/// advancements that unlock them, world generation, and what names types a server without the mod
-/// doesn't have. The mod's own advancements wait for `minecraft:impossible`: the plugin grants them.
+/// The recipes of the mod's own types go to `machine_recipe/`, which the server passes over and the
+/// plugin reads through it, so another data pack can replace them. In `recipe/` they'd stop the
+/// server's loading, as long as it doesn't know a plugin's recipe serializers. Left out are the
+/// advancements that would unlock those, world generation, and what names other types a server
+/// without the mod doesn't have. The mod's own advancements wait for `minecraft:impossible`: the
+/// plugin grants them.
 module pack
 
 import std.env
@@ -70,16 +73,20 @@ fn main() ! Error {
     try p.add(String("c/tags"), String("c/tags"))
     try p.add(String("create/recipe"), String("create/recipe"))
     var recipes = 0
-    var gone = List<String>()
+    var machines = List<String>()
     for (name, file) in p.files {
         if not name.starts_with("create/recipe/") { continue }
-        if (file.get("type")!.as_str()!).starts_with("minecraft:") { recipes += 1 } else { gone.push(name.copy()) }
+        recipes += 1
+        if not (file.get("type")!.as_str()!).starts_with("minecraft:") { machines.push(name.copy()) }
     }
-    for name in gone { _ = p.files.remove(name) }
+    for name in machines {
+        let file = p.files.remove(name)!
+        p.files.insert("create/machine_recipe/{name["create/recipe/".len()..]}", file)
+    }
     try p.add(String("create/advancement"), String("create/advancement"))
     var unlocks = 0
     var shown = 0
-    gone = List<String>()
+    var gone = List<String>()
     var changed = List<(String, Json)>()
     for (name, file) in p.files {
         if not name.starts_with("create/advancement/") { continue }

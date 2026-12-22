@@ -57,17 +57,23 @@ pub fn register(w: mut World) {
 pub fn read_recipes(w: mut World) {
     w.recipes.all.clear()
     find_ignored(mut w)
-    let ids = match w.ctx.live_resources("recipe") {
-        ok(bytes) => text_in(bytes),
-        err(e) => {
-            w.failed("live_resources", e)
-            return
-        },
+    // `machine_recipe` holds the mod's own types, which the server would refuse in `recipe`.
+    var files = List<(String, String)>()
+    for folder in ["recipe", "machine_recipe"] {
+        let ids = match w.ctx.live_resources(folder) {
+            ok(bytes) => text_in(bytes),
+            err(e) => {
+                w.failed("live_resources", e)
+                return
+            },
+        }
+        for file in ids.split("\0") {
+            let at = file.find(":{folder}/") else continue
+            if not file.ends_with(".json") { continue }
+            files.push((file.copy(), "{file[..at]}:{file[at + folder.len() + 2..file.len() - 5]}"))
+        }
     }
-    for file in ids.split("\0") {
-        let at = file.find(":recipe/") else continue
-        if not file.ends_with(".json") { continue }
-        let id = "{file[..at]}:{file[at + 8..file.len() - 5]}"
+    for (file, id) in files {
         let text = match w.ctx.live_resource(file) {
             ok(bytes) => text_in(bytes),
             err(_) => continue,
