@@ -1,0 +1,71 @@
+# Crafting blueprints on a wall: placing, the menu, crafting and coming off.
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+fill -1 -60 3 1 -58 3 minecraft:stone
+join Ada
+gamemode survival Ada
+item replace entity Ada hotbar.0 with create:crafting_blueprint 3
+use 0 -59 3 north
+tick 2
+data get entity @e[type=create:crafting_blueprint,limit=1]
+expect Size: 3
+expect Facing: "north"
+expect block_pos: [I; 0, -59, 2]
+expect Pos: [0.5d, -58.5d, 2.96875d]
+expect Rotation: [180.0f, 0.0f]
+data get entity Ada Inventory
+expect count: 2, Slot: 0b
+# There's no place for another one.
+use 1 -58 3 north
+tick 2
+execute if entity @e[type=create:crafting_blueprint]
+expect Count: 1
+# An empty section opens the menu: two planks make four sticks.
+item replace entity Ada hotbar.1 with minecraft:oak_planks 5
+item replace entity Ada hotbar.0 with minecraft:air
+interact 2
+tick 1
+click 28 0 0
+click 36 0 0
+click 39 0 0
+tick 1
+click 28 0 0
+close
+tick 1
+data get entity @e[type=create:crafting_blueprint,limit=1]
+expect 4: {
+expect id: "minecraft:stick"
+expect InferredIcon: 1b
+data get entity Ada Inventory
+expect count: 5
+# Then using it crafts, once if they aren't sneaking.
+interact 2
+tick 1
+data get entity Ada Inventory
+expect id: "minecraft:stick"
+expect count: 4
+expect count: 3
+interact 2
+tick 1
+data get entity Ada Inventory
+expect count: 8
+expect count: 1
+# Without enough of them nothing comes of it.
+interact 2
+tick 1
+data get entity Ada Inventory
+expect count: 8
+# The first hit empties the section, the next one takes it down.
+look 0 0
+attack 2
+tick 1
+data get entity @e[type=create:crafting_blueprint,limit=1]
+expect-not minecraft:stick
+attack 2
+tick 1
+execute if entity @e[type=create:crafting_blueprint]
+expect Test failed
+execute if entity @e[type=item,nbt={Item:{id:"create:crafting_blueprint"}}]
+expect Test passed
+stop
