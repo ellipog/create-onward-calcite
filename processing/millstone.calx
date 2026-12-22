@@ -29,7 +29,6 @@ pub fn register(w: mut World) {
         impact: 4.0,
         land: some(land),
         use_item: some(use_item),
-        use_empty: some(use_empty),
     }
     w.kinds[usize(ids.BLOCK_ENTITY_MILLSTONE)] = KindClass {
         known: true,
@@ -53,11 +52,7 @@ pub fn shaft_down(_w: World, _at: usize, _p: Pos, _s: u32, d: i32) -> bool { ret
 pub fn upright(_: u32) -> i32 { return Y }
 
 fn use_item(w: mut World, u: Use) -> i32 {
-    if u.stack.is_empty() { return use_empty(mut w, u) }
-    return TRY_EMPTY
-}
-
-fn use_empty(w: mut World, u: Use) -> i32 {
+    if not u.stack.is_empty() { return TRY_EMPTY }
     let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_MILLSTONE) else return SUCCESS
     let inv = w.processing.mills.at[w.bes[be].data].inv
     var none_out = true
