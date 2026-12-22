@@ -1,0 +1,87 @@
+/// `NBTProcessors` and `ComponentProcessors`: what of a block's or an item's data a schematic may put
+/// down for someone who isn't an operator.
+module schematics.safe
+
+import core.nbt.{Nbt}
+import core.stack.{block_in_tag}
+import core.state.{block_of, is, kind_of}
+import core.types.{Stack}
+import core.world.{World}
+import core.stack.{patch_of}
+import gen.ids
+import gen.vanilla_blocks
+import std.nbt.{Tag}
+
+pub fn register(w: mut World) { w.links.safe_data = some(process) }
+
+/// `isUnsafeItemComponent` turned round.
+pub fn is_safe(id: String) -> bool {
+    return id == "minecraft:enchantments" or id == "minecraft:potion_contents" or id == "minecraft:damage" or id == "minecraft:custom_name"
+}
+
+/// `withUnsafeComponentsDiscarded`.
+pub fn safe_stack(w: mut World, s: Stack) -> Stack {
+    if s.patch == 0 { return s }
+    var tags = LinkedMap<String, Tag>()
+    for (id, t) in w.patches.rows[usize(s.patch)].tags {
+        // One that was taken off its item stays off.
+        if is_safe(id) or id.starts_with("!") { tags.insert(id.copy(), t.copy()) }
+    }
+    return Stack { item: s.item, count: s.count, patch: patch_of(mut w, tags) }
+}
+
+fn process(w: mut World, s: u32, n: own Nbt) -> Nbt? { return safe_data(mut w, s, n) }
+
+/// `NBTProcessors.process`: the data of a block with a state, none where all of it's left out.
+pub fn safe_data(w: mut World, s: u32, n: Nbt) -> Nbt? {
+    if is(s, vanilla_blocks.LECTERN) { return if lectern_clicks(n) { none } else { some(n.copy()) } }
+    let kind = kind_of(block_of(s))
+    if kind == some(ids.BLOCK_ENTITY_CLIPBOARD) { return if clipboard_clicks(n) { none } else { some(n.copy()) } }
+    if kind == some(ids.BLOCK_ENTITY_CREATIVE_CRATE) { return some(safe_item(n, "Filter")) }
+    if block_in_tag(mut w, block_of(s), "minecraft:all_signs") {
+        for side in ["front_text", "back_text"] {
+            for line in n.compound(side).list("messages") { if clicks(line) { return none } }
+        }
+        if n.has("front_item") or n.has("back_item") { return none }
+    }
+    return some(n.copy())
+}
+
+// A written book in it with a click event; a book that's still written in can't have one.
+fn lectern_clicks(n: Nbt) -> bool {
+    let book = n.compound("Book")
+    if book.text("id") == "minecraft:writable_book" { return false }
+    // Java reads the book's content from the item itself, not from its components, so it's found in neither.
+    let pages = book.compound("components").compound("minecraft:written_book_content").list("pages")
+    return pages.any(|page| clicks(page) or clicks(Nbt.of(page.copy()).get("raw") ?? Tag.Int(0)))
+}
+
+fn clipboard_clicks(n: Nbt) -> bool {
+    for page in n.compound("components").compound("create:clipboard_content").list("pages") {
+        if let List(entries) = page {
+            for e in entries { if clicks(Nbt.of(e.copy()).get("text") ?? Tag.Int(0)) { return true } }
+        }
+    }
+    return false
+}
+
+/// `textComponentHasClickEvent`.
+pub fn clicks(text: Tag) -> bool {
+    return match text {
+        List(parts) => parts.any(|part| clicks(part)),
+        Compound(m) => m.contains("click_event") or (if let more = m.find("extra") { clicks(more) } else { false }),
+        _ => false,
+    }
+}
+
+// `itemProcessor`.
+fn safe_item(n: Nbt, key: str) -> Nbt {
+    var out = n.copy()
+    var item = n.find_compound(key) else return out
+    let components = item.find_compound("components") else return out
+    var left = Nbt.new()
+    for (id, t) in components.tags { if is_safe(id) { left.tags.insert(id.copy(), t.copy()) } }
+    if left.is_empty() { item.remove("components") } else { item.put_compound("components", left) }
+    out.put_compound(key, item)
+    return out
+}

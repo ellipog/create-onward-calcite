@@ -1,0 +1,171 @@
+/// `ItemRequirement`: the items a block or an entity of a schematic takes. An empty list needs
+/// nothing, `NONE`; none can't be placed, `INVALID`.
+module schematics.requirement
+
+import core.nbt.{Nbt}
+import core.stack.{block_in_tag, load, save_tag, with_component, without_component}
+import core.state.{block_of, get, has, is_air, item_of}
+import core.types.{BEHAVIOUR_BRACKET, BEHAVIOUR_FILTER, Be, Stack}
+import core.values.{is_filter_item}
+import core.world.{Need, World}
+import decoration.brackets.{bracket}
+import gen.entity_types
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+import schematics.safe.{safe_stack}
+import schematics.template.{type_of}
+import std.nbt.{Tag}
+import trains.track.{merge}
+
+/// Fills in what the port has of this in the classes of entities and block entities of other areas.
+pub fn register(w: mut World) {
+    w.kinds[usize(ids.BLOCK_ENTITY_TRACK)].merge = some(merge)
+    w.entities[usize(entity_types.SUPER_GLUE)].needs = some(needs_glue)
+    w.entities[usize(entity_types.SUPER_GLUE)].turned = some(turn_glue)
+    w.entities[usize(entity_types.CRAFTING_BLUEPRINT)].needs = some(needs_blueprint)
+    w.behaviours[usize(BEHAVIOUR_FILTER)].needs = some(needs_filter)
+    w.behaviours[usize(BEHAVIOUR_BRACKET)].needs = some(needs_bracket)
+}
+
+// `ServerFilteringBehaviour` and `ServerSidedFilteringBehaviour`: a filter item that's set, whatever's
+// set in it.
+fn needs_filter(w: mut World, _be: Be, at: usize) -> List<Need> {
+    var out: List<Need> = []
+    for i in if w.filters.at[at].sided { w.filters.at[at].sides.copy() } else { [some(at)] } {
+        let row = i else continue
+        let s = w.filters.at[row].item
+        if not is_filter_item(s.item) { continue }
+        let settings = filter_settings(s.item)
+        out.push(Need { stack: without(mut w, s, settings), strict: true, loose: settings })
+    }
+    return out
+}
+
+fn needs_bracket(w: mut World, be: Be, _at: usize) -> List<Need> {
+    let s = bracket(w, be)
+    if is_air(s) { return [] }
+    return needs_of(mut w, s, none, none) ?? []
+}
+
+fn needs_glue(w: mut World, _n: Nbt) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(items.SUPER_GLUE), damages: true }])
+}
+
+fn needs_blueprint(w: mut World, _n: Nbt) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(items.CRAFTING_BLUEPRINT) }])
+}
+
+// `SuperGlueEntity.rotate`: its box is around where it is.
+fn turn_glue(_w: World, n: own Nbt, quarters: i32, _mirror: i32) -> Nbt {
+    var out = n
+    if quarters & 1 == 0 { return out }
+    if let box = out.find_box("Box") {
+        var turned = box
+        turned.min = turned.min.with(0, box.min.z).with(2, box.min.x)
+        turned.max = turned.max.with(0, box.max.z).with(2, box.max.x)
+        out.put_box("Box", turned)
+    }
+    return out
+}
+
+fn one(item: u32, count: i32 = 1) -> List<Need>? { return some([Need { stack: Stack { item: item, count: count, patch: 0 } }]) }
+
+/// `union`.
+pub fn both(a: List<Need>?, b: List<Need>?) -> List<Need>? {
+    let first = a else return none
+    let second = b else return none
+    var out = first.copy()
+    out.extend(second)
+    return some(out)
+}
+
+/// `ItemRequirement.of` a state, with its block entity where it's one of the mod's, else its data.
+pub fn needs_of(w: mut World, s: u32, be: Be?, data: Nbt?) -> List<Need>? {
+    let own_needs = if let f = w.blocks[usize(block_of(s))].needs { f(mut w, s, be) } else { default_needs(mut w, s, data) }
+    let there = be else return own_needs
+    if let f = w.kinds[usize(w.bes[there].kind)].needs { return both(own_needs, some(f(mut w, there))) }
+    var more: List<Need> = []
+    for b in w.bes[there].behaviours.copy() {
+        if let f = w.behaviours[usize(b.kind)].needs { more.extend(f(mut w, there, b.at)) }
+    }
+    return both(own_needs, some(more))
+}
+
+// `defaultOf`.
+fn default_needs(w: mut World, s: u32, data: Nbt?) -> List<Need>? {
+    let b = block_of(s)
+    if b == vanilla_blocks.AIR { return some([]) }
+    let item = item_of(b)
+    if item == 0 { return none }
+    if has(s, props.TYPE) and get(s, props.TYPE) == props.TYPE_DOUBLE { return one(item, 2) }
+    if b == vanilla_blocks.TURTLE_EGG { return one(item, get(s, props.EGGS)) }
+    if b == vanilla_blocks.SEA_PICKLE { return one(item, get(s, props.PICKLES)) }
+    if b == vanilla_blocks.SNOW { return one(item, get(s, props.LAYERS)) }
+    if b == vanilla_blocks.FARMLAND or b == vanilla_blocks.DIRT_PATH { return one(vanilla_items.DIRT) }
+    if block_in_tag(mut w, b, "minecraft:banners") { return some([Need { stack: banner(mut w, b, if let n = data { n.copy() } else { Nbt.new() }), strict: true }]) }
+    if b == vanilla_blocks.TALL_GRASS { return one(vanilla_items.SHORT_GRASS, 2) }
+    if b == vanilla_blocks.LARGE_FERN { return one(vanilla_items.FERN, 2) }
+    return one(item)
+}
+
+// `BannerBlockEntity.getItem`: of its color, with its patterns, its name and its other components.
+fn banner(w: mut World, b: u32, data: Nbt) -> Stack {
+    var s = Stack.new(item_of(b))
+    var saved = Nbt.of(save_tag(w, s))
+    saved.put_compound("components", data.compound("components"))
+    s = load(mut w, saved)
+    let patterns = data.list("patterns")
+    if not patterns.is_empty() { s = with_component(mut w, s, "minecraft:banner_patterns", Tag.List(patterns)) }
+    if let name = data.get("CustomName") { s = with_component(mut w, s, "minecraft:custom_name", name) }
+    return s
+}
+
+/// `ItemRequirement.of` an entity, from what it's saved as.
+pub fn needs_of_entity(w: mut World, n: Nbt) -> List<Need>? {
+    let kind = type_of(w, n) else return none
+    if let f = w.entities[usize(kind)].needs { return f(mut w, n) }
+    if kind == entity_types.ITEM_FRAME or kind == entity_types.GLOW_ITEM_FRAME {
+        var out: List<Need> = [Need { stack: Stack.new(if kind == entity_types.ITEM_FRAME { vanilla_items.ITEM_FRAME } else { vanilla_items.GLOW_ITEM_FRAME }) }]
+        let held = load(mut w, n.compound("Item"))
+        let shown = safe_stack(mut w, held)
+        if not shown.is_empty() { out.push(Need { stack: shown, strict: true }) }
+        return some(out)
+    }
+    if kind == entity_types.ARMOR_STAND {
+        var out: List<Need> = [Need { stack: Stack.new(vanilla_items.ARMOR_STAND) }]
+        let worn = n.compound("equipment")
+        for slot in ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"] {
+            let held = load(mut w, worn.compound(slot))
+            let safe = safe_stack(mut w, held)
+            if not safe.is_empty() { out.push(Need { stack: safe, strict: true }) }
+        }
+        return some(out)
+    }
+    return none
+}
+
+/// `StackRequirement.matches`.
+pub fn fits(w: mut World, need: Need, other: Stack) -> bool {
+    if not need.strict { return other.is(need.stack.item) }
+    if need.loose.is_empty() { return other.stacks_with(need.stack) }
+    let (mine, theirs) = (without(mut w, need.stack, need.loose), without(mut w, other, need.loose))
+    return theirs.stacks_with(mine)
+}
+
+fn without(w: mut World, s: Stack, components: List<str>) -> Stack {
+    var out = s
+    for id in components { out = without_component(mut w, out, id) }
+    return out
+}
+
+/// `FilterItem.getComponentTypes`: what doesn't count of a filter on a machine.
+pub fn filter_settings(item: u32) -> List<str> {
+    if item == items.FILTER { return ["create:filter_items", "create:filter_items_blacklist", "create:filter_items_respect_nbt"] }
+    if item == items.ATTRIBUTE_FILTER { return ["create:attribute_filter_matched_attributes", "create:attribute_filter_whitelist_mode"] }
+    return ["create:package_address"]
+}

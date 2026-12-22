@@ -2,7 +2,10 @@
 module schematics.area
 
 import core.world.{World}
+import schematics.requirement
+import schematics.safe
 
 pub fn register(w: mut World) {
-    w.same()
+    safe.register(mut w)
+    requirement.register(mut w)
 }

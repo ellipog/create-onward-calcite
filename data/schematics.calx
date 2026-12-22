@@ -1,10 +1,191 @@
-/// What schematic tables and cannons keep.
+/// What schematic tables and cannons keep, and the schematics that are loaded, uploaded and printed.
 module data.schematics
 
+import core.nbt.{Nbt}
+import core.pos.{Pos, Vec3}
+import core.types.{Slab, Stack}
+
+/// `StructureTemplate.StructureBlockInfo`.
+pub struct SavedBlock {
+    pub pos: Pos
+    pub state: u32
+    pub data: Nbt?
+}
+
+/// `StructureEntityInfo`.
+pub struct SavedEntity {
+    pub at: Vec3
+    pub block: Pos
+    pub data: Nbt
+}
+
+/// `StructureTemplate`: a schematic as it's in its file.
+pub struct Template {
+    pub size: Pos
+    pub blocks: List<SavedBlock>
+    pub entities: List<SavedEntity>
+}
+
+impl Template {
+    pub fn empty() -> Template { return Template { size: Pos.zero(), blocks: [], entities: [] } }
+}
+
+/// `SchematicPrinter.PrintStage`.
+pub const STAGE_BLOCKS: u8 = 0
+pub const STAGE_DEFERRED: u8 = 1
+pub const STAGE_ENTITIES: u8 = 2
+
+/// `SchematicPrinter` and its `SchematicLevel`: the blocks are those of the level in memory `level`,
+/// at the places they go in the world.
+pub struct Printer {
+    pub loaded: bool = false
+    pub errored: bool = false
+    pub level: usize? = none
+    /// `getBounds`, from the anchor.
+    pub min: Pos
+    pub max: Pos
+    pub entities: List<Nbt>
+    pub anchor: Pos? = none
+    /// From the anchor.
+    pub current: Pos? = none
+    pub entity: i32 = -1
+    pub stage: u8 = 0
+    pub deferred: List<Pos>
+}
+
+impl Printer {
+    pub fn new() -> Printer { return Printer { min: Pos.zero(), max: Pos.zero(), entities: [], deferred: [] } }
+}
+
+/// What came of asking for a schematic's file.
+pub enum Fetched {
+    /// It's still being read.
+    Waiting
+    /// There's none, or it doesn't read.
+    Missing
+    Ready(Template)
+}
+
+/// A file that was asked for. `tick` is when, or when it came.
+pub struct Fetch {
+    pub done: bool
+    pub found: Template?
+    pub tick: i64
+}
+
+/// `ServerSchematicLoader.SchematicUploadEntry`, with what came so far.
+pub struct Upload {
+    pub level: usize
+    pub table: Pos
+    pub bytes: List<u8>
+    pub total: i64
+    pub idle: i32 = 0
+}
+
+/// A payload that waits for a file or a folder to be read.
+pub struct Later {
+    pub player: u64
+    pub channel: str
+    pub data: List<u8>
+}
+
+/// `SchematicTableBlockEntity`.
+pub struct Table {
+    pub inv: usize
+    pub uploading: String? = none
+    pub progress: f32 = 0.0
+    pub sends: bool = false
+}
+
+/// `LaunchedItem`: `ForEntity` with an entity, `ForBelt` with casings, else `ForBlockState`.
+pub struct Launched {
+    pub total: i32
+    pub left: i32
+    pub target: Pos
+    pub stack: Stack
+    pub state: u32 = 0
+    pub data: Nbt? = none
+    pub belt: bool = false
+    pub casings: List<i32>
+    pub entity: Nbt? = none
+}
+
+/// `MaterialChecklist`: how many of each item.
+pub struct Checklist {
+    pub required: LinkedMap<u32, i32>
+    pub damaged: LinkedMap<u32, i32>
+    pub gathered: LinkedMap<u32, i32>
+    pub not_loaded: bool = false
+}
+
+impl Checklist {
+    pub fn new() -> Checklist { return Checklist { required: LinkedMap<u32, i32>(), damaged: LinkedMap<u32, i32>(), gathered: LinkedMap<u32, i32>() } }
+}
+
+/// `SchematicannonBlockEntity.State`.
+pub const STOPPED: u8 = 0
+pub const PAUSED: u8 = 1
+pub const RUNNING: u8 = 2
+
+/// `SchematicannonBlockEntity`.
+pub struct Cannon {
+    pub inv: usize
+    pub printer: usize
+    pub sends: bool = false
+    pub keep_checklist: bool = false
+    pub check_in: i32 = 0
+    pub missing: Stack? = none
+    pub not_loaded: bool = false
+    pub creative: bool = false
+    pub cooldown: i32 = 0
+    pub skipped: bool = false
+    /// The sides with something that holds items, in the order they were found.
+    pub sides: List<i32>
+    pub flying: List<Launched>
+    pub checklist: Checklist
+    pub fuel: i32 = 0
+    pub book: f32 = 0.0
+    pub progress: f32 = 0.0
+    pub status: String
+    pub state: u8 = 0
+    pub placed: i32 = 0
+    pub to_place: i32 = 0
+    pub replace: i32 = 2
+    pub skip_missing: bool = false
+    pub replace_entities: bool = false
+    pub yaw: f32 = 0.0
+}
+
 pub struct Schematics {
-    pub any: bool = false
+    pub tables: Slab<Table>
+    pub cannons: Slab<Cannon>
+    pub printers: Slab<Printer>
+    /// By the file's path.
+    pub fetches: LinkedMap<String, Fetch>
+    /// `activeUploads`, by player and file, `name/file.nbt`.
+    pub uploads: LinkedMap<String, Upload>
+    /// The files each player uploaded, by the player's name, the oldest first.
+    pub folders: Map<String, List<String>>
+    /// Whose folder is being read.
+    pub asked: Set<String>
+    pub later: List<Later>
+    /// What was read of a folder of backups, or is to be written there.
+    pub backups: Map<i64, (String, List<u8>)>
+    pub next_backup: i64 = 0
 }
 
 impl Schematics {
-    pub fn new() -> Schematics { return Schematics {} }
+    pub fn new() -> Schematics {
+        return Schematics {
+            tables: Slab.new(),
+            cannons: Slab.new(),
+            printers: Slab.new(),
+            fetches: LinkedMap<String, Fetch>(),
+            uploads: LinkedMap<String, Upload>(),
+            folders: Map<String, List<String>>(),
+            asked: Set<String>(),
+            later: [],
+            backups: Map<i64, (String, List<u8>)>(),
+        }
+    }
 }

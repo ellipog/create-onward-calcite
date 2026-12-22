@@ -21,7 +21,12 @@ pub const UPDATE_KNOWN: u32 = 19
 /// The bit that keeps the blocks around it from fitting themselves to it.
 pub const UPDATE_KNOWN_SHAPE: u32 = 16
 
-pub fn host(w: World, l: usize) -> Host { return Host { raw: w.levels[l].handle } }
+// `minecraft:dirt`.
+const DIRT: u32 = 10
+
+
+/// The server's handle of a level, none of its own for one in memory.
+pub fn host(w: World, l: usize) -> Host { return Host { raw: if l >= VIRTUAL { 0 } else { w.levels[l].handle } } }
 
 /// The number of the level with a handle.
 pub fn level_of(w: mut World, handle: u64) -> usize {
@@ -40,7 +45,10 @@ pub fn is_virtual(l: usize) -> bool { return l >= VIRTUAL }
 
 /// The block state at a position, air where it isn't loaded.
 pub fn state(w: World, l: usize, p: Pos) -> u32 {
-    if l >= VIRTUAL { return w.virtuals.at[l - VIRTUAL].blocks.get(p) ?? AIR }
+    if l >= VIRTUAL {
+        if p.y == w.virtuals.at[l - VIRTUAL].floor { return DIRT }
+        return w.virtuals.at[l - VIRTUAL].blocks.get(p) ?? AIR
+    }
     return match w.ctx.live_block_get(host(w, l), p.x, p.y, p.z) {
         ok(s) => s,
         err(_) => AIR,
@@ -388,6 +396,30 @@ fn make(w: mut World, l: usize, p: Pos, s: u32, kind: u32) -> Be {
     if w.kinds[usize(kind)].kinetic { add_behaviour(mut w, be, BEHAVIOUR_KINETIC, 0) }
     if let f = w.kinds[usize(kind)].create { f(mut w, be) }
     return be
+}
+
+/// `newBlockEntity` for a state, with `loadWithComponents` of its data: one of the mod's that's in no
+/// level and never ticks, for what a schematic holds. None for other blocks. `free_loose` it at once
+/// after.
+pub fn loose_entity(w: mut World, l: usize, p: Pos, s: u32, data: Nbt?) -> Be? {
+    let k = kind_of(block_of(s)) else return none
+    if usize(k) >= KIND_COUNT or not w.kinds[usize(k)].known { return none }
+    if let f = w.blocks[usize(block_of(s))].bare { if f(s) { return none } }
+    let be = w.bes.insert(BlockEntity { level: l, pos: p, state: s, kind: k, behaviours: [], owner: NIL, kin: Kinetic {} })
+    if w.kinds[usize(k)].kinetic { add_behaviour(mut w, be, BEHAVIOUR_KINETIC, 0) }
+    if let f = w.kinds[usize(k)].create { f(mut w, be) }
+    if let n = data { read(mut w, be, n) }
+    return some(be)
+}
+
+/// Frees one of `loose_entity`.
+pub fn free_loose(w: mut World, be: Be) {
+    let (kind, data) = (usize(w.bes[be].kind), w.bes[be].data)
+    for b in w.bes[be].behaviours.copy() {
+        if let f = w.behaviours[usize(b.kind)].free { f(mut w, b.at) }
+    }
+    if let f = w.kinds[kind].free { f(mut w, data) }
+    _ = w.bes.remove(be)
 }
 
 // Calls one of the functions of each of its behaviours' kinds.

@@ -1,0 +1,148 @@
+/// `BlockHelper.placeSchematicBlock` and what comes before it: a block of a schematic with its data,
+/// put down in the world.
+module schematics.placing
+
+import core.entity.{keep, spawn}
+import core.effects.{drops}
+import core.level.{UPDATE_CLIENTS, be_at, load_into, restore, saved, schedule, set_block, signal_from, state, update_one, write, write_safe}
+import core.multi.{controller_pos, is_controller}
+import core.nbt.{Nbt}
+import core.placing.{placed_by}
+import core.pos.{Pos, UP}
+import core.stack.{block_in_tag}
+import core.state.{block_of, default_state, fluid, get, has, kind_of, with, with_flag}
+import core.types.{Be, Stack}
+import core.world.{Use, World}
+import core.entity.{scatter_all}
+import fluids.liquids.{evaporates, hiss}
+import gen.blocks
+import gen.props
+import gen.vanilla_blocks
+import schematics.safe.{safe_data}
+import schematics.template.{type_of}
+import std.nbt.{Tag}
+
+// `UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE`, and `UPDATE_ALL | UPDATE_KNOWN_SHAPE | UPDATE_MOVE_BY_PISTON`.
+const QUIETLY: u32 = 18
+const RAIL: u32 = 83
+
+/// `BlockHelper.setZeroAge`.
+pub fn zero_age(w: mut World, s: u32) -> u32 {
+    for prop in [props.AGE, props.HONEY_LEVEL, props.HATCH, props.STAGE] {
+        if has(s, prop) { return with(s, prop, 0) }
+    }
+    if block_in_tag(mut w, block_of(s), "minecraft:cauldrons") { return default_state(vanilla_blocks.CAULDRON) }
+    if block_of(s) == vanilla_blocks.COMPOSTER { return with(s, props.LEVEL, 0) }
+    if has(s, props.EXTENDED) { return with_flag(s, props.EXTENDED, false) }
+    return s
+}
+
+/// `prepareBlockEntityData`: what's put down of a block's data, from what the schematic has of it.
+/// `be` is the mod's block entity that was read from it.
+pub fn safe_part(w: mut World, s: u32, be: Be?, data: Nbt?) -> Nbt? {
+    if kind_of(block_of(s)) == none { return none }
+    if block_in_tag(mut w, block_of(s), "create:safe_nbt") {
+        var all = if let there = be { write(w, there, false) } else { data ?? Nbt.new() }
+        if be != none {
+            if let more = data {
+                if let t = more.get("components") { all.put("components", t) }
+            }
+        }
+        return safe_data(mut w, s, all)
+    }
+    let there = be else return none
+    let kept = write_safe(w, there)
+    return safe_data(mut w, s, kept)
+}
+
+/// `placeSchematicBlock`.
+pub fn place_block(w: mut World, l: usize, p: Pos, given: u32, stack: Stack, data: Nbt?) {
+    var s = given
+    if has(s, props.EXTENDED) { s = with_flag(s, props.EXTENDED, false) }
+    if has(s, props.WATERLOGGED) { s = with_flag(s, props.WATERLOGGED, false) }
+    if block_of(s) == vanilla_blocks.COMPOSTER {
+        s = default_state(vanilla_blocks.COMPOSTER)
+    } else if block_in_tag(mut w, block_of(s), "minecraft:cauldrons") { s = default_state(vanilla_blocks.CAULDRON) }
+    if fluid(s) != 0 and evaporates(mut w, l, fluid(s)) {
+        hiss(mut w, l, p)
+        let left = drops(mut w, l, p, s)
+        scatter_all(mut w, l, p, left)
+        return
+    }
+    let before = be_at(w, l, p)
+    if is_rail(mut w, s) {
+        // `placeRailWithoutUpdate`: the rails around it stay as they are.
+        _ = set_block(mut w, l, p, s, RAIL)
+        let below = block_of(state(w, l, p.below()))
+        update_one(mut w, l, p, below)
+    } else if block_of(s) == blocks.BELT {
+        _ = set_block(mut w, l, p, s, UPDATE_CLIENTS)
+    } else {
+        _ = set_block(mut w, l, p, s, QUIETLY)
+    }
+    if let n = data { if not put_data(mut w, l, p, before, n) { return } }
+    set_placed(mut w, l, p, s, stack)
+}
+
+// Gives the block its data. False where another block entity took it over, which ends it.
+fn put_data(w: mut World, l: usize, p: Pos, before: Be?, data: Nbt) -> bool {
+    var n = data.copy()
+    let be = be_at(w, l, p) else {
+        n.put_i32("x", p.x)
+        n.put_i32("y", p.y)
+        n.put_i32("z", p.z)
+        if saved(w, l, p) != none { restore(mut w, l, p, n) }
+        return true
+    }
+    if before == some(be) {
+        if let f = w.kinds[usize(w.bes[be].kind)].merge {
+            f(mut w, be, n)
+            return false
+        }
+    }
+    w.bes[be].kin.moved = true
+    if w.kinds[usize(w.bes[be].kind)].multi != none and not is_controller(w, be) { n.put_pos("Controller", controller_pos(w, be)) }
+    load_into(mut w, be, n)
+    return true
+}
+
+fn is_rail(w: mut World, s: u32) -> bool { return block_in_tag(mut w, block_of(s), "minecraft:rails") }
+
+// `setPlacedBy` without someone who placed it: the mod's own, and those of the server's blocks that
+// don't look at the stack.
+fn set_placed(w: mut World, l: usize, p: Pos, s: u32, stack: Stack) {
+    if w.blocks[usize(block_of(s))].placed_by != none or be_at(w, l, p) != none {
+        placed_by(mut w, Use { player: 0, hand: 0, stack: stack, level: l, pos: p, state: s, face: UP, hit: p.center(), sneaking: false, yaw: 0.0, pitch: 0.0 })
+        return
+    }
+    let b = block_of(s)
+    if has(s, props.PART) and get(s, props.PART) == props.PART_FOOT {
+        _ = set_block(mut w, l, p.to(get(s, props.FACING)), with(s, props.PART, props.PART_HEAD))
+    } else if has(s, props.HALF) and get(s, props.HALF) == props.HALF_LOWER and b != vanilla_blocks.PITCHER_CROP {
+        // Doors, tall flowers and small dripleaves.
+        let above = p.above()
+        let top = with(if has(s, props.HINGE) or has(s, props.FACING) { s } else { default_state(b) }, props.HALF, props.HALF_UPPER)
+        let wet = fluid(state(w, l, above)) != 0
+        _ = set_block(mut w, l, above, if has(top, props.WATERLOGGED) { with_flag(top, props.WATERLOGGED, wet) } else { top })
+    } else if b == vanilla_blocks.REPEATER or b == vanilla_blocks.COMPARATOR {
+        let input = get(s, props.FACING)
+        if signal_from(w, l, p.to(input), input) > 0 { schedule(w, l, p, 1) }
+    }
+}
+
+/// `addFreshEntity` of one that's saved like this.
+pub fn place_entity(w: World, l: usize, n: Nbt) {
+    let kind = type_of(w, n) else return
+    let at = n.find_vec("Pos") else return
+    var turn = [0.0f32, 0.0]
+    if let List(both) = n.get("Rotation") ?? Tag.Int(0) {
+        for i in 0..both.len().min(2) { turn[i] = f32.nearest(both[i].as_float() ?? 0.0) }
+    }
+    let is_ours = w.entities[usize(kind)].loaded != none
+    let e = spawn(w, l, kind, at, turn[0], turn[1], if is_ours { [] } else { n.bytes() })
+    if e != 0 and is_ours {
+        var kept = n.copy()
+        for key in ["id", "Pos", "Rotation", "Motion"] { kept.remove(key) }
+        keep(w, e, kept)
+    }
+}
