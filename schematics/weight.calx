@@ -1,0 +1,121 @@
+/// How much memory NBT takes once it's read, from its bytes alone: what `NbtAccounter` is for. A few
+/// bytes that inflate to millions of empty tags mustn't fill the memory.
+module schematics.weight
+
+import std.bytes.{u16_be, u32_be}
+
+/// What a tag takes, a compound with anything in it, and each entry of it besides its name.
+const TAG: usize = 32
+const COMPOUND: usize = 150
+const ENTRY: usize = 50
+/// How deep tags may be in one another.
+const MOST_DEEP: usize = 512
+
+struct Scale {
+    at: usize = 0
+    left: usize
+    /// Whether the bytes end too soon or say what can't be: reading them says so.
+    broken: bool = false
+}
+
+/// Whether the file's root takes no more than `most` bytes. Those that are broken do.
+pub fn is_light(b: List<u8>, most: usize) -> bool {
+    if b.len() < 3 or b[0] != 10 { return true }
+    var s = Scale { at: 3 + usize(u16_be(b, 1)), left: most }
+    return compound(b, mut s, 0) or s.broken
+}
+
+fn take(s: mut Scale, n: usize) -> bool {
+    if n > s.left { return false }
+    s.left -= n
+    return true
+}
+
+fn has(b: List<u8>, s: mut Scale, n: usize) -> bool {
+    if s.at > b.len() or n > b.len() - s.at { s.broken = true }
+    return not s.broken
+}
+
+// All of these give false where it's too much, or broken.
+fn compound(b: List<u8>, s: mut Scale, deep: usize) -> bool {
+    if deep >= MOST_DEEP { s.broken = true }
+    if not has(b, mut s, 1) { return false }
+    if b[s.at] != 0 and not take(mut s, COMPOUND) { return false }
+    loop {
+        if not has(b, mut s, 1) { return false }
+        let kind = b[s.at]
+        s.at += 1
+        if kind == 0 { return true }
+        if not has(b, mut s, 2) { return false }
+        let name = usize(u16_be(b, s.at))
+        s.at += 2 + name
+        if not take(mut s, ENTRY + name) or not tag(b, mut s, kind, deep + 1) { return false }
+    }
+}
+
+fn tag(b: List<u8>, s: mut Scale, kind: u8, deep: usize) -> bool {
+    if kind == 10 { return compound(b, mut s, deep) }
+    if kind == 9 { return list(b, mut s, deep) }
+    if kind == 8 {
+        if not has(b, mut s, 2) { return false }
+        let n = usize(u16_be(b, s.at))
+        s.at += 2 + n
+        return take(mut s, n)
+    }
+    if kind == 7 or kind == 11 or kind == 12 {
+        let n = length(b, mut s) else return false
+        let bytes = n * if kind == 7 { 1usize } else if kind == 11 { 4 } else { 8 }
+        if not has(b, mut s, bytes) { return false }
+        s.at += bytes
+        return take(mut s, bytes)
+    }
+    let bytes = plain(kind)
+    if bytes == 0 { s.broken = true }
+    if not has(b, mut s, bytes) { return false }
+    s.at += bytes
+    return true
+}
+
+fn plain(kind: u8) -> usize {
+    return match kind {
+        1 => 1,
+        2 => 2,
+        3 => 4,
+        5 => 4,
+        4 => 8,
+        6 => 8,
+        _ => 0,
+    }
+}
+
+fn length(b: List<u8>, s: mut Scale) -> usize? {
+    if not has(b, mut s, 4) { return none }
+    let n = i32.wrap(u32_be(b, s.at))
+    s.at += 4
+    if n < 0 {
+        s.broken = true
+        return none
+    }
+    return some(usize.wrap(n))
+}
+
+fn list(b: List<u8>, s: mut Scale, deep: usize) -> bool {
+    if deep >= MOST_DEEP { s.broken = true }
+    if not has(b, mut s, 1) { return false }
+    let kind = b[s.at]
+    s.at += 1
+    let n = length(b, mut s) else return false
+    if n == 0 { return true }
+    // Room is made for all of them before they're read, but for no more than there are bytes.
+    if not has(b, mut s, 0) { return false }
+    let room = n.min(b.len() - s.at) * TAG
+    if not take(mut s, room) { return false }
+    let each = plain(kind)
+    if each != 0 {
+        if not has(b, mut s, n * each) { return false }
+        s.at += n * each
+        return true
+    }
+    for _ in 0..n { if not tag(b, mut s, kind, deep + 1) { return false } }
+    return true
+}

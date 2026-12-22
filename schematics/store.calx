@@ -5,11 +5,13 @@ module schematics.store
 
 import core.files
 import core.nbt.{Nbt}
+import core.packets.{receive}
 import core.player.{name}
 import core.world.{World}
 import data.schematics.{Fetch, Fetched, Later, Template}
 import schematics.template.{read_template}
 import schematics.updater.{DATA_VERSION, update}
+import schematics.weight.{is_light}
 import std.nbt.{NbtFile}
 import std.zlib.{Format, decompress}
 
@@ -20,8 +22,13 @@ const ORDER: str = "schematics/order"
 /// For how many ticks a file that was read waits for who asked.
 const KEPT: i64 = 40
 /// How large a small file may inflate to, and any: a few bytes from a client mustn't fill the memory.
-const MOST_INFLATED: usize = 67108864
+const MOST_INFLATED: usize = 33554432
 const MOST_READ: usize = 536870912
+/// And how much memory what's in it may take, at least and for each byte of the file.
+const MOST_HELD: usize = 100663296
+const HELD_A_BYTE: usize = 400
+/// How many bytes most disks take for a name.
+const MOST_ON_DISK: usize = 255
 
 pub fn register(w: mut World) {
     w.hooks.joined.push(joined)
@@ -29,10 +36,13 @@ pub fn register(w: mut World) {
     w.hooks.server_tick.push(tick)
 }
 
-/// What a file of that name is called on disk. None where the name leads elsewhere.
+/// What a file of that name is called on disk. None where the name leads elsewhere, or can't be one:
+/// the names of a folder's files are kept one a line.
 pub fn disk_name(given: String) -> String? {
     if given.is_empty() or given == "." or given == ".." or given.contains("/") { return none }
-    return some(given.replace("\\", "%5C").replace(":", "%3A"))
+    if given.to_bytes().any(|b| b < 32 or b == 127) { return none }
+    let out = given.replace("\\", "%5C").replace(":", "%3A")
+    return if out.len() > MOST_ON_DISK { none } else { some(out) }
 }
 
 /// `uploadPath`, within the folder of all players. None for path traversal.
@@ -40,6 +50,18 @@ pub fn path_of(owner: String, file: String) -> String? {
     let folder = disk_name(owner) else return none
     let own_name = disk_name(file) else return none
     return some("{folder}/{own_name}")
+}
+
+/// And of an upload, `name/file.nbt`.
+pub fn path_of_id(id: String) -> String? {
+    let cut = id.find("/") ?? 0
+    return path_of(id[..cut], id[cut + 1..])
+}
+
+/// The upload that's to be written there.
+pub fn uploading(w: World, path: String) -> String? {
+    for (id, _) in w.schematics.uploads { if path_of_id(id) == some(path.copy()) { return some(id.copy()) } }
+    return none
 }
 
 // Reading
@@ -81,6 +103,15 @@ pub fn parse(w: mut World, path: String, bytes: List<u8>) -> Template? {
             return none
         },
     }
+    // Another compressed file in this one would inflate without a limit.
+    if plain.is_empty() or plain[0] != 10 {
+        w.say("Failed to read schematic {path}: its root isn't a compound")
+        return none
+    }
+    if not is_light(plain, (bytes.len() * HELD_A_BYTE).max(MOST_HELD)) {
+        w.say("Failed to read schematic {path}: there's too much in it")
+        return none
+    }
     let file = match NbtFile.decode(plain) {
         ok(f) => f,
         err(e) => {
@@ -88,7 +119,7 @@ pub fn parse(w: mut World, path: String, bytes: List<u8>) -> Template? {
             return none
         },
     }
-    let n = Nbt.of(file.root.copy())
+    let n = Nbt.of(file.root)
     let version = n.i32("DataVersion", DATA_VERSION)
     if version == DATA_VERSION { return some(read_template(n)) }
     let now = update(n, version)
@@ -122,6 +153,8 @@ fn back_up(w: mut World, path: String, bytes: List<u8>) {
 fn find_backup(w: mut World, folder: String, number: i64, data: List<u8>?) {
     let (path, bytes) = w.schematics.backups.remove(number) else return
     let taken = lines(data)
+    // A player who puts up one old file after another doesn't fill the disk.
+    if taken.len() >= usize.wrap(w.config.max_schematics.max(1)) { return }
     let file = parts(path).1
     let bare = file[..file.len() - 4]
     var name_now = "{bare}.nbt"
@@ -156,7 +189,7 @@ fn ask(w: mut World, owner: String) {
 }
 
 fn ordered(w: mut World, path: String, _n: i64, data: List<u8>?) {
-    let owner = path.replace("{ORDER}/", "").replace(".txt", "")
+    let owner = path[ORDER.len() + 1..path.len() - ".txt".len()]
     w.schematics.asked.insert(owner.copy(), lines(data))
     files.list(mut w, "{UPLOADED}/{owner}", 0, listed)
 }
@@ -170,7 +203,7 @@ fn listed(w: mut World, path: String, _n: i64, data: List<u8>?) {
     // Those that are being uploaded aren't on disk yet.
     if let before = w.schematics.folders.find(owner) {
         for f in before {
-            if not all.contains(f) and w.schematics.uploads.contains("{owner}/{f}") { all.push(f.copy()) }
+            if not all.contains(f) and uploading(w, "{owner}/{f}") != none { all.push(f.copy()) }
         }
     }
     w.schematics.folders.insert(owner, all)
@@ -227,9 +260,7 @@ pub fn in_line(w: mut World, p: u64, channel: str, data: List<u8>) -> bool {
 fn tick(w: mut World) {
     let waiting = w.schematics.later.copy()
     w.schematics.later.clear()
-    for one in waiting {
-        if let f = w.packets.get(String(one.channel)) { f(mut w, one.player, one.data) }
-    }
+    for one in waiting { receive(mut w, one.player, String(one.channel), one.data) }
     var old: List<String> = []
     for (path, f) in w.schematics.fetches {
         if f.done and w.ticks - f.tick > KEPT { old.push(path.copy()) }

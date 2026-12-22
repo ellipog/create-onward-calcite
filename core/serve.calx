@@ -7,6 +7,7 @@ import calcite.{LIVE_CALL_BLOCK_ENTITY_DATA, LIVE_CALL_BLOCK_ENTITY_READ, LIVE_C
 import core.inventory.{container_at, is_nothing, mark, may_put, may_take, set, stacks}
 import core.level.{be_at, level_of, load, load_into, save, shaped, show}
 import core.nbt.{Nbt}
+import core.packets.{receive}
 import core.pos.{Pos, Vec3}
 import core.stack.{pack, unpack}
 import core.world.{Thrown, World}
@@ -20,7 +21,7 @@ pub fn serve(w: mut World, what: u32, input: List<u8>) -> bool {
     if what == LIVE_CALL_PAYLOAD {
         let end = 12 + usize(u32_le(input, 8))
         let channel = String.from_utf8(input[12..end].copy()) else return false
-        if let f = w.packets.get(channel) { f(mut w, u64_le(input, 0), input[end..].copy()) }
+        receive(mut w, u64_le(input, 0), channel, input[end..].copy())
         return false
     }
     if what == LIVE_CALL_PROJECTILE_HIT {

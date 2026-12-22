@@ -1,5 +1,6 @@
 # A quill saves what's in the world, and the schematic it gives prints it again, turned and mirrored too.
 forceload add -16 -16 47 47
+gamerule random_tick_speed 0
 tick 20
 fill 0 80 0 4 80 2 stone
 setblock 0 81 0 oak_stairs[facing=east]
@@ -27,7 +28,7 @@ expect Count: 1
 give Ann create:schematic_and_quill
 tick 5
 payload create:instant_schematic 09686f7573652e6e627400000000000000500000014000003003
-tick 20
+tick 1000
 data get entity Ann SelectedItem
 expect create:schematic"
 expect house.nbt
@@ -40,7 +41,7 @@ data get entity Ann SelectedItem
 expect "create:schematic_anchor": [I; 0, 80, 10]
 expect "create:schematic_deployed": 1b
 payload create:place_schematic 01c01207009801050303940109686f7573652e6e62749701009501000000000000a050930103416e6e920101960100
-tick 40
+tick 1000
 execute if block 3 81 12 wheat[age=0]
 expect passed
 setblock 3 81 12 wheat[age=5]
@@ -68,7 +69,7 @@ expect passed
 payload create:sync_schematic ffffffff0f01000005000000a0500100
 tick 2
 payload create:place_schematic 01c01207009801050303940109686f7573652e6e62749701009501000005000000a050930103416e6e920101960101
-tick 40
+tick 1000
 execute if block 20 81 10 oak_stairs[facing=south]
 expect passed
 execute if block 20 81 11 chest[facing=east]

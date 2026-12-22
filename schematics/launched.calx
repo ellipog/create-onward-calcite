@@ -56,7 +56,8 @@ pub fn launch_belt(w: mut World, be: Be, i: usize, at: Pos, icon: Stack, s: u32)
         if kept != AIR { launch_block(mut w, be, at, icon, kept, none) }
         return
     }
-    var casings: List<i32> = [NO_CASING; usize.wrap(length_at(mut w, i, at).max(0))]
+    // The length is what the schematic says, which can be anything.
+    var casings: List<i32> = [NO_CASING; usize.wrap(length_at(mut w, i, at).min(w.config.max_belt_length).max(0))]
     let forward = get(kept, props.PART) != props.PART_END
     var p = at
     for n in 0..casings.len() {
@@ -126,6 +127,8 @@ fn land(w: mut World, l: usize, one: Launched) {
     let (start, s) = (one.target, one.state)
     let step = next_segment(s, Pos.zero(), get(s, props.PART) == props.PART_START) ?? Pos.zero()
     _ = set_block(mut w, l, start, with(default_state(blocks.SHAFT), props.AXIS, belt_axis(s)), UPDATE_ALL)
+    // One without an end would go on for a thousand blocks.
+    if one.casings.len() < 2 { return }
     make_belts(mut w, l, start, start.plus(step.times(i32.wrap(one.casings.len()) - 1)))
     for (n, casing) in one.casings.enumerate() {
         if casing == NO_CASING { continue }

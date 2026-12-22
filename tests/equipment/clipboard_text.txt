@@ -1,0 +1,31 @@
+# A clipboard on a block keeps what it says when a client sends a line that isn't text: the server
+# wouldn't take the item with it, so the clipboard would be gone when it's taken down.
+forceload add -16 -16 16 16
+tick 20
+fill -4 79 -4 8 79 8 minecraft:stone
+join Ada
+gamemode survival Ada
+tp Ada 2 80 3
+setblock 1 80 0 create:clipboard[face=floor]
+tick 2
+# A page with one line, whose text is the number 5.
+payload create:clipboard_edit 00010101010003000000050000000000000000010000004000000050
+tick 2
+item replace entity Ada hotbar.0 with minecraft:air
+hit 1 80 0 up
+tick 2
+data get entity Ada SelectedItem
+expect create:clipboard
+# The same with the text "a", which is kept.
+setblock 1 80 0 minecraft:air
+setblock 1 80 0 create:clipboard[face=floor]
+tick 2
+payload create:clipboard_edit 000101010100080001610000000000000000010000004000000050
+tick 2
+data get block 1 80 0
+expect "a"
+item replace entity Ada hotbar.0 with minecraft:air
+hit 1 80 0 up
+tick 2
+data get entity Ada SelectedItem
+expect "a"

@@ -5,7 +5,7 @@ module core.assist
 import core.effects.{game_event}
 import core.level.{set_block, state}
 import core.placing.{place_sound, placed_by}
-import core.player.{count_stat, creative, hold, looking_order, may_change, reach_grown}
+import core.player.{count_stat, creative, hold, looking_order, may_build, may_change, reach_grown}
 import core.pos.{Pos, Vec3, axis_of, opposite}
 import core.stack.{block_in_tag, block_of_item, item_name}
 import core.state.{block_of, default_state, fluid, full_face, get, has, is_air, replaceable, with, with_flag}
@@ -46,6 +46,7 @@ pub fn with_water(w: World, l: usize, p: Pos, s: u32) -> u32 {
 pub fn place_offer(w: mut World, u: Use, offer: (Pos, u32)?) -> i32 {
     let (p, wanted) = offer else return TRY_EMPTY
     if is_air(wanted) or not replaceable(state(w, u.level, p)) or not may_change(w, u.player, p) { return TRY_EMPTY }
+    if u.player != 0 and not may_build(w, u.player) { return TRY_EMPTY }
     let s = with_water(w, u.level, p, wanted)
     _ = set_block(mut w, u.level, p, s)
     place_sound(mut w, u.level, p, block_of(s))

@@ -9,7 +9,7 @@ import core.bytes.{Reader, Writer}
 import core.effects.{clip, sound, sound_at}
 import core.level.{restore, saved, set_block, state}
 import core.nbt.{Nbt, pos_of, pos_tag}
-import core.player.{eyes_of, facing, feet_of, held, hint, hold, level_with, looking_order, sneaking, view}
+import core.player.{eyes_of, facing, feet_of, held, hint, hold, level_with, looking_order, may_change, sneaking, view}
 import core.pos.{Pos, Vec3, X, Y, Z, axis_of, is_positive, opposite}
 import core.sounds
 import core.stack.{block_in_tag, component, component_nbt, component_text, has_component, item_of_block, with_component, without_component}
@@ -161,7 +161,7 @@ fn shape(w: mut World, p: u64, hand: i32) -> i32 {
     let painted = zero_age(mut w, used)
     let (l, at, side, hit) = target(mut w, p)
     if not is_air(state(w, l, at)) {
-        apply(mut w, l, gun, at, side, painted)
+        apply(mut w, p, l, gun, at, side, painted)
         let from = barrel(w, p, hand == MAIN_HAND, Vec3 { x: 0.3499999940395355, y: -0.10000000149011612, z: 1.0 })
         show_shot(w, p, "create:beam_effect", beam(from, hand, false, hit), beam(from, hand, true, hit))
     }
@@ -180,7 +180,7 @@ fn beam(from: Vec3, hand: i32, theirs: bool, to: Vec3) -> List<u8> {
 }
 
 // `WorldshaperItem.activate`.
-fn apply(w: mut World, l: usize, gun: Stack, at: Pos, side: i32, painted: u32) {
+fn apply(w: mut World, p: u64, l: usize, gun: Stack, at: Pos, side: i32, painted: u32) {
     let brush = chosen(w, gun, BRUSH, BRUSHES.to_list())
     let tool = chosen(w, gun, TOOL, TOOLS.to_list())
     let params = pos_of(component(w, gun, PARAMS) ?? Tag.Int(0)) ?? Pos.zero()
@@ -192,6 +192,8 @@ fn apply(w: mut World, l: usize, gun: Stack, at: Pos, side: i32, painted: u32) {
         for one in spots { if not left_out(mut w, one, pattern) { left.push(one) } }
         spots = left
     }
+    // Java also shapes what they couldn't build on by hand: in the spawn's protection and beyond the border.
+    spots = spots.filter(|one| may_change(w, p, one))
     var data: Nbt? = none
     if has_component(w, gun, DATA) and block_in_tag(mut w, block_of(painted), "create:safe_nbt") { data = some(component_nbt(w, gun, DATA)) }
     if tool == FLATTEN {

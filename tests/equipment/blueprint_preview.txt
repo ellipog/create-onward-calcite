@@ -79,4 +79,9 @@ data get entity Ada Inventory
 expect create:red_toolbox
 expect Tools
 expect count: 1, Slot: 1b, id: "minecraft:red_dye"
+# A section it doesn't have is empty.
+got custom_payload
+payload create:request_blueprint_preview 000000020900
+got custom_payload
+expect 6372656174653a626c75657072696e745f70726576696577000000
 stop

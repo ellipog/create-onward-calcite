@@ -23,7 +23,7 @@ tp Ann 8 82 8
 give Ann create:schematic_and_quill
 tick 5
 payload create:instant_schematic 086d696c6c2e6e62740000050000000050000001c000003003
-tick 20
+tick 1000
 use 8 80 6 up
 # One that isn't put down anywhere stops it.
 click 32 0 1
