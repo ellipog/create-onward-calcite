@@ -2,7 +2,7 @@
 /// being a player, such as a deployer. A stand-in's handle is `STAND_IN` and its number.
 module core.player
 
-import calcite.{Connection, LivePlayer, Player, SOUND_SOURCE_PLAYERS, Uuid as HostUuid}
+import calcite.{Connection, LivePlayer, Player, REGISTRY_SOUND_EVENT, SOUND_SOURCE_PLAYERS, STATUS_WRONG_SCOPE, Uuid as HostUuid, Vec3 as HostVec}
 import core.effects.{sound_named}
 import core.entity.{IS_PLAYER, entity, handles, spawn_item}
 import core.level.{host, level_of}
@@ -27,6 +27,7 @@ pub const FLYING: u32 = 8
 pub const MAY_BUILD: u32 = 16
 pub const INSTABUILD: u32 = 32
 pub const INVULNERABLE: u32 = 64
+pub const LEFT_HANDED: u32 = 256
 pub const DEAD: u32 = 512
 pub const USING_ITEM: u32 = 1024
 
@@ -244,6 +245,25 @@ pub fn hold(w: mut World, p: u64, hand: i32, s: Stack) {
 pub fn start_using(w: World, p: u64, hand: i32) {
     if p == 0 or is_stand_in(p) { return }
     if let err(e) = w.ctx.live_player_using(Player { raw: p }, u32.wrap(hand), true) { w.failed("live_player_using", e) }
+}
+
+/// `stopUsingItem`.
+pub fn stop_using(w: World, p: u64) {
+    if p == 0 or is_stand_in(p) or not flag(w, p, USING_ITEM) { return }
+    if let err(e) = w.ctx.live_player_using(Player { raw: p }, 0, false) { w.failed("live_player_using", e) }
+}
+
+/// The sound a shooter hears of their hit, `PLAY_ARROW_HIT_SOUND`.
+pub fn hear_hit(w: World, p: u64) {
+    let sound = match w.ctx.id_resolve(REGISTRY_SOUND_EVENT, "minecraft:entity.arrow.hit_player") {
+        ok(id) => id,
+        err(_) => return,
+    }
+    let at = eyes_of(w, p)
+    // Servers that don't serve it here yet leave it out.
+    if let err(e) = w.ctx.player_play_sound(Player { raw: p }, sound, HostVec { x: at.x, y: at.y, z: at.z }, 0.18, 0.45) {
+        if e.code != STATUS_WRONG_SCOPE { w.failed("player_play_sound", e) }
+    }
 }
 
 /// Uses up some of what's in a hand, unless they're creative: `stack.consume`.

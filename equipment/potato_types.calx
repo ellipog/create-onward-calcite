@@ -1,0 +1,241 @@
+/// What a potato cannon shoots, `PotatoCannonProjectileType`, and what comes of a hit.
+module equipment.potato_types
+
+import calcite.{LIVE_ACT_KIND_USE_ENTITY, LIVE_FIELD_FALL_DISTANCE, LIVE_FIELD_FIRE_TICKS, LiveAct, LiveEntity, SOUND_SOURCE_HOSTILE, SOUND_SOURCE_NEUTRAL, SOUND_SOURCE_PLAYERS}
+import core.effects.{conditions, game_event, has_room, sound_named, survives}
+import contraptions.seats.{is_monster}
+import core.entity.{IS_LIVING, IS_PLAYER, add_effect, bounds, entity, entity_event, feet, is, kind, place, read, ride, set_field, set_motion, spawn}
+import core.level.{host, loaded, set_block, state}
+import core.nbt.{Nbt}
+import core.pos.{Pos, UP, Vec3}
+import core.recipes.{json_tag, read_need, read_output}
+import core.stack.{block_in_tag, component, pack}
+import core.state.{block_named, block_of, default_state, fluid, is_air, replaceable, state_tag}
+import core.types.{EMPTY, Stack}
+import core.world.{World}
+import data.equipment.{PotatoType}
+import gen.entity_types
+import gen.fluids
+import gen.vanilla_items
+import std.json.{parse}
+import std.nbt.{Tag}
+
+const FOLDER: str = "potato_projectile/type"
+
+/// Reads the types from the data packs, by their path as the registry has them.
+pub fn read_types(w: mut World) {
+    w.equipment.potato_types = List<PotatoType>()
+    let ok(ids) = w.ctx.live_resources(FOLDER) else return
+    var files = (String.from_utf8(ids) ?? String()).split("\0").filter(|f| f.ends_with(".json"))
+    files.sort_by(|a, b| path_of(a).cmp(path_of(b)))
+    for file in files {
+        let ok(bytes) = w.ctx.live_resource(file) else continue
+        let ok(j) = parse(String.from_utf8(bytes) ?? String()) else {
+            w.say("{file} isn't JSON")
+            continue
+        }
+        let n = Nbt.of(json_tag(w, j))
+        let items = if let list = j.get("items") { read_need(mut w, list).items } else { [] }
+        let drop = if let s = j.get("drop_stack") { read_output(mut w, s).stack } else { EMPTY }
+        w.equipment.potato_types.push(PotatoType {
+            id: file.copy(),
+            items: items,
+            reload: n.i32("reload_ticks", 10),
+            damage: n.i32("damage", 1),
+            split: n.i32("split", 1),
+            knockback: n.f32("knockback", 1.0),
+            drag: n.f32("drag", 0.99),
+            velocity: n.f32("velocity_multiplier", 1.0),
+            gravity: n.f32("gravity_multiplier", 1.0),
+            pitch: n.f32("sound_pitch", 1.0),
+            sticky: n.bool("sticky"),
+            drop: drop,
+            before_hit: n.find_compound("pre_entity_hit"),
+            on_hit: n.find_compound("on_entity_hit"),
+            on_block: n.find_compound("on_block_hit"),
+        })
+    }
+    let fallback = "create:{FOLDER}/fallback.json"
+    if not w.equipment.potato_types.any(|t| t.id == fallback) { w.equipment.potato_types.push(PotatoType { id: fallback, drop: EMPTY }) }
+    // What's in the air goes by the types as they are now.
+    var flying = List<u64>()
+    for (e, _) in w.equipment.shots { flying.push(e) }
+    for e in flying {
+        var s = w.equipment.shots.get(e) else continue
+        s.kind = type_of(w, s.stack.item)
+        w.equipment.shots.insert(e, s)
+    }
+}
+
+fn path_of(file: String) -> String { return file[(file.find(":") ?? 0) + 1..].copy() }
+
+/// `getTypeForItem`: its place in `w.equipment.potato_types`.
+pub fn type_for(w: World, item: u32) -> usize? { return w.equipment.potato_types.position(|t| t.items.contains(item)) }
+
+/// The type of a projectile, `create:fallback` for what no type has.
+pub fn type_of(w: World, item: u32) -> usize { return type_for(w, item) ?? w.equipment.potato_types.position(|t| t.id == "create:{FOLDER}/fallback.json") ?? 0 }
+
+// Hits on entities
+
+/// `PotatoProjectileEntityHitAction.execute`. True where the projectile leaves nothing.
+pub fn hit_entity(w: mut World, l: usize, action: Nbt, shot: Stack, e: u64) -> bool {
+    let now = entity(w, e) else return false
+    let living = is(now, IS_LIVING)
+    let kind_of_hit = action.text("type")
+    if kind_of_hit == "create:set_on_fire" {
+        set_field(w, e, LIVE_FIELD_FIRE_TICKS, f64(action.i32("ticks")))
+        return false
+    }
+    if kind_of_hit == "create:potion_effect" {
+        if living { add_effect(w, e, action.text("effect"), action.i32("ticks"), action.i32("level") - 1) }
+        return not action.bool("recoverable")
+    }
+    if kind_of_hit == "create:food_effects" {
+        if living { for one in action.compound("food_property").compounds("on_consume_effects") { consumed(mut w, l, one, e) } }
+        return not action.bool("recoverable")
+    }
+    if kind_of_hit == "create:chorus_teleport" {
+        return living and chorus(mut w, l, e, action.f64("teleport_diameter"))
+    }
+    if kind_of_hit == "create:cure_zombie_villager" {
+        let weak = kind(now) == entity_types.ZOMBIE_VILLAGER and read(w, e).compounds("active_effects").any(|a| a.text("id") == "minecraft:weakness")
+        if weak {
+            feed(w, l, e)
+        } else if living {
+            // `Consumables.GOLDEN_APPLE`.
+            add_effect(w, e, "minecraft:regeneration", 100, 1)
+            add_effect(w, e, "minecraft:absorption", 2400, 0)
+        }
+        return true
+    }
+    if kind_of_hit == "create:suspicious_stew" and living {
+        if let Tag.List(effects) = component(w, shot, "minecraft:suspicious_stew_effects") ?? Tag.Int(0) {
+            for one in effects {
+                let n = Nbt.of(one.copy())
+                add_effect(w, e, n.text("id"), n.i32("duration", 160))
+            }
+        }
+    }
+    return false
+}
+
+// `ConsumeEffect.apply`, for those that a food in a data pack may have.
+fn consumed(w: mut World, l: usize, effect: Nbt, e: u64) {
+    let what = effect.text("type")
+    if what == "minecraft:apply_effects" {
+        if w.random_f32() >= effect.f32("probability", 1.0) { return }
+        for one in effect.compounds("effects") { add_effect(w, e, one.text("id"), one.i32("duration"), one.i32("amplifier"), one.bool("show_particles", true)) }
+    } else if what == "minecraft:teleport_randomly" {
+        teleport_randomly(mut w, l, e, effect.f64("diameter", 16.0))
+    } else if what == "minecraft:play_sound" {
+        let now = entity(w, e) else return
+        sound_named(w, l, feet(now), effect.text("sound"), SOUND_SOURCE_PLAYERS)
+    }
+}
+
+// `CureZombieVillager`: someone made up gives it a golden apple.
+fn feed(w: World, l: usize, e: u64) {
+    let now = entity(w, e) else return
+    let act = LiveAct { owner_most: 0xbe12d3dc27d34992, owner_least: 0x8c9766be53fd49c5, entity: e, x: now.x, y: now.y, z: now.z, hit_x: now.x, hit_y: now.y, hit_z: now.z, kind: LIVE_ACT_KIND_USE_ENTITY }
+    if let err(x) = w.ctx.live_act(host(w, l), act, pack(w, Stack.new(vanilla_items.GOLDEN_APPLE))) { w.failed("live_act", x) }
+}
+
+// `ChorusTeleport`: 16 tries to find a place about as far away as `across`.
+fn chorus(w: mut World, l: usize, e: u64, across: f64) -> bool {
+    let now = entity(w, e) else return false
+    let from = feet(now)
+    let whole = i32.saturate(across)
+    let height = f64(conditions(w, l).height)
+    for _ in 0..16 {
+        let x = from.x + (w.random_f64() - 0.5) * across
+        let y = (from.y + f64(w.random(whole.max(1)) - i32.saturate(across / 2.0))).max(0.0).min(height - 1.0)
+        let z = from.z + (w.random_f64() - 0.5) * across
+        if not random_teleport(mut w, l, e, Vec3 { x: x, y: y, z: z }) { continue }
+        if now.vehicle != 0 { _ = ride(w, e, 0) }
+        let sound = if kind(now) == entity_types.FOX { "minecraft:entity.fox.teleport" } else { "minecraft:item.chorus_fruit.teleport" }
+        sound_named(w, l, from, sound, SOUND_SOURCE_PLAYERS)
+        if let there = entity(w, e) { sound_named(w, l, feet(there), sound, voice(there)) }
+        set_motion(w, e, Vec3.zero())
+        return true
+    }
+    return false
+}
+
+// `getSoundSource`.
+fn voice(e: LiveEntity) -> u32 { return if is(e, IS_PLAYER) { SOUND_SOURCE_PLAYERS } else if is_monster(kind(e)) { SOUND_SOURCE_HOSTILE } else { SOUND_SOURCE_NEUTRAL } }
+
+// `TeleportRandomlyConsumeEffect`.
+fn teleport_randomly(w: mut World, l: usize, e: u64, across: f64) {
+    let world = conditions(w, l)
+    for _ in 0..16 {
+        let now = entity(w, e) else return
+        let x = now.x + (w.random_f64() - 0.5) * across
+        let y = (now.y + (w.random_f64() - 0.5) * across).max(f64(world.min_y)).min(f64(world.min_y + world.height - 1))
+        let z = now.z + (w.random_f64() - 0.5) * across
+        if now.vehicle != 0 { _ = ride(w, e, 0) }
+        if not random_teleport(mut w, l, e, Vec3 { x: x, y: y, z: z }) { continue }
+        game_event(w, l, feet(now), "minecraft:teleport", e)
+        let fox = kind(now) == entity_types.FOX
+        let sound = if fox { "minecraft:entity.fox.teleport" } else { "minecraft:item.chorus_fruit.teleport" }
+        if let there = entity(w, e) { sound_named(w, l, feet(there), sound, if fox { SOUND_SOURCE_NEUTRAL } else { SOUND_SOURCE_PLAYERS }) }
+        set_field(w, e, LIVE_FIELD_FALL_DISTANCE, 0.0)
+        return
+    }
+}
+
+// `LivingEntity.randomTeleport`: down from there onto the first block that holds it, if it fits.
+fn random_teleport(w: mut World, l: usize, e: u64, to: Vec3) -> bool {
+    let now = entity(w, e) else return false
+    let avoided = "minecraft:consumable_does_not_teleport_to"
+    let lowest = conditions(w, l).min_y
+    var (at, p) = (to, to.block())
+    if not loaded(w, l, p) { return false }
+    while p.y > lowest {
+        p = p.below()
+        let under = block_of(state(w, l, p))
+        if not block_in_tag(mut w, under, "minecraft:entities_can_teleport_to") {
+            at.y -= 1.0
+            continue
+        }
+        if block_in_tag(mut w, under, avoided) { return false }
+        let box = bounds(now).moved(at - feet(now))
+        if not has_room(w, l, box) { return false }
+        for q in box.blocks() {
+            let s = state(w, l, q)
+            if fluid(s) != fluids.EMPTY or block_in_tag(mut w, block_of(s), avoided) { return false }
+        }
+        place(w, e, at, now.yaw, now.pitch, true)
+        entity_event(w, e, 46)
+        return true
+    }
+    return false
+}
+
+// Hits on blocks
+
+/// `PotatoProjectileBlockHitAction.execute`. True where the projectile leaves nothing.
+pub fn hit_block(w: mut World, l: usize, action: Nbt, p: Pos, side: i32) -> bool {
+    let what = action.text("type")
+    let block = block_named(action.text("block")) else return false
+    if not loaded(w, l, p) { return true }
+    let at = p.to(side)
+    if not replaceable(state(w, l, at)) { return false }
+    let s = default_state(block)
+    if what == "create:plant_crop" {
+        if side != UP or not survives(w, l, at, s) { return false }
+        _ = set_block(mut w, l, at, s)
+        return true
+    }
+    if side == UP {
+        _ = set_block(mut w, l, at, s)
+        return true
+    }
+    var y = f64(p.y) - 0.5
+    if not is_air(state(w, l, at.above())) { y = y.min(f64(at.y)) }
+    if not is_air(state(w, l, at.below())) { y = y.max(f64(at.y)) }
+    var n = Nbt.new()
+    n.put("BlockState", state_tag(s))
+    n.put_i32("Time", 1)
+    _ = spawn(w, l, entity_types.FALLING_BLOCK, Vec3 { x: f64(at.x) + 0.5, y: y, z: f64(at.z) + 0.5 }, 0.0, 0.0, n.bytes())
+    return true
+}

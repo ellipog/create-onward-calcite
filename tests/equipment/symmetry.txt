@@ -1,0 +1,116 @@
+# The wand of symmetry: its mirror is put down, blocks of the server's and the mod's get their
+# images with items from the inventory, and what a wrench takes up goes on the other side too.
+forceload add -16 -16 16 16
+tick 20
+fill -8 79 -8 8 79 8 minecraft:stone
+setworldspawn 0 80 3
+join Ada
+gamemode survival Ada
+tick 1
+tp Ada 0.5 80 3.5
+look 180 0
+item replace entity Ada hotbar.0 with create:wand_of_symmetry
+tick 1
+use 0 79 0 up
+tick 1
+data get entity Ada SelectedItem
+expect "create:symmetry_wand_enable": 1b
+expect type: "plane"
+expect orientation_index: 0
+expect position: [0.0d, 80.0d, 0.0d]
+# Across the plane between north and south: a block, stairs and slabs.
+item replace entity Ada hotbar.1 with minecraft:oak_stairs 5
+slot 1
+use 2 79 2 up
+tick 2
+execute if block 2 80 2 minecraft:oak_stairs[facing=north]
+expect Test passed
+execute if block 2 80 -2 minecraft:oak_stairs[facing=south]
+expect Test passed
+got create:symmetry_effect
+expect 0000000000000050
+data get entity Ada SelectedItem.count
+expect 3
+# The two halves of a slab are two items.
+item replace entity Ada hotbar.1 with minecraft:oak_slab 3
+use 1 79 2 up
+tick 2
+execute if block 1 80 -2 minecraft:oak_slab[type=bottom]
+expect Test passed
+data get entity Ada SelectedItem.count
+expect 1
+# With no item left there's no image.
+use 3 79 2 up
+tick 2
+execute if block 3 80 2 minecraft:oak_slab
+expect Test passed
+execute if block 3 80 -2 minecraft:air
+expect Test passed
+# A block of the mod's, from another slot of the inventory once the hand is empty.
+item replace entity Ada hotbar.1 with create:cogwheel 1
+item replace entity Ada inventory.3 with create:cogwheel 1
+use -1 79 2 up
+tick 2
+execute if block -1 80 -2 create:cogwheel
+expect Test passed
+execute if items entity Ada container.* create:cogwheel
+expect Test failed
+# A door has no image: half of one can't stay.
+item replace entity Ada hotbar.1 with minecraft:oak_door 2
+use -2 79 1 up
+tick 2
+execute if block -2 80 1 minecraft:oak_door
+expect Test passed
+execute if block -2 80 -1 minecraft:air
+expect Test passed
+data get entity Ada SelectedItem.count
+expect 1
+# What a wrench takes up.
+item replace entity Ada hotbar.1 with create:wrench
+sneak on
+use -1 80 2 up
+tick 2
+execute if block -1 80 2 minecraft:air
+expect Test passed
+execute if block -1 80 -2 minecraft:air
+expect Test passed
+sneak off
+# In creative mode it needs no items, and the screen of the wand can turn it.
+fill -8 80 -8 8 82 8 minecraft:air
+gamemode creative Ada
+slot 0
+payload create:configure_symmetry_wand 01000000000000000000000000405400000000000000000000000000000c747269706c655f706c616e6501
+tick 1
+data get entity Ada SelectedItem
+expect type: "triple_plane"
+item replace entity Ada hotbar.1 with minecraft:furnace
+slot 1
+use 1 79 3 up
+tick 2
+execute if block 1 80 3 minecraft:furnace[facing=south]
+expect Test passed
+execute if block -1 80 3 minecraft:furnace[facing=south]
+expect Test passed
+execute if block 1 80 -3 minecraft:furnace[facing=north]
+expect Test passed
+execute if block -1 80 -3 minecraft:furnace[facing=north]
+expect Test passed
+execute if block 3 80 1 minecraft:furnace[facing=east]
+expect Test passed
+execute if block 3 80 -1 minecraft:furnace[facing=east]
+expect Test passed
+execute if block -3 80 1 minecraft:furnace[facing=west]
+expect Test passed
+execute if block -3 80 -1 minecraft:furnace[facing=west]
+expect Test passed
+# In the air it's turned off.
+slot 0
+use-item 0 0
+tick 1
+data get entity Ada SelectedItem
+expect "create:symmetry_wand_enable": 0b
+slot 1
+use 2 79 4 up
+tick 2
+execute if block -2 80 4 minecraft:air
+expect Test passed

@@ -1,0 +1,438 @@
+/// The creative worldshaper: `ZapperItem`, `ZapperInteractionHandler` and `WorldshaperItem`, with the
+/// brushes and tools of `terrainzapper`.
+module equipment.worldshaper
+
+import calcite.{LIVE_CLIP_OUTLINE}
+import core.assist.{solid_side}
+import core.breaking.{fluid_block, is_liquid}
+import core.bytes.{Reader, Writer}
+import core.effects.{clip, sound, sound_at}
+import core.level.{restore, saved, set_block, state}
+import core.nbt.{Nbt, pos_of, pos_tag}
+import core.player.{eyes_of, facing, feet_of, held, hint, hold, level_with, looking_order, sneaking, view}
+import core.pos.{Pos, Vec3, X, Y, Z, axis_of, is_positive, opposite}
+import core.sounds
+import core.stack.{block_in_tag, component, component_nbt, component_text, has_component, item_of_block, with_component, without_component}
+import core.state.{AIR, block_of, get, hardness, has, is_air, replaceable, state_tag, tag_state, with, with_flag}
+import core.text.{colored, translate}
+import core.types.{Stack}
+import core.world.{FAIL, ItemClass, MAIN_HAND, OFF_HAND, PASS, SUCCESS, Use, World}
+import equipment.gadget.{barrel, cool_down, should_swap, show_shot}
+import gen.items
+import gen.props
+import schematics.placing.{zero_age}
+import std.nbt.{Tag}
+
+const PATTERN: str = "create:placement_pattern"
+const BRUSH: str = "create:shaper_brush"
+const PARAMS: str = "create:shaper_brush_params"
+const PLACEMENT: str = "create:shaper_placement_options"
+const TOOL: str = "create:shaper_tool"
+const USED: str = "create:shaper_block_used"
+const DATA: str = "create:shaper_block_data"
+
+const PATTERNS: [str; 6] = ["solid", "checkered", "inversecheckered", "chance25", "chance50", "chance75"]
+const BRUSHES: [str; 5] = ["cuboid", "sphere", "cylinder", "surface", "cluster"]
+const PLACEMENTS: [str; 3] = ["merged", "attached", "inserted"]
+const TOOLS: [str; 6] = ["fill", "place", "replace", "clear", "overlay", "flatten"]
+
+const CUBOID: usize = 0
+const SPHERE: usize = 1
+const SURFACE: usize = 3
+
+const MERGED: usize = 0
+const ATTACHED: usize = 1
+
+const FILL: usize = 0
+const PLACE: usize = 1
+const REPLACE: usize = 2
+const CLEAR: usize = 3
+const OVERLAY: usize = 4
+const FLATTEN: usize = 5
+
+const RANGE: f64 = 128.0
+const COOLDOWN: i32 = 2
+const LEAST: i32 = -2147483648
+const MOST: i32 = 2147483647
+
+/// A gaussian with a sigma of 1.
+const KERNEL: [f32; 25] = [
+    0.003765, 0.015019, 0.023792, 0.015019, 0.003765, 0.015019, 0.059912, 0.094907, 0.059912, 0.015019, 0.023792, 0.094907, 0.150342, 0.094907,
+    0.023792, 0.015019, 0.059912, 0.094907, 0.059912, 0.015019, 0.003765, 0.015019, 0.023792, 0.015019, 0.003765
+]
+
+pub fn register(w: mut World) {
+    w.items[usize(items.HANDHELD_WORLDSHAPER)] = ItemClass { use_on: some(use_on), use: some(shape) }
+    w.hooks.attack_block.push(select)
+    w.packets.insert("create:configure_worldshaper", configured)
+}
+
+// What the player set on it: the names of an enum, by its place.
+fn chosen(w: World, s: Stack, id: str, names: List<str>) -> usize {
+    let name = component_text(w, s, id) else return 0
+    return names.position(|one| one == name) ?? 0
+}
+
+// The screen's the client's.
+fn use_on(w: mut World, u: Use) -> i32 {
+    w.same()
+    return if u.sneaking { SUCCESS } else { PASS }
+}
+
+// `ConfigureWorldshaperPacket`.
+fn configured(w: mut World, p: u64, payload: List<u8>) {
+    var r = Reader.new(payload.copy())
+    let hand = if r.bool() { MAIN_HAND } else { OFF_HAND }
+    let (pattern, brush) = (r.varint(), r.varint())
+    let params = Pos { x: r.varint(), y: r.varint(), z: r.varint() }
+    let (tool, placement) = (r.varint(), r.varint())
+    let s = held(mut w, p, hand)
+    if not s.is(items.HANDHELD_WORLDSHAPER) or pattern < 0 or pattern >= 6 or brush < 0 or brush >= 5 or tool < 0 or tool >= 6 or placement < 0 or placement >= 3 { return }
+    var next = s
+    for (id, name) in [(PATTERN, PATTERNS[usize.wrap(pattern)]), (BRUSH, BRUSHES[usize.wrap(brush)]), (TOOL, TOOLS[usize.wrap(tool)]), (PLACEMENT, PLACEMENTS[usize.wrap(placement)])] { next = with_component(mut w, next, id, Tag.String(String(name))) }
+    next = with_component(mut w, next, PARAMS, pos_tag(params))
+    hold(mut w, p, hand, next)
+}
+
+// What a player with it looks at: the block, the side and where they hit it.
+fn target(w: mut World, p: u64) -> (usize, Pos, i32, Vec3) {
+    let l = level_with(mut w, p)
+    let from = eyes_of(w, p)
+    let (yaw, pitch) = facing(w, p)
+    let to = from + view(yaw, pitch) * RANGE
+    let hit = clip(w, l, from, to, LIVE_CLIP_OUTLINE)
+    if hit.hit == 0 { return (l, to.block(), opposite(looking_order(yaw, pitch)[0]), to) }
+    return (l, Pos { x: hit.block_x, y: hit.block_y, z: hit.block_z }, i32.wrap(hit.side), Vec3 { x: hit.x, y: hit.y, z: hit.z })
+}
+
+// Choosing a block
+
+// `leftClickingBlocksWithTheZapperSelectsTheBlock`. It breaks nothing, whether it takes the block or not.
+fn select(w: mut World, u: Use) -> bool {
+    if not u.stack.is(items.HANDHELD_WORLDSHAPER) { return false }
+    if not u.sneaking { try_select(mut w, u.player) }
+    return true
+}
+
+fn try_select(w: mut World, p: u64) {
+    let (l, at, _, _) = target(mut w, p)
+    var s = state(w, l, at)
+    let kept = saved(w, l, at)
+    if item_of_block(block_of(s)) == 0 or (kept != none and not block_in_tag(mut w, block_of(s), "create:safe_nbt")) { return }
+    let (half, part) = (get(s, props.HALF), get(s, props.PART))
+    if half == props.HALF_UPPER or half == props.HALF_LOWER or part == props.PART_HEAD or part == props.PART_FOOT { return }
+    if has(s, props.ATTACHED) or has(s, props.HANGING) { return }
+    if is_stairs(s) { s = with(s, props.SHAPE, props.SHAPE_STRAIGHT) }
+    if has(s, props.PERSISTENT) { s = with_flag(s, props.PERSISTENT, true) }
+    if has(s, props.WATERLOGGED) { s = with_flag(s, props.WATERLOGGED, false) }
+    let gun = held(mut w, p)
+    var next = with_component(mut w, gun, USED, state_tag(s))
+    if let n = kept {
+        var data = n.copy()
+        for key in ["x", "y", "z", "id"] { data.remove(key) }
+        next = with_component(mut w, next, DATA, data.tag())
+    } else { next = without_component(mut w, next, DATA) }
+    if next == gun { return }
+    hold(mut w, p, MAIN_HAND, next)
+    sound_at(w, l, feet_of(w, p).block(), sounds.CONFIRM)
+}
+
+fn is_stairs(s: u32) -> bool {
+    let half = get(s, props.HALF)
+    return has(s, props.SHAPE) and (half == props.HALF_TOP or half == props.HALF_BOTTOM)
+}
+
+// Shaping
+
+// `ZapperItem.use`.
+fn shape(w: mut World, p: u64, hand: i32) -> i32 {
+    if sneaking(w, p) { return SUCCESS }
+    if should_swap(mut w, p, hand, [items.HANDHELD_WORLDSHAPER]) { return FAIL }
+    let gun = held(mut w, p, hand)
+    let tool = chosen(w, gun, TOOL, TOOLS.to_list())
+    let why = if not has_component(w, gun, PARAMS) { "create.terrainzapper.shiftRightClickToSet" } else if tool != CLEAR and tool != FLATTEN and not has_component(w, gun, USED) { "create.terrainzapper.leftClickToSet" } else { "" }
+    if why != "" {
+        let l = level_with(mut w, p)
+        sound(w, l, feet_of(w, p).block().center(), sounds.DENY, 1.0, 1.0, p)
+        hint(w, p, colored(translate(why), "red"))
+        return FAIL
+    }
+    let used = if let t = component(w, gun, USED) { tag_state(t) } else { AIR }
+    let painted = zero_age(mut w, used)
+    let (l, at, side, hit) = target(mut w, p)
+    if not is_air(state(w, l, at)) {
+        apply(mut w, l, gun, at, side, painted)
+        let from = barrel(w, p, hand == MAIN_HAND, Vec3 { x: 0.3499999940395355, y: -0.10000000149011612, z: 1.0 })
+        show_shot(w, p, "create:beam_effect", beam(from, hand, false, hit), beam(from, hand, true, hit))
+    }
+    cool_down(mut w, p, hand, [items.HANDHELD_WORLDSHAPER], COOLDOWN)
+    return SUCCESS
+}
+
+// `ZapperBeamPacket`.
+fn beam(from: Vec3, hand: i32, theirs: bool, to: Vec3) -> List<u8> {
+    var out = Writer.new()
+    out.vec(from)
+    out.bool(hand == MAIN_HAND)
+    out.bool(theirs)
+    out.vec(to)
+    return out.bytes
+}
+
+// `WorldshaperItem.activate`.
+fn apply(w: mut World, l: usize, gun: Stack, at: Pos, side: i32, painted: u32) {
+    let brush = chosen(w, gun, BRUSH, BRUSHES.to_list())
+    let tool = chosen(w, gun, TOOL, TOOLS.to_list())
+    let params = pos_of(component(w, gun, PARAMS) ?? Tag.Int(0)) ?? Pos.zero()
+    let middle = at.toward(side, reach(brush, params, side, chosen(w, gun, PLACEMENT, PLACEMENTS.to_list())))
+    var spots = if brush >= SURFACE { spread(mut w, l, middle, side, params, brush == SURFACE, tool) } else { brushed(brush, params).map(|by| middle + by) }
+    let pattern = chosen(w, gun, PATTERN, PATTERNS.to_list())
+    if pattern != 0 {
+        var left = List<Pos>()
+        for one in spots { if not left_out(mut w, one, pattern) { left.push(one) } }
+        spots = left
+    }
+    var data: Nbt? = none
+    if has_component(w, gun, DATA) and block_in_tag(mut w, block_of(painted), "create:safe_nbt") { data = some(component_nbt(w, gun, DATA)) }
+    if tool == FLATTEN {
+        flatten(mut w, l, spots, side)
+        return
+    }
+    let what = if tool == OVERLAY and brush >= SURFACE { PLACE } else { tool }
+    for one in spots {
+        let there = state(w, l, one)
+        if what == CLEAR {
+            _ = set_block(mut w, l, one, AIR)
+            continue
+        }
+        var spot = one
+        if what == OVERLAY {
+            if replaceable(there) or there == painted { continue }
+            spot = one.above()
+            if not replaceable(state(w, l, spot)) { continue }
+        } else if (what == FILL and not replaceable(there)) or (what == REPLACE and replaceable(there)) { continue }
+        _ = set_block(mut w, l, spot, painted)
+        if let n = data { put_data(mut w, l, spot, painted, n) }
+    }
+}
+
+// `setBlockEntityData`.
+fn put_data(w: mut World, l: usize, p: Pos, s: u32, n: Nbt) {
+    if saved(w, l, p) == none { return }
+    var data = n.copy()
+    if let f = w.links.safe_data {
+        let safe = f(mut w, s, n.copy()) else return
+        data = safe
+    }
+    data.put_i32("x", p.x)
+    data.put_i32("y", p.y)
+    data.put_i32("z", p.z)
+    restore(mut w, l, p, data)
+}
+
+// `PlacementPatterns.applyPattern`.
+fn left_out(w: mut World, p: Pos, pattern: usize) -> bool {
+    let even = (p.x ^ p.y ^ p.z) & 1 == 0
+    return match pattern {
+        1 => even,
+        2 => not even,
+        3 => w.random(2) != 0 or w.random(2) != 0,
+        4 => w.random(2) != 0,
+        5 => w.random(2) != 0 and w.random(2) != 0,
+        _ => false,
+    }
+}
+
+// The brushes
+
+fn on_axis(p: Pos, axis: i32) -> i32 { return if axis == X { p.x } else if axis == Y { p.y } else { p.z } }
+
+// `Brush.getOffset`: how far from the block, toward the side that was hit, the brush is.
+fn reach(brush: usize, of: Pos, side: i32, option: usize) -> i32 {
+    if option == MERGED or brush >= SURFACE { return 0 }
+    let away = if option == ATTACHED { 1 } else { -1 }
+    if brush == SPHERE { return (if option == ATTACHED { of.x + 1 } else { of.x }) * away }
+    let length = on_axis(of, axis_of(side))
+    if brush == CUBOID {
+        let more = if option != ATTACHED { 0 } else if is_positive(side) { 1 } else { 2 }
+        return (if length == 0 { 0 } else { length + more }) / 2 * away
+    }
+    if axis_of(side) != Y { return (if option == ATTACHED { of.x + 1 } else { of.x }) * away }
+    let more = if option == ATTACHED { if is_positive(side) { 2 } else { 1 } } else if is_positive(side) { -1 } else { 0 }
+    return (if of.y == 0 { 0 } else { of.y + more }) / 2 * away
+}
+
+// `ShapedBrush.getIncludedPositions`: the blocks of a cuboid, a sphere or a cylinder about its middle.
+fn brushed(brush: usize, of: Pos) -> List<Pos> {
+    var out = List<Pos>()
+    if brush == CUBOID {
+        // The screen goes no further than 32.
+        let (x, y, z) = (of.x.max(1).min(32), of.y.max(1).min(32), of.z.max(1).min(32))
+        for k in -(z - 1) / 2..z / 2 + 1 {
+            for j in -(y - 1) / 2..y / 2 + 1 {
+                for i in -(x - 1) / 2..x / 2 + 1 { out.push(Pos { x: i, y: j, z: k }) }
+            }
+        }
+        return out
+    }
+    let r = of.x
+    if brush == SPHERE {
+        if r < 0 or r > 10 { return out }
+        let most = f64(f32.nearest(r) + 0.5f32)
+        for k in -r - 1..r + 2 {
+            for j in -r - 1..r + 2 {
+                for i in -r - 1..r + 2 { if f64(i * i + j * j + k * k).sqrt() < most { out.push(Pos { x: i, y: j, z: k }) } }
+            }
+        }
+        return out
+    }
+    if r < 0 or r > 8 or of.y < 0 or of.y > 8 { return out }
+    let most = f64(f32.nearest(r) + 0.42f32)
+    for layer in 0..of.y {
+        for k in -r - 1..r + 2 {
+            for i in -r - 1..r + 2 { if f64(i * i + k * k).sqrt() < most { out.push(Pos { x: i, y: layer - of.y / 2, z: k }) } }
+        }
+    }
+    return out
+}
+
+// `DynamicBrush`: what's connected to the block that was hit.
+fn spread(w: mut World, l: usize, at: Pos, side: i32, of: Pos, surface: bool, tool: usize) -> List<Pos> {
+    let (diagonals, fuzzy, replaces) = (of.y == 0, of.z == 0, tool != OVERLAY)
+    let kind = block_of(state(w, l, at))
+    var steps = List<Pos>()
+    for x in -1..2 {
+        for y in -1..2 {
+            for z in -1..2 {
+                let one = Pos { x: x, y: y, z: z }
+                if (x.abs() + y.abs() + z.abs() < 2 or diagonals) and (not surface or on_axis(one, axis_of(side)) == 0) { steps.push(one) }
+            }
+        }
+    }
+    let start = if replaces { at } else { at.to(side) }
+    let far = f64(of.x.max(0).min(10))
+    var out = List<Pos>()
+    var seen = Set<Pos>()
+    var next: List<Pos> = [start]
+    var i = 0usize
+    while i < next.len() {
+        let p = next[i]
+        i += 1
+        if seen.contains(p) { continue }
+        seen.insert(p)
+        if p.distance_squared(start) >= far * far { continue }
+        let there = state(w, l, p)
+        if replaces {
+            if hardness(there) == -1.0 or (block_of(there) != kind and not fuzzy) or replaceable(there) { continue }
+            let above = state(w, l, p.to(side))
+            if surface and solid_side(mut w, above, opposite(side)) { continue }
+        } else {
+            let under = state(w, l, p.to(opposite(side)))
+            if replaceable(under) or (block_of(under) != kind and not fuzzy) or not replaceable(there) { continue }
+        }
+        out.push(p)
+        for by in steps { next.push(p + by) }
+    }
+    return out
+}
+
+// Flattening: `FlattenTool`
+
+// `getCoords`: where a block is on the plane across the side.
+fn on_plane(p: Pos, side: i32) -> (i32, i32) {
+    let axis = axis_of(side)
+    return if axis == X { (p.z, p.y) } else if axis == Z { (p.x, p.y) } else { (p.x, p.z) }
+}
+
+fn flatten(w: mut World, l: usize, spots: List<Pos>, side: i32) {
+    let way = if is_positive(side) { 1 } else { -1 }
+    var surfaces = List<Pos>()
+    var heights = Map<(i32, i32), i32>()
+    var (least, most) = (MOST, LEAST)
+    var (min_a, min_b, max_a, max_b) = (MOST, MOST, LEAST, LEAST)
+    for p in spots {
+        let c = on_plane(p, side)
+        min_a = min_a.min(c.0)
+        min_b = min_b.min(c.1)
+        max_a = max_a.max(c.0)
+        max_b = max_b.max(c.1)
+        let known = heights.get(c)
+        if replaceable(state(w, l, p)) {
+            if known == none { heights.insert(c, LEAST) }
+            continue
+        }
+        let top = p.to(side)
+        if not replaceable(state(w, l, top)) {
+            if (known ?? LEAST) == LEAST { heights.insert(c, MOST) }
+            continue
+        }
+        surfaces.push(top)
+        let height = on_axis(top, axis_of(side))
+        if let h = known {
+            if h != MOST and h != LEAST and h * way >= height * way { continue }
+        }
+        heights.insert(c, height)
+        most = most.max(height)
+        least = least.min(height)
+    }
+    if surfaces.is_empty() { return }
+    let (rows, columns) = (max_a - min_a + 1, max_b - min_b + 1)
+    var map = List<i32>()
+    for a in 0..rows {
+        for b in 0..columns {
+            let height = heights.get((min_a + a, min_b + b)) ?? LEAST
+            let absent = not heights.contains((min_a + a, min_b + b))
+            map.push(if absent { LEAST } else if height == MOST { if way == 1 { most + 2 } else { least - 2 } } else if height == LEAST { if way == 1 { least - 2 } else { most + 2 } } else { height })
+        }
+    }
+    let smooth = smoothed(map, rows, columns)
+    for from in surfaces {
+        var p = from
+        let (a, b) = on_plane(p, side)
+        var height = on_axis(p, axis_of(side)) * way
+        let aim = smooth[usize.wrap((a - min_a) * columns + b - min_b)] * way
+        if height == aim { continue }
+        let s = state(w, l, p)
+        var left = 1000
+        while height > aim {
+            let below = p.to(opposite(side))
+            _ = set_block(mut w, l, below, s)
+            _ = set_block(mut w, l, p, fluid_block(s))
+            p = below
+            height -= 1
+            left -= 1
+            if left < 0 { break }
+        }
+        while height < aim {
+            let above = p.to(side)
+            if not is_liquid(s) { _ = set_block(mut w, l, above, s) }
+            let under = state(w, l, p.to(opposite(side)))
+            _ = set_block(mut w, l, p, under)
+            p = above
+            height += 1
+            left -= 1
+            if left < 0 { break }
+        }
+    }
+}
+
+// `applyKernel`.
+fn smoothed(map: List<i32>, rows: i32, columns: i32) -> List<i32> {
+    var out = List<i32>()
+    for i in 0..rows {
+        for j in 0..columns {
+            let here = map[usize.wrap(i * columns + j)]
+            var sum = 0.0f32
+            for a in -2..3 {
+                for b in -2..3 {
+                    let (x, y) = (i + a, j + b)
+                    var there = if x < 0 or x >= rows or y < 0 or y >= columns { here } else { map[usize.wrap(x * columns + y)] }
+                    if there == LEAST { there = here }
+                    sum += KERNEL[usize.wrap((a + 2) * 5 + b + 2)] * f32.nearest(there)
+                }
+            }
+            out.push(i32.saturate((sum + 0.5f32).floor()))
+        }
+    }
+    return out
+}

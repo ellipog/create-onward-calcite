@@ -3,7 +3,7 @@
 module core.flow
 
 import core.level.{state}
-import core.pos.{PLANE, Pos, Vec3, step_x, step_z}
+import core.pos.{Aabb, PLANE, Pos, Vec3, step_x, step_z}
 import core.stack.{block_in_tag}
 import core.state.{block_of, fluid, get, has, sturdy}
 import core.world.{World}
@@ -34,6 +34,15 @@ pub fn fluid_height(w: World, l: usize, p: Pos) -> f32 {
     let s = state(w, l, p)
     if fluid(s) == 0 { return 0.0 }
     return if fluid(state(w, l, p.above())) == fluid(s) { 1.0 } else { own_height(s) }
+}
+
+/// How far a fluid is over the bottom of a box: `Entity.getFluidHeight`.
+pub fn fluid_over(w: World, l: usize, b: Aabb, kind: u32) -> f64 {
+    var most = 0.0
+    for p in b.grown(-0.001).blocks() {
+        if fluid(state(w, l, p)) == kind { most = most.max(f64(p.y) + f64(fluid_height(w, l, p)) - b.min.y) }
+    }
+    return most
 }
 
 /// `FluidState.getFlow` at a position: which way the fluid there runs, of length 1 or 0.

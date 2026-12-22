@@ -4,7 +4,12 @@ tick 20
 setblock 0 80 0 create:creative_motor[facing=up]
 setblock 0 81 0 create:turntable
 summon minecraft:armor_stand 0.5 81.5 0.5
-summon minecraft:pig 0.5 81.5 0.5 {NoAI:1b}
+# A pig that can't walk away; one without a mind is never on the ground, so it isn't turned.
+setblock 0 80 4 create:creative_motor[facing=up]
+setblock 0 81 4 create:turntable
+fill -1 81 3 1 82 5 minecraft:glass keep
+fill 0 82 4 0 82 4 minecraft:air
+summon minecraft:pig 0.5 81.5 4.5
 tick 40
 data get entity @e[type=minecraft:armor_stand,limit=1] Rotation
 expect-not [0.0f, 0.0f]

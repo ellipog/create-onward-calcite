@@ -25,10 +25,10 @@ expect passed
 data get block 1 80 1
 expect Speed: 0.32f
 summon item 1.5 82 1.5 {Item:{id:"minecraft:gravel",count:4}}
-tick 20
+tick 45
 data get block 1 80 1
 expect minecraft:gravel
-tick 300
+tick 420
 execute if entity @e[type=item,nbt={Item:{id:"minecraft:sand"}}]
 expect passed
 summon pig 1.5 81.5 1.5

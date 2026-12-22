@@ -139,8 +139,8 @@ fn use_item(w: mut World, u: Use) -> i32 {
         }
     }
     if u.stack.is_empty() {
-        if u.hand == MAIN_HAND { take(mut w, u, be) }
-        return TRY_EMPTY
+        // The port goes on after it, with the empty stack there was. The server would with what's in the hand now.
+        return if u.hand == MAIN_HAND and take(mut w, u, be) { SUCCESS } else { TRY_EMPTY }
     }
     if u.stack.is(items.SHAFT) {
         if get(u.state, props.PART) != props.PART_MIDDLE { return TRY_EMPTY }
@@ -157,10 +157,10 @@ fn use_item(w: mut World, u: Use) -> i32 {
     return SUCCESS
 }
 
-// An empty hand takes what lies on the block.
-fn take(w: mut World, u: Use, be: Be) {
-    let first = controller_of(w, be) else return
-    let i = inventory(mut w, first) else return
+// An empty hand takes what lies on the block. True where there was something.
+fn take(w: mut World, u: Use, be: Be) -> bool {
+    let first = controller_of(w, be) else return false
+    let i = inventory(mut w, first) else return false
     let place = f32.nearest(index(w, be)) + 0.5
     var any = false
     for t in near(w, i, place, 0.55) {
@@ -172,6 +172,7 @@ fn take(w: mut World, u: Use, be: Be) {
         let pitch = 1.0 + w.random_f32()
         sound_named(w, u.level, u.pos.center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
     }
+    return any
 }
 
 // `onWrenched`.

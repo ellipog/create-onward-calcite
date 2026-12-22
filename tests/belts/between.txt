@@ -44,5 +44,5 @@ expect Pos: 2.55f
 expect cardboard_package_12x12
 # What lies on it falls as it breaks.
 setblock 4 80 0 minecraft:air
-execute positioned 4 80 1 run data get entity @e[type=!minecraft:player,distance=..3,limit=1,sort=nearest] Item
+execute positioned 4 80 1 run data get entity @e[type=create:package,distance=..3,limit=1,sort=nearest] Box
 expect cardboard_package_12x12

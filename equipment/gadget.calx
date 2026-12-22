@@ -1,0 +1,67 @@
+/// What the potato cannon and the worldshaper share: `ShootableGadgetItemMethods`.
+module equipment.gadget
+
+import core.player.{LEFT_HANDED, body, cooldown, eyes_of, facing, flag, held, hold, is_stand_in, send_payload}
+import core.entity.{watchers}
+import core.pos.{Vec3}
+import core.stack.{has_component, with_component, without_component}
+import core.world.{MAIN_HAND, OFF_HAND, World}
+import std.math.{cos, sin}
+import std.nbt.{Tag}
+
+const SWAP: str = "create:shaper_swap"
+
+fn other_hand(hand: i32) -> i32 { return if hand == MAIN_HAND { OFF_HAND } else { MAIN_HAND } }
+
+/// `applyCooldown`: a third less with a gun of the kind in the other hand too.
+pub fn cool_down(w: mut World, p: u64, hand: i32, kinds: List<u32>, ticks: i32) {
+    if ticks <= 0 { return }
+    let item = held(mut w, p, hand).item
+    let two = kinds.contains(held(mut w, p, other_hand(hand)).item)
+    if item != 0 { cooldown(w, p, item, if two { ticks * 2 / 3 } else { ticks }) }
+}
+
+/// `sendPackets`: the payload for those who see the player, and theirs.
+pub fn show_shot(w: World, p: u64, channel: str, others: List<u8>, theirs: List<u8>) {
+    if is_stand_in(p) { return }
+    for who in watchers(w, body(w, p)) { if who != p { send_payload(w, who, String(channel), others) } }
+    send_payload(w, p, String(channel), theirs)
+}
+
+/// `shouldSwap`: with a gun in each hand they take turns. True where it's the other one's.
+pub fn should_swap(w: mut World, p: u64, hand: i32, kinds: List<u32>) -> bool {
+    let (gun, other) = (held(mut w, p, hand), held(mut w, p, other_hand(hand)))
+    let swap = has_component(w, gun, SWAP)
+    let two = kinds.contains(other.item)
+    if hand == MAIN_HAND {
+        if swap and two { return true }
+        if two {
+            let next = with_component(mut w, gun, SWAP, Tag.Byte(1))
+            hold(mut w, p, hand, next)
+        }
+        return false
+    }
+    if swap {
+        let next = without_component(mut w, gun, SWAP)
+        hold(mut w, p, hand, next)
+    }
+    if two and has_component(w, other, SWAP) {
+        let next = without_component(mut w, other, SWAP)
+        hold(mut w, p, MAIN_HAND, next)
+    }
+    return false
+}
+
+/// `getGunBarrelVec`: a place before their eyes, on the side of the hand the gun is in.
+pub fn barrel(w: World, p: u64, main: bool, ahead: Vec3) -> Vec3 { return eyes_of(w, p) + barrel_offset(w, p, main, ahead) }
+
+/// The same from their eyes.
+pub fn barrel_offset(w: World, p: u64, main: bool, ahead: Vec3) -> Vec3 {
+    let (yaw, pitch) = facing(w, p)
+    let (y, x) = (f64(yaw) / -180.0 * 3.141592653589793, f64(pitch) / -180.0 * 3.141592653589793)
+    let right_handed = is_stand_in(p) or not flag(w, p, LEFT_HANDED)
+    let v = Vec3 { x: if main == right_handed { -ahead.x } else { ahead.x }, y: ahead.y, z: ahead.z }
+    // `xRot`, then `yRot`.
+    let up = Vec3 { x: v.x, y: v.y * cos(x) + v.z * sin(x), z: v.z * cos(x) - v.y * sin(x) }
+    return Vec3 { x: up.x * cos(y) + up.z * sin(y), y: up.y, z: up.z * cos(y) - up.x * sin(y) }
+}

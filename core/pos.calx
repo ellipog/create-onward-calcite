@@ -343,6 +343,42 @@ impl Aabb {
         return p.x >= self.min.x and p.x < self.max.x and p.y >= self.min.y and p.y < self.max.y and p.z >= self.min.z and p.z < self.max.z
     }
 
+    /// `clip`: where a line first goes in, or none where it starts inside or passes by.
+    pub fn clip(self, from: Vec3, to: Vec3) -> Vec3? {
+        let near = 0.0000001
+        let by = to - from
+        var nearest = 1.0
+        var met = false
+        for axis in [X, Y, Z] {
+            let goes = by.along(axis)
+            if goes.abs() <= near { continue }
+            let s = (if goes > 0.0 { self.min.along(axis) } else { self.max.along(axis) } - from.along(axis)) / goes
+            if s <= 0.0 or s >= nearest { continue }
+            let at = from + by * s
+            let inside = [X, Y, Z].all(|a| a == axis or (at.along(a) > self.min.along(a) - near and at.along(a) < self.max.along(a) + near))
+            if inside {
+                nearest = s
+                met = true
+            }
+        }
+        return if met { some(from + by * nearest) } else { none }
+    }
+
+    /// Whether it meets another on its way from here to `by` further: `collidedAlongVector`.
+    pub fn sweeps(self, by: Vec3, o: Aabb) -> bool {
+        if self.intersects(o) or self.moved(by).intersects(o) { return true }
+        let middle = self.center()
+        return o.inflated(self.size() * 0.5).clip(middle, middle + by) != none
+    }
+
+    /// The blocks it's in: `BlockPos.betweenClosed`.
+    pub fn blocks(self) -> List<Pos> {
+        var out = List<Pos>()
+        let (from, to) = (self.min.block(), self.max.block())
+        for x in from.x..to.x + 1 { for y in from.y..to.y + 1 { for z in from.z..to.z + 1 { out.push(Pos.new(x, y, z)) } } }
+        return out
+    }
+
     pub fn center(self) -> Vec3 { return (self.min + self.max) * 0.5 }
 
     pub fn size(self) -> Vec3 { return self.max - self.min }

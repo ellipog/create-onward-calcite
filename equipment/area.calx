@@ -5,14 +5,20 @@ import core.world.{World}
 import equipment.backtank
 import equipment.bells
 import equipment.extendo_grip
+import equipment.potato
+import equipment.potato_cannon
 import equipment.sand_paper
 import equipment.small
 import equipment.sword
+import equipment.symmetry
+import equipment.worldshaper
 import equipment.worn
 import equipment.wrench
 
 pub fn register(w: mut World) {
     wrench.register(mut w)
+    // `ServerClicks.leftClickBlock`: this, the clipboard, then the sword.
+    worldshaper.register(mut w)
     bells.register(mut w)
     backtank.register(mut w)
     worn.register(mut w)
@@ -20,4 +26,7 @@ pub fn register(w: mut World) {
     sword.register(mut w)
     sand_paper.register(mut w)
     extendo_grip.register(mut w)
+    symmetry.register(mut w)
+    potato_cannon.register(mut w)
+    potato.register(mut w)
 }

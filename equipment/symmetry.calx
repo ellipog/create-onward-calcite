@@ -1,0 +1,431 @@
+/// The wand of symmetry: what a player places or breaks with it in their hotbar is mirrored, by
+/// `SymmetryHandler` and `SymmetryWandItem`.
+module equipment.symmetry
+
+import core.breaking.{after_break}
+import core.bytes.{Reader, Writer}
+import core.effects.{break_effects, drops, game_event}
+import core.entity.{entity, pop, watchers}
+import core.level.{loaded, set_block, shaped, state, update_one}
+import core.nbt.{Nbt}
+import core.placing.{can_stay, place_sound, placed_by, unobstructed}
+import core.player.{body, cooldown, count_stat, creative, hand_slot, held, hold, is_stand_in, send_payload, set_stack_in, sneaking, stack_in, wear}
+import core.pos.{NORTH, Pos, SOUTH, Vec3, from_y_rot}
+import core.stack.{component_int, component_nbt, full_component, has_component, item_name, item_of_block, with_component}
+import core.state.{block_of, default_state, fluid, get, hardness, has, is_air, on, replaceable, with, with_flag}
+import core.turning.{mirrored, mirrored_side, rotated, turned_side}
+import core.types.{Stack}
+import core.world.{ItemClass, MAIN_HAND, SUCCESS, Use, World}
+import gen.blocks
+import gen.fluids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+import std.nbt.{Tag}
+
+const WAND: str = "create:symmetry_wand"
+const ENABLED: str = "create:symmetry_wand_enable"
+const SIMULATES: str = "create:symmetry_wand_simulate"
+const HOTBAR: u32 = 9
+const SLOTS: u32 = 41
+
+// How a place is mirrored: across X, across Z, and across the two diagonals.
+const FLIP_X: i32 = 0
+const FLIP_Z: i32 = 1
+const FLIP_D1: i32 = 2
+const FLIP_D2: i32 = 3
+
+/// `BlockHelper.VINELIKE_STATES`.
+const VINE_SIDES: [u32; 6] = [props.UP, props.NORTH, props.EAST, props.SOUTH, props.WEST, props.DOWN]
+
+pub fn register(w: mut World) {
+    w.items[usize(items.WAND_OF_SYMMETRY)] = ItemClass { use_on: some(use_on), use: some(use_in_air) }
+    w.hooks.item_placed.push(placed)
+    w.hooks.broken.push(broken)
+    w.hooks.wrenched_up.push(taken_up)
+    w.packets.insert("create:configure_symmetry_wand", configured)
+}
+
+// The mirror
+
+// `SymmetryMirror`.
+struct Mirror {
+    index: i32 = 0
+    at: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    kind: String = "empty"
+    enable: bool = true
+}
+
+impl Mirror {
+    fn of(n: Nbt) -> Mirror { return Mirror { index: n.i32("orientation_index"), at: n.vec("position"), kind: n.text("type"), enable: n.bool("enable", true) } }
+
+    fn tag(self) -> Tag {
+        var n = Nbt.new()
+        n.put_i32("orientation_index", self.index)
+        n.put_vec("position", self.at)
+        n.put_text("type", self.kind.copy())
+        n.put_bool("enable", self.enable)
+        return n.tag()
+    }
+
+    // How many ways it can stand.
+    fn ways(self) -> i32 {
+        if self.kind == "plane" or self.kind == "cross_plane" { return 2 }
+        return 1
+    }
+
+    // What makes each of a block's images, one flip after another.
+    fn images(self) -> List<List<i32>> {
+        if self.kind == "plane" { return if self.index == 0 { [[FLIP_Z]] } else { [[FLIP_X]] } }
+        if self.kind == "cross_plane" {
+            if self.index == 1 { return [[FLIP_D1], [FLIP_D2], [FLIP_D2, FLIP_D1]] }
+            return [[FLIP_X], [FLIP_Z], [FLIP_Z, FLIP_X]]
+        }
+        if self.kind == "triple_plane" { return [[FLIP_X], [FLIP_Z], [FLIP_Z, FLIP_X], [FLIP_D1], [FLIP_X, FLIP_D1], [FLIP_Z, FLIP_D1], [FLIP_Z, FLIP_X, FLIP_D1]] }
+        return []
+    }
+
+    fn flipped(self, p: Pos, how: i32) -> Pos {
+        let x = i32.saturate(f64(p.x) - self.at.x)
+        let z = i32.saturate(f64(p.z) - self.at.z)
+        if how == FLIP_X { return p.offset(-2 * x, 0, 0) }
+        if how == FLIP_Z { return p.offset(0, 0, -2 * z) }
+        return if how == FLIP_D1 { p.offset(-x - z, 0, -z - x) } else { p.offset(z - x, 0, x - z) }
+    }
+
+    fn reaches(self, w: World, p: Pos) -> bool { return self.at.distance(p.corner()) <= f64(w.config.max_symmetry_wand_range) }
+}
+
+// A block's image: where, the side clicked and the state.
+struct Image {
+    at: Pos
+    side: i32
+    state: u32
+}
+
+fn flipped_side(d: i32, how: i32) -> i32 {
+    if how == FLIP_X { return mirrored_side(d, 2) }
+    if how == FLIP_Z { return mirrored_side(d, 1) }
+    return mirrored_side(turned_side(d, 3), if how == FLIP_D1 { 2 } else { 1 })
+}
+
+fn flipped_state(w: World, s: u32, how: i32) -> u32 {
+    if how == FLIP_X { return mirrored(w, s, 2) }
+    if how == FLIP_Z { return mirrored(w, s, 1) }
+    return mirrored(w, rotated(w, s, 3), if how == FLIP_D1 { 2 } else { 1 })
+}
+
+// `process`: every image in the order a `HashMap` by `BlockPos` gives them, which says who gets the
+// items where there aren't enough.
+fn process(w: World, m: Mirror, p: Pos, side: i32, s: u32) -> List<Image> {
+    var out = List<Image>()
+    for steps in m.images() {
+        var one = Image { at: p, side: side, state: s }
+        for how in steps { one = Image { at: m.flipped(one.at, how), side: flipped_side(one.side, how), state: flipped_state(w, one.state, how) } }
+        if one.at == p { continue }
+        if let i = out.position(|other| other.at == one.at) { out[i] = one } else { out.push(one) }
+    }
+    out.sort_by(|a, b| bucket(a.at).cmp(bucket(b.at)))
+    return out
+}
+
+fn bucket(p: Pos) -> u32 {
+    let h = u32.wrap((i64(p.y) + i64(p.z) * 31) * 31 + i64(p.x))
+    return (h ^ (h >> 16)) & 15
+}
+
+// The item
+
+// `checkComponents`: a wand that was never used gets its mirror.
+fn checked(w: mut World, wand: Stack) -> Stack {
+    if has_component(w, wand, WAND) { return wand }
+    let some_mirror = with_component(mut w, wand, WAND, Mirror {}.tag())
+    return with_component(mut w, some_mirror, ENABLED, Tag.Byte(0))
+}
+
+fn enabled(w: World, wand: Stack) -> bool { return (component_int(w, wand, ENABLED) ?? 0) != 0 and (component_int(w, wand, SIMULATES) ?? 0) == 0 }
+
+fn use_on(w: mut World, u: Use) -> i32 {
+    if u.player == 0 or is_stand_in(u.player) { return SUCCESS }
+    cooldown(w, u.player, items.WAND_OF_SYMMETRY, 5)
+    let wand = checked(mut w, u.stack)
+    if u.sneaking or u.hand != MAIN_HAND {
+        hold(mut w, u.player, u.hand, wand)
+        return SUCCESS
+    }
+    var m = Mirror.of(component_nbt(w, wand, WAND))
+    m.at = u.pos.to(u.face).corner()
+    let facing = from_y_rot(f64(u.yaw))
+    let across = if facing == NORTH or facing == SOUTH { 0 } else { 1 }
+    if m.kind == "cross_plane" {
+        let turn = (f64(head_yaw(w, u.player, u.yaw)) % 90.0).abs()
+        m.index = if turn > 22.0 and turn < 67.0 { 1 } else { 0 }
+    } else if m.kind == "plane" {
+        m.index = across
+    } else if m.kind != "triple_plane" {
+        m = Mirror { index: across, at: m.at, kind: "plane" }
+    }
+    let on_now = with_component(mut w, wand, ENABLED, Tag.Byte(1))
+    let next = with_component(mut w, on_now, WAND, m.tag())
+    hold(mut w, u.player, u.hand, next)
+    return SUCCESS
+}
+
+fn head_yaw(w: World, p: u64, other: f32) -> f32 {
+    let e = entity(w, body(w, p)) else return other
+    return e.head_yaw
+}
+
+fn use_in_air(w: mut World, p: u64, hand: i32) -> i32 {
+    let s = held(mut w, p, hand)
+    var wand = checked(mut w, s)
+    if not sneaking(w, p) { wand = with_component(mut w, wand, ENABLED, Tag.Byte(0)) }
+    hold(mut w, p, hand, wand)
+    return SUCCESS
+}
+
+// `ConfigureSymmetryWandPacket`.
+fn configured(w: mut World, p: u64, payload: List<u8>) {
+    var r = Reader.new(payload.copy())
+    let hand = if r.bool() { MAIN_HAND } else { 1 }
+    let m = Mirror { index: r.i32(), at: r.vec(), kind: r.text(), enable: r.bool() }
+    let known = m.kind == "empty" or m.kind == "plane" or m.kind == "cross_plane" or m.kind == "triple_plane"
+    if not known or m.index < 0 or (m.kind != "triple_plane" and m.index >= m.ways()) or not (m.at.x.is_finite() and m.at.y.is_finite() and m.at.z.is_finite()) { return }
+    let s = held(mut w, p, hand)
+    if not s.is(items.WAND_OF_SYMMETRY) { return }
+    let wand = checked(mut w, s)
+    let next = with_component(mut w, wand, WAND, m.tag())
+    hold(mut w, p, hand, next)
+}
+
+// Placing
+
+// `onBlockPlaced`, for each wand in the hotbar that isn't at work already.
+fn placed(w: mut World, u: Use) {
+    if u.player == 0 or is_stand_in(u.player) { return }
+    let s = state(w, u.level, u.pos)
+    for slot in 0..HOTBAR {
+        if w.equipment.wands.contains(slot) or not stack_in(mut w, u.player, slot).is(items.WAND_OF_SYMMETRY) { continue }
+        apply(mut w, u, slot, s)
+    }
+}
+
+// The mirror of the wand in a slot, or none where it's off.
+fn mirror_in(w: mut World, p: u64, slot: u32) -> Mirror? {
+    let now = stack_in(mut w, p, slot)
+    let wand = checked(mut w, now)
+    if wand != now { set_stack_in(mut w, p, slot, wand) }
+    if not enabled(w, wand) { return none }
+    return some(Mirror.of(component_nbt(w, wand, WAND)))
+}
+
+fn apply(w: mut World, u: Use, slot: u32, s: u32) {
+    let m = mirror_in(mut w, u.player, slot) else return
+    if item_of_block(block_of(s)) == 0 or not m.reaches(w, u.pos) { return }
+    var targets: List<Pos> = [u.pos]
+    let free = creative(w, u.player)
+    for image in process(w, m, u.pos, u.face, s) {
+        if not loaded(w, u.level, image.at) or not unobstructed(w, u.level, image.at, s) { continue }
+        var new = image.state
+        // Doors, beds and tall plants come to air here, without their other half: they have no image.
+        for side in 0..6 { new = shaped(mut w, u.level, image.at, new, side) }
+        if free {
+            _ = set_block(mut w, u.level, image.at, new)
+            targets.push(image.at)
+            continue
+        }
+        if place_image(mut w, u, slot, Image { at: image.at, side: image.side, state: new }) { targets.push(image.at) }
+    }
+    show(w, u.player, m, targets)
+}
+
+// Places one image with the player's items. True where it's there.
+fn place_image(w: mut World, u: Use, slot: u32, image: Image) -> bool {
+    let (l, p, s) = (u.level, image.at, image.state)
+    let old = state(w, l, p)
+    if is_air(s) or hardness(old) == -1.0 or (not replaceable(old) and block_of(old) != block_of(s)) { return false }
+    var takes = List<(u32, i32)>()
+    var item = required(block_of(s))
+    if block_of(s) == blocks.CART_ASSEMBLER {
+        let rail = required(rail_under(s))
+        if find(mut w, u.player, old, default_state(rail_under(s)), rail, mut takes) == 0 { return false }
+        if find(mut w, u.player, old, s, item, mut takes) == 0 { item = rail }
+    } else if find(mut w, u.player, old, s, item, mut takes) == 0 {
+        return false
+    }
+    var count = 0
+    for (_, n) in takes { count += n }
+    let single = block_of(s) == blocks.CART_ASSEMBLER or count == 1
+    if not may_replace(old, item, u.sneaking) { return false }
+    // Blocks that take more than one item are built up by placing, so they have to be able to stay.
+    let new = if single { s } else { built(old, s) }
+    if not single and not (can_stay(mut w, l, p, new) and unobstructed(w, l, p, new)) { return false }
+    let wand = stack_in(mut w, u.player, slot)
+    let again = with_component(mut w, wand, SIMULATES, Tag.Byte(0))
+    if again != wand { set_stack_in(mut w, u.player, slot, again) }
+    if new == old or not set_block(mut w, l, p, new, 11) { return false }
+    for (at, n) in takes {
+        let there = stack_in(mut w, u.player, at)
+        set_stack_in(mut w, u.player, at, there.less(n))
+    }
+    var v = u
+    v.stack = Stack.new(item)
+    v.pos = p
+    v.state = new
+    v.face = image.side
+    v.hit = p.center()
+    let now = state(w, l, p)
+    if block_of(now) == block_of(new) {
+
+        placed_by(mut w, v)
+        if block_of(now) == vanilla_blocks.REPEATER or block_of(now) == vanilla_blocks.COMPARATOR { update_one(mut w, l, p, now) }
+    }
+    place_sound(mut w, l, p, block_of(new), u.player)
+    game_event(w, l, p.center(), "minecraft:block_place", body(w, u.player))
+    count_stat(w, u.player, "minecraft:used", item_name(item), if single { 1 } else { count })
+    w.equipment.wands.push(slot)
+    for f in w.hooks.item_placed.copy() { f(mut w, v) }
+    _ = w.equipment.wands.pop()
+    return true
+}
+
+// `getRequiredItem`.
+fn required(block: u32) -> u32 {
+    let item = item_of_block(block)
+    return if item == vanilla_items.FARMLAND or item == vanilla_items.DIRT_PATH { vanilla_items.DIRT } else { item }
+}
+
+// `findInInventory`: adds the slots to take from, with how many of each, and gives how many they are.
+fn find(w: mut World, player: u64, old: u32, s: u32, item: u32, takes: mut List<(u32, i32)>) -> i32 {
+    if item == 0 { return 0 }
+    let wants = amount(old, s)
+    let first = hand_slot(w, player, MAIN_HAND)
+    var found = 0
+    var mine = List<(u32, i32)>()
+    for i in 0..SLOTS + 1 {
+        if found >= wants { break }
+        let slot = if i == 0 { first } else { i - 1 }
+        if i > 0 and slot == first { continue }
+        let there = stack_in(mut w, player, slot)
+        if not there.is(item) { continue }
+        let n = there.count.min(wants - found)
+        mine.push((slot, n))
+        found += n
+    }
+    if doubles(old, s) and found != 2 { return 0 }
+    takes.extend(mine)
+    return found
+}
+
+fn is_vine(b: u32) -> bool { return b == vanilla_blocks.VINE or b == vanilla_blocks.GLOW_LICHEN }
+
+fn slab_type(s: u32) -> i32 {
+    let kind = get(s, props.TYPE)
+    return if kind == props.TYPE_TOP or kind == props.TYPE_BOTTOM or kind == props.TYPE_DOUBLE { kind } else { -1 }
+}
+
+fn doubles(old: u32, s: u32) -> bool { return replaceable(old) and slab_type(s) == props.TYPE_DOUBLE }
+
+// `BlockHelper.COUNT_STATES`: the property that says how many of an item a block is.
+fn count_prop(s: u32) -> u32? {
+    for p in [props.EGGS, props.PICKLES, props.CANDLES] { if has(s, p) { return some(p) } }
+    return none
+}
+
+// How many items make `s` of `old`.
+fn amount(old: u32, s: u32) -> i32 {
+    let kind = slab_type(s)
+    if kind != -1 {
+        if doubles(old, s) { return 2 }
+        return if not replaceable(old) and (slab_type(old) == kind or slab_type(old) == props.TYPE_DOUBLE) { 0 } else { 1 }
+    }
+    if is_vine(block_of(s)) {
+        let fresh = replaceable(old) and block_of(old) != block_of(s)
+        var sides = 0
+        for side in VINE_SIDES { if has(s, side) and on(s, side) and (fresh or not on(old, side)) { sides += 1 } }
+        return sides
+    }
+    let p = count_prop(s) else return 1
+    return if replaceable(old) { get(s, p) } else { get(s, p) - get(old, p) }
+}
+
+// `canBeReplaced` of what's there, for the item placed.
+fn may_replace(old: u32, item: u32, sneaks: bool) -> bool {
+    let b = block_of(old)
+    let same = required(b) == item
+    if not same { return replaceable(old) }
+    if slab_type(old) != -1 { return slab_type(old) != props.TYPE_DOUBLE }
+    if is_vine(b) { return VINE_SIDES.any(|side| has(old, side) and not on(old, side)) }
+    if let p = count_prop(old) { return not sneaks and get(old, p) < 4 }
+    if b == vanilla_blocks.SNOW { return get(old, props.LAYERS) < 8 }
+    return b == vanilla_blocks.SCAFFOLDING
+}
+
+// What placing the items one by one comes to: it keeps what was there, and its own water.
+fn built(old: u32, s: u32) -> u32 {
+    var out = s
+    if is_vine(block_of(s)) and block_of(old) == block_of(s) {
+        for side in VINE_SIDES { if has(old, side) and on(old, side) { out = with(out, side, 1) } }
+    }
+    if has(out, props.WATERLOGGED) { out = with_flag(out, props.WATERLOGGED, slab_type(s) != props.TYPE_DOUBLE and fluid(old) == fluids.WATER) }
+    return if has(out, props.CANDLES) { with(out, props.LIT, 0) } else { out }
+}
+
+
+// `CartAssemblerBlock.getRailBlock`.
+fn rail_under(s: u32) -> u32 {
+    let kind = get(s, props.RAIL_TYPE)
+    if kind == props.RAIL_TYPE_POWERED_RAIL { return vanilla_blocks.POWERED_RAIL }
+    if kind == props.RAIL_TYPE_DETECTOR_RAIL { return vanilla_blocks.DETECTOR_RAIL }
+    if kind == props.RAIL_TYPE_ACTIVATOR_RAIL { return vanilla_blocks.ACTIVATOR_RAIL }
+    return if kind == props.RAIL_TYPE_CONTROLLER_RAIL { blocks.CONTROLLER_RAIL } else { vanilla_blocks.RAIL }
+}
+
+// Breaking
+
+// `onBlockDestroyed`: the block's gone from `p`, or about to go.
+fn broken(w: mut World, p: u64, l: usize, at: Pos, s: u32) {
+    if p == 0 or is_stand_in(p) { return }
+    for slot in 0..HOTBAR {
+        if stack_in(mut w, p, slot).is(items.WAND_OF_SYMMETRY) { remove(mut w, p, slot, l, at, s) }
+    }
+}
+
+fn taken_up(w: mut World, u: Use) { broken(mut w, u.player, u.level, u.pos, u.state) }
+
+fn remove(w: mut World, player: u64, slot: u32, l: usize, p: Pos, s: u32) {
+    let m = mirror_in(mut w, player, slot) else return
+    if not m.reaches(w, p) { return }
+    var targets: List<Pos> = [p]
+    let free = creative(w, player)
+    for image in process(w, m, p, 0, s) {
+        if not loaded(w, l, image.at) { continue }
+        let there = state(w, l, image.at)
+        if is_air(there) or (not free and block_of(there) != block_of(s)) { continue }
+        targets.push(image.at)
+        break_effects(w, l, image.at, there)
+        _ = set_block(mut w, l, image.at, 0)
+        if free { continue }
+        let tool = held(mut w, player)
+        if hardness(there) != 0.0 {
+            if let t = full_component(mut w, tool, "minecraft:tool") { wear(mut w, player, MAIN_HAND, Nbt.of(t).i32("damage_per_block", 1)) }
+        }
+        // They come out where the player broke theirs.
+        let who = body(w, player)
+        for one in drops(mut w, l, p, there, tool, who) { pop(mut w, l, p, one) }
+        after_break(mut w, l, p, there, tool)
+    }
+    show(w, player, m, targets)
+}
+
+// `SymmetryEffectPacket`.
+fn show(w: World, p: u64, m: Mirror, targets: List<Pos>) {
+    var out = Writer.new()
+    out.pos(m.at.block())
+    out.varint(i32.wrap(targets.len()))
+    for one in targets { out.pos(one) }
+    var to = watchers(w, body(w, p))
+    if not to.contains(p) { to.push(p) }
+    for one in to { send_payload(w, one, "create:symmetry_effect", out.bytes) }
+}

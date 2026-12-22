@@ -319,6 +319,9 @@ pub const UNSEEN: u32 = 1001
 pub const BOX_WIDTH: u32 = 1002
 pub const BOX_HEIGHT: u32 = 1003
 
+/// `damageCooldownTime` of a living entity, for `set_field`.
+pub const DAMAGE_COOLDOWN: u32 = 1004
+
 /// The network IDs of `EntityDataSerializers`: one of vanilla's, and `NBT_COMPOUND_HANDLER` after those.
 pub const SYNCED_BOOL: u32 = 8
 pub const SYNCED_NBT: u32 = 49
@@ -344,6 +347,35 @@ pub fn numbered(w: World, l: usize, id: i32) -> u64 {
     }
     return 0
 }
+
+/// What it rides on in the end, or itself: `getRootVehicle`.
+pub fn root_vehicle(w: World, e: u64) -> u64 {
+    var at = e
+    loop {
+        let now = entity(w, at) else return at
+        if now.vehicle == 0 { return at }
+        at = now.vehicle
+    }
+}
+
+/// `LivingEntity.knockback`: away from where `x` and `z` point.
+pub fn knock_back(w: mut World, e: u64, strength: f64, x: f64, z: f64) {
+    let it = entity(w, e) else return
+    var resists = 0.0
+    for a in read(w, e).compounds("attributes") {
+        if a.text("id") == "minecraft:knockback_resistance" { resists = a.f64("base") }
+    }
+    let power = strength * (1.0 - resists)
+    if power <= 0.0 { return }
+    var toward = Vec3 { x: x, y: 0.0, z: z }
+    while toward.length_squared() < 0.00001 { toward = Vec3 { x: (w.random_f64() - w.random_f64()) * 0.01, y: 0.0, z: (w.random_f64() - w.random_f64()) * 0.01 } }
+    let (old, away) = (motion(it), toward.normalized() * power)
+    let up = if is(it, ON_GROUND) { (old.y / 2.0 + power).min(0.4) } else { old.y }
+    set_motion(w, e, Vec3 { x: old.x / 2.0 - away.x, y: up, z: old.z / 2.0 - away.z }, is(it, IS_PLAYER))
+}
+
+/// `broadcastEntityEvent`: what clients show for it. The server has no call for it yet.
+pub fn entity_event(_w: World, _e: u64, _event: u32) {}
 
 /// Sets a synched value of an entity of the mod's: its place among those the mod defines for the
 /// type, and the value as its codec writes it to clients.

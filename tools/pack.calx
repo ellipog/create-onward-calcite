@@ -3,12 +3,15 @@
 ///
 /// What the port changes in vanilla's own data as it loads, `AllResourceModifies`, is written out: axes
 /// and honeycombs for the mod's copper, and the items six enchantments go on. So are tags the port takes
-/// entries out of.
+/// entries out of. The biomes of the Overworld and the Nether are vanilla's with the mod's ores last
+/// among their underground ores, as `AllPlacedFeatures.register` adds them. With `--layered` they have
+/// the striated ores too, for a server that lets the plugin place `create:layered_ore`.
 ///
 /// The recipes of the mod's own types go to `machine_recipe/`, which the server passes over and the
 /// plugin reads through it, so another data pack can replace them. In `recipe/` they'd stop the
 /// server's loading, as long as it doesn't know a plugin's recipe serializers. Left out are the
-/// advancements that would unlock those, world generation, and what names other types a server
+/// advancements that would unlock those, the placement modifier `create:config_filter`, which lets
+/// everything through while `disableWorldGen` is off, and what names other types a server
 /// without the mod doesn't have. The mod's own advancements wait for `minecraft:impossible`: the
 /// plugin grants them.
 module pack
@@ -18,7 +21,7 @@ import std.fs
 import std.json.{Json, parse}
 
 // The mod's folders under `create/`, and the tags of the registries a server has.
-const FOLDERS: [str; 7] = ["context_int_provider", "damage_type", "enchantment", "loot_table", "tags/block", "tags/item", "trim_pattern"]
+const FOLDERS: [str; 8] = ["context_int_provider", "damage_type", "enchantment", "loot_table", "potato_projectile", "tags/block", "tags/item", "trim_pattern"]
 const MORE_TAGS: [str; 2] = ["tags/entity_type", "tags/fluid"]
 
 /// How the names of the mod's copper blocks begin as they weather.
@@ -28,6 +31,9 @@ const ENCHANTMENTS: [(str, str, bool); 6] = [
     ("knockback", "knockback", true), ("looting", "looting", true), ("mending", "deny_mending", false), ("unbreaking", "deny_unbreaking", false),
     ("infinity", "deny_infinity", false), ("aqua_affinity", "deny_aqua_affinity", false),
 ]
+
+/// `GenerationStep.Decoration.UNDERGROUND_ORES`.
+const UNDERGROUND_ORES: usize = 6
 
 struct Pack {
     from: String
@@ -186,6 +192,49 @@ fn enchantments(p: mut Pack) ! Error {
     }
 }
 
+/// The features, and the biomes that have them.
+fn world_generation(p: mut Pack, layered: bool) ! Error {
+    try p.add(String("create/worldgen"), String("create/worldgen"))
+    var kept = List<(String, Json)>()
+    var gone = List<String>()
+    for (name, file) in p.files {
+        if not name.starts_with("create/worldgen/") { continue }
+        if not layered and name.contains("/striated_ores_") {
+            gone.push(name.copy())
+            continue
+        }
+        let Json.Object(given) = file else panic("{name} isn't an object")
+        if let Json.Array(steps) = file.get("placement") ?? Json.Null {
+            var out = given.copy()
+            out.insert("placement", Json.Array(steps.filter(|s| s.get("type")!.as_str()! != "create:config_filter")))
+            kept.push((name.copy(), Json.Object(out)))
+        }
+    }
+    for name in gone { _ = p.files.remove(name) }
+    for (name, file) in kept { p.files.insert(name.copy(), file.copy()) }
+    for (dimension, features) in [("overworld", ["zinc_ore", "striated_ores_overworld"]), ("nether", ["striated_ores_nether", ""])] {
+        // The tags have just the biomes the dimensions' presets can give.
+        let Json.Array(biomes) = (try read("{p.vanilla}/tags/worldgen/biome/is_{dimension}.json")).get("values")! else panic("is_{dimension} has no values")
+        for b in biomes {
+            let name = b.as_str()!.trim_prefix("minecraft:").copy()
+            let Json.Object(given) = try read("{p.vanilla}/worldgen/biome/{name}.json") else panic("{name} isn't an object")
+            let Json.Array(had) = given["features"] else panic("{name} has no features")
+            var steps = had.copy()
+            while steps.len() <= UNDERGROUND_ORES { steps.push(Json.Array(List<Json>())) }
+            let Json.Array(ores) = steps[UNDERGROUND_ORES].copy() else panic("the ores of {name} aren't a list")
+            var all = ores.copy()
+            for f in features {
+                if p.files.contains("create/worldgen/placed_feature/{f}.json") { all.push(Json.Str("create:{f}")) }
+            }
+            if all.len() == ores.len() { continue }
+            steps[UNDERGROUND_ORES] = Json.Array(all)
+            var out = given.copy()
+            out.insert("features", Json.Array(steps))
+            p.files.insert("minecraft/worldgen/biome/{name}.json", Json.Object(out))
+        }
+    }
+}
+
 /// Tags with Fabric's `fabric:remove`, written as what's left of them.
 fn removals(p: mut Pack) ! Error {
     var done = List<(String, Json)>()
@@ -204,7 +253,9 @@ fn removals(p: mut Pack) ! Error {
 }
 
 fn main() ! Error {
-    let args = env.args()
+    var args = env.args()
+    let layered = not args.is_empty() and args[0] == "--layered"
+    if layered { _ = args.remove(0) }
     if args.len() != 2 { panic("usage: calx tools/pack.calx <the port's data folder> <vanilla's data/minecraft>") }
     var p = Pack { from: args[0].copy(), vanilla: args[1].copy(), files: Map<String, Json>() }
     for folder in FOLDERS { try p.add("create/{folder}", "create/{folder}") }
@@ -258,6 +309,7 @@ fn main() ! Error {
 
     try copper(mut p)
     try enchantments(mut p)
+    try world_generation(mut p, layered)
     try removals(mut p)
 
     if fs.is_dir("pack") { panic("pack/ is there already: remove it first") }

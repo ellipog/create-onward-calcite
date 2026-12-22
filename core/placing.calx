@@ -8,10 +8,10 @@ import core.level.{be_at, changed, load_into, set_block, state, write}
 import core.nbt.{Nbt}
 import core.player.{count_stat, creative, hold, is_stand_in, uuid}
 import core.pos.{Aabb, Pos}
-import core.stack.{block_of_item, component, component_nbt, item_name}
-import core.state.{block_of, collision, default_state, is_air, named_values, replaceable, state_named}
+import core.stack.{block_of_item, component, component_nbt, item_name, item_of_block}
+import core.state.{block_of, collision, default_state, is_air, named_values, placed_here, replaceable, state_named}
 import core.types.{Be, Stack}
-import core.world.{FAIL, SUCCESS, SoundSet, Use, World}
+import core.world.{FAIL, Placing, SUCCESS, SoundSet, Use, World}
 import gen.block_names.{SOUND_SETS}
 import gen.tables.{BLOCK_SOUND}
 import std.nbt.{Tag}
@@ -148,7 +148,6 @@ pub fn placed(w: mut World, v: Use, block: u32, sound: (str, f32, f32)? = none) 
         u.state = now
         if let f = w.items[usize(v.stack.item)].placed { f(mut w, u) }
         placed_by(mut w, u)
-        for f in w.hooks.item_placed.copy() { f(mut w, u) }
     }
     // The client plays it for them.
     let except = if is_stand_in(v.player) { 0u64 } else { v.player }
@@ -159,6 +158,35 @@ pub fn placed(w: mut World, v: Use, block: u32, sound: (str, f32, f32)? = none) 
     if v.player != 0 {
         count_stat(w, v.player, "minecraft:used", item_name(v.stack.item))
         if not creative(w, v.player) { hold(mut w, v.player, v.hand, v.stack.less(1)) }
+    }
+    if block_of(now) != block { return }
+    var u = v
+    u.state = now
+    for f in w.hooks.item_placed.copy() { f(mut w, u) }
+}
+
+/// Notes a use of one of the server's block items that it's about to see to.
+pub fn watch(w: mut World, u: Use) {
+    let block = block_of_item(u.stack.item)
+    if u.stack.is_empty() or block == 0 or placed_here(block) or w.blocks[usize(block)].placement != none { return }
+    w.placing.push(Placing { use: u, clicked: state(w, u.level, u.pos), beside: state(w, u.level, u.pos.to(u.face)) })
+}
+
+/// Calls `item_placed` for the blocks the server placed since they were noted.
+pub fn see_placed(w: mut World) {
+    let all = w.placing.copy()
+    w.placing.clear()
+    for one in all {
+        for (p, before) in [(one.use.pos, one.clicked), (one.use.pos.to(one.use.face), one.beside)] {
+            let now = state(w, one.use.level, p)
+            if now == before or item_of_block(block_of(now)) != one.use.stack.item { continue }
+            var u = one.use
+            u.replaces = p == one.use.pos
+            u.pos = p
+            u.state = now
+            for f in w.hooks.item_placed.copy() { f(mut w, u) }
+            break
+        }
     }
 }
 

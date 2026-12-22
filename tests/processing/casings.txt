@@ -3,9 +3,6 @@ forceload add -16 -16 16 16
 tick 20
 setblock 0 80 0 minecraft:stripped_oak_log[axis=x]
 setblock 2 80 0 minecraft:stone
-# The test server reads the advancements of a pack only then.
-reload
-tick 40
 join Steve
 tp Steve 0 81 2
 gamemode survival Steve
