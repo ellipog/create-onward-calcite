@@ -30,7 +30,7 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | processing | basin, burner, mixer, press, millstone, crusher, saw, fan, drill, recipes made of others | |
 | crafting | crafter, deployer, mechanical arm | |
 | items | depot, ejector, funnel, tunnel, chute, vault, filters, crates | |
-| fluids | tanks, pipes, pumps, spout, drain, hose pulley, boilers, steam engines, whistles | |
+| fluids | tanks, pipes, pumps, spout, drain, hose pulley, boilers, steam engines, whistles | all of it; tried but for tanks on contraptions and brackets; smart pipe filters set by hand, potion effects, items landing on drains and the mod's fluids in the world wait for the server |
 | redstone | links, displays, nixie tubes, contacts, controllers, logic | |
 | contraptions | assembly, collision, actors, pistons, bearings, pulleys, gantries, elevators, carts, glue | |
 | trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | |
