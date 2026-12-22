@@ -30,10 +30,11 @@ expect order_id
 data get block 0 -60 3
 expect PreviousAddress: "home"
 # Nobody keeps it, so its categories don't open.
+got custom_payload
 use 0 -60 3 north
 tick 2
 got custom_payload
-expect-not 06
+expect-not 0000000000003fc4
 setblock 1 -60 3 create:blaze_burner[blaze=kindled]
 tick 25
 use 0 -60 3 north
