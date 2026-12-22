@@ -1,0 +1,46 @@
+# What a clipboard's copied values may bring in. A client writes them itself.
+forceload add -16 -16 16 16
+tick 20
+fill -4 79 -4 8 79 8 minecraft:stone
+join Ada
+gamemode survival Ada
+tp Ada 2 80 3
+setblock 1 80 1 create:smart_chute
+setblock 3 80 1 create:white_table_cloth
+setblock 5 80 1 create:brass_tunnel
+tick 5
+# One filter in, one filter out, without what isn't a filter's; and it's the empty one of theirs that goes.
+item replace entity Ada hotbar.0 with create:clipboard[create:clipboard_content={type:"written",pages:[],read_only:0b,previously_opened_page:0,copied_values:{Filtering:{Value:1,Row:0,Filter:{id:"create:filter",count:64,components:{"minecraft:use_remainder":{id:"minecraft:diamond",count:64},"minecraft:custom_name":"Mine","create:filter_items_blacklist":1b}}}}}]
+item replace entity Ada inventory.0 with create:filter[create:filter_items_respect_nbt=true]
+item replace entity Ada inventory.1 with create:filter
+slot 0
+tick 2
+hit 1 80 1 north
+tick 2
+data get block 1 80 1 Filter
+expect create:filter
+expect Mine
+expect create:filter_items_blacklist
+expect-not 64
+expect-not use_remainder
+data get entity Ada Inventory
+expect create:filter_items_respect_nbt
+execute if items entity Ada inventory.1 *
+expect Test failed
+# A table cloth takes no filter as its price, and nobody's is gone for it.
+hit 3 80 1 up
+tick 2
+data get entity Ada Inventory
+expect create:filter_items_respect_nbt
+# Nor is it for a side that has none.
+hit 5 80 1 up
+tick 2
+data get entity Ada Inventory
+expect create:filter_items_respect_nbt
+# With one in it already, nothing's taken for another.
+hit 1 80 1 north
+tick 2
+data get entity Ada Inventory
+expect create:filter_items_respect_nbt
+data get block 1 80 1 Filter
+expect create:filter
