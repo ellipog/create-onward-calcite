@@ -314,8 +314,8 @@ impl Aabb {
 
     pub fn moved(self, by: Vec3) -> Aabb { return Aabb { min: self.min + by, max: self.max + by } }
 
-    /// `inflate`: larger by `by` on every side.
-    pub fn inflated(self, by: Vec3) -> Aabb { return Aabb { min: self.min - by, max: self.max + by } }
+    /// `inflate`: larger by `by` on every side. One made smaller than nothing is turned round, as `AABB`'s constructor does.
+    pub fn inflated(self, by: Vec3) -> Aabb { return Aabb.new(self.min.x - by.x, self.min.y - by.y, self.min.z - by.z, self.max.x + by.x, self.max.y + by.y, self.max.z + by.z) }
 
     pub fn grown(self, by: f64) -> Aabb { return self.inflated(Vec3 { x: by, y: by, z: by }) }
 
