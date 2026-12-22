@@ -144,8 +144,11 @@ fn use_depot(w: mut World, player: u64, hand: i32, p: Pos, mover: Mover) -> bool
         var there = t.stack
         if there.stacks_with(s) {
             let taken = there.count.min(max_count(w, s) - s.count)
-            s = s.more(taken)
-            there = there.less(taken)
+            if taken != 0 {
+                s = s.more(taken)
+                hold(mut w, player, hand, s)
+                there = there.less(taken)
+            }
         }
         if not there.is_empty() {
             give(mut w, player, there)
@@ -159,6 +162,8 @@ fn use_depot(w: mut World, player: u64, hand: i32, p: Pos, mover: Mover) -> bool
         }
     }
     if s.is_empty() { return true }
+    // Some of what they were given may have gone on top of it.
+    s = held(mut w, player, hand)
     var t = transported(mut w, s)
     let (yaw, _) = facing(w, player)
     t.from = from_y_rot(f64(yaw))

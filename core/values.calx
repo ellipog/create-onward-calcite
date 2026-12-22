@@ -9,7 +9,7 @@ import core.entity.{spawn_item}
 import core.inventory.{picks}
 import core.level.{add_behaviour, be_at, behaviour, changed, loaded, place_of, send}
 import core.nbt.{Nbt}
-import core.player.{creative, feet_of, find_in, give, held, hold, may_build, reaches, spectator, level_with, hint, take_from}
+import core.player.{creative, feet_of, find_in, give, held, hold, may_build, reaches, spectator, stacks_of, level_with, hint, take_from}
 import core.pos.{Pos, Vec3}
 import core.sounds
 import core.stack.{item_name, load_tag, max_count, save_tag}
@@ -339,9 +339,11 @@ fn paste_filter(w: mut World, be: Be, at: usize, n: Nbt, player: u64, side: i32)
         done = true
     }
     let t = n.compound("Filtering").get("Filter") else return done
-    let copied = load_tag(mut w, t)
+    var copied = load_tag(mut w, t)
     let before = filter_item(w, be, side)
     let refund = if is_filter_item(before.item) and not creative(w, player) { before } else { EMPTY }
+    // Only one is taken from them, whatever count the clipboard has, which the client writes.
+    if is_filter_item(copied.item) { copied = copied.of_count(1) }
     if is_filter_item(copied.item) and not creative(w, player) {
         if refund.item == copied.item { return set_filter(mut w, be, copied, side) }
         let slot = find_in(mut w, player, copied.item) else {
@@ -364,12 +366,16 @@ pub fn tap_filter(w: mut World, be: Be, player: u64, hand: i32, side: i32) {
     if not takes { return }
     let (l, p) = place_of(w, be)
     let before = filter_item(w, be, side)
-    if is_filter_item(before.item) and (not creative(w, player) or find_in(mut w, player, before.item) == none) { give(mut w, player, before) }
+    if is_filter_item(before.item) and (not creative(w, player) or not stacks_of(mut w, player).any(|one| one.stacks_with(before))) { give(mut w, player, before) }
     if not set_filter(mut w, be, if is_filter_item(s.item) { s.of_count(1) } else { s }, side) {
         refuse_filter(mut w, player)
         return
     }
-    if is_filter_item(s.item) and not creative(w, player) { hold(mut w, player, hand, s.less(1)) }
+    if is_filter_item(s.item) and not creative(w, player) {
+        // The one that was there may have gone on top of these.
+        let now = held(mut w, player, hand)
+        hold(mut w, player, hand, now.less(1))
+    }
     sound_named(w, l, p.center(), "minecraft:entity.item_frame.add_item", SOUND_SOURCE_BLOCKS, 0.25, 0.1)
 }
 
