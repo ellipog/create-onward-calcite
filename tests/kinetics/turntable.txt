@@ -1,0 +1,17 @@
+# A turntable turns what stands on it.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=up]
+setblock 0 81 0 create:turntable
+summon minecraft:armor_stand 0.5 81.5 0.5
+summon minecraft:pig 0.5 81.5 0.5 {NoAI:1b}
+tick 40
+data get entity @e[type=minecraft:armor_stand,limit=1] Rotation
+expect-not [0.0f, 0.0f]
+data get entity @e[type=minecraft:pig,limit=1] Rotation
+expect-not [0.0f, 0.0f]
+setblock 4 80 0 create:creative_motor[facing=up]
+setblock 4 81 0 create:flywheel[axis=y]
+tick 4
+data get block 4 81 0
+expect Speed: 16.0f

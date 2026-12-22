@@ -1,0 +1,47 @@
+# Gantry shafts join to a row, and a signal at one end powers all of it.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=east]
+setblock 1 80 0 create:gantry_shaft[facing=east]
+setblock 2 80 0 create:gantry_shaft[facing=east]
+setblock 3 80 0 create:gantry_shaft[facing=east]
+setblock 4 80 0 create:gantry_shaft[facing=west]
+tick 5
+execute if block 1 80 0 create:gantry_shaft[part=start,powered=false]
+expect passed
+execute if block 2 80 0 create:gantry_shaft[part=middle]
+expect passed
+execute if block 3 80 0 create:gantry_shaft[part=end]
+expect passed
+execute if block 4 80 0 create:gantry_shaft[part=single]
+expect passed
+data get block 3 80 0
+expect Speed: 16.0f
+setblock 3 81 0 minecraft:redstone_block
+tick 3
+execute if block 1 80 0 create:gantry_shaft[powered=true]
+expect passed
+execute if block 3 80 0 create:gantry_shaft[powered=true]
+expect passed
+execute if block 4 80 0 create:gantry_shaft[powered=false]
+expect passed
+data get block 3 80 0
+expect Speed: 16.0f
+setblock 3 81 0 minecraft:air
+tick 3
+execute if block 1 80 0 create:gantry_shaft[powered=false]
+expect passed
+execute if block 2 80 0 create:gantry_shaft[powered=false]
+expect passed
+data get block 3 80 0
+expect Speed: 16.0f
+# Another one goes on at the end of the row.
+setblock 4 80 0 minecraft:air
+join Builder
+tp Builder 2 80 3
+item replace entity Builder weapon.mainhand with create:gantry_shaft
+tick 2
+use 2 80 0 south 0.9 0.5 1.0
+tick 2
+execute if block 4 80 0 create:gantry_shaft[facing=east,part=end]
+expect passed

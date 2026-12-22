@@ -1,0 +1,44 @@
+# A sequenced gearshift turns a quarter when it's powered, then stops, and takes new instructions.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=east]
+setblock 1 80 0 create:sequenced_gearshift[axis=x,vertical=false]
+setblock 2 80 0 create:shaft[axis=x]
+tick 5
+data get block 1 80 0
+expect turn_angle
+data get block 2 80 0
+expect-not Speed: 16.0f
+setblock 1 81 0 minecraft:redstone_block
+tick 4
+execute if block 1 80 0 create:sequenced_gearshift[state=1]
+expect passed
+data get block 2 80 0
+expect Speed: 16.0f
+data get block 1 80 0
+expect InstructionIndex: 0
+# 90 degrees at 4.8 a tick, and 2 more.
+tick 25
+data get block 1 80 0
+expect InstructionIndex: -1
+data get block 2 80 0
+expect-not Speed: 16.0f
+setblock 1 81 0 minecraft:air
+tick 3
+execute if block 1 80 0 create:sequenced_gearshift[state=0]
+expect passed
+# Two instructions: a delay of 40 ticks, then the end.
+join Planner
+tp Planner 1 81 3
+tick 2
+payload create:configure_sequencer 000000400000005002020128040100
+tick 2
+data get block 1 80 0
+expect delay
+setblock 1 81 0 minecraft:redstone_block
+tick 10
+data get block 1 80 0
+expect InstructionDuration: 40
+tick 45
+data get block 1 80 0
+expect InstructionIndex: -1

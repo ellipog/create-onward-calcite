@@ -1,0 +1,43 @@
+# A hand crank and valve handles turn a shaft while they're used, and valves take a dye.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:shaft[axis=y]
+setblock 0 81 0 create:hand_crank[facing=up]
+setblock 4 80 0 create:shaft[axis=y]
+setblock 4 81 0 create:copper_valve_handle[facing=up]
+join Turner
+tp Turner 2 81 2
+tick 5
+use 0 81 0 up
+tick 3
+data get block 0 80 0
+expect Speed: 32.0f
+tick 15
+data get block 0 80 0
+expect-not Speed: 32.0f
+sneak on
+use 0 81 0 up
+tick 3
+data get block 0 80 0
+expect Speed: -32.0f
+sneak off
+tick 15
+use 4 81 0 up
+tick 2
+data get block 4 80 0
+expect-not Speed: 0.0f
+tick 60
+data get block 4 80 0
+expect Speed: 0.0f
+item replace entity Turner weapon.mainhand with minecraft:red_dye
+use 4 81 0 up
+tick 1
+execute if block 4 81 0 create:red_valve_handle[facing=up]
+expect passed
+data get block 4 81 0
+expect create:valve_handle
+# Without the block it's on, it drops.
+setblock 0 80 0 minecraft:air
+tick 2
+execute if block 0 81 0 minecraft:air
+expect passed

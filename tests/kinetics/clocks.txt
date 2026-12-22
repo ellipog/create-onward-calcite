@@ -1,0 +1,20 @@
+# A cuckoo clock starts its pig at noon and its creeper at night, and the mysterious one blows up.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=east]
+setblock 1 80 0 create:cuckoo_clock[facing=east]
+tick 2
+execute positioned 0 80 0 run time set 5990
+tick 60
+data get block 1 80 0
+expect Speed: 16.0f
+execute positioned 0 80 0 run time set 12490
+tick 60
+data get block 1 80 0
+expect-not surprise
+setblock 1 80 0 create:mysterious_cuckoo_clock[facing=east]
+tick 2
+execute positioned 0 80 0 run time set 5999
+tick 70
+execute if block 1 80 0 create:mysterious_cuckoo_clock
+expect failed

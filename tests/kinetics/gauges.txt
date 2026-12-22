@@ -1,0 +1,28 @@
+# Gauges show the speed and the stress of their network, and a comparator reads them.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=east]
+setblock 1 80 0 create:speedometer[facing=up,axis_along_first=true]
+setblock 2 80 0 create:stressometer[facing=up,axis_along_first=true]
+setblock 3 80 0 create:shaft[axis=x]
+tick 5
+data get block 1 80 0
+expect Speed: 16.0f
+data get block 1 80 0
+expect Value: 0.2
+data get block 2 80 0
+expect Speed: 16.0f
+data get block 2 80 0
+expect Value: 0.0f
+# A turntable of impact 4 at 16 RPM asks for 64 of 16384 * 16.
+setblock 3 80 0 create:gearbox[axis=z]
+setblock 3 81 0 create:turntable
+tick 5
+data get block 3 81 0
+expect-not Speed: 0.0f
+data get block 2 80 0
+expect-not Value: 0.0f
+setblock 0 80 0 minecraft:air
+tick 3
+data get block 1 80 0
+expect Value: 0.0f

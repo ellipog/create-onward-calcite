@@ -1,0 +1,33 @@
+# Falling water turns a small wheel, a large one places its structure, and both take planks.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:water_wheel[facing=south]
+setblock 1 82 0 minecraft:water
+tick 80
+data get block 0 80 0
+expect Speed: 8.0f
+join Miller
+tp Miller 0 81 4
+item replace entity Miller weapon.mainhand with minecraft:birch_planks
+use 0 80 0 south
+tick 2
+data get block 0 80 0
+expect minecraft:birch_planks
+# The item of the large one needs room for all of it.
+fill 8 79 -3 14 79 3 minecraft:stone
+tp Miller 10 80 6
+item replace entity Miller weapon.mainhand with create:large_water_wheel
+use 11 79 0 up
+tick 3
+execute if block 11 81 0 create:large_water_wheel
+expect passed
+execute if block 11 82 0 create:water_wheel_structure
+expect passed
+execute if block 12 82 0 create:water_wheel_structure
+expect passed
+setblock 12 82 0 minecraft:air
+tick 3
+execute if block 11 81 0 create:large_water_wheel
+expect failed
+execute if block 11 82 0 create:water_wheel_structure
+expect failed
