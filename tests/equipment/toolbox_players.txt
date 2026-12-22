@@ -43,7 +43,7 @@ expect {count: 9, Slot: 9b, id: "minecraft:stick"}
 expect Slot: 3b, id: "create:belt_connector"
 data get entity Ada data
 expect CreateToolboxData: {0: {Pos: [I; 3, -60, 0], Slot: 0}, 3: {Pos: [I; 3, -60, 0], Slot: 1}}
-# Nobody who left is filled. The test server keeps no player's data, so they come back without theirs.
+# Nobody who left is filled. They come back with their slots, which are filled again.
 kick Ada
 tick 25
 data get block 3 -60 0 Inventory.Items.items
@@ -52,11 +52,15 @@ join Ada
 gamemode survival Ada
 tick 25
 data get entity Ada Inventory
-expect []
-payload create:toolbox_equip 01000000c000000fc40000
-tick 2
+expect [{count: 32, Slot: 0b, id: "minecraft:iron_ingot"}, {count: 20, Slot: 3b, id: "create:belt_connector"}, {count: 9, Slot: 9b, id: "minecraft:stick"}]
+data get entity Ada data
+expect CreateToolboxData: {0: {Pos: [I; 3, -60, 0], Slot: 0}, 3: {Pos: [I; 3, -60, 0], Slot: 1}}
+item replace entity Ada hotbar.0 with minecraft:iron_ingot 5
+tick 25
 data get entity Ada Inventory
 expect {count: 32, Slot: 0b, id: "minecraft:iron_ingot"}
+data get block 3 -60 0 Inventory.Items.items
+expect {0: {count: 35, id: "minecraft:iron_ingot"}}
 # Taking it up takes back what it filled.
 as Bob
 hit 3 -60 0 north
