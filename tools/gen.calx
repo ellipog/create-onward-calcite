@@ -463,6 +463,7 @@ fn others(root: Json, out: Out) ! Error {
     }
     try write_module(out.dir, "ids", "The mod's entries of the other registries, by their numbers.", lines)
     try write_module(out.dir, "synced", "The synched values the mod adds to vanilla's entities: each one's place after vanilla's own, and its serializer.", synced(root))
+    try write_module(out.dir, "numbers", "The number of the mod's first entry in each registry the server and clients share, and how many there are.", shared_numbers(root))
     for (title, file, about) in [("FLUIDS", "fluids", "Every fluid, by its number."), ("ENTITY_TYPES", "entity_types", "Every entity type, by its number.")] {
         var all = List<String>()
         for e in array(root, file) { all.push(text(e, "id")) }
@@ -474,6 +475,24 @@ fn others(root: Json, out: Out) ! Error {
         text_lines.extend(consts)
         try write_module(out.dir, file, about, text_lines)
     }
+}
+
+// The registries whose numbers go to clients, and where the mod's entries begin in each and how many there are.
+fn shared_numbers(root: Json) -> List<String> {
+    let Json.Object(registries) = root.get("registries")! else panic("no registries")
+    var lines = List<String>()
+    for name in ["block", "item", "entity_type", "block_entity_type", "fluid", "sound_event", "particle_type", "data_component_type"] {
+        var first = 0i64
+        var count = 0i64
+        for (id, n) in entries_of(registries["minecraft:{name}"].copy()) {
+            if not id.starts_with("create:") { continue }
+            if count == 0 { first = n.as_i64()! }
+            if n.as_i64()! != first + count { panic("{name}: {id} doesn't come right after the one before") }
+            count += 1
+        }
+        lines.push("pub const {constant(String(name))}: (u32, u32) = ({first}, {count})")
+    }
+    return lines
 }
 
 // The constants for `SYNCED`, once the client is seen to have a value of that kind in that place.

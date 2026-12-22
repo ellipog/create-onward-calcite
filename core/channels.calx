@@ -2,7 +2,9 @@
 /// what's on a channel it was told of, to clients that said they know it.
 module core.channels
 
-import calcite.{AbiError, GlobalCtx, PROTOCOL_STATE_PLAY}
+import calcite.{AbiError, Connection, GlobalCtx, NetCtx, PROTOCOL_STATE_PLAY, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_DATA_COMPONENT_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_PARTICLE_TYPE, REGISTRY_SOUND_EVENT}
+import gen.numbers
+import std.bytes.{put_u32_le}
 
 const TO_CLIENTS: [str; 50] = [
     "symmetry_effect", "server_speed", "beam_effect", "contraption_stall", "contraption_disassemble", "contraption_block_changed", "glue_effect",
@@ -14,4 +16,25 @@ const TO_CLIENTS: [str; 50] = [
     "sync_rail_graph", "add_train", "open_screen", "blueprint_preview", "super_glue_spawn", "nbt_spawn", "ejector_item_spawn", "package_spawn"
 ]
 
+const SHARED: [(u32, (u32, u32)); 8] = [
+    (REGISTRY_BLOCK, numbers.BLOCK), (REGISTRY_ITEM, numbers.ITEM), (REGISTRY_ENTITY_TYPE, numbers.ENTITY_TYPE),
+    (REGISTRY_BLOCK_ENTITY_TYPE, numbers.BLOCK_ENTITY_TYPE), (REGISTRY_FLUID, numbers.FLUID), (REGISTRY_SOUND_EVENT, numbers.SOUND_EVENT),
+    (REGISTRY_PARTICLE_TYPE, numbers.PARTICLE_TYPE), (REGISTRY_DATA_COMPONENT_TYPE, numbers.DATA_COMPONENT_TYPE)
+]
+
 pub fn register(ctx: GlobalCtx) ! AbiError { for name in TO_CLIENTS { try ctx.channel_register("create:{name}", 1u32 << PROTOCOL_STATE_PLAY) } }
+
+/// Has the server send the mod's blocks, items and so on to a client that has the mod, which numbers
+/// them as the server does. Others are shown vanilla's in their place. `said` is what channels the
+/// client knows, with a NUL between them.
+pub fn greet(ctx: NetCtx, connection: Connection, said: List<u8>) ! AbiError {
+    if not (String.from_utf8(said.copy()) ?? String()).split("\0").contains("create:nbt_spawn") { return }
+    for (registry, (first, count)) in SHARED {
+        var mapping = List<u8>()
+        for id in first..first + count {
+            put_u32_le(mut mapping, id)
+            put_u32_le(mut mapping, id)
+        }
+        try ctx.registry_remap(connection, registry, mapping)
+    }
+}

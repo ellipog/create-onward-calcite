@@ -1,0 +1,12 @@
+/// The number of the mod's first entry in each registry the server and clients share, and how many there are.
+/// Written by `tools/gen.calx`.
+module gen.numbers
+
+pub const BLOCK: (u32, u32) = (1311, 643)
+pub const ITEM: (u32, u32) = (1686, 693)
+pub const ENTITY_TYPE: (u32, u32) = (163, 10)
+pub const BLOCK_ENTITY_TYPE: (u32, u32) = (49, 114)
+pub const FLUID: (u32, u32) = (3, 5)
+pub const SOUND_EVENT: (u32, u32) = (2049, 78)
+pub const PARTICLE_TYPE: (u32, u32) = (128, 12)
+pub const DATA_COMPONENT_TYPE: (u32, u32) = (123, 59)
