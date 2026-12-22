@@ -1,0 +1,10 @@
+/// What contraptions, bearings, pistons, gantries and minecart couplings keep.
+module data.contraptions
+
+pub struct Contraptions {
+    pub any: bool = false
+}
+
+impl Contraptions {
+    pub fn new() -> Contraptions { return Contraptions {} }
+}

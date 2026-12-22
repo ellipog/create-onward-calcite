@@ -1,0 +1,578 @@
+/// The blocks of a level and the mod's block entities in it. A level from `VIRTUAL` up is a
+/// schematic's or a contraption's blocks in memory.
+///
+/// After every change the server says what the mod's blocks hear of it. A block that was placed or
+/// went is told at once. What its neighbours hear comes in vanilla's order, which is
+/// `CollectingNeighborUpdater`'s: what one of them changes itself is told before the rest.
+module core.level
+
+import calcite.{BLOCK_CALLBACK_NEIGHBOR, BLOCK_CALLBACK_PLACE, BLOCK_CALLBACK_RANDOM_TICK, BLOCK_CALLBACK_REMOVE, BLOCK_CALLBACK_SHAPE, BLOCK_CALLBACK_TICK, BLOCK_UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS, BLOCK_UPDATE_SKIP_ON_PLACE, BlockNeighborCall, BlockPlaceCall, BlockTickCall, LIVE_SIGNAL_ANALOG, LIVE_SIGNAL_BEST, LIVE_SIGNAL_DIRECT_TO, LIVE_SIGNAL_FROM, LIVE_UPDATE_CLIENTS, LIVE_UPDATE_COMPARATORS, LIVE_UPDATE_NEIGHBORS, LIVE_UPDATE_NEIGHBORS_EXCEPT, LIVE_UPDATE_ONE, World as Host}
+import core.nbt.{NIL, Nbt}
+import core.pos.{Pos}
+import core.state.{AIR, block_of, is_air, kind_of}
+import core.types.{BEHAVIOUR_KINETIC, Be, Behaviour, BlockEntity, Kinetic}
+import core.world.{BehaviourClass, KIND_COUNT, Level, VIRTUAL, World}
+import std.bytes.{u32_le}
+
+/// `Block.UPDATE_ALL`, `UPDATE_CLIENTS`, and `UPDATE_ALL | UPDATE_KNOWN_SHAPE`.
+pub const UPDATE_ALL: u32 = 3
+pub const UPDATE_CLIENTS: u32 = 2
+pub const UPDATE_KNOWN: u32 = 19
+/// The bit that keeps the blocks around it from fitting themselves to it.
+pub const UPDATE_KNOWN_SHAPE: u32 = 16
+
+// `LIVE_UPDATE_SHAPES`.
+const UPDATE_SHAPES: u32 = 5
+
+pub fn host(w: World, l: usize) -> Host { return Host { raw: w.levels[l].handle } }
+
+/// The number of the level with a handle.
+pub fn level_of(w: mut World, handle: u64) -> usize {
+    for i in 0..w.levels.len() {
+        if w.levels[i].handle == handle { return i }
+    }
+    let name = match w.ctx.world_name(Host { raw: handle }) {
+        ok(n) => n,
+        err(_) => String(),
+    }
+    w.levels.push(Level { handle: handle, name: name, at: Map<Pos, Be>(), ticking: [], time: 0 })
+    return w.levels.len() - 1
+}
+
+pub fn is_virtual(l: usize) -> bool { return l >= VIRTUAL }
+
+/// The block state at a position, air where it isn't loaded.
+pub fn state(w: World, l: usize, p: Pos) -> u32 {
+    if l >= VIRTUAL { return w.virtuals.at[l - VIRTUAL].blocks.get(p) ?? AIR }
+    return match w.ctx.live_block_get(host(w, l), p.x, p.y, p.z) {
+        ok(s) => s,
+        err(_) => AIR,
+    }
+}
+
+pub fn block(w: World, l: usize, p: Pos) -> u32 { return block_of(state(w, l, p)) }
+
+// The bits of `live_chunk_state`.
+fn chunk(w: World, l: usize, p: Pos) -> i32 {
+    if l >= VIRTUAL { return 7 }
+    return match w.ctx.live_chunk_state(host(w, l), p.x >> 4, p.z >> 4) {
+        ok(bits) => bits,
+        err(_) => 0,
+    }
+}
+
+/// `Level.isLoaded`.
+pub fn loaded(w: World, l: usize, p: Pos) -> bool { return chunk(w, l, p) & 1 != 0 }
+
+/// Whether block entities there tick, and entities.
+pub fn blocks_tick(w: World, l: usize, p: Pos) -> bool { return chunk(w, l, p) & 2 != 0 }
+
+pub fn entities_tick(w: World, l: usize, p: Pos) -> bool { return chunk(w, l, p) & 4 != 0 }
+
+/// The mod's block entity at a position.
+pub fn be_at(w: World, l: usize, p: Pos) -> Be? { return if l >= VIRTUAL { none } else { w.levels[l].at.get(p) } }
+
+/// The one there where it's of that type.
+pub fn be_of(w: World, l: usize, p: Pos, kind: u32) -> Be? {
+    let be = be_at(w, l, p) else return none
+    return if w.bes[be].kind == kind { some(be) } else { none }
+}
+
+/// Its level and position.
+pub fn place_of(w: World, be: Be) -> (usize, Pos) { return (w.bes[be].level, w.bes[be].pos) }
+
+/// Whether it's still there.
+pub fn alive(w: World, be: Be) -> bool { return if let b = w.bes.find(be) { not b.gone } else { false } }
+
+/// The place of the block entity's behaviour of a kind in that kind's slab.
+pub fn behaviour(w: World, be: Be, kind: u32) -> usize? {
+    for b in w.bes[be].behaviours {
+        if b.kind == kind { return some(b.at) }
+    }
+    return none
+}
+
+pub fn has_behaviour(w: World, be: Be, kind: u32) -> bool { return behaviour(w, be, kind) != none }
+
+/// The behaviour of a kind at a position: `BlockEntityBehaviour.get`.
+pub fn behaviour_at(w: World, l: usize, p: Pos, kind: u32) -> usize? {
+    let be = be_at(w, l, p) else return none
+    return behaviour(w, be, kind)
+}
+
+pub fn add_behaviour(w: mut World, be: Be, kind: u32, at: usize) { w.bes[be].behaviours.push(Behaviour { kind: kind, at: at }) }
+
+/// Sets the state at a position as `Level.setBlock` does, and lets the mod's blocks hear of it.
+pub fn set_block(w: mut World, l: usize, p: Pos, s: u32, flags: u32 = UPDATE_ALL) -> bool {
+    if l >= VIRTUAL {
+        w.virtuals.at[l - VIRTUAL].blocks.insert(p, s)
+        return true
+    }
+    let set = match w.ctx.live_block_set(host(w, l), p.x, p.y, p.z, s, flags) {
+        ok(done) => done,
+        err(_) => false,
+    }
+    if set and flags & BLOCK_UPDATE_SKIP_ON_PLACE != 0 {
+        // Its `place` callback doesn't come.
+        settle_entity(mut w, l, p, s)
+    }
+    let before = w.flags
+    w.flags = flags
+    hear(mut w, flags & BLOCK_UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS != 0)
+    w.flags = before
+    return set
+}
+
+/// Breaks a block as `Level.destroyBlock` does.
+pub fn break_block(w: mut World, l: usize, p: Pos, drop: bool = true) -> bool {
+    if l >= VIRTUAL {
+        w.virtuals.at[l - VIRTUAL].blocks.insert(p, AIR)
+        return true
+    }
+    let broke = match w.ctx.live_block_break(host(w, l), p.x, p.y, p.z, drop) {
+        ok(done) => done,
+        err(_) => false,
+    }
+    hear(mut w)
+    return broke
+}
+
+pub fn remove_block(w: mut World, l: usize, p: Pos) -> bool { return set_block(mut w, l, p, AIR, UPDATE_ALL) }
+
+fn tell(w: mut World, l: usize, p: Pos, what: u32, side: i32, source: u32) {
+    if l >= VIRTUAL { return }
+    if let err(e) = w.ctx.live_block_update(host(w, l), p.x, p.y, p.z, what, u32.wrap(side), source) { w.failed("live_block_update", e) }
+    hear(mut w)
+}
+
+/// `updateNeighborsAt`, of the block that's there or `source`.
+pub fn update_neighbors(w: mut World, l: usize, p: Pos, source: u32? = none) {
+    let s = source ?? state(w, l, p)
+    tell(mut w, l, p, LIVE_UPDATE_NEIGHBORS, 0, s)
+}
+
+pub fn update_neighbors_except(w: mut World, l: usize, p: Pos, side: i32) {
+    let s = state(w, l, p)
+    tell(mut w, l, p, LIVE_UPDATE_NEIGHBORS_EXCEPT, side, s)
+}
+
+/// `updateNeighbourForOutputSignal`.
+pub fn update_comparators(w: mut World, l: usize, p: Pos) {
+    let s = state(w, l, p)
+    tell(mut w, l, p, LIVE_UPDATE_COMPARATORS, 0, s)
+}
+
+/// `neighborChanged` for the block at a position, as if the block of `source` changed.
+pub fn update_one(w: mut World, l: usize, p: Pos, source: u32) { tell(mut w, l, p, LIVE_UPDATE_ONE, 0, source) }
+
+/// `updateNeighbourShapes`: lets the blocks around it take their shape again.
+pub fn update_shapes(w: mut World, l: usize, p: Pos) {
+    let s = state(w, l, p)
+    tell(mut w, l, p, UPDATE_SHAPES, 0, s)
+}
+
+/// `sendBlockUpdated`.
+pub fn send_block(w: mut World, l: usize, p: Pos) {
+    let s = state(w, l, p)
+    tell(mut w, l, p, LIVE_UPDATE_CLIENTS, 0, s)
+}
+
+pub fn schedule(w: World, l: usize, p: Pos, delay: i32, priority: i32 = 0) {
+    if l >= VIRTUAL { return }
+    if let err(e) = w.ctx.live_tick_schedule(host(w, l), p.x, p.y, p.z, u32.wrap(delay), priority) { w.failed("live_tick_schedule", e) }
+}
+
+fn signal(w: World, l: usize, p: Pos, what: u32, side: i32) -> i32 {
+    if l >= VIRTUAL { return 0 }
+    return match w.ctx.live_signal(host(w, l), p.x, p.y, p.z, what, u32.wrap(side)) {
+        ok(n) => n,
+        err(_) => 0,
+    }
+}
+
+/// `getBestNeighborSignal`.
+pub fn best_signal(w: World, l: usize, p: Pos) -> i32 { return signal(w, l, p, LIVE_SIGNAL_BEST, 0) }
+
+/// `hasNeighborSignal`.
+pub fn powered(w: World, l: usize, p: Pos) -> bool { return best_signal(w, l, p) > 0 }
+
+/// `getSignal(pos, side)`.
+pub fn signal_from(w: World, l: usize, p: Pos, side: i32) -> i32 { return signal(w, l, p, LIVE_SIGNAL_FROM, side) }
+
+/// `getDirectSignalTo`.
+pub fn direct_signal(w: World, l: usize, p: Pos) -> i32 { return signal(w, l, p, LIVE_SIGNAL_DIRECT_TO, 0) }
+
+/// `getAnalogOutputSignal`.
+pub fn analog_signal(w: World, l: usize, p: Pos, side: i32 = 2) -> i32 { return signal(w, l, p, LIVE_SIGNAL_ANALOG, side) }
+
+/// Gives the server the signals the block at a position gives now, where its class works them out.
+/// Tells comparators, but no other neighbours.
+pub fn refresh_signals(w: mut World, l: usize, p: Pos) {
+    if l >= VIRTUAL { return }
+    let s = state(w, l, p)
+    let b = usize(block_of(s))
+    let (gives, reads) = (w.blocks[b].signals, w.blocks[b].analog)
+    if gives == none and reads == none { return }
+    let (weak, strong) = if let f = gives { f(mut w, l, p, s) } else { (0u32, 0u32) }
+    let analog = if let f = reads { f(mut w, l, p, s) } else { -1 }
+    var told = false
+    if let be = be_at(w, l, p) {
+        told = w.bes[be].analog == analog
+        if told and w.bes[be].weak == weak and w.bes[be].strong == strong { return }
+        w.bes[be].weak = weak
+        w.bes[be].strong = strong
+        w.bes[be].analog = analog
+    }
+    if let err(e) = w.ctx.live_signal_set(host(w, l), p.x, p.y, p.z, weak, strong, analog) { w.failed("live_signal_set", e) }
+    if reads != none and not told { update_comparators(mut w, l, p) }
+}
+
+/// Lets the mod's blocks hear of what the server changed for it since the last call: after
+/// anything that changes blocks but isn't in this module.
+pub fn hear(w: mut World, quiet: bool = false) {
+    // All of it first, since those told may change more.
+    var all = List<List<u8>>()
+    loop {
+        let e = match w.ctx.live_event() {
+            ok(bytes) => bytes,
+            err(_) => List<u8>(),
+        }
+        if e.len() < 12 { break }
+        all.push(e[8..].copy())
+    }
+    if all.is_empty() { return }
+    var later = List<List<u8>>()
+    for e in all {
+        let bit = u32_le(e, 0)
+        if bit == BLOCK_CALLBACK_PLACE or bit == BLOCK_CALLBACK_REMOVE { at_once(mut w, bit, e, quiet) } else { later.push(e.copy()) }
+    }
+    update(mut w, later)
+}
+
+/// A callback the server calls by itself: its bit, then its input.
+pub fn callback(w: mut World, e: List<u8>) {
+    let bit = u32_le(e, 0)
+    if bit == BLOCK_CALLBACK_PLACE or bit == BLOCK_CALLBACK_REMOVE {
+        at_once(mut w, bit, e, false)
+    } else {
+        update(mut w, [e.copy()])
+    }
+}
+
+fn update(w: mut World, later: List<List<u8>>) {
+    if w.updating {
+        w.added.extend(later)
+        return
+    }
+    w.updating = true
+    var stack = later.copy()
+    stack.reverse()
+    while let e = stack.pop() {
+        w.added.clear()
+        neighbour(mut w, e)
+        while let more = w.added.pop() { stack.push(more) }
+    }
+    w.updating = false
+}
+
+fn neighbour(w: mut World, e: List<u8>) {
+    let bit = u32_le(e, 0)
+    if bit == BLOCK_CALLBACK_NEIGHBOR {
+        let c = BlockNeighborCall.read(e, 4)
+        let l = level_of(mut w, c.world)
+        let p = Pos { x: c.x, y: c.y, z: c.z }
+        let s = state(w, l, p)
+        if block_of(s) != block_of(c.state) { return }
+        // Where the change was comes after it, from servers that tell.
+        let from = if e.len() >= 56 { Pos { x: i32.wrap(u32_le(e, 44)), y: i32.wrap(u32_le(e, 48)), z: i32.wrap(u32_le(e, 52)) } } else { p }
+        if let f = w.blocks[usize(block_of(s))].neighbor { f(mut w, l, p, s, u32.wrap(c.source), from) }
+    } else if bit == BLOCK_CALLBACK_SHAPE {
+        let c = BlockNeighborCall.read(e, 4)
+        let l = level_of(mut w, c.world)
+        let p = Pos { x: c.x, y: c.y, z: c.z }
+        let s = state(w, l, p)
+        if block_of(s) != block_of(c.state) { return }
+        if let f = w.blocks[usize(block_of(s))].shape {
+            let side = i32.wrap(c.orientation)
+            let there = state(w, l, p.to(side))
+            let next = f(mut w, l, p, s, side, there)
+            if next == s { return }
+            if is_air(next) { _ = break_block(mut w, l, p) } else { _ = set_block(mut w, l, p, next, UPDATE_CLIENTS) }
+        }
+    } else if bit == BLOCK_CALLBACK_TICK or bit == BLOCK_CALLBACK_RANDOM_TICK {
+        let c = BlockTickCall.read(e, 4)
+        let l = level_of(mut w, c.world)
+        let p = Pos { x: c.x, y: c.y, z: c.z }
+        let s = state(w, l, p)
+        if block_of(s) != block_of(c.state) { return }
+        let row = usize(block_of(s))
+        let what = if bit == BLOCK_CALLBACK_TICK { w.blocks[row].tick } else { w.blocks[row].random_tick }
+        if let f = what { f(mut w, l, p, s) }
+    }
+}
+
+fn at_once(w: mut World, bit: u32, e: List<u8>, quiet: bool) {
+    let c = BlockPlaceCall.read(e, 4)
+    let l = level_of(mut w, c.world)
+    let p = Pos { x: c.x, y: c.y, z: c.z }
+    if bit == BLOCK_CALLBACK_REMOVE {
+        if let be = be_at(w, l, p) {
+            let kept = w.blocks[usize(block_of(c.state))].keeps_entity and kind_of(block_of(c.old)) == some(w.bes[be].kind)
+            if kept { w.bes[be].state = c.old } else { destroy(mut w, be, quiet) }
+        }
+        if let f = w.blocks[usize(block_of(c.state))].removed { f(mut w, l, p, c.state, c.old) }
+        return
+    }
+    settle_entity(mut w, l, p, c.state)
+    if let be = be_at(w, l, p) {
+        for b in w.bes[be].behaviours.copy() {
+            if let f = w.behaviours[usize(b.kind)].settled { f(mut w, be, b.at, c.old) }
+        }
+    }
+    refresh_signals(mut w, l, p)
+    if let f = w.blocks[usize(block_of(c.state))].placed { f(mut w, l, p, c.state, c.old) }
+}
+
+// Makes the block entity a block that's there now needs, or gives the one there its new state.
+fn settle_entity(w: mut World, l: usize, p: Pos, s: u32) {
+    let kind = kind_of(block_of(s))
+    if let be = be_at(w, l, p) {
+        if kind == some(w.bes[be].kind) {
+            w.bes[be].state = s
+            return
+        }
+        destroy(mut w, be, true)
+    }
+    let k = kind else return
+    if usize(k) >= KIND_COUNT or not w.kinds[usize(k)].known or block_of(state(w, l, p)) != block_of(s) { return }
+    let be = make(mut w, l, p, s, k)
+    send(mut w, be)
+}
+
+/// A block entity in the level, with its behaviours, but nothing read yet.
+fn make(w: mut World, l: usize, p: Pos, s: u32, kind: u32) -> Be {
+    let be = w.bes.insert(BlockEntity { level: l, pos: p, state: s, kind: kind, behaviours: [], owner: NIL, kin: Kinetic {} })
+    w.levels[l].at.insert(p, be)
+    w.levels[l].ticking.push(be)
+    if w.kinds[usize(kind)].kinetic { add_behaviour(mut w, be, BEHAVIOUR_KINETIC, 0) }
+    if let f = w.kinds[usize(kind)].create { f(mut w, be) }
+    return be
+}
+
+// Calls one of the functions of each of its behaviours' kinds.
+fn each(w: mut World, be: Be, pick: fn(BehaviourClass) -> (fn(mut World, Be, usize))?) {
+    var i = 0usize
+    loop {
+        if not w.bes.contains(be) or i >= w.bes[be].behaviours.len() { return }
+        let b = w.bes[be].behaviours[i]
+        if let f = pick(w.behaviours[usize(b.kind)]) { f(mut w, be, b.at) }
+        i += 1
+    }
+}
+
+// `preRemoveSideEffects` unless `quiet`, then `setRemoved`.
+fn destroy(w: mut World, be: Be, quiet: bool) {
+    let kind = usize(w.bes[be].kind)
+    if not quiet {
+        each(mut w, be, |c| c.destroyed)
+        if let f = w.kinds[kind].destroyed { f(mut w, be) }
+    }
+    if not alive(w, be) { return }
+    unlist(mut w, be)
+    each(mut w, be, |c| c.removed)
+    if let f = w.kinds[kind].removed { f(mut w, be) }
+    close(mut w, be)
+}
+
+fn unlist(w: mut World, be: Be) {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    w.bes[be].gone = true
+    if w.levels[l].at.get(p) == some(be) { _ = w.levels[l].at.remove(p) }
+}
+
+// `invalidate`, and frees what it has.
+fn close(w: mut World, be: Be) {
+    let (kind, data) = (usize(w.bes[be].kind), w.bes[be].data)
+    each(mut w, be, |c| c.closed)
+    if let f = w.kinds[kind].closed { f(mut w, be) }
+    for b in w.bes[be].behaviours.copy() {
+        if let f = w.behaviours[usize(b.kind)].free { f(mut w, b.at) }
+    }
+    if let f = w.kinds[kind].free { f(mut w, data) }
+    _ = w.bes.remove(be)
+}
+
+/// What a block entity saves, or what clients get of it.
+pub fn write(w: World, be: Be, client: bool) -> Nbt {
+    var n = Nbt.new()
+    let e = w.bes.find(be) else return n
+    if not e.owner.is_nil() { n.put_uuid("Owner", e.owner) }
+    for b in e.behaviours {
+        if let f = w.behaviours[usize(b.kind)].write { f(w, be, b.at, mut n, client) }
+    }
+    if let f = w.kinds[usize(e.kind)].write { f(w, be, mut n, client) }
+    return n
+}
+
+/// `writeSafe`: what a schematic may keep of it.
+pub fn write_safe(w: World, be: Be) -> Nbt {
+    var n = Nbt.new()
+    let e = w.bes.find(be) else return n
+    for b in e.behaviours {
+        let row = w.behaviours[usize(b.kind)]
+        if row.safe {
+            if let f = row.write { f(w, be, b.at, mut n, false) }
+        }
+    }
+    if let f = w.kinds[usize(e.kind)].safe { f(w, be, mut n) }
+    return n
+}
+
+/// Reads it from what was saved: `loadAdditional`.
+pub fn read(w: mut World, be: Be, n: Nbt) {
+    w.bes[be].owner = n.find_uuid("Owner") ?? NIL
+    var i = 0usize
+    while i < w.bes[be].behaviours.len() {
+        let b = w.bes[be].behaviours[i]
+        if let f = w.behaviours[usize(b.kind)].read { f(mut w, be, b.at, n, false) }
+        i += 1
+    }
+    if let f = w.kinds[usize(w.bes[be].kind)].read { f(mut w, be, n, false) }
+}
+
+/// Reads one that's there from NBT, as a schematic or a contraption that puts a block back does,
+/// and sends it.
+pub fn load_into(w: mut World, be: Be, n: Nbt) {
+    read(mut w, be, n)
+    changed(mut w, be)
+    send(mut w, be)
+}
+
+/// `setChanged`: it's to be saved.
+pub fn changed(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    w.bes[be].changed = true
+    let b = usize(block_of(w.bes[be].state))
+    if w.bes[be].ready and (w.blocks[b].signals != none or w.blocks[b].analog != none) { refresh_signals(mut w, l, p) }
+}
+
+/// `sendData`: clients get it once the tick ends.
+pub fn send(w: mut World, be: Be) {
+    if w.bes[be].stale { return }
+    w.bes[be].stale = true
+    w.stale.push(be)
+}
+
+/// `notifyUpdate`.
+pub fn notify(w: mut World, be: Be) {
+    changed(mut w, be)
+    send(mut w, be)
+}
+
+/// Sends what `send` marked.
+pub fn flush(w: mut World) {
+    while let be = w.stale.pop() {
+        if not alive(w, be) { continue }
+        w.bes[be].stale = false
+        show(w, be, true)
+    }
+}
+
+fn show(w: World, be: Be, now: bool) {
+    let (l, p) = place_of(w, be)
+    let bytes = write(w, be, true).bytes()
+    if let err(x) = w.ctx.live_block_entity_write(host(w, l), p.x, p.y, p.z, [], bytes, now) { w.failed("live_block_entity_write", x) }
+}
+
+fn save(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    w.bes[be].changed = false
+    let bytes = write(w, be, false).bytes()
+    if let err(x) = w.ctx.live_block_entity_write(host(w, l), p.x, p.y, p.z, bytes, [], false) { w.failed("live_block_entity_write", x) }
+}
+
+/// Saves every block entity that changed.
+pub fn save_all(w: mut World) {
+    for be in w.bes.handles() {
+        if w.bes[be].changed and not w.bes[be].gone { save(mut w, be) }
+    }
+}
+
+/// `setBlockEntity` for one a chunk came with.
+pub fn load(w: mut World, l: usize, p: Pos, s: u32) {
+    if be_at(w, l, p) != none { return }
+    let k = kind_of(block_of(s)) else return
+    if usize(k) >= KIND_COUNT or not w.kinds[usize(k)].known { return }
+    let be = make(mut w, l, p, s, k)
+    let bytes = match w.ctx.live_block_entity_read(host(w, l), p.x, p.y, p.z) {
+        ok(b) => b,
+        err(_) => List<u8>(),
+    }
+    read(mut w, be, Nbt.read(bytes))
+    show(w, be, false)
+    refresh_signals(mut w, l, p)
+}
+
+/// Saves and closes one whose chunk goes.
+pub fn unload(w: mut World, l: usize, p: Pos) {
+    let be = be_at(w, l, p) else return
+    if w.bes[be].changed { save(mut w, be) }
+    w.bes[be].unloaded = true
+    unlist(mut w, be)
+    close(mut w, be)
+}
+
+/// Ticks the block entities of a level.
+pub fn tick(w: mut World, l: usize) {
+    if let ok(now) = w.ctx.live_world(host(w, l)) { w.levels[l].time = now.game_time }
+    var ticks = Map<i64, bool>()
+    // Those made meanwhile start with the next tick.
+    let count = w.levels[l].ticking.len()
+    var kept = 0usize
+    for i in 0..count {
+        let be = w.levels[l].ticking[i]
+        if not alive(w, be) { continue }
+        w.levels[l].ticking[kept] = be
+        kept += 1
+        let p = w.bes[be].pos
+        let k = (i64(p.x >> 4) << 32) | (i64(p.z >> 4) & 0xFFFFFFFF)
+        let on = ticks.get(k) ?? blocks_tick(w, l, p)
+        ticks.insert(k, on)
+        if on { tick_one(mut w, be) }
+    }
+    for _ in kept..count { _ = w.levels[l].ticking.remove(kept) }
+}
+
+fn tick_one(w: mut World, be: Be) {
+    let kind = usize(w.bes[be].kind)
+    each(mut w, be, |c| c.before)
+    if not alive(w, be) { return }
+    if not w.bes[be].ready {
+        each(mut w, be, |c| c.ready)
+        if not alive(w, be) { return }
+        if let f = w.kinds[kind].lazy_tick { f(mut w, be) }
+        if not alive(w, be) { return }
+        if let f = w.kinds[kind].ready { f(mut w, be) }
+        if not alive(w, be) { return }
+        w.bes[be].ready = true
+        let (l, p) = (w.bes[be].level, w.bes[be].pos)
+        refresh_signals(mut w, l, p)
+    }
+    w.bes[be].lazy_count -= 1
+    if w.bes[be].lazy_count < 0 {
+        w.bes[be].lazy_count = w.bes[be].lazy_rate
+        if let f = w.kinds[kind].lazy_tick { f(mut w, be) }
+        if not alive(w, be) { return }
+    }
+    each(mut w, be, |c| c.tick)
+    if not alive(w, be) { return }
+    each(mut w, be, |c| c.after)
+    if not alive(w, be) { return }
+    if let f = w.kinds[kind].tick { f(mut w, be) }
+}
+
+/// `setLazyTickRate`.
+pub fn set_lazy_rate(w: mut World, be: Be, rate: i32) {
+    w.bes[be].lazy_rate = rate
+    w.bes[be].lazy_count = rate
+}

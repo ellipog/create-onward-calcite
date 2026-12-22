@@ -1,0 +1,124 @@
+/// Brackets around shafts, cogs and pipes: `BracketedBlockEntityBehaviour`.
+module decoration.brackets
+
+import core.effects.{break_effects}
+import core.entity.{pop}
+import core.level.{add_behaviour, be_at, behaviour, has_behaviour, notify, place_of, send, update_shapes}
+import core.nbt.{Nbt}
+import core.placing.{place_sound_at}
+import core.player.{creative, give, hold, looking_order}
+import core.pos.{Pos, Y, Z, axis_of, opposite}
+import core.stack.{block_of_item}
+import core.state.{block_of, default_state, get, item_of, state_tag, tag_state, with, with_flag}
+import core.types.{BEHAVIOUR_BRACKET, Be, EMPTY, Stack}
+import core.world.{BehaviourClass, FAIL, SUCCESS, Use, World}
+import data.decoration.{Bracket}
+import gen.blocks
+import gen.props
+
+pub fn register(w: mut World) {
+    w.behaviours[usize(BEHAVIOUR_BRACKET)] = BehaviourClass { tick: some(tick), destroyed: some(dropped), free: some(free), write: some(write), read: some(read), safe: true }
+    for b in [blocks.WOODEN_BRACKET, blocks.METAL_BRACKET] { w.items[usize(item_of(b))].use_on = some(use_bracket) }
+}
+
+pub fn add_bracket(w: mut World, be: Be) {
+    let at = w.decoration.brackets.add(Bracket {})
+    add_behaviour(mut w, be, BEHAVIOUR_BRACKET, at)
+}
+
+pub fn is_bracket(s: u32) -> bool {
+    let b = block_of(s)
+    return b == blocks.WOODEN_BRACKET or b == blocks.METAL_BRACKET
+}
+
+/// The bracket on it, 0 for none.
+pub fn bracket(w: World, be: Be) -> u32 { return if let at = behaviour(w, be, BEHAVIOUR_BRACKET) { w.decoration.brackets.at[at].state } else { 0 } }
+
+/// `applyBracket`.
+pub fn put_bracket(w: mut World, be: Be, s: u32) {
+    let at = behaviour(w, be, BEHAVIOUR_BRACKET) else return
+    w.decoration.brackets.at[at] = Bracket { state: s, redraw: true }
+    notify(mut w, be)
+    let (l, p) = place_of(w, be)
+    update_shapes(mut w, l, p)
+}
+
+/// `removeBracket`: takes it off and gives it as an item. `gone` is while its block goes.
+pub fn take_bracket(w: mut World, l: usize, p: Pos, gone: bool = false) -> Stack {
+    let be = be_at(w, l, p) else return EMPTY
+    let at = behaviour(w, be, BEHAVIOUR_BRACKET) else return EMPTY
+    let s = w.decoration.brackets.at[at].state
+    if s == 0 { return EMPTY }
+    break_effects(w, l, p, s)
+    w.decoration.brackets.at[at] = Bracket { state: 0, redraw: true }
+    if gone {
+        send(mut w, be)
+    } else {
+        notify(mut w, be)
+        update_shapes(mut w, l, p)
+    }
+    return Stack.new(item_of(block_of(s)))
+}
+
+/// `IWrenchableWithBracket.tryRemoveBracket`: a wrench takes the bracket off first. True where
+/// there was one.
+pub fn wrench_bracket(w: mut World, u: Use) -> bool {
+    let s = take_bracket(mut w, u.level, u.pos)
+    if s.is_empty() { return false }
+    if not creative(w, u.player) { give(mut w, u.player, s) }
+    return true
+}
+
+// The bracket for a block's side, `getSuitableBracket`, or none along its axis.
+fn fitting(w: World, bracket_block: u32, s: u32, d: i32) -> u32? {
+    let b = block_of(s)
+    let kind = if b == blocks.SHAFT { props.TYPE_SHAFT } else if b == blocks.COGWHEEL or b == blocks.LARGE_COGWHEEL { props.TYPE_COG } else { props.TYPE_PIPE }
+    let along = if kind != props.TYPE_PIPE { get(s, props.AXIS) } else if let f = w.links.pipe_axis { f(s) } else { -1 }
+    let side = axis_of(d)
+    if along < 0 or along == side { return none }
+    let first = if side != Z { along == Z } else { along == Y }
+    return some(with_flag(with(with(default_state(bracket_block), props.TYPE, kind), props.FACING, d), props.AXIS_ALONG_FIRST, not first))
+}
+
+// `BracketBlockItem.useOn`.
+fn use_bracket(w: mut World, u: Use) -> i32 {
+    let be = be_at(w, u.level, u.pos) else return FAIL
+    if not has_behaviour(w, be, BEHAVIOUR_BRACKET) { return FAIL }
+    let b = block_of_item(u.stack.item)
+    let s = fitting(w, b, u.state, u.face) ?? fitting(w, b, u.state, opposite(looking_order(u.yaw, u.pitch)[0])) else return SUCCESS
+    let old = bracket(w, be)
+    if s == old { return SUCCESS }
+    place_sound_at(mut w, u.level, u.pos, b, 0.75, 1.0)
+    put_bracket(mut w, be, s)
+    if not creative(w, u.player) {
+        hold(mut w, u.player, u.hand, u.stack.less(1))
+        if old != 0 { give(mut w, u.player, Stack.new(item_of(block_of(old)))) }
+    }
+    return SUCCESS
+}
+
+// Its block goes, and drops it.
+fn dropped(w: mut World, be: Be, _: usize) {
+    let (l, p) = place_of(w, be)
+    let s = take_bracket(mut w, l, p, true)
+    if not s.is_empty() { pop(mut w, l, p, s) }
+}
+
+fn free(w: mut World, at: usize) { w.decoration.brackets.give_back(at) }
+
+// Once it was sent, clients needn't draw it again.
+fn tick(w: mut World, be: Be, at: usize) {
+    if w.decoration.brackets.at[at].redraw and not w.bes[be].stale { w.decoration.brackets.at[at].redraw = false }
+}
+
+fn write(w: World, _: Be, at: usize, n: mut Nbt, client: bool) {
+    let b = w.decoration.brackets.at[at]
+    if b.state != 0 { n.put("Bracket", state_tag(b.state)) }
+    if client and b.redraw { n.put_bool("Redraw", true) }
+}
+
+fn read(w: mut World, _be: Be, at: usize, n: Nbt, _client: bool) {
+    let t = n.get("Bracket") else return
+    let s = tag_state(t)
+    w.decoration.brackets.at[at].state = if is_bracket(s) { s } else { 0 }
+}

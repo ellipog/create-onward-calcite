@@ -1,0 +1,19 @@
+/// What casings, brackets, doors and other decoration keep.
+module data.decoration
+
+import core.types.{Slab}
+
+/// `BracketedBlockEntityBehaviour`: the bracket on a shaft, a cog or a pipe, 0 for none.
+pub struct Bracket {
+    pub state: u32 = 0
+    /// Clients are to draw the block again.
+    pub redraw: bool = false
+}
+
+pub struct Decoration {
+    pub brackets: Slab<Bracket>
+}
+
+impl Decoration {
+    pub fn new() -> Decoration { return Decoration { brackets: Slab.new() } }
+}

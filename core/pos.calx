@@ -1,0 +1,347 @@
+/// Positions, directions, axes, vectors and boxes, as Minecraft's `BlockPos`, `Direction`, `Vec3`
+/// and `AABB` have them. A direction is its 3D data value and an axis 0 to 2, both `i32`.
+module core.pos
+
+import std.math.{cos, sin}
+
+pub const DOWN: i32 = 0
+pub const UP: i32 = 1
+pub const NORTH: i32 = 2
+pub const SOUTH: i32 = 3
+pub const WEST: i32 = 4
+pub const EAST: i32 = 5
+
+pub const X: i32 = 0
+pub const Y: i32 = 1
+pub const Z: i32 = 2
+
+pub const DIRECTION_NAMES: [str; 6] = ["down", "up", "north", "south", "west", "east"]
+pub const AXIS_NAMES: [str; 3] = ["x", "y", "z"]
+/// `Direction.Plane.HORIZONTAL`'s order.
+pub const HORIZONTALS: [i32; 4] = [2, 5, 3, 4]
+
+pub fn step_x(d: i32) -> i32 { return if d == EAST { 1 } else if d == WEST { -1 } else { 0 } }
+pub fn step_y(d: i32) -> i32 { return if d == UP { 1 } else if d == DOWN { -1 } else { 0 } }
+pub fn step_z(d: i32) -> i32 { return if d == SOUTH { 1 } else if d == NORTH { -1 } else { 0 } }
+
+pub fn opposite(d: i32) -> i32 { return d ^ 1 }
+
+pub fn axis_of(d: i32) -> i32 { return if d < 2 { Y } else if d < 4 { Z } else { X } }
+
+/// Whether the direction is the positive one of its axis.
+pub fn is_positive(d: i32) -> bool { return d & 1 == 1 }
+
+/// `AxisDirection.getStep`.
+pub fn axis_step(d: i32) -> i32 { return if d & 1 == 1 { 1 } else { -1 } }
+
+/// `Direction.fromAxisAndDirection`.
+pub fn direction_on(axis: i32, positive: bool) -> i32 {
+    let low = if axis == X { WEST } else if axis == Y { DOWN } else { NORTH }
+    return if positive { low + 1 } else { low }
+}
+
+pub fn is_horizontal(d: i32) -> bool { return d >= 2 }
+
+/// `Direction.getClockWise`, about the Y axis.
+pub fn clockwise(d: i32) -> i32 {
+    return match d {
+        2 => EAST,
+        5 => SOUTH,
+        3 => WEST,
+        4 => NORTH,
+        _ => panic("no clockwise of {d}"),
+    }
+}
+
+pub fn counter_clockwise(d: i32) -> i32 { return opposite(clockwise(d)) }
+
+/// `Direction.getClockWise(axis)`.
+pub fn clockwise_about(d: i32, axis: i32) -> i32 {
+    if axis_of(d) == axis { return d }
+    if axis == Y { return clockwise(d) }
+    if axis == X {
+        return match d {
+            1 => NORTH,
+            2 => DOWN,
+            0 => SOUTH,
+            _ => UP,
+        }
+    }
+    return match d {
+        1 => EAST,
+        5 => DOWN,
+        0 => WEST,
+        _ => UP,
+    }
+}
+
+/// `Direction.getCounterClockWise(axis)`.
+pub fn counter_clockwise_about(d: i32, axis: i32) -> i32 {
+    return if axis_of(d) == axis { d } else { opposite(clockwise_about(d, axis)) }
+}
+
+/// `Direction.get2DDataValue`: south, west, north, east from 0.
+pub fn data_2d(d: i32) -> i32 {
+    return match d {
+        3 => 0,
+        4 => 1,
+        2 => 2,
+        5 => 3,
+        _ => -1,
+    }
+}
+
+pub fn from_2d(n: i32) -> i32 {
+    return match n & 3 {
+        0 => SOUTH,
+        1 => WEST,
+        2 => NORTH,
+        _ => EAST,
+    }
+}
+
+/// `Direction.toYRot`.
+pub fn to_y_rot(d: i32) -> f32 { return f32.nearest((data_2d(d) & 3) * 90) }
+
+/// `Direction.fromYRot`.
+pub fn from_y_rot(yaw: f64) -> i32 { return from_2d(i32.saturate((yaw / 90.0 + 0.5).floor()) & 3) }
+
+pub fn direction_named(name: String) -> i32? {
+    for i in 0..DIRECTION_NAMES.len() {
+        if name == DIRECTION_NAMES[i] { return some(i32.wrap(i)) }
+    }
+    return none
+}
+
+pub fn direction_name(d: i32) -> String { return String(DIRECTION_NAMES[usize.wrap(d)]) }
+
+/// A block's position.
+pub struct Pos {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+}
+
+impl Pos {
+    pub fn new(x: i32, y: i32, z: i32) -> Pos { return Pos { x: x, y: y, z: z } }
+
+    pub fn zero() -> Pos { return Pos { x: 0, y: 0, z: 0 } }
+
+    /// The block beside this toward `d`.
+    pub fn to(self, d: i32) -> Pos { return Pos { x: self.x + step_x(d), y: self.y + step_y(d), z: self.z + step_z(d) } }
+
+    /// The block `n` toward `d`.
+    pub fn toward(self, d: i32, n: i32) -> Pos { return Pos { x: self.x + step_x(d) * n, y: self.y + step_y(d) * n, z: self.z + step_z(d) * n } }
+
+    pub fn above(self) -> Pos { return Pos { x: self.x, y: self.y + 1, z: self.z } }
+
+    pub fn below(self) -> Pos { return Pos { x: self.x, y: self.y - 1, z: self.z } }
+
+    pub fn offset(self, x: i32, y: i32, z: i32) -> Pos { return Pos { x: self.x + x, y: self.y + y, z: self.z + z } }
+
+    pub fn plus(self, o: Pos) -> Pos { return Pos { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z } }
+
+    pub fn minus(self, o: Pos) -> Pos { return Pos { x: self.x - o.x, y: self.y - o.y, z: self.z - o.z } }
+
+    pub fn times(self, n: i32) -> Pos { return Pos { x: self.x * n, y: self.y * n, z: self.z * n } }
+
+    pub fn is_zero(self) -> bool { return self.x == 0 and self.y == 0 and self.z == 0 }
+
+    /// The coordinate along `axis`.
+    pub fn along(self, axis: i32) -> i32 { return if axis == X { self.x } else if axis == Y { self.y } else { self.z } }
+
+    /// This with the coordinate along `axis` set to `v`.
+    pub fn with(self, axis: i32, v: i32) -> Pos {
+        return Pos { x: if axis == X { v } else { self.x }, y: if axis == Y { v } else { self.y }, z: if axis == Z { v } else { self.z } }
+    }
+
+    /// `Vec3i.distManhattan`.
+    pub fn manhattan(self, o: Pos) -> i32 { return (self.x - o.x).abs() + (self.y - o.y).abs() + (self.z - o.z).abs() }
+
+    /// `Vec3i.distSqr`.
+    pub fn distance_squared(self, o: Pos) -> f64 {
+        let (dx, dy, dz) = (f64(self.x - o.x), f64(self.y - o.y), f64(self.z - o.z))
+        return dx * dx + dy * dy + dz * dz
+    }
+
+    pub fn closer_than(self, o: Pos, distance: f64) -> bool { return self.distance_squared(o) < distance * distance }
+
+    pub fn center(self) -> Vec3 { return Vec3 { x: f64(self.x) + 0.5, y: f64(self.y) + 0.5, z: f64(self.z) + 0.5 } }
+
+    pub fn corner(self) -> Vec3 { return Vec3 { x: f64(self.x), y: f64(self.y), z: f64(self.z) } }
+
+    /// `BlockPos.asLong`.
+    pub fn packed(self) -> i64 {
+        return ((i64(self.x) & 0x3FFFFFF) << 38) | ((i64(self.z) & 0x3FFFFFF) << 12) | (i64(self.y) & 0xFFF)
+    }
+
+    pub fn unpacked(v: i64) -> Pos { return Pos { x: i32.wrap(v >> 38), y: i32.wrap((v << 52) >> 52), z: i32.wrap((v << 26) >> 38) } }
+}
+
+/// `Direction.getNearest` of a step between two blocks beside each other.
+pub fn direction_between(from: Pos, to: Pos) -> i32? {
+    let d = to.minus(from)
+    for i in 0..6 {
+        if d.x == step_x(i) and d.y == step_y(i) and d.z == step_z(i) { return some(i) }
+    }
+    return none
+}
+
+/// A position or a direction in space.
+pub struct Vec3 {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+impl Vec3 {
+    pub fn new(x: f64, y: f64, z: f64) -> Vec3 { return Vec3 { x: x, y: y, z: z } }
+
+    pub fn zero() -> Vec3 { return Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+
+    /// The unit step toward `d`.
+    pub fn unit(d: i32) -> Vec3 { return Vec3 { x: f64(step_x(d)), y: f64(step_y(d)), z: f64(step_z(d)) } }
+
+    pub fn dot(self, o: Vec3) -> f64 { return self.x * o.x + self.y * o.y + self.z * o.z }
+
+    pub fn cross(self, o: Vec3) -> Vec3 {
+        return Vec3 { x: self.y * o.z - self.z * o.y, y: self.z * o.x - self.x * o.z, z: self.x * o.y - self.y * o.x }
+    }
+
+    pub fn length(self) -> f64 { return self.dot(self).sqrt() }
+
+    pub fn length_squared(self) -> f64 { return self.dot(self) }
+
+    /// `Vec3.normalize`: zero for anything shorter than a hundred thousandth.
+    pub fn normalized(self) -> Vec3 {
+        let n = self.length()
+        return if n < 0.00001 { Vec3.zero() } else { self * (1.0 / n) }
+    }
+
+    pub fn distance(self, o: Vec3) -> f64 { return (self - o).length() }
+
+    pub fn distance_squared(self, o: Vec3) -> f64 { return (self - o).length_squared() }
+
+    pub fn close_to(self, o: Vec3, distance: f64) -> bool { return self.distance_squared(o) < distance * distance }
+
+    pub fn along(self, axis: i32) -> f64 { return if axis == X { self.x } else if axis == Y { self.y } else { self.z } }
+
+    pub fn with(self, axis: i32, v: f64) -> Vec3 {
+        return Vec3 { x: if axis == X { v } else { self.x }, y: if axis == Y { v } else { self.y }, z: if axis == Z { v } else { self.z } }
+    }
+
+    pub fn scaled(self, o: Vec3) -> Vec3 { return Vec3 { x: self.x * o.x, y: self.y * o.y, z: self.z * o.z } }
+
+    pub fn lerp(self, to: Vec3, t: f64) -> Vec3 { return self + (to - self) * t }
+
+    /// `BlockPos.containing`.
+    pub fn block(self) -> Pos { return Pos { x: i32.saturate(self.x.floor()), y: i32.saturate(self.y.floor()), z: i32.saturate(self.z.floor()) } }
+
+    /// This turned `degrees` about `axis`, as Create's `VecHelper.rotate`.
+    pub fn rotated(self, degrees: f64, axis: i32) -> Vec3 {
+        if degrees == 0.0 { return self }
+        let angle = degrees / 180.0 * 3.141592653589793
+        let (s, c) = (sin(angle), cos(angle))
+        if axis == X { return Vec3 { x: self.x, y: self.y * c - self.z * s, z: self.z * c + self.y * s } }
+        if axis == Y { return Vec3 { x: self.x * c + self.z * s, y: self.y, z: self.z * c - self.x * s } }
+        return Vec3 { x: self.x * c - self.y * s, y: self.y * c + self.x * s, z: self.z }
+    }
+
+    /// `VecHelper.rotateCentered`: turned about a block's middle.
+    pub fn rotated_centered(self, degrees: f64, axis: i32) -> Vec3 {
+        let half = Vec3 { x: 0.5, y: 0.5, z: 0.5 }
+        return (self - half).rotated(degrees, axis) + half
+    }
+}
+
+impl Add<Pos> for Pos {
+    fn add(self, other: Pos) -> Pos { return self.plus(other) }
+}
+
+impl Sub<Pos> for Pos {
+    fn sub(self, other: Pos) -> Pos { return self.minus(other) }
+}
+
+impl Add<Vec3> for Vec3 {
+    fn add(self, other: Vec3) -> Vec3 { return Vec3 { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z } }
+}
+
+impl Sub<Vec3> for Vec3 {
+    fn sub(self, other: Vec3) -> Vec3 { return Vec3 { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z } }
+}
+
+impl Mul<f64> for Vec3 {
+    fn mul(self, other: f64) -> Vec3 { return Vec3 { x: self.x * other, y: self.y * other, z: self.z * other } }
+}
+
+impl Neg for Vec3 {
+    fn neg(self) -> Vec3 { return Vec3 { x: -self.x, y: -self.y, z: -self.z } }
+}
+
+/// `Direction.getNearest`: the direction `v` points most toward.
+pub fn nearest_direction(v: Vec3) -> i32 {
+    var best = NORTH
+    var most = -1.0e308
+    for d in 0..6 {
+        let dot = v.dot(Vec3.unit(d))
+        if dot > most {
+            most = dot
+            best = d
+        }
+    }
+    return best
+}
+
+/// A box whose sides are along the axes.
+pub struct Aabb {
+    pub min: Vec3
+    pub max: Vec3
+}
+
+impl Aabb {
+    pub fn new(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> Aabb {
+        return Aabb { min: Vec3 { x: x0.min(x1), y: y0.min(y1), z: z0.min(z1) }, max: Vec3 { x: x0.max(x1), y: y0.max(y1), z: z0.max(z1) } }
+    }
+
+    /// The whole of the block at `p`.
+    pub fn block(p: Pos) -> Aabb { return Aabb { min: p.corner(), max: p.offset(1, 1, 1).corner() } }
+
+    pub fn around(middle: Vec3, width: f64, height: f64) -> Aabb {
+        return Aabb { min: Vec3 { x: middle.x - width / 2.0, y: middle.y, z: middle.z - width / 2.0 }, max: Vec3 { x: middle.x + width / 2.0, y: middle.y + height, z: middle.z + width / 2.0 } }
+    }
+
+    pub fn moved(self, by: Vec3) -> Aabb { return Aabb { min: self.min + by, max: self.max + by } }
+
+    /// `inflate`: larger by `by` on every side.
+    pub fn inflated(self, by: Vec3) -> Aabb { return Aabb { min: self.min - by, max: self.max + by } }
+
+    pub fn grown(self, by: f64) -> Aabb { return self.inflated(Vec3 { x: by, y: by, z: by }) }
+
+    /// `expandTowards`.
+    pub fn expanded(self, by: Vec3) -> Aabb {
+        return Aabb {
+            min: Vec3 { x: self.min.x + by.x.min(0.0), y: self.min.y + by.y.min(0.0), z: self.min.z + by.z.min(0.0) },
+            max: Vec3 { x: self.max.x + by.x.max(0.0), y: self.max.y + by.y.max(0.0), z: self.max.z + by.z.max(0.0) },
+        }
+    }
+
+    /// `minmax`: the smallest box around both.
+    pub fn union(self, o: Aabb) -> Aabb {
+        return Aabb {
+            min: Vec3 { x: self.min.x.min(o.min.x), y: self.min.y.min(o.min.y), z: self.min.z.min(o.min.z) },
+            max: Vec3 { x: self.max.x.max(o.max.x), y: self.max.y.max(o.max.y), z: self.max.z.max(o.max.z) },
+        }
+    }
+
+    pub fn intersects(self, o: Aabb) -> bool {
+        return self.min.x < o.max.x and self.max.x > o.min.x and self.min.y < o.max.y and self.max.y > o.min.y and self.min.z < o.max.z and self.max.z > o.min.z
+    }
+
+    pub fn contains(self, p: Vec3) -> bool {
+        return p.x >= self.min.x and p.x < self.max.x and p.y >= self.min.y and p.y < self.max.y and p.z >= self.min.z and p.z < self.max.z
+    }
+
+    pub fn center(self) -> Vec3 { return (self.min + self.max) * 0.5 }
+
+    pub fn size(self) -> Vec3 { return self.max - self.min }
+}

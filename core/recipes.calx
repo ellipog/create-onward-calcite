@@ -1,0 +1,527 @@
+/// The recipes of the data packs, the mod's and the game's own, and what they make.
+module core.recipes
+
+import core.nbt.{Nbt}
+import core.stack.{component, component_nbt, defaults, full_id, item_named, load, max_count, patch_of, remainder, tag_entries, tagged}
+import core.tanks.{fluid_named}
+import core.types.{EMPTY, Fluid, NO_FLUID, Stack}
+import core.world.{World}
+import data.recipes.{FluidNeed, Need, Output, Recipe}
+import std.json.{Json, parse}
+import std.nbt.{Tag}
+
+pub const RECIPE_CRUSHING: u32 = 0
+pub const RECIPE_CUTTING: u32 = 1
+pub const RECIPE_MILLING: u32 = 2
+pub const RECIPE_MIXING: u32 = 3
+pub const RECIPE_COMPACTING: u32 = 4
+pub const RECIPE_PRESSING: u32 = 5
+pub const RECIPE_POLISHING: u32 = 6
+pub const RECIPE_SPLASHING: u32 = 7
+pub const RECIPE_HAUNTING: u32 = 8
+pub const RECIPE_DEPLOYING: u32 = 9
+pub const RECIPE_FILLING: u32 = 10
+pub const RECIPE_EMPTYING: u32 = 11
+pub const RECIPE_APPLICATION: u32 = 12
+pub const RECIPE_MECHANICAL: u32 = 13
+pub const RECIPE_SEQUENCED: u32 = 14
+pub const RECIPE_POTION: u32 = 15
+pub const RECIPE_SMELTING: u32 = 16
+pub const RECIPE_BLASTING: u32 = 17
+pub const RECIPE_SMOKING: u32 = 18
+pub const RECIPE_CAMPFIRE: u32 = 19
+pub const RECIPE_STONECUTTING: u32 = 20
+pub const RECIPE_SHAPED: u32 = 21
+pub const RECIPE_SHAPELESS: u32 = 22
+pub const RECIPE_BREWING: u32 = 23
+/// Any other recipe of a crafting table, whose rules are in the game's code.
+pub const RECIPE_SPECIAL: u32 = 24
+pub const RECIPE_KINDS: usize = 25
+
+const TYPES: [str; 24] = ["create:crushing", "create:cutting", "create:milling", "create:mixing", "create:compacting", "create:pressing", "create:sandpaper_polishing", "create:splashing", "create:haunting", "create:deploying", "create:filling", "create:emptying", "create:item_application", "create:mechanical_crafting", "create:sequenced_assembly", "create:potion", "minecraft:smelting", "minecraft:blasting", "minecraft:smoking", "minecraft:campfire_cooking", "minecraft:stonecutting", "minecraft:crafting_shaped", "minecraft:crafting_shapeless", "minecraft:brewing"]
+
+/// `HeatCondition`.
+pub const HEAT_NONE: i32 = 0
+pub const HEAT_HEATED: i32 = 1
+pub const HEAT_SUPERHEATED: i32 = 2
+
+pub fn register(w: mut World) {
+    w.hooks.started.push(read_recipes)
+    w.hooks.reloaded.push(read_recipes)
+}
+
+// Reading them
+
+/// Reads every recipe of the data packs again. `w.hooks.recipes` adds those that come of others.
+pub fn read_recipes(w: mut World) {
+    w.recipes.all.clear()
+    let ids = match w.ctx.live_resources("recipe") {
+        ok(bytes) => text_in(bytes),
+        err(e) => {
+            w.failed("live_resources", e)
+            return
+        },
+    }
+    for file in ids.split("\0") {
+        let at = file.find(":recipe/") else continue
+        if not file.ends_with(".json") { continue }
+        let id = "{file[..at]}:{file[at + 8..file.len() - 5]}"
+        let text = match w.ctx.live_resource(file) {
+            ok(bytes) => text_in(bytes),
+            err(_) => continue,
+        }
+        let ok(j) = parse(text) else {
+            w.say("Recipe {id} isn't JSON")
+            continue
+        }
+        if let r = read_recipe(mut w, id, j) { w.recipes.all.push(r) }
+    }
+    for f in w.hooks.recipes.copy() { f(mut w) }
+    order(mut w)
+}
+
+/// Sorts them as the server does and looks up which take what. Call it once more were added.
+fn order(w: mut World) {
+    // `RecipeManager` goes through them by path, then namespace.
+    w.recipes.all.sort_by(|a, b| {
+        let (pa, pb) = (path(a.id), path(b.id))
+        if pa == pb { a.id.cmp(b.id) } else { pa.cmp(pb) }
+    })
+    w.recipes.by_kind = List<List<usize>>()
+    for _ in 0..RECIPE_KINDS { w.recipes.by_kind.push([]) }
+    w.recipes.by_item = Map<u64, List<usize>>()
+    w.recipes.by_fluid = Map<u32, List<usize>>()
+    for i in 0..w.recipes.all.len() {
+        let kind = w.recipes.all[i].kind
+        w.recipes.by_kind[usize(kind)].push(i)
+        if not w.recipes.all[i].needs.is_empty() {
+            for item in w.recipes.all[i].needs[0].items.copy() {
+                let k = (u64(kind) << 32) | u64(item)
+                if not w.recipes.by_item.contains(k) { w.recipes.by_item.insert(k, []) }
+                w.recipes.by_item[k].push(i)
+            }
+        } else if not w.recipes.all[i].fluids.is_empty() {
+            for fluid in w.recipes.all[i].fluids[0].fluids.copy() {
+                if not w.recipes.by_fluid.contains(fluid) { w.recipes.by_fluid.insert(fluid, []) }
+                w.recipes.by_fluid[fluid].push(i)
+            }
+        }
+    }
+}
+
+fn path(id: String) -> String { return if let at = id.find(":") { id[at + 1..] } else { id.copy() } }
+
+fn text_in(bytes: own List<u8>) -> String { return String.from_utf8(bytes) ?? String() }
+
+fn kind_named(name: String) -> u32? {
+    for i in 0..TYPES.len() {
+        if name == TYPES[i] { return some(u32.wrap(i)) }
+    }
+    return if name.starts_with("minecraft:crafting_") { some(RECIPE_SPECIAL) } else { none }
+}
+
+/// A recipe from its JSON; none where it's of a type that isn't used here, or it's broken.
+pub fn read_recipe(w: mut World, id: String, j: Json) -> Recipe? {
+    let Json.Object(m) = j else return none
+    let kind = kind_named(text_of(j, "type")) else return none
+    var r = Recipe { id: id.copy(), kind: kind, needs: [], fluids: [], results: [], fluid_results: [], shape: [], json: Json.Null, automated: not path(id).ends_with("_manual_only") }
+    r.time = int_of(j, "processing_time", if kind == RECIPE_MIXING { 100 } else { 0 })
+    r.heat = match text_of(j, "heat_requirement") {
+        "heated" => HEAT_HEATED,
+        "superheated" => HEAT_SUPERHEATED,
+        _ => HEAT_NONE,
+    }
+    if kind == RECIPE_SEQUENCED or kind == RECIPE_BREWING { r.json = j.copy() }
+    if let t = m.find("target") { r.needs.push(read_need(mut w, t)) }
+    if let t = m.find("ingredient") { r.needs.push(read_need(mut w, t)) }
+    if let Json.Array(list) = m.find("ingredients") {
+        for one in list {
+            let n = read_need(mut w, one)
+            // `SizedIngredient.of`.
+            if let at = r.needs.position(|other| same_need(other, n)) { r.needs[at].count += 1 } else { r.needs.push(n) }
+        }
+    }
+    if let t = m.find("fluid_ingredient") { if let f = read_fluid_need(w, t) { r.fluids.push(f) } }
+    if let Json.Array(list) = m.find("fluid_ingredients") {
+        for one in list { if let f = read_fluid_need(w, one) { r.fluids.push(f) } }
+    }
+    if let t = m.find("result") {
+        if kind == RECIPE_POTION { r.fluid_results.push(read_fluid(mut w, t)) } else { r.results.push(read_output(mut w, t)) }
+    }
+    if let Json.Array(list) = m.find("results") {
+        for one in list { r.results.push(read_output(mut w, one)) }
+    }
+    if let t = m.find("fluid_result") { r.fluid_results.push(read_fluid(mut w, t)) }
+    if let Json.Array(list) = m.find("fluid_results") {
+        for one in list { r.fluid_results.push(read_fluid(mut w, one)) }
+    }
+    if let Json.Bool(keeps) = m.find("keep_held_item") { r.keeps_tool = keeps }
+    r.mirrored = kind == RECIPE_SHAPED
+    if let Json.Bool(on) = m.find("accept_mirrored") { r.mirrored = on }
+    if kind == RECIPE_SHAPED or kind == RECIPE_MECHANICAL { read_shape(mut w, mut r, j) }
+    return some(r)
+}
+
+// `ShapedRecipePattern.unpack`: the pattern without empty rows and columns around it.
+fn read_shape(w: mut World, r: mut Recipe, j: Json) {
+    let rows = j.get("pattern") else return
+    let Json.Array(lines) = rows else return
+    let keys = j.get("key") else return
+    let Json.Object(key) = keys else return
+    var grid = List<List<char>>()
+    for line in lines {
+        let Json.Str(s) = line else continue
+        var row = List<char>()
+        for c in s.chars() { row.push(c) }
+        grid.push(row)
+    }
+    while not grid.is_empty() and grid[0].all(|c| c == ' ') { _ = grid.remove(0) }
+    while not grid.is_empty() and grid[grid.len() - 1].all(|c| c == ' ') { _ = grid.pop() }
+    if grid.is_empty() { return }
+    let wide = grid[0].len()
+    var from = wide
+    var to = 0usize
+    for line in grid {
+        for x in 0..line.len() {
+            if line[x] == ' ' { continue }
+            from = from.min(x)
+            to = to.max(x + 1)
+        }
+    }
+    var places = Map<char, i32>()
+    for (name, one) in key {
+        for c in name.chars() { places.insert(c, i32.wrap(r.needs.len())) }
+        r.needs.push(read_need(mut w, one))
+    }
+    r.width = to - from
+    r.height = grid.len()
+    for line in grid {
+        for x in from..to { r.shape.push(places.get(line[x]) ?? -1) }
+    }
+}
+
+fn text_of(j: Json, key: str) -> String { return if let Json.Str(s) = j.get(key) { s } else { String() } }
+
+fn int_of(j: Json, key: str, other: i32) -> i32 { return if let Json.Int(n) = j.get(key) { i32.wrap(n) } else { other } }
+
+fn same_need(a: Need, b: Need) -> bool { return a.items == b.items and a.components == b.components }
+
+/// `Ingredient.CODEC`: an item, a tag or several items, or one with components it needs.
+pub fn read_need(w: mut World, j: Json) -> Need {
+    var n = Need { items: [], components: LinkedMap<String, Tag>() }
+    match j {
+        Json.Str(s) => add_items(w, mut n.items, s),
+        Json.Array(list) => {
+            for one in list { if let Json.Str(s) = one { add_items(w, mut n.items, s) } }
+        },
+        Json.Object(m) => {
+            if let base = m.find("base") { n.items = read_need(mut w, base).items }
+            if let Json.Object(c) = m.find("components") { n.components = components(w, c) }
+        },
+        _ => {},
+    }
+    n.items = without_doubles(n.items)
+    return n
+}
+
+fn without_doubles<T: Order + Equal + Copy>(list: List<T>) -> List<T> {
+    var all = list.copy()
+    all.sort()
+    var out = List<T>()
+    for one in all { if out.is_empty() or out[out.len() - 1] != one { out.push(one) } }
+    return out
+}
+
+fn add_items(w: World, out: mut List<u32>, name: String) {
+    if name.starts_with("#") {
+        out.extend(tag_entries(w, "item", name[1..]))
+    } else if let item = item_named(name) { out.push(item) }
+}
+
+// Components from JSON, as NBT: a number with a fraction is a double there.
+fn components(w: World, m: LinkedMap<String, Json>) -> LinkedMap<String, Tag> {
+    var out = LinkedMap<String, Tag>()
+    for (key, v) in m {
+        let name = if key.starts_with("!") { "!{full_id(key[1..])}" } else { full_id(key) }
+        out.insert(name, json_tag(w, v))
+    }
+    return out
+}
+
+/// JSON as NBT.
+pub fn json_tag(w: World, j: Json) -> Tag {
+    return match j {
+        Json.Null => Tag.Compound(LinkedMap<String, Tag>()),
+        Json.Bool(b) => Tag.Byte(if b { 1 } else { 0 }),
+        Json.Int(n) => if n >= -2147483648 and n <= 2147483647 { Tag.Int(i32.wrap(n)) } else { Tag.Long(n) },
+        Json.UInt(n) => Tag.Long(i64.wrap(n)),
+        Json.Big(_) => Tag.Long(0),
+        Json.Float(f) => Tag.Double(f),
+        Json.Str(s) => Tag.String(s.copy()),
+        Json.Array(list) => Tag.List(list.map(|one| json_tag(w, one))),
+        Json.Object(m) => {
+            var out = LinkedMap<String, Tag>()
+            for (key, v) in m { out.insert(key.copy(), json_tag(w, v)) }
+            Tag.Compound(out)
+        },
+    }
+}
+
+/// `ProcessingOutput.CODEC`, which `ItemStackTemplate.CODEC` is a part of.
+pub fn read_output(w: mut World, j: Json) -> Output {
+    if let Json.Str(s) = j { return Output { stack: Stack.new(item_named(s) ?? 0) } }
+    var n = Nbt.of(json_tag(w, j))
+    n.put("components", Tag.Compound(if let c = j.get("components") { if let Json.Object(m) = c { components(w, m) } else { LinkedMap<String, Tag>() } } else { LinkedMap<String, Tag>() }))
+    let s = load(mut w, n)
+    return Output { stack: s, chance: if n.has("chance") { n.f32("chance") } else { 1.0 } }
+}
+
+fn read_fluid(w: mut World, j: Json) -> Fluid {
+    let id = fluid_named(text_of(j, "id")) else return NO_FLUID
+    var f = Fluid.new(id, int_of(j, "amount", 1))
+    if let c = j.get("components") {
+        if let Json.Object(m) = c {
+            let tags = components(w, m)
+            f.patch = patch_of(mut w, tags)
+        }
+    }
+    return f
+}
+
+/// `FluidIngredient.CODEC`: a fluid, those of a tag, or potions.
+pub fn read_fluid_need(w: World, j: Json) -> FluidNeed? {
+    var n = FluidNeed { fluids: [], components: LinkedMap<String, Tag>(), amount: int_of(j, "amount", 81000), bottle: String(), potions: [] }
+    let tag = text_of(j, "fluid_tag")
+    if not tag.is_empty() {
+        let name = if tag.starts_with("#") { tag[1..] } else { tag.copy() }
+        n.fluids = tag_entries(w, "fluid", name)
+        return some(n)
+    }
+    let fluid = fluid_named(text_of(j, "fluid")) else return none
+    n.fluids.push(fluid)
+    if let Json.Object(m) = j.get("components") { n.components = components(w, m) }
+    n.bottle = text_of(j, "type")
+    if n.bottle == "fluid_stack" { n.bottle = String() }
+    if let p = j.get("potions") {
+        if let Json.Str(s) = p { n.potions.push(full_id(s)) }
+        if let Json.Array(list) = p { for one in list { if let Json.Str(s) = one { n.potions.push(full_id(s)) } } }
+    }
+    return some(n)
+}
+
+// Looking them up
+
+/// Whether a stack is one a recipe's ingredient takes, whatever its count.
+pub fn takes(w: World, n: Need, s: Stack) -> bool {
+    if s.is_empty() or not n.items.contains(s.item) { return false }
+    for (id, v) in n.components {
+        if id.starts_with("!") {
+            if w.patches.rows[usize(s.patch)].tags.contains(id[1..]) { return false }
+        } else if not same_component(w, s.patch, id, v) { return false }
+    }
+    return true
+}
+
+fn same_component(w: World, patch: u32, id: String, v: Tag) -> bool {
+    let t = w.patches.rows[usize(patch)].tags.find(id) else return false
+    return t == v
+}
+
+/// The same for a fluid.
+pub fn takes_fluid(w: World, n: FluidNeed, f: Fluid) -> bool {
+    if f.is_empty() or not n.fluids.contains(f.id) { return false }
+    for (id, v) in n.components { if not same_component(w, f.patch, id, v) { return false } }
+    return n.bottle.is_empty() or takes_potion(n, w.patches.rows[usize(f.patch)].tags)
+}
+
+fn takes_potion(n: FluidNeed, tags: LinkedMap<String, Tag>) -> bool {
+    let bottle = if let Tag.String(b) = tags.find("create:potion_fluid_bottle_type") { b.copy() } else { String("regular") }
+    if bottle != n.bottle { return false }
+    if n.potions.is_empty() { return true }
+    let contents = tags.find("minecraft:potion_contents") else return false
+    if let Tag.String(p) = contents { return n.potions.contains(p) }
+    let Tag.Compound(m) = contents else return false
+    let Tag.String(p) = m.find("potion") else return false
+    return n.potions.contains(p)
+}
+
+/// Whether recipe `i` takes a stack as its ingredient number `need`.
+pub fn recipe_takes(w: World, i: usize, need: usize, s: Stack) -> bool { return need < w.recipes.all[i].needs.len() and takes(w, w.recipes.all[i].needs[need], s) }
+
+/// `getRecipesFor` a single stack: the places in `w.recipes.all` of those of a kind that take it,
+/// first ingredient (`target` of those applied to something) first.
+pub fn recipes_for(w: World, kind: u32, s: Stack) -> List<usize> {
+    if s.is_empty() { return [] }
+    let list = w.recipes.by_item.find((u64(kind) << 32) | u64(s.item)) else return []
+    return list.filter(|i| recipe_takes(w, i, 0, s))
+}
+
+/// `getRecipeFor`: the first of them, or with `automated` the first where it may be automated,
+/// `CAN_BE_AUTOMATED`.
+pub fn recipe_for(w: World, kind: u32, s: Stack, automated: bool = false) -> usize? {
+    for i in recipes_for(w, kind, s) { return if automated and not w.recipes.all[i].automated { none } else { some(i) } }
+    return none
+}
+
+pub fn recipes_of(w: World, kind: u32) -> List<usize> { return if usize(kind) < w.recipes.by_kind.len() { w.recipes.by_kind[usize(kind)].copy() } else { [] } }
+
+/// Those of some kinds whose first ingredient is one of the items or fluids, in order: where a
+/// search for what a basin can make starts.
+pub fn candidates(w: World, kinds: List<u32>, items: List<u32>, fluids: List<u32>) -> List<usize> {
+    var out = List<usize>()
+    for kind in kinds {
+        for item in items { if let list = w.recipes.by_item.find((u64(kind) << 32) | u64(item)) { out.extend(list) } }
+    }
+    for fluid in fluids {
+        if let list = w.recipes.by_fluid.find(fluid) { for i in list { if kinds.contains(w.recipes.all[i].kind) { out.push(i) } } }
+    }
+    return without_doubles(out)
+}
+
+// What they make
+
+/// `CreateRecipe.getJunk`: what a half-done item of a sequenced assembly turns out to be when its
+/// last step fails, or none where it didn't.
+pub fn junk(w: mut World, s: Stack) -> Stack? {
+    let n = component_nbt(w, s, "create:sequenced_assembly_junk")
+    if n.is_empty() { return none }
+    let chance = n.f32("chance")
+    let outcomes = n.compounds("junks")
+    if w.random_f32() <= chance { return none }
+    var total = 0.0f32
+    for one in outcomes { total += if one.has("chance") { one.f32("chance") } else { 1.0 } }
+    var at = w.random_f32() * total
+    for one in outcomes {
+        at -= if one.has("chance") { one.f32("chance") } else { 1.0 }
+        if at < 0.0 { return some(load(mut w, one)) }
+    }
+    return some(EMPTY)
+}
+
+/// `rollOutput` of each of a recipe's results.
+pub fn roll(w: mut World, i: usize) -> List<Stack> {
+    var out = List<Stack>()
+    for k in 0..w.recipes.all[i].results.len() {
+        let o = w.recipes.all[i].results[k]
+        var n = o.stack.count
+        if o.chance != 1.0 {
+            for _ in 0..o.stack.count { if w.random_f32() > o.chance { n -= 1 } }
+        }
+        if n > 0 { out.push(o.stack.of_count(n)) }
+    }
+    return out
+}
+
+/// `CreateRollableRecipe.assemble` for one item of `s`.
+pub fn assemble(w: mut World, i: usize, s: Stack) -> List<Stack> {
+    if let instead = junk(mut w, s) { return [instead] }
+    return roll(mut w, i)
+}
+
+/// `RecipeApplier.applyRecipeOn`: what a recipe makes of `count` times its input, with what the
+/// items leave behind.
+pub fn apply_recipe(w: mut World, count: i32, i: usize, input: List<Stack>) -> List<Stack> {
+    var left = List<Stack>()
+    for s in input {
+        let r = remainder(s)
+        if not r.is_empty() { left.push(r) }
+    }
+    var out = List<Stack>()
+    var open = List<Stack>()
+    for _ in 0..count {
+        for s in assemble(mut w, i, if input.is_empty() { EMPTY } else { input[0] }) { gather(w, mut out, mut open, s) }
+        for s in left { gather(w, mut out, mut open, s) }
+    }
+    out.extend(open)
+    return out.filter(|s| not s.is_empty())
+}
+
+// Puts a stack with those like it, and moves a full stack over to `out`.
+fn gather(w: World, out: mut List<Stack>, open: mut List<Stack>, s: Stack) {
+    if s.is_empty() { return }
+    let at = open.position(|o| o.item == s.item and o.patch == s.patch) else {
+        open.push(s)
+        return
+    }
+    let n = open[at].count + s.count
+    let most = max_count(w, s)
+    if n >= most {
+        open[at] = Stack { item: s.item, count: n - most, patch: s.patch }
+        out.push(s.of_count(most))
+    } else { open[at] = Stack { item: s.item, count: n, patch: s.patch } }
+}
+
+// Crafting
+
+/// Whether a shaped recipe's pattern is what's in a grid of just its size, `ShapedRecipePattern.matches`.
+pub fn shape_fits(w: World, i: usize, grid: List<Stack>, width: usize, height: usize) -> bool {
+    if w.recipes.all[i].width != width or w.recipes.all[i].height != height or w.recipes.all[i].shape.len() != grid.len() { return false }
+    return shape_at(w, w.recipes.all[i], grid, false) or (w.recipes.all[i].mirrored and shape_at(w, w.recipes.all[i], grid, true))
+}
+
+fn shape_at(w: World, r: Recipe, grid: List<Stack>, mirror: bool) -> bool {
+    for y in 0..r.height {
+        for x in 0..r.width {
+            let k = r.shape[y * r.width + if mirror { r.width - 1 - x } else { x }]
+            let s = grid[y * r.width + x]
+            if k < 0 {
+                if not s.is_empty() { return false }
+            } else if not takes(w, r.needs[usize.wrap(k)], s) { return false }
+        }
+    }
+    return true
+}
+
+/// Whether stacks, one of each counted, are just what a shapeless recipe needs.
+pub fn shapeless_fits(w: World, i: usize, given: List<Stack>) -> bool {
+    var wants = List<usize>()
+    for k in 0..w.recipes.all[i].needs.len() { for _ in 0..w.recipes.all[i].needs[k].count { wants.push(k) } }
+    let there = given.filter(|s| not s.is_empty())
+    if wants.len() != there.len() { return false }
+    var taken = List<i32>()
+    for _ in 0..there.len() { taken.push(-1) }
+    for k in 0..wants.len() {
+        var seen = Set<usize>()
+        if not assign(w, i, wants, there, mut taken, mut seen, k) { return false }
+    }
+    return true
+}
+
+// Finds want `k` a stack, moving others to different ones where that helps.
+fn assign(w: World, i: usize, wants: List<usize>, there: List<Stack>, taken: mut List<i32>, seen: mut Set<usize>, k: usize) -> bool {
+    for s in 0..there.len() {
+        if seen.contains(s) or not takes(w, w.recipes.all[i].needs[wants[k]], there[s]) { continue }
+        seen.insert(s)
+        let holder = taken[s]
+        if holder < 0 or assign(w, i, wants, there, mut taken, mut seen, usize.wrap(holder)) {
+            taken[s] = i32.wrap(k)
+            return true
+        }
+    }
+    return false
+}
+
+/// `getRecipeFor(RecipeType.CRAFTING)` for what's in a grid, without empty rows and columns around
+/// it: the recipe. Those of `RECIPE_SPECIAL` are left out: the server has to be asked about them.
+pub fn crafting_for(w: World, grid: List<Stack>, width: usize, height: usize) -> usize? {
+    for kind in [RECIPE_SHAPED, RECIPE_SHAPELESS] {
+        var items = List<u32>()
+        for s in grid { if not s.is_empty() and not items.contains(s.item) { items.push(s.item) } }
+        for i in candidates(w, [kind], items, []) {
+            if if kind == RECIPE_SHAPED { shape_fits(w, i, grid, width, height) } else { shapeless_fits(w, i, grid) } { return some(i) }
+        }
+    }
+    return none
+}
+
+/// `getRemainingItems`: what a grid is left with once it's used up.
+pub fn remaining(grid: List<Stack>) -> List<Stack> { return grid.map(|s| remainder(s)) }
+
+/// Whether an item has a default component, such as `minecraft:food`.
+pub fn is_by_default(w: mut World, item: u32, id: str) -> bool { return defaults(mut w, item).has(id) }
+
+/// `shouldIgnoreInAutomation` of a serializer's name.
+pub fn ignored_type(w: mut World, id: u32) -> bool { return tagged(mut w, "recipe_serializer", "create:automation_ignore", id) }
+
+/// A component of a stack as NBT, `none` where it has none of its own.
+pub fn own_component(w: World, s: Stack, id: str) -> Tag? { return component(w, s, id) }

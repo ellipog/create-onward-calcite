@@ -1,0 +1,10 @@
+/// What tracks, graphs, stations, signals and trains keep.
+module data.trains
+
+pub struct Trains {
+    pub any: bool = false
+}
+
+impl Trains {
+    pub fn new() -> Trains { return Trains {} }
+}

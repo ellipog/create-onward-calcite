@@ -1,0 +1,291 @@
+/// Players, by the server's handles for them, and stand-ins: those who use and hit things without
+/// being a player, such as a deployer. A stand-in's handle is `STAND_IN` and its number.
+module core.player
+
+import calcite.{Connection, LivePlayer, Player, Uuid as HostUuid}
+import core.entity.{IS_PLAYER, entity, spawn_item}
+import core.level.{level_of}
+import core.nbt.{NIL, Nbt, Uuid}
+import core.pos.{Pos, Vec3}
+import core.stack.{pack, unpack}
+import core.types.{EMPTY, Stack}
+import core.world.{MAIN_HAND, StandIn, World}
+import std.math.{cos, sin}
+
+pub const STAND_IN: u64 = 1u64 << 63
+
+/// The bits of `LivePlayer.flags`.
+pub const SNEAKING: u32 = 1
+pub const SPRINTING: u32 = 2
+pub const ON_GROUND: u32 = 4
+pub const FLYING: u32 = 8
+pub const MAY_BUILD: u32 = 16
+pub const INSTABUILD: u32 = 32
+pub const INVULNERABLE: u32 = 64
+pub const DEAD: u32 = 512
+pub const USING_ITEM: u32 = 1024
+
+pub const OFFHAND_SLOT: u32 = 40
+
+pub fn is_stand_in(p: u64) -> bool { return p & STAND_IN != 0 }
+
+fn stand_in(p: u64) -> usize { return usize.wrap(p & ~STAND_IN) }
+
+/// A new stand-in's handle: `FakePlayer`.
+pub fn new_stand_in(w: mut World, id: Uuid, l: usize, at: Vec3, yaw: f32, pitch: f32) -> u64 {
+    return STAND_IN | u64(w.stand_ins.add(StandIn { uuid: id, level: l, at: at, yaw: yaw, pitch: pitch, main: EMPTY, off: EMPTY, got: [] }))
+}
+
+pub fn drop_stand_in(w: mut World, p: u64) { w.stand_ins.give_back(stand_in(p)) }
+
+/// The player as they are now, or none once they've left. Not for stand-ins.
+pub fn player(w: World, p: u64) -> LivePlayer? {
+    if p == 0 or is_stand_in(p) { return none }
+    return match w.ctx.live_player(Player { raw: p }) {
+        ok(now) => some(now),
+        err(_) => none,
+    }
+}
+
+pub fn flag(w: World, p: u64, bit: u32) -> bool {
+    if p == 0 { return false }
+    if is_stand_in(p) {
+        let i = stand_in(p)
+        return if bit == SNEAKING { w.stand_ins.at[i].sneaking } else if bit == INSTABUILD { w.stand_ins.at[i].creative } else { bit == MAY_BUILD }
+    }
+    let now = player(w, p) else return false
+    return now.flags & bit != 0
+}
+
+/// `isShiftKeyDown`.
+pub fn sneaking(w: World, p: u64) -> bool { return flag(w, p, SNEAKING) }
+
+/// `hasInfiniteMaterials`: what they place or use isn't used up.
+pub fn creative(w: World, p: u64) -> bool { return flag(w, p, INSTABUILD) }
+
+pub fn may_build(w: World, p: u64) -> bool { return flag(w, p, MAY_BUILD) }
+
+pub fn spectator(w: World, p: u64) -> bool { return if let now = player(w, p) { now.game_mode == 3 } else { false } }
+
+/// Their entity's handle, 0 for a stand-in.
+pub fn body(w: World, p: u64) -> u64 { return if let now = player(w, p) { now.entity } else { 0 } }
+
+/// The player an entity is, or 0.
+pub fn player_of(w: World, e: u64) -> u64 {
+    let now = entity(w, e) else return 0
+    if now.flags & IS_PLAYER == 0 { return 0 }
+    return match w.ctx.player_by_uuid(HostUuid { most: now.uuid_most, least: now.uuid_least }) {
+        ok(p) => p.raw,
+        err(_) => 0u64,
+    }
+}
+
+pub fn uuid(w: World, p: u64) -> Uuid {
+    if p == 0 { return NIL }
+    if is_stand_in(p) { return w.stand_ins.at[stand_in(p)].uuid }
+    return match w.ctx.player_uuid(Player { raw: p }) {
+        ok(u) => Uuid { most: u.most, least: u.least },
+        err(_) => NIL,
+    }
+}
+
+pub fn name(w: World, p: u64) -> String {
+    return match w.ctx.player_name(Player { raw: p }) {
+        ok(n) => n,
+        err(_) => String(),
+    }
+}
+
+/// Everyone online.
+pub fn players(w: World) -> List<u64> {
+    return match w.ctx.server_players() {
+        ok(all) => all.map(|p| p.player),
+        err(_) => [],
+    }
+}
+
+/// The number of the level they're in.
+pub fn level_with(w: mut World, p: u64) -> usize {
+    if is_stand_in(p) { return w.stand_ins.at[stand_in(p)].level }
+    let now = player(w, p) else return 0
+    return level_of(mut w, now.world)
+}
+
+pub fn feet_of(w: World, p: u64) -> Vec3 {
+    if is_stand_in(p) { return w.stand_ins.at[stand_in(p)].at }
+    return if let now = player(w, p) { Vec3 { x: now.x, y: now.y, z: now.z } } else { Vec3.zero() }
+}
+
+pub fn eyes_of(w: World, p: u64) -> Vec3 {
+    if is_stand_in(p) { return w.stand_ins.at[stand_in(p)].at }
+    return if let now = player(w, p) { Vec3 { x: now.x, y: now.eye_y, z: now.z } } else { Vec3.zero() }
+}
+
+/// Their yaw and pitch, in degrees.
+pub fn facing(w: World, p: u64) -> (f32, f32) {
+    if is_stand_in(p) { return (w.stand_ins.at[stand_in(p)].yaw, w.stand_ins.at[stand_in(p)].pitch) }
+    return if let now = player(w, p) { (now.yaw, now.pitch) } else { (0.0f32, 0.0f32) }
+}
+
+/// `calculateViewVector`: which way a yaw and a pitch look.
+pub fn view(yaw: f32, pitch: f32) -> Vec3 {
+    let (y, p) = (f64(-yaw) * 0.017453292519943295, f64(pitch) * 0.017453292519943295)
+    return Vec3 { x: sin(y) * cos(p), y: -sin(p), z: cos(y) * cos(p) }
+}
+
+/// The directions they look in, the one they look most along first: `getNearestLookingDirections`.
+pub fn looking_order(yaw: f32, pitch: f32) -> List<i32> {
+    let v = view(yaw, pitch)
+    var out: List<i32> = [0, 1, 2, 3, 4, 5]
+
+    out.sort_by(|a, b| Vec3.unit(b).dot(v).total_cmp(Vec3.unit(a).dot(v)))
+    return out
+}
+
+/// A stack in their inventory: 0 to 35 with the hotbar first, 36 to 39 from their feet up, 40 the offhand.
+pub fn stack_in(w: mut World, p: u64, slot: u32) -> Stack {
+    if is_stand_in(p) { return if slot == OFFHAND_SLOT { w.stand_ins.at[stand_in(p)].off } else if slot == 0 { w.stand_ins.at[stand_in(p)].main } else { EMPTY } }
+    return match w.ctx.live_player_stack(Player { raw: p }, slot) {
+        ok(bytes) => unpack(mut w, bytes),
+        err(_) => EMPTY,
+    }
+}
+
+pub fn set_stack_in(w: mut World, p: u64, slot: u32, s: Stack) {
+    if is_stand_in(p) {
+        if slot == OFFHAND_SLOT { w.stand_ins.at[stand_in(p)].off = s } else if slot == 0 { w.stand_ins.at[stand_in(p)].main = s }
+        return
+    }
+    if let err(e) = w.ctx.live_player_stack_set(Player { raw: p }, slot, pack(w, s)) { w.failed("live_player_stack_set", e) }
+}
+
+/// The slot of a hand, which for the main hand is the one selected.
+pub fn hand_slot(w: World, p: u64, hand: i32) -> u32 {
+    if hand != MAIN_HAND { return OFFHAND_SLOT }
+    return if let now = player(w, p) { now.selected } else { 0 }
+}
+
+/// `getItemInHand`.
+pub fn held(w: mut World, p: u64, hand: i32 = 0) -> Stack {
+    if p == 0 { return EMPTY }
+    let slot = hand_slot(w, p, hand)
+    return stack_in(mut w, p, slot)
+}
+
+/// `setItemInHand`.
+pub fn hold(w: mut World, p: u64, hand: i32, s: Stack) {
+    if p == 0 { return }
+    let slot = hand_slot(w, p, hand)
+    set_stack_in(mut w, p, slot, s)
+}
+
+/// Uses up some of what's in a hand, unless they're creative: `stack.consume`.
+pub fn use_up(w: mut World, p: u64, hand: i32, count: i32 = 1) {
+    if p == 0 or creative(w, p) { return }
+    let s = held(mut w, p, hand)
+    hold(mut w, p, hand, s.less(count))
+}
+
+/// `placeItemBackInInventory`: into their inventory, and what doesn't fit falls at their feet.
+pub fn give(w: mut World, p: u64, s: Stack) {
+    if p == 0 or s.is_empty() { return }
+    if is_stand_in(p) {
+        w.stand_ins.at[stand_in(p)].got.push(s)
+        return
+    }
+    if let err(e) = w.ctx.live_player_give(Player { raw: p }, pack(w, s), true) { w.failed("live_player_give", e) }
+}
+
+/// `Inventory.add`: gives back what didn't fit.
+pub fn add(w: mut World, p: u64, s: Stack) -> Stack {
+    if s.is_empty() { return EMPTY }
+    if is_stand_in(p) {
+        w.stand_ins.at[stand_in(p)].got.push(s)
+        return EMPTY
+    }
+    return match w.ctx.live_player_give(Player { raw: p }, pack(w, s), false) {
+        ok(bytes) => unpack(mut w, bytes),
+        err(_) => s,
+    }
+}
+
+/// Fills the hand if it's empty, or gives it as `give` does.
+pub fn give_in_hand(w: mut World, p: u64, hand: i32, s: Stack) {
+    if held(mut w, p, hand).is_empty() { hold(mut w, p, hand, s) } else { give(mut w, p, s) }
+}
+
+/// `Player.drop`: throws a stack from their hand.
+pub fn throw_out(w: mut World, p: u64, s: Stack) {
+    let l = level_with(mut w, p)
+    let (yaw, pitch) = facing(w, p)
+    let from = eyes_of(w, p)
+    _ = spawn_item(w, l, Vec3 { x: from.x, y: from.y - 0.3, z: from.z }, s, view(yaw, pitch) * 0.3 + Vec3 { x: 0.0, y: 0.1, z: 0.0 }, 40)
+}
+
+/// Sends a message, or with `overlay` a line over the hotbar.
+pub fn tell(w: World, p: u64, text: Nbt, overlay: bool = false) {
+    if p == 0 or is_stand_in(p) { return }
+    if let err(e) = w.ctx.player_send(Player { raw: p }, text.bytes(), overlay) { w.failed("player_send", e) }
+}
+
+/// `sendOverlayMessage`.
+pub fn hint(w: World, p: u64, text: Nbt) { tell(w, p, text, true) }
+
+/// Sends a payload of the mod's, by its channel.
+pub fn send_payload(w: World, p: u64, channel: String, payload: List<u8>) {
+    let now = player(w, p) else return
+    if let err(e) = w.ctx.custom_payload_send(Connection { raw: now.connection }, channel.copy(), payload.copy()) { w.failed("custom_payload_send", e) }
+}
+
+pub fn cooldown(w: World, p: u64, item: u32, ticks: i32) {
+    if is_stand_in(p) { return }
+    if let err(e) = w.ctx.live_player_cooldown(Player { raw: p }, item, ticks) { w.failed("live_player_cooldown", e) }
+}
+
+/// Whether an item is on cooldown.
+pub fn cooling(w: World, p: u64, item: u32) -> bool {
+    if p == 0 or is_stand_in(p) { return false }
+    return match w.ctx.live_player_cooldown(Player { raw: p }, item, -1) {
+        ok(ticks) => ticks > 0,
+        err(_) => false,
+    }
+}
+
+/// Gives an advancement of the mod's, `create:andesite_alloy`, or one criterion of it.
+pub fn grant(w: World, p: u64, advancement: String, criterion: String = "") {
+    if p == 0 or is_stand_in(p) { return }
+    if let err(e) = w.ctx.live_player_grant(Player { raw: p }, advancement.copy(), criterion.copy()) { w.failed("live_player_grant", e) }
+}
+
+/// `awardStat`: `minecraft:custom` with the statistic's ID, `minecraft:used` with an item's.
+pub fn count_stat(w: World, p: u64, kind: String, id: String, by: i32 = 1) {
+    if p == 0 or is_stand_in(p) { return }
+    if let err(e) = w.ctx.live_player_stat(Player { raw: p }, kind.copy(), id.copy(), by) { w.failed("live_player_stat", e) }
+}
+
+/// Whether they're within reach of a block: `isWithinBlockInteractionRange` with `more` blocks to spare.
+pub fn reaches(w: World, p: u64, at: Pos, more: f64) -> bool {
+    if is_stand_in(p) { return true }
+    let now = player(w, p) else return false
+    let eye = Vec3 { x: now.x, y: now.eye_y, z: now.z }
+    let near = Vec3 { x: eye.x.max(f64(at.x)).min(f64(at.x) + 1.0), y: eye.y.max(f64(at.y)).min(f64(at.y) + 1.0), z: eye.z.max(f64(at.z)).min(f64(at.z) + 1.0) }
+    let far = now.block_reach + more
+    return eye.distance_squared(near) < far * far
+}
+
+/// The first slot of their inventory with an item: `Inventory.findSlotMatchingItem`.
+pub fn find_in(w: mut World, p: u64, item: u32) -> u32? {
+    for i in 0..41u32 {
+        if stack_in(mut w, p, i).is(item) { return some(i) }
+    }
+    return none
+}
+
+/// Takes some of what's in a slot.
+pub fn take_from(w: mut World, p: u64, slot: u32, count: i32) {
+    let s = stack_in(mut w, p, slot)
+    set_stack_in(mut w, p, slot, s.less(count))
+}
+
+/// Whether something they hold lets them reach further, as an extendo grip does.
+pub fn reach_grown(w: World, p: u64) -> bool { return if let now = player(w, p) { now.block_reach > 5.0 } else { false } }

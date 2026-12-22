@@ -1,0 +1,293 @@
+/// Tanks: filling and draining, as the port's `FluidInventory` does. Amounts are in droplets.
+/// `Tanks` says which: the mod's own, several as one, or some a table works out.
+module core.tanks
+
+import core.level.{be_at}
+import core.pos.{Pos}
+import core.stack.{full_id, patch_of}
+import core.types.{Be, Fluid, NO_FLUID}
+import core.world.{PickFluid, TankInv, Tanks, VIRTUAL, World}
+import gen.fluids.{FLUIDS}
+import std.nbt.{Tag}
+
+pub fn fluid_name(id: u32) -> String { return if usize(id) < FLUIDS.len() { String(FLUIDS[usize(id)]) } else { String("minecraft:empty") } }
+
+pub fn fluid_named(id: String) -> u32? {
+    let full = full_id(id)
+    for i in 0..FLUIDS.len() {
+        if full == FLUIDS[i] { return some(u32.wrap(i)) }
+    }
+    return none
+}
+
+/// New tanks, for `Tanks.Own`. `kind` is a row of `w.tank_kinds` with their rules.
+pub fn new_tanks(w: mut World, count: usize, most: i32, kind: u32 = 0, owner: Be? = none) -> usize {
+    return w.tanks.add(TankInv { fluids: [NO_FLUID; count], capacity: most, kind: kind, owner: owner })
+}
+
+/// What holds fluids at a position, reached through a side, or -1 for none: `FluidHelper.getFluidInventory`.
+pub fn tanks_at(w: mut World, l: usize, p: Pos, side: i32 = -1) -> Tanks {
+    if l >= VIRTUAL { return Tanks.Nothing }
+    let be = be_at(w, l, p) else return Tanks.Nothing
+    let f = w.kinds[usize(w.bes[be].kind)].fluids else return Tanks.Nothing
+    return f(mut w, be, side)
+}
+
+pub fn no_tanks(t: Tanks) -> bool { return if let Tanks.Nothing = t { true } else { false } }
+
+pub fn tank_count(w: mut World, t: Tanks) -> usize {
+    return match t {
+        Tanks.Nothing => 0usize,
+        Tanks.Own(i) => w.tanks.at[i].fluids.len(),
+        Tanks.Joined(i) => {
+            var n = 0usize
+            for each in w.joined_tanks.at[i].copy() { n += tank_count(mut w, each) }
+            n
+        },
+        Tanks.Made(kind, _, _) => if let f = w.tank_kinds[usize(kind)].size { f(mut w, t) } else { 0usize },
+    }
+}
+
+fn part(w: mut World, i: usize, tank: usize) -> (Tanks, usize) {
+    var at = tank
+    for t in w.joined_tanks.at[i].copy() {
+        let n = tank_count(mut w, t)
+        if at < n { return (t, at) }
+        at -= n
+    }
+    return (Tanks.Nothing, 0usize)
+}
+
+pub fn fluid_in(w: mut World, t: Tanks, tank: usize = 0) -> Fluid {
+    return match t {
+        Tanks.Nothing => NO_FLUID,
+        Tanks.Own(i) => if tank < w.tanks.at[i].fluids.len() { w.tanks.at[i].fluids[tank] } else { NO_FLUID },
+        Tanks.Joined(i) => {
+            let (one, at) = part(mut w, i, tank)
+            fluid_in(mut w, one, at)
+        },
+        Tanks.Made(kind, _, _) => if let f = w.tank_kinds[usize(kind)].get { f(mut w, t, tank) } else { NO_FLUID },
+    }
+}
+
+/// `setStack`. `mark_tanks` once it's all set.
+pub fn set_fluid(w: mut World, t: Tanks, tank: usize, fluid: Fluid) {
+    let now = if fluid.is_empty() { NO_FLUID } else { fluid }
+    match t {
+        Tanks.Nothing => {},
+        Tanks.Own(i) => {
+            if tank < w.tanks.at[i].fluids.len() { w.tanks.at[i].fluids[tank] = now }
+        },
+        Tanks.Joined(i) => {
+            let (one, at) = part(mut w, i, tank)
+            set_fluid(mut w, one, at, now)
+        },
+        Tanks.Made(kind, _, _) => {
+            if let f = w.tank_kinds[usize(kind)].set { f(mut w, t, tank, now) }
+        },
+    }
+}
+
+/// `markDirty`.
+pub fn mark_tanks(w: mut World, t: Tanks) {
+    match t {
+        Tanks.Nothing => {},
+        Tanks.Own(i) => {
+            if let f = w.tank_kinds[usize(w.tanks.at[i].kind)].changed { f(mut w, t) }
+        },
+        Tanks.Joined(i) => {
+            for each in w.joined_tanks.at[i].copy() { mark_tanks(mut w, each) }
+        },
+        Tanks.Made(kind, _, _) => {
+            if let f = w.tank_kinds[usize(kind)].changed { f(mut w, t) }
+        },
+    }
+}
+
+pub fn capacity(w: mut World, t: Tanks, tank: usize = 0) -> i32 {
+    return match t {
+        Tanks.Nothing => 0,
+        Tanks.Own(i) => if let f = w.tank_kinds[usize(w.tanks.at[i].kind)].capacity { f(mut w, t, tank) } else { w.tanks.at[i].capacity },
+        Tanks.Joined(i) => {
+            let (one, at) = part(mut w, i, tank)
+            capacity(mut w, one, at)
+        },
+        Tanks.Made(kind, _, _) => if let f = w.tank_kinds[usize(kind)].capacity { f(mut w, t, tank) } else { 0 },
+    }
+}
+
+pub fn may_fill(w: mut World, t: Tanks, tank: usize, fluid: Fluid) -> bool {
+    return match t {
+        Tanks.Nothing => false,
+        Tanks.Own(i) => if let f = w.tank_kinds[usize(w.tanks.at[i].kind)].may_fill { f(mut w, t, tank, fluid) } else { true },
+        Tanks.Joined(i) => {
+            let (one, at) = part(mut w, i, tank)
+            may_fill(mut w, one, at, fluid)
+        },
+        Tanks.Made(kind, _, _) => if let f = w.tank_kinds[usize(kind)].may_fill { f(mut w, t, tank, fluid) } else { true },
+    }
+}
+
+pub fn may_drain(w: mut World, t: Tanks, tank: usize, fluid: Fluid) -> bool {
+    return match t {
+        Tanks.Nothing => false,
+        Tanks.Own(i) => if let f = w.tank_kinds[usize(w.tanks.at[i].kind)].may_drain { f(mut w, t, tank, fluid) } else { true },
+        Tanks.Joined(i) => {
+            let (one, at) = part(mut w, i, tank)
+            may_drain(mut w, one, at, fluid)
+        },
+        Tanks.Made(kind, _, _) => if let f = w.tank_kinds[usize(kind)].may_drain { f(mut w, t, tank, fluid) } else { true },
+    }
+}
+
+/// What's in every tank.
+pub fn fluids_in(w: mut World, t: Tanks) -> List<Fluid> {
+    var out = List<Fluid>()
+    for i in 0..tank_count(mut w, t) { out.push(fluid_in(mut w, t, i)) }
+    return out
+}
+
+fn endless(w: World, t: Tanks) -> bool { return if let Tanks.Own(i) = t { w.tank_kinds[usize(w.tanks.at[i].kind)].endless } else { false } }
+
+fn pour(w: mut World, t: Tanks, fluid: Fluid, really: bool) -> i32 {
+    if fluid.is_empty() { return 0 }
+    if endless(w, t) { return fluid.amount }
+    var left = fluid.amount
+    for i in 0..tank_count(mut w, t) {
+        if left == 0 { break }
+        let there = fluid_in(mut w, t, i)
+        if not there.is_empty() and not there.mixes_with(fluid) { continue }
+        let has = if there.is_empty() { 0 } else { there.amount }
+        let n = (capacity(mut w, t, i) - has).min(left)
+        if n <= 0 or not may_fill(mut w, t, i, fluid) { continue }
+        if really { set_fluid(mut w, t, i, fluid.of_amount(has + n)) }
+        left -= n
+    }
+    if really and left != fluid.amount { mark_tanks(mut w, t) }
+    return fluid.amount - left
+}
+
+/// `insert`: fills tank by tank, and tells how much went in.
+pub fn fill(w: mut World, t: Tanks, fluid: Fluid) -> i32 { return pour(mut w, t, fluid, true) }
+
+/// `countSpace`: how much of it would go in.
+pub fn fill_space(w: mut World, t: Tanks, fluid: Fluid) -> i32 { return pour(mut w, t, fluid, false) }
+
+/// `preciseInsert`: all of it or nothing.
+pub fn fill_whole(w: mut World, t: Tanks, fluid: Fluid) -> bool {
+    if fluid.is_empty() { return true }
+    return fill_space(mut w, t, fluid) == fluid.amount and fill(mut w, t, fluid) == fluid.amount
+}
+
+fn planned(w: mut World, t: Tanks, given: List<Fluid>) -> (List<Fluid>, List<Fluid>) {
+    var there = fluids_in(mut w, t)
+    var over = List<Fluid>()
+    for fluid in given {
+        if fluid.is_empty() { continue }
+        var left = fluid.amount
+        for i in 0..there.len() {
+            if left == 0 { break }
+            if not there[i].is_empty() and not there[i].mixes_with(fluid) { continue }
+            let has = if there[i].is_empty() { 0 } else { there[i].amount }
+            let n = (capacity(mut w, t, i) - has).min(left)
+            if n <= 0 or not may_fill(mut w, t, i, fluid) { continue }
+            there[i] = fluid.of_amount(has + n)
+            left -= n
+        }
+        if left > 0 { over.push(fluid.of_amount(left)) }
+    }
+    return (there, over)
+}
+
+pub fn fills_all(w: mut World, t: Tanks, given: List<Fluid>) -> bool {
+    let (_, over) = planned(mut w, t, given)
+    return over.is_empty()
+}
+
+/// Fills them with all the fluids and gives back what didn't fit.
+pub fn fill_all(w: mut World, t: Tanks, given: List<Fluid>) -> List<Fluid> {
+    let (now, over) = planned(mut w, t, given)
+    for i in 0..now.len() { set_fluid(mut w, t, i, now[i]) }
+    mark_tanks(mut w, t)
+    return over
+}
+
+/// Whether a fluid is one of those meant.
+pub fn picks_fluid(w: mut World, pick: PickFluid, fluid: Fluid) -> bool {
+    if fluid.is_empty() { return false }
+    return match pick {
+        PickFluid.Any => true,
+        PickFluid.Like(other) => fluid.mixes_with(other),
+        PickFluid.Id(id) => fluid.id == id,
+        PickFluid.Filter(filter) => if let f = w.filter_fluid { f(mut w, filter, fluid) } else { filter.is_empty() },
+        PickFluid.Test(f, be, n) => f(mut w, fluid, be, n),
+    }
+}
+
+fn take(w: mut World, t: Tanks, most: i32, pick: PickFluid, really: bool, exact: bool, also: Be?) -> Fluid {
+    if most <= 0 { return NO_FLUID }
+    let there = fluids_in(mut w, t)
+    var tried = List<Fluid>()
+    for at in 0..there.len() {
+        let head = there[at]
+        if head.is_empty() or tried.any(|f| f.mixes_with(head)) { continue }
+        if not may_drain(mut w, t, at, head) or not picks_fluid(mut w, pick, head) { continue }
+        if let be = also {
+            if let f = w.links.passes_fluid { if not f(mut w, be, head) { continue } }
+        }
+        if endless(w, t) { return head.of_amount(most) }
+        var parts = List<(usize, i32)>()
+        var got = 0
+        for i in at..there.len() {
+            if there[i].is_empty() or not there[i].mixes_with(head) or not may_drain(mut w, t, i, there[i]) { continue }
+            let n = there[i].amount.min(most - got)
+            parts.push((i, n))
+            got += n
+            if got == most { break }
+        }
+        if exact and got < most {
+            tried.push(head)
+            continue
+        }
+        if really {
+            for (i, n) in parts { set_fluid(mut w, t, i, there[i].of_amount(there[i].amount - n)) }
+            mark_tanks(mut w, t)
+        }
+        return head.of_amount(got)
+    }
+    return NO_FLUID
+}
+
+/// Takes up to `most` of the first fluid `pick` agrees to, and the filter set on `also` where that's
+/// a block entity.
+pub fn drain(w: mut World, t: Tanks, most: i32, pick: PickFluid, also: Be? = none) -> Fluid { return take(mut w, t, most, pick, true, false, also) }
+
+/// What `drain` would take.
+pub fn drainable(w: mut World, t: Tanks, most: i32, pick: PickFluid, also: Be? = none) -> Fluid { return take(mut w, t, most, pick, false, false, also) }
+
+/// `preciseExtract`: `most` or nothing.
+pub fn drain_exact(w: mut World, t: Tanks, most: i32, pick: PickFluid, also: Be? = none) -> Fluid { return take(mut w, t, most, pick, true, true, also) }
+
+pub fn drainable_exact(w: mut World, t: Tanks, most: i32, pick: PickFluid, also: Be? = none) -> Fluid { return take(mut w, t, most, pick, false, true, also) }
+
+/// `FluidStack.CODEC`, and an empty compound for none, as `OPTIONAL_CODEC` has it.
+pub fn save_fluid(w: World, fluid: Fluid) -> Tag {
+    var m = LinkedMap<String, Tag>()
+    if fluid.is_empty() { return Tag.Compound(m) }
+    m.insert("id", Tag.String(fluid_name(fluid.id)))
+    m.insert("amount", Tag.Int(fluid.amount))
+    if fluid.patch != 0 { m.insert("components", Tag.Compound(w.patches.rows[usize(fluid.patch)].tags.copy())) }
+    return Tag.Compound(m)
+}
+
+pub fn load_fluid(w: mut World, t: Tag?) -> Fluid {
+    let v = t else return NO_FLUID
+    let Tag.Compound(m) = v else return NO_FLUID
+    var id = 0u32
+    if let Tag.String(name) = m.find("id") { id = fluid_named(name) ?? 0 }
+    var amount = 1
+    if let Tag.Int(n) = m.find("amount") { amount = n }
+    var fluid = Fluid.new(id, amount)
+    if let Tag.Compound(c) = m.find("components") { fluid.patch = patch_of(mut w, c.copy()) }
+    return fluid
+}

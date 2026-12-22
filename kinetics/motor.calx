@@ -1,0 +1,58 @@
+/// The creative motor.
+module kinetics.motor
+
+import core.level.{alive}
+import core.pos.{Pos}
+import core.state.{default_state, get, with}
+import core.types.{Be}
+import core.values.{SCROLL_SPEED, add_scroll, scroll}
+import core.world.{BlockClass, KindClass, Use, World}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{axis_faced, facing_state, mirror, shaft_facing, turn}
+import kinetics.network.{full_speed, generated, has_source, regenerate, toward}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.CREATIVE_MOTOR)] = BlockClass {
+        placement: some(place),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+        shaft: some(shaft_out),
+        axis: some(axis_faced),
+        capacity: 16384.0,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_MOTOR)] = KindClass {
+        known: true,
+        kinetic: true,
+        generator: true,
+        create: some(create),
+        ready: some(ready),
+        generated: some(motor_speed),
+        value_changed: some(speed_set),
+    }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = default_state(blocks.CREATIVE_MOTOR)
+    if let d = shaft_facing(w, u) {
+        if not u.sneaking { return with(s, props.FACING, d) }
+    }
+    return facing_state(w, u, s)
+}
+
+/// Whether a side is the one a block faces, for those with a shaft out of their front only.
+pub fn shaft_out(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return d == get(s, props.FACING) }
+
+fn create(w: mut World, be: Be) { add_scroll(mut w, be, -256, 256, 16, SCROLL_SPEED, "Speed") }
+
+fn motor_speed(w: World, be: Be) -> f32 { return toward(f32.nearest(scroll(w, be)), get(w.bes[be].state, props.FACING)) }
+
+fn ready(w: mut World, be: Be) {
+    if not alive(w, be) { return }
+    if not has_source(w, be) or generated(w, be) > full_speed(w, be) { regenerate(mut w, be) }
+}
+
+fn speed_set(w: mut World, be: Be, _: u32) { regenerate(mut w, be) }

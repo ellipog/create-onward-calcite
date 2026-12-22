@@ -1,0 +1,84 @@
+/// The mod's sounds, `AllSoundEvents`: what each plays, how loud and how high.
+module core.sounds
+
+import calcite.{SOUND_SOURCE_BLOCKS, SOUND_SOURCE_NEUTRAL, SOUND_SOURCE_PLAYERS, SOUND_SOURCE_RECORDS}
+import gen.ids
+
+pub struct Sound {
+    pub source: u32
+    pub event: u32
+    pub volume: f32
+    pub pitch: f32
+    /// A second one that's played with it, or 0.
+    pub also: u32
+    pub also_volume: f32
+    pub also_pitch: f32
+}
+
+pub const SCHEMATICANNON_LAUNCH_BLOCK: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_SCHEMATICANNON_LAUNCH_BLOCK, volume: 0.1, pitch: 1.1, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const SCHEMATICANNON_FINISH: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_SCHEMATICANNON_FINISH, volume: 1.0, pitch: 0.7, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const DEPOT_SLIDE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_DEPOT_SLIDE, volume: 0.125, pitch: 1.5, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const DEPOT_PLOP: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_DEPOT_PLOP, volume: 0.25, pitch: 1.25, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const FUNNEL_FLAP: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_FUNNEL_FLAP, volume: 0.125, pitch: 1.5, also: ids.SOUND_EVENT_FUNNEL_FLAP_COMPOUNDED_1, also_volume: 0.0425, also_pitch: 0.75 }
+pub const PACKAGER: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_PACKAGER, volume: 0.5, pitch: 0.75, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const SLIME_ADDED: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_SLIME_ADDED, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const MECHANICAL_PRESS_ACTIVATION: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_MECHANICAL_PRESS_ACTIVATION, volume: 0.125, pitch: 1.0, also: ids.SOUND_EVENT_MECHANICAL_PRESS_ACTIVATION_COMPOUNDED_1, also_volume: 0.5, also_pitch: 1.0 }
+pub const MECHANICAL_PRESS_ACTIVATION_ON_BELT: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_MECHANICAL_PRESS_ACTIVATION_BELT, volume: 0.75, pitch: 1.0, also: ids.SOUND_EVENT_MECHANICAL_PRESS_ACTIVATION_BELT_COMPOUNDED_1, also_volume: 0.15, also_pitch: 0.75 }
+pub const MIXING: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_MIXING, volume: 0.125, pitch: 0.5, also: ids.SOUND_EVENT_MIXING_COMPOUNDED_1, also_volume: 0.125, also_pitch: 0.5 }
+pub const SPOUTING: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_SPOUT, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const CRANKING: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CRANKING, volume: 0.075, pitch: 0.5, also: ids.SOUND_EVENT_CRANKING_COMPOUNDED_1, also_volume: 0.025, also_pitch: 0.5 }
+pub const WORLDSHAPER_PLACE: Sound = Sound { source: SOUND_SOURCE_PLAYERS, event: ids.SOUND_EVENT_WORLDSHAPER_PLACE, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const SCROLL_VALUE: Sound = Sound { source: SOUND_SOURCE_PLAYERS, event: ids.SOUND_EVENT_SCROLL_VALUE, volume: 0.124, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const CONFIRM: Sound = Sound { source: SOUND_SOURCE_PLAYERS, event: ids.SOUND_EVENT_CONFIRM, volume: 0.5, pitch: 0.8, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const CONFIRM_2: Sound = Sound { source: SOUND_SOURCE_PLAYERS, event: ids.SOUND_EVENT_CONFIRM_2, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const DENY: Sound = Sound { source: SOUND_SOURCE_PLAYERS, event: ids.SOUND_EVENT_DENY, volume: 1.0, pitch: 0.5, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const COGS: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_COGS, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const FWOOMP: Sound = Sound { source: SOUND_SOURCE_PLAYERS, event: ids.SOUND_EVENT_FWOOMP, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const CARDBOARD_SWORD: Sound = Sound { source: SOUND_SOURCE_PLAYERS, event: ids.SOUND_EVENT_CARDBOARD_BONK, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const FROGPORT_OPEN: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_FROGPORT_OPEN, volume: 1.0, pitch: 2.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const FROGPORT_CLOSE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_FROGPORT_CLOSE, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const FROGPORT_CATCH: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_FROGPORT_CATCH, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const STOCK_LINK: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_STOCK_LINK, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const FROGPORT_DEPOSIT: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_FROGPORT_DEPOSIT, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const POTATO_HIT: Sound = Sound { source: SOUND_SOURCE_PLAYERS, event: ids.SOUND_EVENT_POTATO_HIT, volume: 0.75, pitch: 0.75, also: ids.SOUND_EVENT_POTATO_HIT_COMPOUNDED_1, also_volume: 0.75, also_pitch: 1.25 }
+pub const CONTRAPTION_ASSEMBLE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CONTRAPTION_ASSEMBLE, volume: 0.5, pitch: 0.5, also: ids.SOUND_EVENT_CONTRAPTION_ASSEMBLE_COMPOUNDED_1, also_volume: 0.045, also_pitch: 0.74 }
+pub const CONTRAPTION_DISASSEMBLE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CONTRAPTION_DISASSEMBLE, volume: 0.35, pitch: 0.75, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WRENCH_ROTATE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_WRENCH_ROTATE, volume: 0.25, pitch: 1.25, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WRENCH_REMOVE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_WRENCH_REMOVE, volume: 0.25, pitch: 0.75, also: ids.SOUND_EVENT_WRENCH_REMOVE_COMPOUNDED_1, also_volume: 0.25, also_pitch: 0.75 }
+pub const PACKAGE_POP: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_PACKAGE_POP, volume: 0.75, pitch: 1.0, also: ids.SOUND_EVENT_PACKAGE_POP_COMPOUNDED_1, also_volume: 0.25, also_pitch: 1.15 }
+pub const CRAFTER_CLICK: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CRAFTER_CLICK, volume: 0.25, pitch: 1.0, also: ids.SOUND_EVENT_CRAFTER_CLICK_COMPOUNDED_1, also_volume: 0.125, also_pitch: 1.0 }
+pub const CRAFTER_CRAFT: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CRAFTER_CRAFT, volume: 0.125, pitch: 0.75, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const SANDING_SHORT: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_SANDING_SHORT, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const SANDING_LONG: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_SANDING_LONG, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const CONTROLLER_CLICK: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CONTROLLER_CLICK, volume: 0.35, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const CONTROLLER_PUT: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CONTROLLER_PUT, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const CONTROLLER_TAKE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CONTROLLER_TAKE, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const SAW_ACTIVATE_WOOD: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_SAW_ACTIVATE_WOOD, volume: 0.75, pitch: 1.5, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const SAW_ACTIVATE_STONE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_SAW_ACTIVATE_STONE, volume: 0.125, pitch: 1.25, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const BLAZE_MUNCH: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_BLAZE_MUNCH, volume: 0.5, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const ITEM_HATCH: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_ITEM_HATCH, volume: 0.25, pitch: 1.4, also: ids.SOUND_EVENT_ITEM_HATCH_COMPOUNDED_1, also_volume: 0.75, also_pitch: 1.15 }
+pub const CRUSHING_1: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CRUSHING_1, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const CRUSHING_2: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CRUSHING_2, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const CRUSHING_3: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CRUSHING_3, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const PECULIAR_BELL_USE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_PECULIAR_BELL_USE, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const DESK_BELL_USE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_DESK_BELL, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WHISTLE_HIGH: Sound = Sound { source: SOUND_SOURCE_RECORDS, event: ids.SOUND_EVENT_WHISTLE_HIGH, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WHISTLE_MEDIUM: Sound = Sound { source: SOUND_SOURCE_RECORDS, event: ids.SOUND_EVENT_WHISTLE, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WHISTLE_LOW: Sound = Sound { source: SOUND_SOURCE_RECORDS, event: ids.SOUND_EVENT_WHISTLE_LOW, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const STEAM: Sound = Sound { source: SOUND_SOURCE_NEUTRAL, event: ids.SOUND_EVENT_STEAM, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const TRAIN: Sound = Sound { source: SOUND_SOURCE_NEUTRAL, event: ids.SOUND_EVENT_TRAIN, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const TRAIN2: Sound = Sound { source: SOUND_SOURCE_NEUTRAL, event: ids.SOUND_EVENT_TRAIN2, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const TRAIN3: Sound = Sound { source: SOUND_SOURCE_NEUTRAL, event: ids.SOUND_EVENT_TRAIN3, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WHISTLE_TRAIN: Sound = Sound { source: SOUND_SOURCE_RECORDS, event: ids.SOUND_EVENT_WHISTLE_TRAIN, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WHISTLE_TRAIN_LOW: Sound = Sound { source: SOUND_SOURCE_RECORDS, event: ids.SOUND_EVENT_WHISTLE_TRAIN_LOW, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WHISTLE_TRAIN_MANUAL: Sound = Sound { source: SOUND_SOURCE_NEUTRAL, event: ids.SOUND_EVENT_WHISTLE_TRAIN_MANUAL, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WHISTLE_TRAIN_MANUAL_LOW: Sound = Sound { source: SOUND_SOURCE_NEUTRAL, event: ids.SOUND_EVENT_WHISTLE_TRAIN_MANUAL_LOW, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WHISTLE_TRAIN_MANUAL_END: Sound = Sound { source: SOUND_SOURCE_NEUTRAL, event: ids.SOUND_EVENT_WHISTLE_TRAIN_MANUAL_END, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WHISTLE_TRAIN_MANUAL_LOW_END: Sound = Sound { source: SOUND_SOURCE_NEUTRAL, event: ids.SOUND_EVENT_WHISTLE_TRAIN_MANUAL_LOW_END, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const WHISTLE_CHIFF: Sound = Sound { source: SOUND_SOURCE_RECORDS, event: ids.SOUND_EVENT_CHIFF, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const HAUNTED_BELL_CONVERT: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_HAUNTED_BELL_CONVERT, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const HAUNTED_BELL_USE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_HAUNTED_BELL_USE, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const STOCK_TICKER_REQUEST: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_STOCK_TICKER_REQUEST, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const STOCK_TICKER_TRADE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_STOCK_TICKER_TRADE, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const CLIPBOARD_CHECKMARK: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CLIPBOARD_CHECK, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }
+pub const CLIPBOARD_ERASE: Sound = Sound { source: SOUND_SOURCE_BLOCKS, event: ids.SOUND_EVENT_CLIPBOARD_ERASE, volume: 1.0, pitch: 1.0, also: 0, also_volume: 0.0, also_pitch: 0.0 }

@@ -1,0 +1,8 @@
+/// `content/redstone`: links, displays and logic.
+module redstone.area
+
+import core.world.{World}
+
+pub fn register(w: mut World) {
+    w.same()
+}

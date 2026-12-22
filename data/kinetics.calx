@@ -1,0 +1,27 @@
+/// What shafts, cogs, belts, motors and other kinetics keep.
+module data.kinetics
+
+import core.types.{Be, Slab}
+
+/// `KineticNetwork`: the block entities that turn together, what each carries and what each takes.
+pub struct Network {
+    pub id: u64
+    pub ready: bool = false
+    pub sources: LinkedMap<Be, f32>
+    pub members: LinkedMap<Be, f32>
+    pub capacity: f32 = 0.0
+    pub stress: f32 = 0.0
+    pub unloaded_capacity: f32 = 0.0
+    pub unloaded_stress: f32 = 0.0
+    pub unloaded: i32 = 0
+}
+
+pub struct Kinetics {
+    /// Which of `networks` an ID is, for each level.
+    pub ids: List<Map<u64, usize>>
+    pub networks: Slab<Network>
+}
+
+impl Kinetics {
+    pub fn new() -> Kinetics { return Kinetics { ids: [], networks: Slab.new() } }
+}

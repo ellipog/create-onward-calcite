@@ -1,0 +1,26 @@
+/// The mod's advancements: `AllAdvancements` and `AdvancementBehaviour`. A name is the
+/// advancement's own, `shifting_gears`.
+module core.awards
+
+import core.level.{place_of}
+import core.player.{feet_of, grant, level_with, players, uuid}
+import core.types.{Be}
+import core.world.{World}
+
+/// `CreateTrigger.trigger`.
+pub fn award_player(w: World, player: u64, name: str) { if player != 0 { grant(w, player, "create:{name}") } }
+
+/// Gives it to whoever placed the block entity, while they're in its level.
+pub fn award(w: mut World, be: Be, name: str) { award_near(mut w, be, name, f64.MAX) }
+
+/// `awardPlayerIfNear`.
+pub fn award_near(w: mut World, be: Be, name: str, distance: f64) {
+    let owner = w.bes[be].owner
+    if owner.is_nil() { return }
+    let (l, p) = place_of(w, be)
+    for player in players(w) {
+        if uuid(w, player) != owner { continue }
+        if level_with(mut w, player) == l and feet_of(w, player).distance(p.center()) <= distance { award_player(w, player, name) }
+        return
+    }
+}

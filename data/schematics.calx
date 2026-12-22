@@ -1,0 +1,10 @@
+/// What schematic tables and cannons keep.
+module data.schematics
+
+pub struct Schematics {
+    pub any: bool = false
+}
+
+impl Schematics {
+    pub fn new() -> Schematics { return Schematics {} }
+}

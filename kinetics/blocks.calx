@@ -1,0 +1,256 @@
+/// What kinetic blocks share: how they're placed, `RotatedPillarKineticBlock`,
+/// `DirectionalKineticBlock`, `HorizontalKineticBlock` and the like, and what a wrench does to a
+/// block, `IWrenchable`.
+module kinetics.blocks
+
+import core.effects.{break_effects, drops, sound_at}
+import core.level.{break_block, powered, set_block, state}
+import core.placing.{can_stay}
+import core.player.{body, creative, give, looking_order}
+import core.pos.{HORIZONTALS, NORTH, Pos, X, Y, Z, axis_of, clockwise, clockwise_about, counter_clockwise, direction_on, from_y_rot, opposite}
+import core.sounds
+import core.state.{block_of, cycled, default_state, get, has, with, with_flag}
+import core.world.{BlockClass, PASS, SUCCESS, Use, World}
+import gen.props
+import kinetics.network.{shaft_toward, switch_state}
+
+/// The nearest of the six directions they look in: `getNearestLookingDirection`.
+pub fn looking(u: Use) -> i32 { return looking_order(u.yaw, u.pitch)[0] }
+
+/// `getHorizontalDirection`.
+pub fn heading(u: Use) -> i32 { return from_y_rot(f64(u.yaw)) }
+
+// The side a shaft next to `u.pos` points in from, or none where there are several along different
+// axes.
+fn shaft_side(w: World, u: Use, sides: List<i32>) -> i32? {
+    var found: i32? = none
+    for d in sides {
+        let p = u.pos.to(d)
+        if not shaft_toward(w, u.level, p, state(w, u.level, p), opposite(d)) { continue }
+        if let other = found {
+            if axis_of(other) != axis_of(d) { return none }
+        }
+        found = some(d)
+    }
+    return found
+}
+
+/// `RotatedPillarKineticBlock.getPreferredAxis`.
+pub fn shaft_axis(w: World, u: Use) -> i32? { return if let d = shaft_side(w, u, [0, 1, 2, 3, 4, 5]) { some(axis_of(d)) } else { none } }
+
+/// `DirectionalKineticBlock.getPreferredFacing`.
+pub fn shaft_facing(w: World, u: Use) -> i32? { return shaft_side(w, u, [0, 1, 2, 3, 4, 5]) }
+
+/// `HorizontalKineticBlock.getPreferredHorizontalFacing`.
+pub fn shaft_heading(w: World, u: Use) -> i32? {
+    var all = List<i32>()
+    for d in HORIZONTALS { all.push(d) }
+    return shaft_side(w, u, all)
+}
+
+/// `getStateForPlacement` of a pillar, on `s`: along the shafts beside it, or as they look.
+pub fn pillar_state(w: World, u: Use, s: u32) -> u32 {
+    let near = shaft_axis(w, u)
+    if let a = near {
+        return with(s, props.AXIS, if u.sneaking { axis_of(u.face) } else { a })
+    }
+    return with(s, props.AXIS, axis_of(looking(u)))
+}
+
+/// The same for `DirectionalKineticBlock`.
+pub fn facing_state(w: World, u: Use, s: u32) -> u32 {
+    let near = shaft_facing(w, u)
+    if let d = near {
+        if not u.sneaking { return with(s, props.FACING, opposite(d)) }
+    }
+    return with(s, props.FACING, if u.sneaking { looking(u) } else { opposite(looking(u)) })
+}
+
+/// `HorizontalKineticBlock`: toward whoever places it.
+pub fn heading_state(u: Use, s: u32) -> u32 { return with(s, props.FACING, opposite(heading(u))) }
+
+/// `HorizontalAxisKineticBlock`.
+pub fn horizontal_axis_state(w: World, u: Use, s: u32) -> u32 {
+    return with(s, props.AXIS, if let d = shaft_heading(w, u) { axis_of(d) } else { axis_of(clockwise(heading(u))) })
+}
+
+/// `DirectionalAxisKineticBlock`, facing `d`; `along` is `getAxisAlignmentForPlacement`, for one
+/// that faces up or down.
+pub fn facing_axis_state(w: World, u: Use, s: u32, d: i32, along: bool) -> u32 {
+    var first = along
+    let a = axis_of(d)
+    if a != Y {
+        first = a == Z
+        if shaft_beside(w, u, 0) or shaft_beside(w, u, 1) { first = a == X }
+    } else {
+        var side: i32? = none
+        for h in HORIZONTALS {
+            if not shaft_beside(w, u, h) { continue }
+            if let other = side {
+                if axis_of(other) != axis_of(h) {
+                    side = none
+                    break
+                }
+            }
+            side = some(h)
+        }
+        if let h = side { first = axis_of(h) == X }
+    }
+    return with_flag(with(s, props.FACING, d), props.AXIS_ALONG_FIRST, first)
+}
+
+/// The side `DirectionalAxisKineticBlock` faces as it's placed.
+pub fn facing_axis_side(u: Use) -> i32 { return if u.sneaking { looking(u) } else { opposite(looking(u)) } }
+
+fn shaft_beside(w: World, u: Use, d: i32) -> bool {
+    let p = u.pos.to(d)
+    return shaft_toward(w, u.level, p, state(w, u.level, p), opposite(d))
+}
+
+/// `getRotationAxis` of a pillar, of what faces a way, and of `DirectionalAxisKineticBlock`.
+pub fn axis_prop(s: u32) -> i32 { return get(s, props.AXIS) }
+
+pub fn axis_faced(s: u32) -> i32 { return axis_of(get(s, props.FACING)) }
+
+pub fn axis_across(s: u32) -> i32 {
+    let first = get(s, props.AXIS_ALONG_FIRST) == 1
+    return match axis_of(get(s, props.FACING)) {
+        X => if first { Y } else { Z },
+        Y => if first { X } else { Z },
+        _ => if first { X } else { Y },
+    }
+}
+
+/// `hasShaftTowards` for a shaft along its `axis_prop`, through what it faces and out of its back,
+/// and along its `axis_across`.
+pub fn shaft_along(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return axis_of(d) == get(s, props.AXIS) }
+
+pub fn shaft_faced(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return axis_of(d) == axis_faced(s) }
+
+pub fn shaft_across(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return axis_of(d) == axis_across(s) }
+
+/// The class of a pillar with a shaft through it.
+pub fn pillar(placement: fn(mut World, Use) -> u32) -> BlockClass {
+    return BlockClass { wrenchable: true, axis: some(axis_prop), shaft: some(shaft_along), turned: some(turn), mirrored: some(mirror), placement: some(placement) }
+}
+
+/// Whether a redstone signal reaches a place, as a block's placed there.
+pub fn with_power(w: World, u: Use, s: u32) -> u32 { return with_flag(s, props.POWERED, powered(w, u.level, u.pos)) }
+
+// Turning
+
+fn turned_side(d: i32, quarters: i32) -> i32 { return if d < NORTH { d } else { match quarters & 3 { 1 => clockwise(d), 2 => opposite(d), 3 => counter_clockwise(d), _ => d } } }
+
+/// `rotate` of any block with a facing or an axis, clockwise from above.
+pub fn turn(s: u32, quarters: i32) -> u32 {
+    var out = s
+    if has(s, props.FACING) { out = with(out, props.FACING, turned_side(get(s, props.FACING), quarters)) }
+    if quarters & 1 == 1 {
+        let a = get(s, props.AXIS)
+        if a == X { out = with(out, props.AXIS, Z) }
+        if a == Z { out = with(out, props.AXIS, X) }
+        if has(s, props.AXIS_ALONG_FIRST) and has(s, props.FACING) { out = cycled(out, props.AXIS_ALONG_FIRST) }
+    }
+    return out
+}
+
+/// `mirror`, 1 left to right and 2 front to back.
+pub fn mirror(s: u32, how: i32) -> u32 {
+    let d = get(s, props.FACING)
+    if d < 0 or axis_of(d) != (if how == 1 { Z } else if how == 2 { X } else { -1 }) { return s }
+    return turn(s, 2)
+}
+
+/// `getClockWise(axis)` of an axis.
+pub fn turned_axis(a: i32, about: i32) -> i32 { return axis_of(clockwise_about(direction_on(a, true), about)) }
+
+/// `IWrenchable.getRotatedBlockState`: turned about the side that's clicked.
+pub fn wrenched_state(w: World, s: u32, side: i32) -> u32 {
+    if let f = w.blocks[usize(block_of(s))].rotated { return f(s, side) }
+    return plain_wrenched_state(s, side)
+}
+
+pub fn plain_wrenched_state(s: u32, side: i32) -> u32 {
+    let about = axis_of(side)
+    if has(s, props.AXIS) { return with(s, props.AXIS, turned_axis(get(s, props.AXIS), about)) }
+    if not has(s, props.FACING) { return s }
+    let d = get(s, props.FACING)
+    if with(s, props.FACING, 1) == s and d != 1 {
+        // Only ever sideways: `HORIZONTAL_FACING`.
+        return if about == Y { with(s, props.FACING, clockwise_about(d, Y)) } else { s }
+    }
+    if axis_of(d) == about { return if has(s, props.AXIS_ALONG_FIRST) { cycled(s, props.AXIS_ALONG_FIRST) } else { s } }
+    let out = with(s, props.FACING, clockwise_about(d, about))
+    return if about == Y { cycled(out, props.AXIS_ALONG_FIRST) } else { out }
+}
+
+/// `Block.updateFromNeighbourShapes`: what the blocks around it make of a state.
+pub fn fitted(w: mut World, l: usize, p: Pos, s: u32) -> u32 {
+    var out = s
+    for d in [4, 5, 2, 3, 0, 1] {
+        let f = w.blocks[usize(block_of(out))].shape else return out
+        let there = state(w, l, p.to(d))
+        out = f(mut w, l, p, out, d, there)
+    }
+    return out
+}
+
+/// `onWrenched`, by the block's own or as `IWrenchable` has it.
+pub fn wrench(w: mut World, u: Use) -> i32 {
+    if let f = w.blocks[usize(block_of(u.state))].wrench { return f(mut w, u) }
+    return turn_block(mut w, u)
+}
+
+/// `IWrenchable.onWrenched`.
+pub fn turn_block(w: mut World, u: Use) -> i32 {
+    let turned = wrenched_state(w, u.state, u.face)
+    if not can_stay(mut w, u.level, u.pos, turned) { return PASS }
+    let next = if let f = w.blocks[usize(block_of(turned))].wrenched { f(mut w, u.level, u.pos, turned) } else { fitted(mut w, u.level, u.pos, turned) }
+    switch_state(mut w, u.level, u.pos, next)
+    if state(w, u.level, u.pos) != u.state { rotate_sound(mut w, u.level, u.pos) }
+    return SUCCESS
+}
+
+/// `onSneakWrenched`, by the block's own or as `IWrenchable` has it.
+pub fn sneak_wrench(w: mut World, u: Use) -> i32 {
+    if let f = w.blocks[usize(block_of(u.state))].sneak_wrench { return f(mut w, u) }
+    return pick_up(mut w, u)
+}
+
+/// `IWrenchable.onSneakWrenched`: takes the block up.
+pub fn pick_up(w: mut World, u: Use) -> i32 {
+    for f in w.hooks.wrenched_up.copy() { f(mut w, u) }
+    if not creative(w, u.player) {
+        let who = body(w, u.player)
+        for s in drops(mut w, u.level, u.pos, u.state, u.stack, who) { give(mut w, u.player, s) }
+    }
+    _ = break_block(mut w, u.level, u.pos, false)
+    remove_sound(mut w, u.level, u.pos)
+    return SUCCESS
+}
+
+pub fn rotate_sound(w: mut World, l: usize, p: Pos) {
+    let pitch = w.random_f32() + 0.5
+    sound_at(w, l, p, sounds.WRENCH_ROTATE, 1.0, pitch)
+}
+
+pub fn remove_sound(w: mut World, l: usize, p: Pos) {
+    let pitch = w.random_f32() * 0.5 + 0.5
+    sound_at(w, l, p, sounds.WRENCH_REMOVE, 1.0, pitch)
+}
+
+/// What a sneaking wrench does to a block in a casing: takes the casing off, which leaves `bare`.
+pub fn uncase(w: mut World, u: Use, bare: u32) -> i32 {
+    break_effects(w, u.level, u.pos, u.state)
+    let s = with(default_state(bare), props.AXIS, get(u.state, props.AXIS))
+    switch_state(mut w, u.level, u.pos, s)
+    return SUCCESS
+}
+
+/// Sets a block's power to whether a signal reaches it, with `flags`. True where that changed.
+pub fn follow_power(w: mut World, l: usize, p: Pos, s: u32, flags: u32) -> bool {
+    if (get(s, props.POWERED) == 1) == powered(w, l, p) { return false }
+    _ = set_block(mut w, l, p, cycled(s, props.POWERED), flags)
+    return true
+}
+

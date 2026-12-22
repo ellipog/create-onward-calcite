@@ -1,0 +1,10 @@
+/// What pipes, pumps, tanks, spouts and drains keep.
+module data.fluids
+
+pub struct Fluids {
+    pub any: bool = false
+}
+
+impl Fluids {
+    pub fn new() -> Fluids { return Fluids {} }
+}

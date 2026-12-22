@@ -1,0 +1,111 @@
+/// `LerpedFloat`: a number that moves toward another tick by tick, as clients show it.
+module core.lerp
+
+import core.nbt.{Nbt}
+
+/// How it moves: not at all, `Chaser.IDLE`; by a part of what's left, `EXP`; by so much, `LINEAR`.
+pub const CHASE_NONE: u8 = 0
+pub const CHASE_EXP: u8 = 1
+pub const CHASE_LINEAR: u8 = 2
+
+pub struct Lerped {
+    pub value: f32 = 0.0
+    /// The value a tick before.
+    pub was: f32 = 0.0
+    pub target: f32 = 0.0
+    pub speed: f32 = 0.0
+    pub chaser: u8 = 0
+    /// The most `EXP` moves in a tick.
+    pub most: f32 = 3.4028235e38
+    pub angular: bool = false
+    /// Clients jump to the value as they get it next, `forceNextSync`: for as many ticks as this.
+    pub forced: i32 = 2
+}
+
+impl Lerped {
+    /// `startWithValue`.
+    pub fn start(mut self, value: f32) {
+        self.value = value
+        self.was = value
+        self.target = value
+    }
+
+    pub fn chase(mut self, target: f32, speed: f32, chaser: u8) {
+        self.set_target(target)
+        self.speed = speed
+        self.chaser = chaser
+    }
+
+    /// `updateChaseTarget`.
+    pub fn set_target(mut self, target: f32) { self.target = if self.angular { self.value + shortest_turn(self.value, target) } else { target } }
+
+    /// `chaseTimed`.
+    pub fn chase_timed(mut self, target: f32, ticks: i32) {
+        let speed = ((target - self.value) / f32.nearest(ticks)).abs()
+        self.chase(target, speed, CHASE_LINEAR)
+    }
+
+    /// `updateChaseSpeed`: whether that changes anything.
+    pub fn set_speed(mut self, speed: f32) -> bool {
+        let before = self.speed
+        self.speed = speed
+        return not near(before, speed)
+    }
+
+    /// `setValue`.
+    pub fn set(mut self, value: f32) {
+        self.was = self.value
+        self.value = value
+    }
+
+    /// `forceNextSync`.
+    pub fn force(mut self) { self.forced = 2 }
+
+    /// `tickChaser`.
+    pub fn tick(mut self) {
+        if self.forced > 0 { self.forced -= 1 }
+        self.was = self.value
+        if self.chaser == CHASE_NONE { return }
+        if near(self.value, self.target) {
+            self.value = self.target
+            return
+        }
+        let left = self.target - self.value
+        let by = if self.chaser == CHASE_EXP { (left * self.speed).max(-self.most).min(self.most) } else { left.max(-self.speed).min(self.speed) }
+        self.value += by
+    }
+
+    pub fn settled(self) -> bool { return near(self.was, self.value) and (self.chaser == CHASE_NONE or near(self.value, self.target)) }
+
+    /// `getValue` between two ticks.
+    pub fn at(self, part: f32) -> f32 {
+        return if self.angular { self.was + shortest_turn(self.was, self.value) * part } else { self.was + (self.value - self.was) * part }
+    }
+
+    pub fn write(self, n: mut Nbt) {
+        n.put_f32("Speed", self.speed)
+        n.put_f32("Target", self.target)
+        n.put_f32("Value", self.value)
+        if self.forced > 0 { n.put_bool("Force", true) }
+    }
+
+    pub fn nbt(self) -> Nbt {
+        var n = Nbt.new()
+        self.write(mut n)
+        return n
+    }
+
+    pub fn read(mut self, n: Nbt) {
+        self.start(n.f32("Value"))
+        self.speed = n.f32("Speed")
+        self.target = n.f32("Target")
+    }
+}
+
+/// `Mth.equal`.
+pub fn near(a: f32, b: f32) -> bool { return (a - b).abs() < 0.00001 }
+
+/// `AngleHelper.getShortestAngleDiff`, in degrees.
+pub fn shortest_turn(from: f32, to: f32) -> f32 {
+    return ((to % 360.0 - from % 360.0) % 360.0 + 540.0) % 360.0 - 180.0
+}

@@ -1,0 +1,9 @@
+/// Copycats, doors, girders, placards and the rest of `content/decoration`.
+module decoration.area
+
+import core.world.{World}
+import decoration.brackets
+
+pub fn register(w: mut World) {
+    brackets.register(mut w)
+}

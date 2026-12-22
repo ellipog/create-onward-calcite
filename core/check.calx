@@ -1,0 +1,42 @@
+/// Whether the numbers in `gen/` are the server's. They're built in, so another plugin that adds
+/// blocks or items before this one, or another version of the game, would shift them.
+module core.check
+
+import calcite.{REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_SOUND_EVENT}
+import core.world.{World}
+import gen.block_names.{BLOCKS}
+import gen.fluids.{FLUIDS}
+import gen.ids
+import gen.item_names.{ITEMS}
+
+/// Logs what doesn't agree. Gives whether everything did.
+pub fn numbers_agree(w: World) -> bool {
+    var wrong = 0
+    var first = String()
+    for (registry, names) in [(REGISTRY_BLOCK, BLOCKS[..]), (REGISTRY_ITEM, ITEMS[..]), (REGISTRY_FLUID, FLUIDS[..])] {
+        for i in 0..names.len() {
+            if not names[i].starts_with("create:") { continue }
+            if number(w, registry, String(names[i])) == some(u32.wrap(i)) { continue }
+            if wrong == 0 { first = String(names[i]) }
+            wrong += 1
+        }
+    }
+    for (registry, name, here) in [
+        (REGISTRY_BLOCK_ENTITY_TYPE, "create:motor", ids.BLOCK_ENTITY_MOTOR),
+        (REGISTRY_BLOCK_ENTITY_TYPE, "create:track", ids.BLOCK_ENTITY_TRACK),
+        (REGISTRY_SOUND_EVENT, "create:depot_slide", ids.SOUND_EVENT_DEPOT_SLIDE),
+    ] {
+        if number(w, registry, String(name)) == some(here) { continue }
+        if wrong == 0 { first = String(name) }
+        wrong += 1
+    }
+    if wrong > 0 { w.say("{wrong} blocks, items and other things, {first} first, have other numbers on this server than the plugin was built with. Load it before other plugins that add some, on the version it's for.") }
+    return wrong == 0
+}
+
+fn number(w: World, registry: u32, name: String) -> u32? {
+    return match w.ctx.id_resolve(registry, name) {
+        ok(e) => some(u32.wrap(e.raw)),
+        err(_) => none,
+    }
+}

@@ -1,0 +1,188 @@
+/// What every area keeps: stacks, fluids, slabs and block entities. Nothing here knows the `World`,
+/// so `data/` can build on it.
+module core.types
+
+import core.nbt.{Uuid}
+import core.pos.{Pos}
+
+/// An item stack: `Copy`, with what its components differ in from the item's own by the number
+/// `core.stack` keeps them under, 0 for nothing. A stack of nothing is `EMPTY`.
+pub struct Stack {
+    pub item: u32
+    pub count: i32
+    pub patch: u32 = 0
+}
+
+pub const EMPTY: Stack = Stack { item: 0, count: 0, patch: 0 }
+
+impl Stack {
+    pub fn new(item: u32, count: i32 = 1) -> Stack { return if item == 0 or count <= 0 { EMPTY } else { Stack { item: item, count: count } } }
+
+    pub fn is_empty(self) -> bool { return self.item == 0 or self.count <= 0 }
+
+    pub fn is(self, item: u32) -> bool { return self.item == item and self.count > 0 }
+
+    /// `copyWithCount`.
+    pub fn of_count(self, count: i32) -> Stack {
+        return if count <= 0 or self.item == 0 { EMPTY } else { Stack { item: self.item, count: count, patch: self.patch } }
+    }
+
+    /// `isSameItemSameComponents`.
+    pub fn stacks_with(self, other: Stack) -> bool {
+        if self.is_empty() or other.is_empty() { return self.is_empty() and other.is_empty() }
+        return self.item == other.item and self.patch == other.patch
+    }
+
+    pub fn less(self, n: i32) -> Stack { return self.of_count(self.count - n) }
+
+    pub fn more(self, n: i32) -> Stack { return self.of_count(self.count + n) }
+}
+
+/// An amount of a fluid in droplets, 81,000 to a bucket.
+pub struct Fluid {
+    pub id: u32
+    pub amount: i32
+    pub patch: u32 = 0
+}
+
+pub const NO_FLUID: Fluid = Fluid { id: 0, amount: 0, patch: 0 }
+pub const BUCKET: i32 = 81000
+
+impl Fluid {
+    pub fn new(id: u32, amount: i32) -> Fluid { return if id == 0 or amount <= 0 { NO_FLUID } else { Fluid { id: id, amount: amount } } }
+
+    pub fn is_empty(self) -> bool { return self.id == 0 or self.amount <= 0 }
+
+    pub fn of_amount(self, amount: i32) -> Fluid {
+        return if amount <= 0 or self.id == 0 { NO_FLUID } else { Fluid { id: self.id, amount: amount, patch: self.patch } }
+    }
+
+    /// The same fluid with the same components.
+    pub fn mixes_with(self, other: Fluid) -> bool { return self.id == other.id and self.patch == other.patch }
+}
+
+/// Values of one kind by a small number each, whose place is used again once it's dropped:
+/// `slab.at[i]` is value `i`.
+pub struct Slab<T> {
+    pub at: List<T>
+    pub free: List<usize>
+}
+
+impl<T> Slab<T> {
+    pub fn new() -> Slab<T> { return Slab<T> { at: List<T>(), free: List<usize>() } }
+
+    pub fn add(mut self, value: own T) -> usize {
+        if let i = self.free.pop() {
+            self.at[i] = value
+            return i
+        }
+        self.at.push(value)
+        return self.at.len() - 1
+    }
+
+    /// Gives place `i` back. What's there stays till the place is used again.
+    pub fn give_back(mut self, i: usize) { self.free.push(i) }
+}
+
+/// A block entity.
+pub type Be = Handle<BlockEntity>
+
+/// What every block entity has. What only its kind has is in that kind's slab at `data`.
+pub struct BlockEntity {
+    pub level: usize
+    pub pos: Pos
+    pub state: u32
+    /// Its type, `gen.ids.BLOCK_ENTITY_TYPE_...`.
+    pub kind: u32
+    pub data: usize = 0
+    pub behaviours: List<Behaviour>
+    pub ready: bool = false
+    pub lazy_rate: i32 = 10
+    pub lazy_count: i32 = 10
+    pub unloaded: bool = false
+    pub gone: bool = false
+    /// The signals the server was last given for it, 4 bits a side, and what comparators read.
+    pub weak: u32 = 0
+    pub strong: u32 = 0
+    pub analog: i32 = -1
+    /// It differs from what's saved: `setChanged`.
+    pub changed: bool = false
+    /// It differs from what clients were sent: `sendData`.
+    pub stale: bool = false
+    /// Who placed it, for advancements.
+    pub owner: Uuid
+    pub kin: Kinetic
+}
+
+/// One behaviour of a block entity: which, a `BEHAVIOUR_...`, and its place in that kind's slab.
+pub struct Behaviour {
+    pub kind: u32
+    pub at: usize
+}
+
+pub const BEHAVIOUR_FILTER: u32 = 0
+pub const BEHAVIOUR_SCROLL: u32 = 1
+pub const BEHAVIOUR_TRANSPORTED: u32 = 2
+pub const BEHAVIOUR_BELT_INPUT: u32 = 3
+pub const BEHAVIOUR_BELT_PROCESSING: u32 = 4
+pub const BEHAVIOUR_OBSERVE: u32 = 5
+pub const BEHAVIOUR_EXTRACT: u32 = 6
+pub const BEHAVIOUR_INSERT: u32 = 7
+pub const BEHAVIOUR_VERSIONED: u32 = 8
+pub const BEHAVIOUR_TANK: u32 = 9
+pub const BEHAVIOUR_INPUT_TANK: u32 = 10
+pub const BEHAVIOUR_OUTPUT_TANK: u32 = 11
+pub const BEHAVIOUR_TANK_OBSERVE: u32 = 12
+pub const BEHAVIOUR_PIPE: u32 = 13
+pub const BEHAVIOUR_FLUID_DRAIN: u32 = 14
+pub const BEHAVIOUR_FLUID_FILL: u32 = 15
+pub const BEHAVIOUR_LINK: u32 = 16
+pub const BEHAVIOUR_BRACKET: u32 = 17
+pub const BEHAVIOUR_EDGE: u32 = 18
+pub const BEHAVIOUR_DOOR: u32 = 19
+pub const BEHAVIOUR_TRACK_TARGET: u32 = 20
+pub const BEHAVIOUR_LOGISTIC_LINK: u32 = 21
+pub const BEHAVIOUR_PANEL_TOP_LEFT: u32 = 22
+pub const BEHAVIOUR_PANEL_TOP_RIGHT: u32 = 23
+pub const BEHAVIOUR_PANEL_BOTTOM_LEFT: u32 = 24
+pub const BEHAVIOUR_PANEL_BOTTOM_RIGHT: u32 = 25
+pub const BEHAVIOUR_PANEL_SUPPORT: u32 = 26
+pub const BEHAVIOUR_DEPOT: u32 = 27
+pub const BEHAVIOUR_DEFERRED: u32 = 28
+pub const BEHAVIOUR_CHAIN_CONVEYOR: u32 = 29
+pub const BEHAVIOUR_ANIMATED_CONTAINER: u32 = 30
+/// `core.multi`.
+pub const BEHAVIOUR_MULTI: u32 = 32
+/// What every kinetic block entity does. It has no place of its own: `kin` is what it keeps.
+pub const BEHAVIOUR_KINETIC: u32 = 31
+pub const BEHAVIOURS: usize = 33
+
+/// What a kinetic block entity has, `KineticBlockEntity`; the rest leave it as it is.
+pub struct Kinetic {
+    pub network: u64? = none
+    pub source: Pos? = none
+    pub dirty: bool = false
+    pub update_speed: bool = true
+    pub hold_speed: i32 = 0
+    pub sequence: Sequence? = none
+    pub speed: f32 = 0.0
+    pub capacity: f32 = 0.0
+    pub stress: f32 = 0.0
+    pub overstressed: bool = false
+    pub moved: bool = false
+    pub last_stress: f32 = 0.0
+    pub last_capacity: f32 = 0.0
+    pub flicker: i32 = 0
+    /// Ticks till it shows which way it turns.
+    pub show_in: i32 = 0
+    pub size: i32 = 0
+    pub check_in: i32 = 0
+    /// `GeneratingKineticBlockEntity.reActivateSource`.
+    pub reactivate: bool = false
+}
+
+/// `SequencedGearshiftBlockEntity.SequenceContext`.
+pub struct Sequence {
+    pub instruction: i32
+    pub ratio: f64
+}

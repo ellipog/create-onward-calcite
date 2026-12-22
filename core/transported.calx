@@ -1,0 +1,220 @@
+/// Items lying on belts and depots, and how belts, depots and what works on them meet:
+/// `DirectBeltInputBehaviour`, `TransportedItemStackHandlerBehaviour` and `BeltProcessingBehaviour`.
+/// Those are functions of a block entity's kind here: `KindClass.belt_input`, `.transported`,
+/// `.belt_work`.
+module core.transported
+
+import core.inventory.{insert_merging, is_nothing, space}
+import core.level.{be_at, state}
+import core.nbt.{Nbt}
+import core.pos.{Pos}
+import core.stack.{in_tag, load_tag, save_tag}
+import core.state.{no_collision}
+import core.types.{Be, EMPTY, Stack}
+import core.world.{Inv, Moved, Transported, World}
+import gen.items
+
+/// `ProcessingResult`.
+pub const WORK_PASS: i32 = 0
+pub const WORK_HOLD: i32 = 1
+pub const WORK_REMOVE: i32 = 2
+
+/// `FanProcessingType`, by number in `Transported.fan`, 0 for none.
+pub const FAN_NONE: u32 = 0
+pub const FAN_BLASTING: u32 = 1
+pub const FAN_HAUNTING: u32 = 2
+pub const FAN_SMOKING: u32 = 3
+pub const FAN_SPLASHING: u32 = 4
+const FAN_NAMES: [str; 5] = ["", "create:blasting", "create:haunting", "create:smoking", "create:splashing"]
+
+pub fn fan_named(name: String) -> u32 {
+    for i in 1..FAN_NAMES.len() {
+        if name == FAN_NAMES[i] { return u32.wrap(i) }
+    }
+    return FAN_NONE
+}
+
+pub fn is_package(item: u32) -> bool { return item >= items.CARDBOARD_PACKAGE_12X12 and item <= items.RARE_VECTOR_PACKAGE }
+
+/// `BeltHelper.isItemUpright`.
+pub fn is_upright(w: mut World, s: Stack) -> bool {
+    if in_tag(mut w, s.item, "create:not_upright_on_belt") { return false }
+    if in_tag(mut w, s.item, "create:upright_on_belt") { return true }
+    return if let f = w.links.holds_fluid { f(mut w, s) } else { false }
+}
+
+/// `new TransportedItemStack`.
+pub fn transported(w: mut World, s: Stack) -> Transported {
+    w.next_id += 1
+    var t = Transported { id: w.next_id, stack: s }
+    t.angle = if is_package(s.item) { w.random(4) * 90 + w.random(20) - 10 } else if is_upright(mut w, s) { 180 } else { w.random(360) }
+    t.side = resting(t)
+    t.was_side = t.side
+    return t
+}
+
+/// `getTargetSideOffset`.
+pub fn resting(t: Transported) -> f32 { return f32.nearest(t.angle - 180) / 1080.0 }
+
+/// `copy`: another one in the same place.
+pub fn another(w: mut World, t: Transported, s: Stack) -> Transported {
+    w.next_id += 1
+    var c = t
+    c.id = w.next_id
+    c.stack = s
+    c.locked = false
+    c.locked_outside = false
+    return c
+}
+
+/// `getSimilar`: the same, but lying as a new one does.
+pub fn similar(w: mut World, t: Transported, s: Stack) -> Transported {
+    let new = transported(mut w, s)
+    var c = another(mut w, t, s)
+    c.angle = new.angle
+    c.side = new.side
+    return c
+}
+
+/// `serializeNBT`.
+pub fn save_transported(w: World, t: Transported) -> Nbt {
+    var n = Nbt.new()
+    if not t.stack.is_empty() { n.put("Item", save_tag(w, t.stack)) }
+    n.put_f32("Pos", t.at)
+    n.put_f32("PrevPos", t.was_at)
+    n.put_f32("Offset", t.side)
+    n.put_f32("PrevOffset", t.was_side)
+    n.put_i32("InSegment", t.segment)
+    n.put_i32("Angle", t.angle)
+    n.put_i32("InDirection", t.from)
+    if t.fan != FAN_NONE {
+        n.put_text("FanProcessingType", String(FAN_NAMES[usize(t.fan)]))
+        n.put_i32("FanProcessingTime", t.fan_time)
+    }
+    if t.locked { n.put_bool("Locked", true) }
+    if t.locked_outside { n.put_bool("LockedExternally", true) }
+    return n
+}
+
+/// `CODEC`, as `ValueOutput.store` writes one: with a direction's name.
+pub fn encode_transported(w: World, t: Transported) -> Nbt {
+    var n = save_transported(w, t)
+    n.put("Item", save_tag(w, t.stack))
+    n.put_direction("InDirection", t.from)
+    return n
+}
+
+/// Either of them read.
+pub fn load_transported(w: mut World, n: Nbt) -> Transported {
+    let s = if let t = n.get("Item") { load_tag(mut w, t) } else { EMPTY }
+    w.next_id += 1
+    return Transported {
+        id: w.next_id,
+        stack: s,
+        at: n.f32("Pos"),
+        was_at: n.f32("PrevPos"),
+        side: n.f32("Offset"),
+        was_side: n.f32("PrevOffset"),
+        segment: n.i32("InSegment"),
+        angle: n.i32("Angle"),
+        from: n.find_direction("InDirection") ?? n.i32("InDirection"),
+        fan: fan_named(n.text("FanProcessingType")),
+        fan_time: n.i32("FanProcessingTime"),
+        locked: n.bool("Locked"),
+        locked_outside: n.bool("LockedExternally"),
+    }
+}
+
+// Results
+
+/// `TransportedResult.convertTo` and `convertToAndLeaveHeld`; `removeItem` is one without outputs.
+pub fn becomes(outputs: own List<Transported>, held: Transported? = none) -> Moved { return Moved { outputs: outputs, held: held, nothing: false } }
+
+pub fn stays() -> Moved { return Moved { outputs: [], held: none, nothing: true } }
+
+/// `didntChangeFrom`.
+pub fn unchanged(m: Moved, before: Stack) -> bool {
+    return m.nothing or (m.held == none and m.outputs.len() == 1 and m.outputs[0].stack == before)
+}
+
+// The handler: a belt or a depot
+
+/// The items of a belt or a depot nearer than `distance` to the middle of the block entity's own
+/// block, in the order they'd be worked on. 0.51 is what the game takes most of the time.
+pub fn lying_near(w: mut World, be: Be, distance: f32 = 0.51) -> List<Transported> {
+    let h = w.kinds[usize(w.bes[be].kind)].transported else return []
+    return (h.near)(mut w, be, distance)
+}
+
+/// `handleProcessingOnItem`: changes one of those to what it is `now`, then does with it what `m` says.
+pub fn work_on(w: mut World, be: Be, now: Transported, m: Moved) {
+    let h = w.kinds[usize(w.bes[be].kind)].transported else return
+    (h.apply)(mut w, be, now, m)
+}
+
+pub fn holds_transported(w: World, be: Be) -> bool { return w.kinds[usize(w.bes[be].kind)].transported != none }
+
+// `BeltProcessingBehaviour`
+
+/// The block entity two blocks above a belt that works on what's below it.
+pub fn worker_above(w: World, l: usize, belt: Pos) -> Be? {
+    let be = be_at(w, l, belt.offset(0, 2, 0)) else return none
+    return if w.kinds[usize(w.bes[be].kind)].belt_work != none { some(be) } else { none }
+}
+
+/// `isBlocked`: something's in the way above a belt or a depot at `p`.
+pub fn work_blocked(w: World, l: usize, p: Pos) -> bool {
+    let s = state(w, l, p.above())
+    if let f = w.links.is_funnel { if f(s) { return false } }
+    return not no_collision(s)
+}
+
+/// `handleReceivedItem`, or with `held` `handleHeldItem`: what `by` says of an item on `on`.
+pub fn work_asks(w: mut World, by: Be, t: mut Transported, on: Be, held: bool) -> i32 {
+    let work = w.kinds[usize(w.bes[by].kind)].belt_work else return WORK_PASS
+    return if held { (work.held)(mut w, by, mut t, on) } else { (work.enters)(mut w, by, mut t, on) }
+}
+
+// `DirectBeltInputBehaviour`
+
+pub fn takes_belts(w: World, be: Be) -> bool { return w.kinds[usize(w.bes[be].kind)].belt_input != none }
+
+/// `canInsertFromSide`.
+pub fn takes_from(w: World, be: Be, side: i32) -> bool {
+    let i = w.kinds[usize(w.bes[be].kind)].belt_input else return false
+    return if let f = i.from { f(w, be, side) } else { true }
+}
+
+pub fn occupied(w: World, be: Be, side: i32) -> bool {
+    let i = w.kinds[usize(w.bes[be].kind)].belt_input else return false
+    return if let f = i.occupied { f(w, be, side) } else { false }
+}
+
+/// `canSupportBeltFunnels`.
+pub fn takes_belt_funnels(w: World, be: Be) -> bool {
+    let i = w.kinds[usize(w.bes[be].kind)].belt_input else return false
+    return if let f = i.funnels { f(w, be) } else { false }
+}
+
+/// `handleInsertion`: gives back what's left of it.
+pub fn belt_insert(w: mut World, be: Be, t: Transported, side: i32, simulate: bool) -> Stack {
+    let i = w.kinds[usize(w.bes[be].kind)].belt_input else return t.stack
+    if let f = i.insert { return f(mut w, be, t, side, simulate) }
+    let f = w.kinds[usize(w.bes[be].kind)].items else return t.stack
+    let inv: Inv = f(mut w, be, side)
+    if is_nothing(inv) { return t.stack }
+    return t.stack.less(if simulate { space(mut w, inv, t.stack) } else { insert_merging(mut w, inv, t.stack) })
+}
+
+pub fn belt_insert_stack(w: mut World, be: Be, s: Stack, side: i32, simulate: bool) -> Stack {
+    let t = transported(mut w, s)
+    return belt_insert(mut w, be, t, side, simulate)
+}
+
+/// `tryExportingToBeltFunnel`: what's left of a stack once the belt funnel above had its share, or
+/// none where there's no such funnel. `side` -1 for any.
+pub fn to_belt_funnel(w: mut World, be: Be, s: Stack, side: i32, simulate: bool) -> Stack? {
+    let f = w.links.belt_funnel else return none
+    return f(mut w, be, s, side, simulate)
+}
+

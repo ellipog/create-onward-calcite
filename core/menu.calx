@@ -1,0 +1,620 @@
+/// `MenuBase` and its kinds, and vanilla's rules for clicks in them. An area fills in its row of
+/// `w.menu_kinds` and opens one with `new_menu`, `add_slots`, `add_player_slots`, `add_ghosts` and
+/// `open_menu`. The server only passes clicks on, so everything a click does is here.
+module core.menu
+
+import calcite.{LIVE_MENU_INPUT_CLONE, LIVE_MENU_INPUT_PICKUP, LIVE_MENU_INPUT_PICKUP_ALL, LIVE_MENU_INPUT_QUICK_CRAFT, LIVE_MENU_INPUT_QUICK_MOVE, LIVE_MENU_INPUT_SWAP, LIVE_MENU_INPUT_THROW, Player, RegistryEntry}
+import core.bytes.{Writer}
+import core.inventory.{get, limit, may_put, new_inv, set}
+import core.level.{add_behaviour, alive, behaviour, send}
+import core.nbt.{Nbt}
+import core.player.{add, creative, give, player, send_payload, set_stack_in, spectator, stack_in, throw_out}
+import core.stack.{max_count, pack, pack_all}
+import core.types.{BEHAVIOUR_ANIMATED_CONTAINER, Be, EMPTY, Stack}
+import core.world.{BehaviourClass, Inv, MenuCalls, MenuSlot, OpenCount, OpenMenu, World}
+
+/// `AllMenuTypes`, in the order the mod registers them.
+pub const MENU_SCHEDULE: u32 = 0
+pub const MENU_LINKED_CONTROLLER: u32 = 1
+pub const MENU_FILTER: u32 = 2
+pub const MENU_ATTRIBUTE_FILTER: u32 = 3
+pub const MENU_PACKAGE_FILTER: u32 = 4
+pub const MENU_REDSTONE_REQUESTER: u32 = 5
+pub const MENU_STOCK_KEEPER_CATEGORY: u32 = 6
+pub const MENU_STOCK_KEEPER_REQUEST: u32 = 7
+pub const MENU_PACKAGE_PORT: u32 = 8
+pub const MENU_FACTORY_PANEL_SET_ITEM: u32 = 9
+pub const MENU_CRAFTING_BLUEPRINT: u32 = 10
+pub const MENU_TOOLBOX: u32 = 11
+pub const MENU_SCHEMATIC_TABLE: u32 = 12
+pub const MENU_SCHEMATICANNON: u32 = 13
+
+/// The slot number of a click beside the menu.
+pub const OUTSIDE: i32 = -999
+
+/// A menu about to be opened. Set what else it's about, `entity` or `number`, or call `about_item`,
+/// before `open_menu`.
+pub fn new_menu(p: u64, kind: u32, be: Be? = none) -> OpenMenu {
+    return OpenMenu { player: p, kind: kind, be: be, slots: [], sent: [], dragged: [] }
+}
+
+/// Slots of an inventory, `addSlot` for each.
+pub fn add_slots(m: mut OpenMenu, inv: Inv, from: usize, to: usize) {
+    for i in from..to { m.slots.push(MenuSlot { inv: inv, slot: i }) }
+}
+
+/// `addPlayerSlots`: the 27, then the hotbar.
+pub fn add_player_slots(m: mut OpenMenu) {
+    for i in 9usize..36 { m.slots.push(MenuSlot { inv: Inv.Nothing, slot: i, mine: true }) }
+    for i in 0usize..9 { m.slots.push(MenuSlot { inv: Inv.Nothing, slot: i, mine: true }) }
+}
+
+/// Makes it a `HeldItemGhostItemMenu`: about the item in the player's main hand.
+pub fn about_item(w: mut World, m: mut OpenMenu) {
+    let now = player(w, m.player) else return
+    m.hand = some(now.selected)
+    m.item = stack_in(mut w, m.player, now.selected).item
+}
+
+/// The item a menu's about, wherever it's now, and setting it.
+pub fn menu_item(w: mut World, m: usize) -> Stack {
+    let hand = w.menus[m].hand else return EMPTY
+    let p = w.menus[m].player
+    let there = stack_in(mut w, p, hand)
+    if there.is(w.menus[m].item) { return there }
+    return if w.menus[m].carried.is(w.menus[m].item) { w.menus[m].carried } else { EMPTY }
+}
+
+pub fn set_menu_item(w: mut World, m: usize, stack: Stack) {
+    let hand = w.menus[m].hand else return
+    let p = w.menus[m].player
+    if stack_in(mut w, p, hand).is(w.menus[m].item) {
+        set_stack_in(mut w, p, hand, stack)
+    } else if w.menus[m].carried.is(w.menus[m].item) {
+        w.menus[m].carried = stack
+    }
+}
+
+/// A `GhostItemMenu`'s slots: they only show stacks. They're in `w.invs.at[m.ghosts]`, made here, and
+/// given back once the menu's closed.
+pub fn add_ghosts(w: mut World, m: mut OpenMenu, count: usize) {
+    let i = new_inv(mut w, count)
+    m.ghosts = some(i)
+    for slot in 0..count { m.slots.push(MenuSlot { inv: Inv.Own(i), slot: slot, ghost: true }) }
+}
+
+/// The menu a player has open, a place in `w.menus`.
+pub fn menu_of(w: World, p: u64) -> usize? { return w.menus.position(|m| m.player == p) }
+
+/// The menu of that kind a player has open.
+pub fn menu_of_kind(w: World, p: u64, kind: u32) -> usize? { return w.menus.position(|m| m.player == p and m.kind == kind) }
+
+/// `MenuProvider.openHandledScreen`: `data` is what `createMenu` writes for the client.
+pub fn open_menu(w: mut World, m: own OpenMenu, title: Nbt, data: List<u8>) -> bool {
+    let p = m.player
+    close_menu(mut w, p)
+    let window = match w.ctx.live_menu_open(Player { raw: p }, RegistryEntry { raw: 0 }, []) {
+        ok(n) => n,
+        err(e) => {
+            w.failed("live_menu_open", e)
+            if let i = m.ghosts { w.invs.give_back(i) }
+            return false
+        },
+    }
+    var out = Writer.new()
+    out.varint(window)
+    out.varint(i32.wrap(m.kind))
+    out.nbt(title)
+    out.varint(i32.wrap(data.len()))
+    out.append(data)
+    send_payload(w, p, "create:open_screen", out.bytes)
+    var open = m
+    open.window = window
+    if let be = open.be { container_opened(mut w, be, p) }
+    w.menus.push(open)
+    let last = w.menus.len() - 1
+    send_menu(mut w, last)
+    return true
+}
+
+/// `Player.closeContainer`, for the mod's menus.
+pub fn close_menu(w: mut World, p: u64) {
+    if menu_of(w, p) == none { return }
+    if let err(e) = w.ctx.live_menu_close(Player { raw: p }) { w.failed("live_menu_close", e) }
+    if let m = menu_of(w, p) { finish(mut w, m) }
+}
+
+/// Closes every menu that's about a block entity, as it goes.
+pub fn close_menus_of(w: mut World, be: Be) {
+    for p in w.menus.filter(|m| m.be == some(be)).map(|m| m.player) { close_menu(mut w, p) }
+}
+
+// `removed`. The item it's about may be on the cursor, so it's saved before that's given back.
+fn finish(w: mut World, m: usize) {
+    let p = w.menus[m].player
+    if let f = w.menu_kinds[usize(w.menus[m].kind)].closed { f(mut w, m) }
+    let carried = w.menus[m].carried
+    w.menus[m].carried = EMPTY
+    give(mut w, p, carried)
+    // What it did may have closed or opened others.
+    let i = w.menus.position(|other| other.player == p) else return
+    let gone = w.menus.remove(i)
+    if let be = gone.be { container_closed(mut w, be, p) }
+    if let ghosts = gone.ghosts { w.invs.give_back(ghosts) }
+}
+
+/// What's in a slot, `Slot.getItem`.
+pub fn slot_stack(w: mut World, m: usize, slot: usize) -> Stack {
+    let s = w.menus[m].slots[slot]
+    let p = w.menus[m].player
+    if s.mine { return stack_in(mut w, p, u32.wrap(s.slot)) }
+    return get(mut w, s.inv, s.slot)
+}
+
+/// `Slot.set`.
+pub fn set_slot(w: mut World, m: usize, slot: usize, stack: Stack) {
+    let s = w.menus[m].slots[slot]
+    let p = w.menus[m].player
+    if s.mine { set_stack_in(mut w, p, u32.wrap(s.slot), stack) } else { set(mut w, s.inv, s.slot, stack) }
+    if let f = w.menu_kinds[usize(w.menus[m].kind)].changed { f(mut w, m, slot) }
+}
+
+/// `Slot.mayPlace`.
+pub fn may_put_in(w: mut World, m: usize, slot: usize, stack: Stack) -> bool {
+    if stack.is_empty() { return false }
+    let s = w.menus[m].slots[slot]
+    if s.mine or s.ghost { return true }
+    if let f = w.menu_kinds[usize(w.menus[m].kind)].may_put { return f(mut w, m, slot, stack) }
+    return may_put(mut w, s.inv, s.slot, stack)
+}
+
+/// `Slot.getMaxStackSize` for a stack.
+pub fn slot_limit(w: mut World, m: usize, slot: usize, stack: Stack) -> i32 {
+    let s = w.menus[m].slots[slot]
+    let most = max_count(w, stack)
+    if s.mine { return most }
+    return most.min(limit(mut w, s.inv, s.slot, stack))
+}
+
+/// `moveItemStackTo`: moves a stack to slots `from..to`, on top of its like first and then into the
+/// first empty one. Gives what's left of it, which the caller puts back where it was.
+pub fn move_to(w: mut World, m: usize, stack: Stack, from: usize, to: usize, backwards: bool) -> Stack {
+    var left = stack
+    var order: List<usize> = []
+    for i in from..to { order.push(i) }
+    if backwards { order.reverse() }
+    if max_count(w, left) > 1 {
+        for i in order {
+            if left.is_empty() { break }
+            let there = slot_stack(mut w, m, i)
+            if there.is_empty() or not there.stacks_with(left) { continue }
+            let moved = left.count.min(slot_limit(mut w, m, i, there) - there.count)
+            if moved <= 0 { continue }
+            left = left.less(moved)
+            set_slot(mut w, m, i, there.more(moved))
+        }
+    }
+    if left.is_empty() { return EMPTY }
+    for i in order {
+        if not slot_stack(mut w, m, i).is_empty() or not may_put_in(mut w, m, i, left) { continue }
+        let moved = left.count.min(slot_limit(mut w, m, i, left))
+        set_slot(mut w, m, i, left.of_count(moved))
+        return left.less(moved)
+    }
+    return left
+}
+
+/// `quickMoveStack` as most have it: between the first `count` slots and the player's after them.
+pub fn quick_between(w: mut World, m: usize, slot: usize, count: usize) -> Stack {
+    let stack = slot_stack(mut w, m, slot)
+    if stack.is_empty() { return EMPTY }
+    let end = w.menus[m].slots.len()
+    let left = if slot < count { move_to(mut w, m, stack, count, end, true) } else { move_to(mut w, m, stack, 0, count, false) }
+    if left.count == stack.count { return EMPTY }
+    set_slot(mut w, m, slot, left)
+    return stack
+}
+
+// `Slot.tryRemove`.
+fn take_out(w: mut World, m: usize, slot: usize, wanted: i32, most: i32) -> Stack {
+    let there = slot_stack(mut w, m, slot)
+    if there.is_empty() or (most < there.count and not may_put_in(mut w, m, slot, there)) { return EMPTY }
+    let taken = there.of_count(wanted.min(most).min(there.count))
+    if taken.is_empty() { return EMPTY }
+    set_slot(mut w, m, slot, there.less(taken.count))
+    return taken
+}
+
+// `Slot.safeInsert`: gives what's left.
+fn put_in(w: mut World, m: usize, slot: usize, stack: Stack, wanted: i32) -> Stack {
+    if stack.is_empty() or not may_put_in(mut w, m, slot, stack) { return stack }
+    let there = slot_stack(mut w, m, slot)
+    let moved = wanted.min(stack.count).min(slot_limit(mut w, m, slot, stack) - there.count)
+    if moved <= 0 or not (there.is_empty() or there.stacks_with(stack)) { return stack }
+    set_slot(mut w, m, slot, stack.of_count(there.count + moved))
+    return stack.less(moved)
+}
+
+// `canItemQuickReplace` with `ignoreSize`.
+fn fits_on(w: World, there: Stack, stack: Stack) -> bool {
+    return there.is_empty() or (there.stacks_with(stack) and there.count <= max_count(w, stack))
+}
+
+fn may_drag_to(w: mut World, m: usize, slot: usize) -> bool {
+    let kind = usize(w.menus[m].kind)
+    if w.menus[m].ghosts != none { return w.menu_kinds[kind].repeats or w.menus[m].slots[slot].mine }
+    if let f = w.menu_kinds[kind].drags { return f(mut w, m, slot) }
+    return true
+}
+
+/// `clicked`.
+pub fn click(w: mut World, m: usize, slot: i32, button: i32, input: u32) {
+    if let f = w.menu_kinds[usize(w.menus[m].kind)].click {
+        if f(mut w, m, slot, button, input) { return }
+    }
+    if let hand = w.menus[m].hand {
+        // `HeldItemGhostItemMenu` compares the hotbar's number with the slot's, so it's one of the
+        // upper slots that can't be clicked. The item's own slot closes the menu once it's empty.
+        if slot == i32.wrap(hand) and input != LIVE_MENU_INPUT_THROW { return }
+    }
+    if slot >= 0 and w.menus[m].slots[usize.wrap(slot)].ghost {
+        click_ghost(mut w, m, usize.wrap(slot), input)
+        return
+    }
+    do_click(mut w, m, slot, button, input)
+}
+
+// `GhostItemMenu.clicked` for its own slots.
+fn click_ghost(w: mut World, m: usize, slot: usize, input: u32) {
+    if input == LIVE_MENU_INPUT_THROW { return }
+    let held = w.menus[m].carried
+    if input == LIVE_MENU_INPUT_CLONE {
+        if creative(w, w.menus[m].player) and held.is_empty() {
+            let there = slot_stack(mut w, m, slot)
+            w.menus[m].carried = there.of_count(max_count(w, there))
+        }
+        return
+    }
+    set_slot(mut w, m, slot, held.of_count(if held.is_empty() { 0 } else { 1 }))
+}
+
+// `GhostItemMenu.quickMoveStack`.
+fn quick_ghost(w: mut World, m: usize, slot: usize) {
+    let stack = slot_stack(mut w, m, slot)
+    if w.menus[m].slots[slot].ghost {
+        set_slot(mut w, m, slot, stack.less(1))
+        return
+    }
+    let repeats = w.menu_kinds[usize(w.menus[m].kind)].repeats
+    for i in 0..w.menus[m].slots.len() {
+        if not w.menus[m].slots[i].ghost { continue }
+        let there = slot_stack(mut w, m, i)
+        if not repeats and there.stacks_with(stack) and there.is_empty() == stack.is_empty() { break }
+        if there.is_empty() {
+            set_slot(mut w, m, i, if stack.is_empty() { EMPTY } else { stack.of_count(1) })
+            break
+        }
+    }
+}
+
+fn quick_move(w: mut World, m: usize, slot: usize) -> Stack {
+    if w.menus[m].ghosts != none {
+        quick_ghost(mut w, m, slot)
+        return EMPTY
+    }
+    if let f = w.menu_kinds[usize(w.menus[m].kind)].quick { return f(mut w, m, slot) }
+    return EMPTY
+}
+
+fn stop_dragging(w: mut World, m: usize) {
+    w.menus[m].drag_stage = 0
+    w.menus[m].dragged.clear()
+}
+
+// `doClick`.
+fn do_click(w: mut World, m: usize, slot: i32, button: i32, input: u32) {
+    let p = w.menus[m].player
+    if input == LIVE_MENU_INPUT_QUICK_CRAFT {
+        drag(mut w, m, slot, button)
+    } else if w.menus[m].drag_stage != 0 {
+        stop_dragging(mut w, m)
+    } else if input == LIVE_MENU_INPUT_PICKUP or input == LIVE_MENU_INPUT_QUICK_MOVE {
+        if button != 0 and button != 1 { return }
+        let carried = w.menus[m].carried
+        if slot == OUTSIDE {
+            if carried.is_empty() { return }
+            let thrown = if button == 0 { carried } else { carried.of_count(1) }
+            throw_out(mut w, p, thrown)
+            w.menus[m].carried = carried.less(thrown.count)
+        } else if slot < 0 {
+            return
+        } else if input == LIVE_MENU_INPUT_QUICK_MOVE {
+            let i = usize.wrap(slot)
+            var moved = quick_move(mut w, m, i)
+            while not moved.is_empty() and slot_stack(mut w, m, i).is(moved.item) { moved = quick_move(mut w, m, i) }
+        } else {
+            pick_up(mut w, m, usize.wrap(slot), button)
+        }
+    } else if input == LIVE_MENU_INPUT_SWAP {
+        if slot >= 0 and ((button >= 0 and button < 9) or button == 40) { swap(mut w, m, usize.wrap(slot), u32.wrap(button)) }
+    } else if input == LIVE_MENU_INPUT_CLONE {
+        if slot < 0 or not creative(w, p) or not w.menus[m].carried.is_empty() { return }
+        let there = slot_stack(mut w, m, usize.wrap(slot))
+        if not there.is_empty() { w.menus[m].carried = there.of_count(max_count(w, there)) }
+    } else if input == LIVE_MENU_INPUT_THROW {
+        if slot < 0 or not w.menus[m].carried.is_empty() { return }
+        let i = usize.wrap(slot)
+        let amount = if button == 0 { 1 } else { slot_stack(mut w, m, i).count }
+        var thrown = take_out(mut w, m, i, amount, i32.MAX)
+        if thrown.is_empty() { return }
+        throw_out(mut w, p, thrown)
+        while button == 1 and not thrown.is_empty() and slot_stack(mut w, m, i).is(thrown.item) {
+            thrown = take_out(mut w, m, i, amount, i32.MAX)
+            if not thrown.is_empty() { throw_out(mut w, p, thrown) }
+        }
+    } else if input == LIVE_MENU_INPUT_PICKUP_ALL and slot >= 0 {
+        gather(mut w, m, usize.wrap(slot), button)
+    }
+}
+
+fn pick_up(w: mut World, m: usize, i: usize, button: i32) {
+    let there = slot_stack(mut w, m, i)
+    let carried = w.menus[m].carried
+    if there.is_empty() {
+        if carried.is_empty() { return }
+        w.menus[m].carried = put_in(mut w, m, i, carried, if button == 0 { carried.count } else { 1 })
+    } else if carried.is_empty() {
+        w.menus[m].carried = take_out(mut w, m, i, if button == 0 { there.count } else { (there.count + 1) / 2 }, i32.MAX)
+    } else if may_put_in(mut w, m, i, carried) {
+        if there.stacks_with(carried) {
+            w.menus[m].carried = put_in(mut w, m, i, carried, if button == 0 { carried.count } else { 1 })
+        } else if carried.count <= slot_limit(mut w, m, i, carried) {
+            w.menus[m].carried = there
+            set_slot(mut w, m, i, carried)
+        }
+    } else if there.stacks_with(carried) {
+        let room = max_count(w, carried) - carried.count
+        let taken = take_out(mut w, m, i, there.count, room)
+        w.menus[m].carried = carried.more(taken.count)
+    }
+}
+
+fn swap(w: mut World, m: usize, i: usize, from: u32) {
+    let p = w.menus[m].player
+    let source = stack_in(mut w, p, from)
+    let there = slot_stack(mut w, m, i)
+    if source.is_empty() and there.is_empty() { return }
+    if source.is_empty() {
+        set_stack_in(mut w, p, from, there)
+        set_slot(mut w, m, i, EMPTY)
+        return
+    }
+    if not may_put_in(mut w, m, i, source) { return }
+    let most = slot_limit(mut w, m, i, source)
+    if source.count > most {
+        set_stack_in(mut w, p, from, source.less(most))
+        set_slot(mut w, m, i, source.of_count(most))
+        let left = add(mut w, p, there)
+        if not left.is_empty() { throw_out(mut w, p, left) }
+    } else {
+        set_stack_in(mut w, p, from, there)
+        set_slot(mut w, m, i, source)
+    }
+}
+
+// A double click takes all that's like what's on the cursor, those that aren't full first.
+fn gather(w: mut World, m: usize, i: usize, button: i32) {
+    let first = w.menus[m].carried
+    if first.is_empty() or not slot_stack(mut w, m, i).is_empty() { return }
+    let most = max_count(w, first)
+    var order: List<usize> = []
+    for n in 0..w.menus[m].slots.len() { order.push(n) }
+    if button != 0 { order.reverse() }
+    for pass in 0..2 {
+        for n in order {
+            let carried = w.menus[m].carried
+            if carried.count >= most { return }
+            let there = slot_stack(mut w, m, n)
+            if there.is_empty() or not fits_on(w, there, carried) or not may_gather(w, m, n) { continue }
+            if pass == 0 and there.count == max_count(w, there) { continue }
+            let taken = take_out(mut w, m, n, there.count, most - carried.count)
+            w.menus[m].carried = carried.more(taken.count)
+        }
+    }
+}
+
+// `canTakeItemForPickAll`.
+fn may_gather(w: World, m: usize, slot: usize) -> bool {
+    if w.menus[m].ghosts == none { return true }
+    if not w.menus[m].slots[slot].mine { return false }
+    return if let hand = w.menus[m].hand { slot != 27 + usize(hand) } else { true }
+}
+
+fn drag(w: mut World, m: usize, slot: i32, button: i32) {
+    let before = w.menus[m].drag_stage
+    let stage = button & 3
+    let carried = w.menus[m].carried
+    if ((before != 1 or stage != 2) and before != stage) or carried.is_empty() {
+        stop_dragging(mut w, m)
+        return
+    }
+    if stage == 0 {
+        let how = button >> 2 & 3
+        if how == 3 or (how == 2 and not creative(w, w.menus[m].player)) {
+            stop_dragging(mut w, m)
+            return
+        }
+        w.menus[m].drag_kind = how
+        w.menus[m].drag_stage = 1
+        w.menus[m].dragged.clear()
+        return
+    }
+    let how = w.menus[m].drag_kind
+    if stage == 1 {
+        w.menus[m].drag_stage = 1
+        if slot < 0 { return }
+        let i = usize.wrap(slot)
+        let there = slot_stack(mut w, m, i)
+        if not fits_on(w, there, carried) or not may_put_in(mut w, m, i, carried) or not may_drag_to(mut w, m, i) { return }
+        if (how == 2 or carried.count > i32.wrap(w.menus[m].dragged.len())) and not w.menus[m].dragged.contains(i) { w.menus[m].dragged.push(i) }
+        return
+    }
+    let over = w.menus[m].dragged.copy()
+    stop_dragging(mut w, m)
+    if stage != 2 or over.is_empty() { return }
+    if over.len() == 1 {
+        do_click(mut w, m, i32.wrap(over[0]), how, LIVE_MENU_INPUT_PICKUP)
+        return
+    }
+    let count = i32.wrap(over.len())
+    let share = if how == 0 { carried.count / count } else if how == 1 { 1 } else { max_count(w, carried) }
+    var remaining = carried.count
+    for i in over {
+        let there = slot_stack(mut w, m, i)
+        if not fits_on(w, there, carried) or not may_put_in(mut w, m, i, carried) or not may_drag_to(mut w, m, i) { continue }
+        if how != 2 and carried.count < count { continue }
+        let had = if there.is_empty() { 0 } else { there.count }
+        let now = (share + had).min(slot_limit(mut w, m, i, carried))
+        remaining -= now - had
+        set_slot(mut w, m, i, carried.of_count(now))
+    }
+    w.menus[m].carried = carried.of_count(remaining)
+}
+
+// `sendAllDataToRemote`.
+fn send_menu(w: mut World, m: usize) {
+    var now: List<Stack> = []
+    for i in 0..w.menus[m].slots.len() { now.push(shown(mut w, m, i)) }
+    let carried = w.menus[m].carried
+    if let err(e) = w.ctx.live_menu_slots(Player { raw: w.menus[m].player }, pack_all(w, now), pack(w, carried)) { w.failed("live_menu_slots", e) }
+    w.menus[m].sent = now
+    w.menus[m].sent_carried = carried
+}
+
+// A slot as the client's told of it.
+fn shown(w: mut World, m: usize, slot: usize) -> Stack {
+    let there = slot_stack(mut w, m, slot)
+    if let f = w.menu_kinds[usize(w.menus[m].kind)].shown { return f(mut w, m, slot, there) }
+    return there
+}
+
+fn alike(a: Stack, b: Stack) -> bool { return (a.is_empty() and b.is_empty()) or (a.stacks_with(b) and a.count == b.count) }
+
+// `broadcastChanges`.
+fn send_changes(w: mut World, m: usize) {
+    let p = Player { raw: w.menus[m].player }
+    for i in 0..w.menus[m].slots.len() {
+        let now = shown(mut w, m, i)
+        if alike(now, w.menus[m].sent[i]) { continue }
+        w.menus[m].sent[i] = now
+        if let err(e) = w.ctx.live_menu_slot(p, i32.wrap(i), pack(w, now)) { w.failed("live_menu_slot", e) }
+    }
+    let carried = w.menus[m].carried
+    if alike(carried, w.menus[m].sent_carried) { return }
+    w.menus[m].sent_carried = carried
+    if let err(e) = w.ctx.live_menu_slot(p, -1, pack(w, carried)) { w.failed("live_menu_slot", e) }
+}
+
+/// `IInteractionChecker.canPlayerUse` as nearly all have it: it's still there, and within 8 blocks.
+pub fn may_use(w: World, p: u64, be: Be) -> bool {
+    let e = w.bes.find(be) else return false
+    let now = player(w, p) else return false
+    let middle = e.pos.center()
+    let (x, y, z) = (now.x - middle.x, now.y - middle.y, now.z - middle.z)
+    return x * x + y * y + z * z <= 64.0
+}
+
+// `stillValid`.
+fn valid(w: mut World, m: usize) -> bool {
+    if let f = w.menu_kinds[usize(w.menus[m].kind)].valid { return f(mut w, m) }
+    let p = w.menus[m].player
+    if let hand = w.menus[m].hand {
+        let now = player(w, p) else return false
+        return now.selected == hand and stack_in(mut w, p, hand).is(w.menus[m].item)
+    }
+    if let be = w.menus[m].be { return may_use(w, p, be) }
+    return true
+}
+
+fn on_click(w: mut World, p: u64, slot: i32, button: i32, input: u32) {
+    let m = menu_of(w, p) else return
+    if spectator(w, p) {
+        send_menu(mut w, m)
+        return
+    }
+    if not valid(mut w, m) or (slot != OUTSIDE and slot != -1 and (slot < 0 or usize.wrap(slot) >= w.menus[m].slots.len())) { return }
+    click(mut w, m, slot, button, input)
+    // The client has guessed what the click did, so it's told all of it.
+    if let i = menu_of(w, p) { send_menu(mut w, i) }
+}
+
+fn on_button(w: mut World, p: u64, button: i32) {
+    let m = menu_of(w, p) else return
+    if spectator(w, p) or not valid(mut w, m) { return }
+    if let f = w.menu_kinds[usize(w.menus[m].kind)].button { f(mut w, m, button) }
+}
+
+// The server closed it: they left, died, or opened another.
+fn on_close(w: mut World, p: u64, window: i32) {
+    if let m = w.menus.position(|m| m.player == p and m.window == window) { finish(mut w, m) }
+}
+
+fn tick(w: mut World) {
+    for p in w.menus.map(|m| m.player) {
+        let m = menu_of(w, p) else continue
+        if valid(mut w, m) { send_changes(mut w, m) } else { close_menu(mut w, p) }
+    }
+}
+
+/// `AnimatedContainerBehaviour`: how many have a block entity's menu open, for its lid. `opened` is
+/// told as the first opens it and the last closes it.
+pub fn add_open_count(w: mut World, be: Be, opened: fn(mut World, Be, bool)? = none) {
+    let at = w.open_counts.add(OpenCount { opened: opened })
+    add_behaviour(mut w, be, BEHAVIOUR_ANIMATED_CONTAINER, at)
+}
+
+fn set_count(w: mut World, be: Be, at: usize, count: i32) {
+    let before = w.open_counts.at[at].count
+    if before == count { return }
+    w.open_counts.at[at].count = count
+    if let f = w.open_counts.at[at].opened {
+        if before <= 0 and count > 0 { f(mut w, be, true) } else if before > 0 and count <= 0 { f(mut w, be, false) }
+    }
+    send(mut w, be)
+}
+
+fn container_opened(w: mut World, be: Be, p: u64) {
+    if spectator(w, p) { return }
+    let at = behaviour(w, be, BEHAVIOUR_ANIMATED_CONTAINER) else return
+    let count = w.open_counts.at[at].count.max(0) + 1
+    set_count(mut w, be, at, count)
+}
+
+fn container_closed(w: mut World, be: Be, p: u64) {
+    if spectator(w, p) or not alive(w, be) { return }
+    let at = behaviour(w, be, BEHAVIOUR_ANIMATED_CONTAINER) else return
+    let count = w.open_counts.at[at].count - 1
+    set_count(mut w, be, at, count)
+}
+
+// `updateOpenCount`, in its lazy tick.
+fn tick_count(w: mut World, be: Be, at: usize) {
+    w.open_counts.at[at].lazy -= 1
+    if w.open_counts.at[at].lazy > 0 { return }
+    w.open_counts.at[at].lazy = 10
+    if w.open_counts.at[at].count == 0 { return }
+    let count = i32.wrap(w.menus.filter(|m| m.be == some(be)).len())
+    set_count(mut w, be, at, count)
+}
+
+fn free_count(w: mut World, at: usize) { w.open_counts.give_back(at) }
+
+fn write_count(w: World, _be: Be, at: usize, n: mut Nbt, client: bool) {
+    if client { n.put_i32("OpenCount", w.open_counts.at[at].count) }
+}
+
+pub fn register(w: mut World) {
+    w.menu = MenuCalls { click: some(on_click), button: some(on_button), close: some(on_close) }
+    w.behaviours[usize(BEHAVIOUR_ANIMATED_CONTAINER)] = BehaviourClass { tick: some(tick_count), free: some(free_count), write: some(write_count) }
+    w.hooks.server_tick.push(tick)
+}

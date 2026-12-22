@@ -1,0 +1,8 @@
+/// `content/trains`.
+module trains.area
+
+import core.world.{World}
+
+pub fn register(w: mut World) {
+    w.same()
+}

@@ -1,0 +1,10 @@
+/// What belts keep.
+module data.belts
+
+pub struct Belts {
+    pub any: bool = false
+}
+
+impl Belts {
+    pub fn new() -> Belts { return Belts {} }
+}

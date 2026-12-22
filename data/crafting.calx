@@ -1,0 +1,10 @@
+/// What crafters, deployers and arms keep.
+module data.crafting
+
+pub struct Crafting {
+    pub any: bool = false
+}
+
+impl Crafting {
+    pub fn new() -> Crafting { return Crafting {} }
+}

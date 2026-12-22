@@ -1,0 +1,404 @@
+/// What's set on a block's side by hand: a number, `ServerScrollValueBehaviour`, or an item,
+/// `ServerFilteringBehaviour`.
+module core.values
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.bytes.{Reader}
+import core.effects.{sound_at, sound_named}
+import core.entity.{spawn_item}
+import core.inventory.{picks}
+import core.level.{add_behaviour, be_at, behaviour, changed, loaded, place_of, send}
+import core.nbt.{Nbt}
+import core.player.{creative, find_in, give, held, hold, may_build, reaches, spectator, level_with, hint, take_from}
+import core.pos.{Pos, Vec3}
+import core.sounds
+import core.stack.{item_name, load_tag, max_count, save_tag}
+import core.tanks.{picks_fluid}
+import core.text.{colored, translate}
+import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_SCROLL, Be, EMPTY, Fluid, Stack}
+import core.world.{BehaviourClass, Filter, Pick, PickFluid, Scroll, World}
+import gen.items
+
+/// How a value's laid out in its panel: as it is; `ServerKineticScrollValueBehaviour`, with the way
+/// it turns as the row; the same on a valve handle; `ServerBrassDiodeScrollValueBehaviour`, with
+/// ticks, seconds and minutes as rows; `ServerBulkScrollValueBehaviour`.
+pub const SCROLL_PLAIN: u32 = 0
+pub const SCROLL_SPEED: u32 = 1
+pub const SCROLL_VALVE: u32 = 2
+pub const SCROLL_TIME: u32 = 3
+pub const SCROLL_BULK: u32 = 4
+
+pub fn register(w: mut World) {
+    w.behaviours[usize(BEHAVIOUR_SCROLL)] = BehaviourClass { free: some(free_scroll), write: some(write_scroll), read: some(read_scroll), copies: some(copy_scroll), pastes: some(paste_scroll), safe: true }
+    w.behaviours[usize(BEHAVIOUR_FILTER)] = BehaviourClass { free: some(free_filter), destroyed: some(drop_filter), write: some(write_filter), read: some(read_filter), copies: some(copy_filter), pastes: some(paste_filter), safe: true }
+    w.packets.insert("create:value_settings", settings_packet)
+    w.links.passes = some(passes_link)
+    w.links.passes_fluid = some(passes_fluid_link)
+}
+
+// Scroll values
+
+/// Gives a block entity a number to set, in its `create`. Its kind's `value_changed` is told.
+pub fn add_scroll(w: mut World, be: Be, min: i32, max: i32, value: i32 = 0, style: u32 = SCROLL_PLAIN, key: str = "Settings") {
+    let at = w.scrolls.add(Scroll { value: value, min: min, max: max, style: style, key: key })
+    add_behaviour(mut w, be, BEHAVIOUR_SCROLL, at)
+}
+
+pub fn scroll(w: World, be: Be) -> i32 { return if let at = behaviour(w, be, BEHAVIOUR_SCROLL) { w.scrolls.at[at].value } else { 0 } }
+
+/// `between`.
+pub fn scroll_between(w: mut World, be: Be, min: i32, max: i32) {
+    let at = behaviour(w, be, BEHAVIOUR_SCROLL) else return
+    w.scrolls.at[at].min = min
+    w.scrolls.at[at].max = max
+}
+
+/// `setValue`.
+pub fn set_scroll(w: mut World, be: Be, value: i32) {
+    let at = behaviour(w, be, BEHAVIOUR_SCROLL) else return
+    let v = value.max(w.scrolls.at[at].min).min(w.scrolls.at[at].max)
+    if v == w.scrolls.at[at].value { return }
+    w.scrolls.at[at].value = v
+    if let f = w.kinds[usize(w.bes[be].kind)].value_changed { f(mut w, be, BEHAVIOUR_SCROLL) }
+    if not w.bes.contains(be) { return }
+    changed(mut w, be)
+    send(mut w, be)
+}
+
+fn free_scroll(w: mut World, at: usize) { w.scrolls.give_back(at) }
+
+fn write_scroll(w: World, _be: Be, at: usize, n: mut Nbt, _client: bool) { n.put_i32("ScrollValue", w.scrolls.at[at].value) }
+
+fn read_scroll(w: mut World, _be: Be, at: usize, n: Nbt, _client: bool) { w.scrolls.at[at].value = n.i32("ScrollValue") }
+
+// The row and value its panel shows.
+fn scroll_settings(w: World, at: usize) -> (i32, i32) {
+    let v = w.scrolls.at[at].value
+    return match w.scrolls.at[at].style {
+        SCROLL_SPEED | SCROLL_VALVE => (if v < 0 { 0 } else { 1 }, v.abs()),
+        SCROLL_TIME => if v > 1200 { (2, v / 1200) } else if v > 60 { (1, v / 20) } else { (0, v) },
+        _ => (0, v),
+    }
+}
+
+fn set_scroll_settings(w: mut World, be: Be, at: usize, row: i32, value: i32, control: bool) {
+    let style = w.scrolls.at[at].style
+    let same = scroll_settings(w, at) == (row, value)
+    if same and (style == SCROLL_PLAIN or (style == SCROLL_BULK and not control)) { return }
+    if not same { click(w, be) }
+    if style == SCROLL_BULK and control {
+        if let f = w.kinds[usize(w.bes[be].kind)].group {
+            for other in f(mut w, be) { set_scroll(mut w, other, value) }
+            return
+        }
+    }
+    let v = match style {
+        SCROLL_SPEED | SCROLL_VALVE => if row == 0 { -value.max(1) } else { value.max(1) },
+        SCROLL_TIME => (value.max(1) * (if row == 0 { 1 } else if row == 1 { 20 } else { 1200 })).max(2),
+        _ => value,
+    }
+    set_scroll(mut w, be, v)
+}
+
+fn copy_scroll(w: mut World, _be: Be, at: usize, n: mut Nbt, _d: i32) -> bool {
+    let (row, value) = scroll_settings(w, at)
+    w.same()
+    put_settings(mut n, w.scrolls.at[at].key, row, value)
+    return true
+}
+
+fn paste_scroll(w: mut World, be: Be, at: usize, n: Nbt, _who: u64, _d: i32) -> bool {
+    let key = w.scrolls.at[at].key
+    let (row, value) = settings_in(n, key) else return false
+    set_scroll_settings(mut w, be, at, row, value, false)
+    return true
+}
+
+fn put_settings(n: mut Nbt, key: str, row: i32, value: i32) {
+    var mine = Nbt.new()
+    mine.put_i32("Value", value)
+    mine.put_i32("Row", row)
+    n.put(key, mine.tag())
+}
+
+fn settings_in(n: Nbt, key: str) -> (i32, i32)? {
+    let mine = n.find_compound(key) else return none
+    if not mine.has("Row") or not mine.has("Value") { return none }
+    return some((mine.i32("Row"), mine.i32("Value")))
+}
+
+// `playFeedbackSound`.
+fn click(w: World, be: Be) {
+    let (l, p) = place_of(w, be)
+    sound_named(w, l, p.center(), "minecraft:entity.item_frame.add_item", SOUND_SOURCE_BLOCKS, 0.25, 2.0)
+    sound_named(w, l, p.center(), "minecraft:block.note_block.iron_xylophone", SOUND_SOURCE_BLOCKS, 0.03, 1.125)
+}
+
+// Filters
+
+/// Gives a block entity a filter, in its `create`. Its kind's `value_changed` is told as it's set.
+pub fn add_filter(w: mut World, be: Be, filter: own Filter) {
+    let at = w.filters.add(filter)
+    add_behaviour(mut w, be, BEHAVIOUR_FILTER, at)
+}
+
+/// `updateFilterPresence` of a filter for each side: which sides have one now.
+pub fn set_filter_sides(w: mut World, be: Be, has: fn(World, Be, i32) -> bool) {
+    let at = behaviour(w, be, BEHAVIOUR_FILTER) else return
+    while w.filters.at[at].sides.len() < 6 { w.filters.at[at].sides.push(none) }
+    for d in 0usize..6 {
+        let now = w.filters.at[at].sides[d]
+        if has(w, be, i32.wrap(d)) {
+            if now == none {
+                let made = w.filters.add(Filter {})
+                w.filters.at[at].sides[d] = some(made)
+            }
+        } else if let i = now {
+            drop_one(w, be, i)
+            w.filters.give_back(i)
+            w.filters.at[at].sides[d] = none
+        }
+    }
+}
+
+// The filter for a side: the only one, or that side's own.
+fn filter_place(w: World, be: Be, side: i32) -> usize? {
+    let at = behaviour(w, be, BEHAVIOUR_FILTER) else return none
+    if not w.filters.at[at].sided { return some(at) }
+    return if side >= 0 and usize.wrap(side) < w.filters.at[at].sides.len() { w.filters.at[at].sides[usize.wrap(side)] } else { none }
+}
+
+/// `getFilter`.
+pub fn filter_item(w: World, be: Be, side: i32 = -1) -> Stack { return if let i = filter_place(w, be, side) { w.filters.at[i].item } else { EMPTY } }
+
+/// `getAmount` and whether that's the most it takes, `upTo`.
+pub fn filter_amount(w: World, be: Be, side: i32 = -1) -> (i32, bool) {
+    return if let i = filter_place(w, be, side) { (w.filters.at[i].count, w.filters.at[i].up_to) } else { (99, true) }
+}
+
+pub fn set_filter_amount(w: mut World, be: Be, count: i32, up_to: bool) {
+    let i = filter_place(w, be, -1) else return
+    w.filters.at[i].count = count
+    w.filters.at[i].up_to = up_to
+}
+
+fn active(w: World, be: Be) -> bool {
+    let at = behaviour(w, be, BEHAVIOUR_FILTER) else return false
+    return if let f = w.filters.at[at].active { f(w, be) } else { true }
+}
+
+/// Whether its filter lets a stack through: `test`.
+pub fn passes(w: mut World, be: Be, s: Stack, side: i32 = -1) -> bool {
+    let i = filter_place(w, be, side) else return true
+    if not active(w, be) { return true }
+    let f = w.filters.at[i].item
+    return picks(mut w, Pick.Filter(f), s)
+}
+
+pub fn passes_fluid(w: mut World, be: Be, s: Fluid, side: i32 = -1) -> bool {
+    let i = filter_place(w, be, side) else return true
+    if not active(w, be) { return true }
+    let f = w.filters.at[i].item
+    return picks_fluid(mut w, PickFluid.Filter(f), s)
+}
+
+fn passes_link(w: mut World, be: Be, s: Stack) -> bool { return passes(mut w, be, s) }
+
+fn passes_fluid_link(w: mut World, be: Be, s: Fluid) -> bool { return passes_fluid(mut w, be, s) }
+
+/// What an inventory function takes for the block entity's filter.
+pub fn filter_pick(w: World, be: Be, side: i32 = -1) -> Pick {
+    let i = filter_place(w, be, side) else return Pick.Any
+    return if active(w, be) { Pick.Filter(w.filters.at[i].item) } else { Pick.Any }
+}
+
+/// Whether an item is one of the mod's filters, `FilterItem`.
+pub fn is_filter_item(item: u32) -> bool { return item == items.FILTER or item == items.ATTRIBUTE_FILTER or item == items.PACKAGE_FILTER }
+
+/// `setFilter`. False where it doesn't take that item.
+pub fn set_filter(w: mut World, be: Be, s: Stack, side: i32 = -1) -> bool {
+    let at = behaviour(w, be, BEHAVIOUR_FILTER) else return false
+    let i = filter_place(w, be, side) else return w.filters.at[at].sided
+    if not s.is_empty() {
+        if let f = w.filters.at[at].accepts {
+            if not f(mut w, be, s) { return w.filters.at[at].sided }
+        }
+    }
+    w.filters.at[i].item = s
+    if not w.filters.at[i].up_to and not s.is_empty() { w.filters.at[i].count = w.filters.at[i].count.min(max_count(w, s)) }
+    if let f = w.kinds[usize(w.bes[be].kind)].value_changed { f(mut w, be, BEHAVIOUR_FILTER) }
+    if not w.bes.contains(be) { return true }
+    changed(mut w, be)
+    send(mut w, be)
+    return true
+}
+
+fn most(w: World, s: Stack) -> i32 { return if s.is_empty() { 99 } else { max_count(w, s) } }
+
+fn free_filter(w: mut World, at: usize) {
+    for side in w.filters.at[at].sides.copy() {
+        if let i = side { w.filters.give_back(i) }
+    }
+    w.filters.give_back(at)
+}
+
+fn drop_one(w: World, be: Be, i: usize) {
+    let s = w.filters.at[i].item
+    let (l, p) = place_of(w, be)
+    if is_filter_item(s.item) { _ = spawn_item(w, l, p.center(), s) }
+}
+
+fn drop_filter(w: mut World, be: Be, at: usize) {
+    w.same()
+    for side in w.filters.at[at].sides {
+        if let i = side { drop_one(w, be, i) }
+    }
+    drop_one(w, be, at)
+}
+
+fn write_one(w: World, i: usize, n: mut Nbt) {
+    n.put("Filter", save_tag(w, w.filters.at[i].item))
+    n.put_i32("FilterAmount", w.filters.at[i].count)
+    n.put_bool("UpTo", w.filters.at[i].up_to)
+}
+
+fn read_one(w: mut World, i: usize, n: Nbt) {
+    let s = if let t = n.get("Filter") { load_tag(mut w, t) } else { EMPTY }
+    let count = n.i32("FilterAmount")
+    w.filters.at[i].item = s
+    w.filters.at[i].count = if count == 0 { most(w, s) } else { count }
+    w.filters.at[i].up_to = count == 0 or n.bool("UpTo")
+}
+
+fn write_filter(w: World, _be: Be, at: usize, n: mut Nbt, _client: bool) {
+    if w.filters.at[at].sided {
+        var all = List<Nbt>()
+        for d in 0..w.filters.at[at].sides.len() {
+            let i = w.filters.at[at].sides[d] else continue
+            var one = Nbt.new()
+            one.put_direction("Side", i32.wrap(d))
+            write_one(w, i, mut one)
+            all.push(one)
+        }
+        n.put_compounds("Filters", all)
+    }
+    write_one(w, at, mut n)
+}
+
+fn read_filter(w: mut World, be: Be, at: usize, n: Nbt, _: bool) {
+    for one in n.compounds("Filters") {
+        let d = one.find_direction("Side") else continue
+        if let i = filter_place(w, be, d) { read_one(mut w, i, one) }
+    }
+    read_one(mut w, at, n)
+}
+
+fn set_filter_settings(w: mut World, be: Be, i: usize, row: i32, value: i32) {
+    let now = (if w.filters.at[i].up_to { 0 } else { 1 }, if w.filters.at[i].count == 0 { most(w, w.filters.at[i].item) } else { w.filters.at[i].count })
+    if now == (row, value) { return }
+    w.filters.at[i].count = value.max(1).min(most(w, w.filters.at[i].item))
+    w.filters.at[i].up_to = row == 0
+    changed(mut w, be)
+    send(mut w, be)
+    click(w, be)
+}
+
+fn copy_filter(w: mut World, be: Be, at: usize, n: mut Nbt, side: i32) -> bool {
+    w.same()
+    put_settings(mut n, "Filtering", if w.filters.at[at].up_to { 0 } else { 1 }, if w.filters.at[at].count == 0 { most(w, w.filters.at[at].item) } else { w.filters.at[at].count })
+    var mine = n.compound("Filtering")
+    mine.put("Filter", save_tag(w, filter_item(w, be, side)))
+    n.put_compound("Filtering", mine)
+    return true
+}
+
+fn paste_filter(w: mut World, be: Be, at: usize, n: Nbt, player: u64, side: i32) -> bool {
+    var done = false
+    if let (row, value) = settings_in(n, "Filtering") {
+        set_filter_settings(mut w, be, at, row, value)
+        done = true
+    }
+    let t = n.compound("Filtering").get("Filter") else return done
+    let copied = load_tag(mut w, t)
+    let before = filter_item(w, be, side)
+    let refund = if is_filter_item(before.item) and not creative(w, player) { before } else { EMPTY }
+    if is_filter_item(copied.item) and not creative(w, player) {
+        if refund.item == copied.item { return set_filter(mut w, be, copied, side) }
+        let slot = find_in(mut w, player, copied.item) else {
+            let (l, p) = (level_with(mut w, player), w.bes[be].pos)
+            hint(w, player, colored(translate("create.logistics.filter.requires_item_in_inventory", [translate("item.{item_name(copied.item).replace(":", ".")}")]), "red"))
+            sound_at(w, l, p, sounds.DENY)
+            return false
+        }
+        take_from(mut w, player, slot, 1)
+    }
+    if not refund.is_empty() { give(mut w, player, refund) }
+    return set_filter(mut w, be, copied, side)
+}
+
+/// `onShortInteract`: sets what they hold as the filter.
+pub fn tap_filter(w: mut World, be: Be, player: u64, hand: i32, side: i32) {
+    let at = behaviour(w, be, BEHAVIOUR_FILTER) else return
+    let s = held(mut w, player, hand)
+    let takes = if let f = w.filters.at[at].takes { f(mut w, be, s) } else { not s.is(items.WRENCH) and not s.is(items.MECHANICAL_ARM) }
+    if not takes { return }
+    let (l, p) = place_of(w, be)
+    let before = filter_item(w, be, side)
+    if is_filter_item(before.item) and (not creative(w, player) or find_in(mut w, player, before.item) == none) { give(mut w, player, before) }
+    if not set_filter(mut w, be, if is_filter_item(s.item) { s.of_count(1) } else { s }, side) {
+        hint(w, player, translate("create.logistics.filter.invalid_item"))
+        sound_at(w, l, p, sounds.DENY)
+        return
+    }
+    if is_filter_item(s.item) and not creative(w, player) { hold(mut w, player, hand, s.less(1)) }
+    sound_named(w, l, p.center(), "minecraft:entity.item_frame.add_item", SOUND_SOURCE_BLOCKS, 0.25, 0.1)
+}
+
+// Packets
+
+/// The block entity a player may set something on at a position, `onBlockEntityConfiguration`.
+pub fn configured(w: mut World, player: u64, p: Pos, more: f64 = 20.0) -> Be? {
+    if spectator(w, player) or not may_build(w, player) { return none }
+    let l = level_with(mut w, player)
+    if not loaded(w, l, p) or not reaches(w, player, p, more) { return none }
+    return be_at(w, l, p)
+}
+
+/// A `BlockHitResult` in a payload: whether it missed, where, the side, the block, whether inside.
+pub fn read_hit(r: mut Reader) -> (bool, Vec3, i32, Pos, bool) {
+    let missed = r.bool()
+    let at = r.vec()
+    let side = r.varint()
+    let p = r.pos()
+    return (missed, at, side, p, r.bool())
+}
+
+fn settings_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let (row, value) = (r.varint(), r.varint())
+    let hand = if r.bool() { some(if r.bool() { 0 } else { 1 }) } else { none }
+    if r.bool() { _ = read_hit(mut r) }
+    let side = r.varint()
+    let control = r.bool()
+    let which = r.varint()
+    if r.short { return }
+    let be = configured(mut w, player, p) else return
+    if let f = w.links.value_settings {
+        if f(mut w, be, player, hand, side, row, value, control, which) { return }
+    }
+    if which == 0 {
+        let at = behaviour(w, be, BEHAVIOUR_SCROLL) else return
+        if let h = hand {
+            if let f = w.kinds[usize(w.bes[be].kind)].tapped { f(mut w, be, player, h) }
+        } else {
+            set_scroll_settings(mut w, be, at, row, value, control)
+        }
+    } else if which == 1 {
+        let at = behaviour(w, be, BEHAVIOUR_FILTER) else return
+        if let h = hand { tap_filter(mut w, be, player, h, side) } else { set_filter_settings(mut w, be, at, row, value) }
+    } else {
+        return
+    }
+    if w.bes.contains(be) { changed(mut w, be) }
+}

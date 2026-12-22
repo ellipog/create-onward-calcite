@@ -1,0 +1,66 @@
+/// What recipes keep.
+module data.recipes
+
+import core.types.{Fluid, Stack}
+import std.json.{Json}
+import std.nbt.{Tag}
+
+/// `Ingredient` with a count, `SizedIngredient`: the items that do, and the components they need.
+pub struct Need {
+    pub items: List<u32>
+    pub components: LinkedMap<String, Tag>
+    pub count: i32 = 1
+}
+
+/// `FluidIngredient`, in droplets.
+pub struct FluidNeed {
+    pub fluids: List<u32>
+    pub components: LinkedMap<String, Tag>
+    pub amount: i32
+    /// `FluidPotionIngredient`: which bottle it's of and the potions, empty for any.
+    pub bottle: String
+    pub potions: List<String>
+}
+
+/// `ProcessingOutput`.
+pub struct Output {
+    pub stack: Stack
+    pub chance: f32 = 1.0
+}
+
+pub struct Recipe {
+    pub id: String
+    /// A `RECIPE_...` of `core.recipes`.
+    pub kind: u32
+    /// Those used on something have what it's used on first.
+    pub needs: List<Need>
+    pub fluids: List<FluidNeed>
+    pub results: List<Output>
+    pub fluid_results: List<Fluid>
+    pub time: i32 = 0
+    pub heat: i32 = 0
+    pub keeps_tool: bool = false
+    /// `CAN_BE_AUTOMATED`.
+    pub automated: bool
+    /// A shaped one's rows, each place the number of its need or -1, and whether it may be mirrored.
+    pub width: usize = 0
+    pub height: usize = 0
+    pub shape: List<i32>
+    pub mirrored: bool = false
+    /// What it was read from, for kinds that are made into others.
+    pub json: Json
+}
+
+pub struct Recipes {
+    /// By path, then namespace, as the server goes through them.
+    pub all: List<Recipe>
+    /// Places in `all`: of each kind, and of those of a kind (its upper half) whose first need takes
+    /// an item (its lower half), and of those with only fluids by the first.
+    pub by_kind: List<List<usize>>
+    pub by_item: Map<u64, List<usize>>
+    pub by_fluid: Map<u32, List<usize>>
+}
+
+impl Recipes {
+    pub fn new() -> Recipes { return Recipes { all: [], by_kind: [], by_item: Map<u64, List<usize>>(), by_fluid: Map<u32, List<usize>>() } }
+}

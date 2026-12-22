@@ -1,0 +1,518 @@
+/// Inventories: putting stacks in and taking them out, as the port's `ContainerExtension` and
+/// `ItemHelper` do. `Inv` says which inventory: the mod's own, a container of the server's, several
+/// as one, or one a table works out.
+module core.inventory
+
+import core.level.{be_at, host}
+import core.pos.{Pos}
+import core.stack.{load_tag, max_count, pack, save_tag, unpack}
+import core.types.{Be, EMPTY, Stack}
+import core.world.{Inv, ItemInv, Pick, VIRTUAL, World}
+import std.bytes.{u32_le}
+import std.nbt.{Tag}
+
+// Past any slot.
+const ALL: usize = 0xFFFFFFFF
+
+/// A new inventory, for `Inv.Own`. `kind` is a row of `w.inv_kinds` with its rules.
+pub fn new_inv(w: mut World, slots: usize, kind: u32 = 0, owner: Be? = none, most: i32 = 99) -> usize {
+    return w.invs.add(ItemInv { slots: [EMPTY; slots], limit: most, kind: kind, owner: owner })
+}
+
+/// What holds items at a position, reached through a side, or -1 for none: `ItemHelper.getInventory`.
+pub fn container_at(w: mut World, l: usize, p: Pos, side: i32 = -1) -> Inv {
+    if l >= VIRTUAL { return Inv.Nothing }
+    if let be = be_at(w, l, p) {
+        let f = w.kinds[usize(w.bes[be].kind)].items else return Inv.Nothing
+        return f(mut w, be, side)
+    }
+    return match w.ctx.live_container(host(w, l), p.x, p.y, p.z) {
+        ok(_) => Inv.Block(l, p, side),
+        err(_) => Inv.Nothing,
+    }
+}
+
+pub fn is_nothing(inv: Inv) -> bool { return if let Inv.Nothing = inv { true } else { false } }
+
+pub fn size(w: mut World, inv: Inv) -> usize {
+    return match inv {
+        Inv.Nothing => 0usize,
+        Inv.Own(i) => w.invs.at[i].slots.len(),
+        Inv.Block(l, p, _) => match w.ctx.live_container(host(w, l), p.x, p.y, p.z) {
+            ok(n) => usize.wrap(n),
+            err(_) => 0usize,
+        },
+        Inv.Joined(i) => {
+            var n = 0usize
+            for each in w.joined.at[i].copy() { n += size(mut w, each) }
+            n
+        },
+        Inv.Made(kind, _, _) => if let f = w.inv_kinds[usize(kind)].size { f(mut w, inv) } else { 0usize },
+    }
+}
+
+/// What's in every slot.
+pub fn stacks(w: mut World, inv: Inv) -> List<Stack> {
+    match inv {
+        Inv.Nothing => return [],
+        Inv.Own(i) => return w.invs.at[i].slots.copy(),
+        Inv.Block(l, p, _) => {
+            var out: List<Stack> = [EMPTY; size(mut w, inv)]
+            if let ok(bytes) = w.ctx.live_container_read(host(w, l), p.x, p.y, p.z) {
+                var at = 0usize
+                while at + 8 <= bytes.len() {
+                    let (slot, n) = (usize(u32_le(bytes, at)), usize(u32_le(bytes, at + 4)))
+                    if slot < out.len() { out[slot] = unpack(mut w, bytes[at + 8..at + 8 + n]) }
+                    at += 8 + n
+                }
+            }
+            return out
+        },
+        Inv.Joined(i) => {
+            var out = List<Stack>()
+            for each in w.joined.at[i].copy() { out.extend(stacks(mut w, each)) }
+            return out
+        },
+        Inv.Made(kind, _, _) => {
+            let f = w.inv_kinds[usize(kind)].get else return []
+            var out = List<Stack>()
+            for i in 0..size(mut w, inv) { out.push(f(mut w, inv, i)) }
+            return out
+        },
+    }
+}
+
+// Which part of a joined inventory a slot is in, and which slot of it that is.
+fn part(w: mut World, i: usize, slot: usize) -> (Inv, usize) {
+    var at = slot
+    for p in w.joined.at[i].copy() {
+        let n = size(mut w, p)
+        if at < n { return (p, at) }
+        at -= n
+    }
+    return (Inv.Nothing, 0usize)
+}
+
+pub fn get(w: mut World, inv: Inv, slot: usize) -> Stack {
+    match inv {
+        Inv.Nothing => return EMPTY,
+        Inv.Own(i) => return if slot < w.invs.at[i].slots.len() { w.invs.at[i].slots[slot] } else { EMPTY },
+        Inv.Block(_, _, _) => {
+            let all = stacks(mut w, inv)
+            return if slot < all.len() { all[slot] } else { EMPTY }
+        },
+        Inv.Joined(i) => {
+            let (p, at) = part(mut w, i, slot)
+            return get(mut w, p, at)
+        },
+        Inv.Made(kind, _, _) => {
+            let f = w.inv_kinds[usize(kind)].get else return EMPTY
+            return f(mut w, inv, slot)
+        },
+    }
+}
+
+/// `setItem`. `mark` it once it's all set.
+pub fn set(w: mut World, inv: Inv, slot: usize, s: Stack) {
+    let now = if s.is_empty() { EMPTY } else { s }
+    match inv {
+        Inv.Nothing => {},
+        Inv.Own(i) => {
+            if slot < w.invs.at[i].slots.len() { w.invs.at[i].slots[slot] = now }
+        },
+        Inv.Block(l, p, _) => {
+            let bytes = pack(w, now)
+            if let err(e) = w.ctx.live_container_set(host(w, l), p.x, p.y, p.z, u32.wrap(slot), bytes) { w.failed("live_container_set", e) }
+        },
+        Inv.Joined(i) => {
+            let (p, at) = part(mut w, i, slot)
+            set(mut w, p, at, now)
+        },
+        Inv.Made(kind, _, _) => {
+            if let f = w.inv_kinds[usize(kind)].set { f(mut w, inv, slot, now) }
+        },
+    }
+}
+
+/// `setChanged`.
+pub fn mark(w: mut World, inv: Inv) {
+    match inv {
+        Inv.Own(i) => {
+            if let f = w.inv_kinds[usize(w.invs.at[i].kind)].changed { f(mut w, inv) }
+        },
+        Inv.Joined(i) => {
+            for p in w.joined.at[i].copy() { mark(mut w, p) }
+        },
+        Inv.Made(kind, _, _) => {
+            if let f = w.inv_kinds[usize(kind)].changed { f(mut w, inv) }
+        },
+        _ => {},
+    }
+}
+
+fn host_may(w: World, l: usize, p: Pos, side: i32, slot: usize, s: Stack, takes: bool) -> bool {
+    let from = if side < 0 { 6u32 } else { u32.wrap(side) }
+    return match w.ctx.live_container_may(host(w, l), p.x, p.y, p.z, u32.wrap(slot), pack(w, s), from, takes) {
+        ok(may) => may,
+        err(_) => false,
+    }
+}
+
+/// `canPlaceItem`.
+pub fn may_put(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
+    return match inv {
+        Inv.Nothing => false,
+        Inv.Own(i) => if let f = w.inv_kinds[usize(w.invs.at[i].kind)].may_put { f(mut w, inv, slot, s) } else { true },
+        Inv.Block(l, p, side) => host_may(w, l, p, side, slot, s, false),
+        Inv.Joined(i) => {
+            let (p, at) = part(mut w, i, slot)
+            may_put(mut w, p, at, s)
+        },
+        Inv.Made(kind, _, _) => if let f = w.inv_kinds[usize(kind)].may_put { f(mut w, inv, slot, s) } else { true },
+    }
+}
+
+/// `canTakeItem`.
+pub fn may_take(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
+    return match inv {
+        Inv.Nothing => false,
+        Inv.Own(i) => if let f = w.inv_kinds[usize(w.invs.at[i].kind)].may_take { f(mut w, inv, slot, s) } else { true },
+        Inv.Block(l, p, side) => host_may(w, l, p, side, slot, s, true),
+        Inv.Joined(i) => {
+            let (p, at) = part(mut w, i, slot)
+            may_take(mut w, p, at, s)
+        },
+        Inv.Made(kind, _, _) => if let f = w.inv_kinds[usize(kind)].may_take { f(mut w, inv, slot, s) } else { true },
+    }
+}
+
+/// The most of a stack a slot takes: `getMaxStackSize(stack)`.
+pub fn limit(w: mut World, inv: Inv, slot: usize, s: Stack) -> i32 {
+    let most = match inv {
+        Inv.Own(i) => if let f = w.inv_kinds[usize(w.invs.at[i].kind)].limit { f(mut w, inv, slot) } else { w.invs.at[i].limit },
+        Inv.Joined(i) => {
+            let (p, at) = part(mut w, i, slot)
+            limit(mut w, p, at, s)
+        },
+        Inv.Made(kind, _, _) => if let f = w.inv_kinds[usize(kind)].limit { f(mut w, inv, slot) } else { 99 },
+        _ => 99,
+    }
+    return most.min(max_count(w, s))
+}
+
+// The slots it can be reached at, in the order they're tried.
+fn reach(w: World, inv: Inv, many: usize) -> List<usize> {
+    var out = List<usize>()
+    if let Inv.Block(l, p, side) = inv {
+        if side >= 0 {
+            if let ok(bytes) = w.ctx.live_container_side(host(w, l), p.x, p.y, p.z, u32.wrap(side)) {
+                for i in 0..bytes.len() / 4 { out.push(usize(u32_le(bytes, i * 4))) }
+            }
+            return out
+        }
+    }
+    for i in 0..many { out.push(i) }
+    return out
+}
+
+// Puts `s` in, or only works out how much would go in.
+fn put(w: mut World, inv: Inv, s: Stack, really: bool, from: usize, to: usize, merge_first: bool) -> i32 {
+    if s.is_empty() { return 0 }
+    let there = stacks(mut w, inv)
+    let slots = reach(w, inv, there.len())
+    var left = s.count
+    for pass in 0..2 {
+        for i in slots {
+            if left == 0 { break }
+            if i < from or i >= to or i >= there.len() { continue }
+            let old = there[i]
+            if merge_first and old.is_empty() != (pass == 1) { continue }
+            if not old.is_empty() and not old.stacks_with(s) { continue }
+            let most = limit(mut w, inv, i, s) - if old.is_empty() { 0 } else { old.count }
+            if most <= 0 or not may_put(mut w, inv, i, s) { continue }
+            let n = most.min(left)
+            if really { set(mut w, inv, i, s.of_count(n + if old.is_empty() { 0 } else { old.count })) }
+            left -= n
+        }
+        if not merge_first { break }
+    }
+    if really and left != s.count { mark(mut w, inv) }
+    return s.count - left
+}
+
+/// Puts a stack in, slot by slot, and tells how much of it went in.
+pub fn insert(w: mut World, inv: Inv, s: Stack) -> i32 { return put(mut w, inv, s, true, 0, ALL, false) }
+
+/// `insert` into the slots from `from` up to `to`.
+pub fn insert_between(w: mut World, inv: Inv, s: Stack, from: usize, to: usize) -> i32 { return put(mut w, inv, s, true, from, to, false) }
+
+/// `insertExist`: onto stacks like it first, then into empty slots.
+pub fn insert_merging(w: mut World, inv: Inv, s: Stack) -> i32 { return put(mut w, inv, s, true, 0, ALL, true) }
+
+/// `countSpace`: how much of it would go in.
+pub fn space(w: mut World, inv: Inv, s: Stack) -> i32 { return put(mut w, inv, s, false, 0, ALL, false) }
+
+pub fn space_between(w: mut World, inv: Inv, s: Stack, from: usize, to: usize) -> i32 { return put(mut w, inv, s, false, from, to, false) }
+
+/// `preciseInsert`: all of it or nothing.
+pub fn insert_whole(w: mut World, inv: Inv, s: Stack) -> bool {
+    if s.is_empty() { return true }
+    if space(mut w, inv, s) != s.count { return false }
+    return insert(mut w, inv, s) == s.count
+}
+
+/// What's in the slots once the stacks are in as far as they fit, and what doesn't fit.
+fn planned(w: mut World, inv: Inv, given: List<Stack>, from: usize, to: usize) -> (List<Stack>, List<Stack>) {
+    var there = stacks(mut w, inv)
+    let slots = reach(w, inv, there.len())
+    var over = List<Stack>()
+    for s in given {
+        var left = s.count
+        if s.is_empty() { continue }
+        for i in slots {
+            if left == 0 { break }
+            if i < from or i >= to or i >= there.len() { continue }
+            let old = there[i]
+            if not old.is_empty() and not old.stacks_with(s) { continue }
+            let has = if old.is_empty() { 0 } else { old.count }
+            let n = (limit(mut w, inv, i, s) - has).min(left)
+            if n <= 0 or not may_put(mut w, inv, i, s) { continue }
+            there[i] = s.of_count(has + n)
+            left -= n
+        }
+        if left > 0 { over.push(s.of_count(left)) }
+    }
+    return (there, over)
+}
+
+fn apply(w: mut World, inv: Inv, now: List<Stack>) {
+    let before = stacks(mut w, inv)
+    var differs = false
+    for i in 0..now.len().min(before.len()) {
+        if now[i] == before[i] { continue }
+        set(mut w, inv, i, now[i])
+        differs = true
+    }
+    if differs { mark(mut w, inv) }
+}
+
+/// Whether all the stacks fit at once.
+pub fn fits_all(w: mut World, inv: Inv, given: List<Stack>, from: usize = 0, to: usize = ALL) -> bool {
+    let (_, over) = planned(mut w, inv, given, from, to)
+    return over.is_empty()
+}
+
+/// Puts the stacks in and gives back what didn't fit.
+pub fn insert_all(w: mut World, inv: Inv, given: List<Stack>, from: usize = 0, to: usize = ALL) -> List<Stack> {
+    let (now, over) = planned(mut w, inv, given, from, to)
+    apply(mut w, inv, now)
+    return over
+}
+
+/// Puts all of them in, or none.
+pub fn insert_all_whole(w: mut World, inv: Inv, given: List<Stack>) -> bool {
+    let (now, over) = planned(mut w, inv, given, 0, ALL)
+    if not over.is_empty() { return false }
+    apply(mut w, inv, now)
+    return true
+}
+
+/// Whether a stack is one of those meant.
+pub fn picks(w: mut World, pick: Pick, s: Stack) -> bool {
+    if s.is_empty() { return false }
+    return match pick {
+        Pick.Any => true,
+        Pick.Like(t) => s.stacks_with(t),
+        Pick.Item(item) => s.item == item,
+        Pick.Filter(filter) => if let f = w.filter { f(mut w, filter, s) } else { filter.is_empty() or filter.item == s.item },
+        Pick.Test(f, be, n) => f(mut w, s, be, n),
+    }
+}
+
+// Takes up to `most` of the first stack that fits, going on with others like it. With `exact` it's
+// `most` or nothing.
+fn take(w: mut World, inv: Inv, most: i32, pick: Pick, really: bool, exact: bool, one_slot: bool, also: Be? = none) -> Stack {
+    if most <= 0 { return EMPTY }
+    let there = stacks(mut w, inv)
+    let slots = reach(w, inv, there.len())
+    var tried = List<Stack>()
+    for at in 0..slots.len() {
+        let head = if slots[at] < there.len() { there[slots[at]] } else { EMPTY }
+        if head.is_empty() or tried.any(|t| t.stacks_with(head)) { continue }
+        if not may_take(mut w, inv, slots[at], head) or not picks(mut w, pick, head) { continue }
+        if let be = also {
+            if let f = w.links.passes { if not f(mut w, be, head) { continue } }
+        }
+        var parts = List<(usize, i32)>()
+        var got = 0
+        for i in at..slots.len() {
+            let s = if slots[i] < there.len() { there[slots[i]] } else { EMPTY }
+            if not s.stacks_with(head) or (i != at and not may_take(mut w, inv, slots[i], s)) { continue }
+            let n = s.count.min(most - got)
+            parts.push((slots[i], n))
+            got += n
+            if got == most or one_slot { break }
+        }
+        if exact and got < most {
+            tried.push(head)
+            continue
+        }
+        if really {
+            for (slot, n) in parts { set(mut w, inv, slot, there[slot].less(n)) }
+            mark(mut w, inv)
+        }
+        return head.of_count(got)
+    }
+    return EMPTY
+}
+
+/// Takes up to `most` of the first kind of stack `pick` agrees to, and the filter set on `also` where
+/// that's a block entity.
+pub fn extract(w: mut World, inv: Inv, most: i32, pick: Pick, also: Be? = none) -> Stack { return take(mut w, inv, most, pick, true, false, false, also) }
+
+/// What `extract` would take.
+pub fn count(w: mut World, inv: Inv, most: i32, pick: Pick, also: Be? = none) -> Stack { return take(mut w, inv, most, pick, false, false, false, also) }
+
+/// `preciseExtract`: `most` or nothing.
+pub fn extract_exact(w: mut World, inv: Inv, most: i32, pick: Pick, also: Be? = none) -> Stack { return take(mut w, inv, most, pick, true, true, false, also) }
+
+pub fn count_exact(w: mut World, inv: Inv, most: i32, pick: Pick, also: Be? = none) -> Stack { return take(mut w, inv, most, pick, false, true, false, also) }
+
+/// `extract(predicate)`: the whole of the first slot `pick` agrees to.
+pub fn extract_first(w: mut World, inv: Inv, pick: Pick) -> Stack { return take(mut w, inv, i32.MAX, pick, true, false, true) }
+
+pub fn first(w: mut World, inv: Inv, pick: Pick) -> Stack { return take(mut w, inv, i32.MAX, pick, false, false, true) }
+
+/// `extractMax`: up to a full stack of the first kind.
+pub fn extract_full(w: mut World, inv: Inv, pick: Pick) -> Stack {
+    let s = first(mut w, inv, pick)
+    if s.is_empty() { return EMPTY }
+    let most = max_count(w, s)
+    return extract(mut w, inv, most, Pick.Like(s))
+}
+
+/// Takes as much of just this stack as there is, up to its count, and tells how much.
+pub fn extract_stack(w: mut World, inv: Inv, s: Stack) -> i32 {
+    if s.is_empty() { return 0 }
+    return extract(mut w, inv, s.count, Pick.Like(s)).count
+}
+
+pub fn count_stack(w: mut World, inv: Inv, s: Stack) -> i32 {
+    if s.is_empty() { return 0 }
+    return count(mut w, inv, s.count, Pick.Like(s)).count
+}
+
+/// `countAll`: how many items `pick` agrees to in all, of any kinds, up to `most`.
+pub fn count_all(w: mut World, inv: Inv, most: i32, pick: Pick) -> i32 {
+    var n = 0
+    for s in stacks(mut w, inv) {
+        if n >= most { return most }
+        if not s.is_empty() and picks(mut w, pick, s) { n += s.count }
+    }
+    return n.min(most)
+}
+
+/// `extractAll`: takes up to `most` items `pick` agrees to, of any kinds, and tells how many.
+pub fn extract_all(w: mut World, inv: Inv, most: i32, pick: Pick) -> i32 {
+    let there = stacks(mut w, inv)
+    var n = 0
+    for i in reach(w, inv, there.len()) {
+        if n >= most { break }
+        let s = if i < there.len() { there[i] } else { EMPTY }
+        if s.is_empty() or not picks(mut w, pick, s) or not may_take(mut w, inv, i, s) { continue }
+        let k = s.count.min(most - n)
+        set(mut w, inv, i, s.less(k))
+        n += k
+    }
+    if n > 0 { mark(mut w, inv) }
+    return n
+}
+
+/// `ItemHelper.extractItem`: up to `most` from one slot.
+pub fn extract_slot(w: mut World, inv: Inv, slot: usize, most: i32, simulate: bool) -> Stack {
+    let s = get(mut w, inv, slot)
+    if s.is_empty() or not may_take(mut w, inv, slot, s) { return EMPTY }
+    let n = s.count.min(most)
+    if not simulate {
+        set(mut w, inv, slot, s.less(n))
+        mark(mut w, inv)
+    }
+    return s.of_count(n)
+}
+
+/// Puts a stack in one slot as far as it fits, and tells how much.
+pub fn insert_slot(w: mut World, inv: Inv, slot: usize, s: Stack, simulate: bool) -> i32 { return put(mut w, inv, s, not simulate, slot, slot + 1, false) }
+
+pub fn is_empty(w: mut World, inv: Inv) -> bool { return stacks(mut w, inv).all(|s| s.is_empty()) }
+
+/// Empties it, and gives back what was in it.
+pub fn clear(w: mut World, inv: Inv) -> List<Stack> {
+    var out = List<Stack>()
+    let all = stacks(mut w, inv)
+    for i in 0..all.len() {
+        if all[i].is_empty() { continue }
+        out.push(all[i])
+        set(mut w, inv, i, EMPTY)
+    }
+    if not out.is_empty() { mark(mut w, inv) }
+    return out
+}
+
+/// `calcRedstoneFromInventory`.
+pub fn fullness(w: mut World, inv: Inv) -> i32 {
+    let all = stacks(mut w, inv)
+    if all.is_empty() { return 0 }
+    var (f, some_there) = (0.0f32, false)
+    for i in 0..all.len() {
+        if all[i].is_empty() { continue }
+        f += (f32.nearest(all[i].count) / f32.nearest(limit(mut w, inv, i, all[i]))).min(1.0)
+        some_there = true
+    }
+    f /= f32.nearest(all.len())
+    return i32.saturate((f * 14.0).floor()) + if some_there { 1 } else { 0 }
+}
+
+/// Puts a stack onto a list of stacks, filling those like it first: `ItemHelper.addToList`.
+pub fn add_to_list(w: World, s: Stack, list: mut List<Stack>) {
+    var left = s
+    for i in 0..list.len() {
+        if left.is_empty() { return }
+        if not list[i].stacks_with(left) { continue }
+        let n = (max_count(w, list[i]) - list[i].count).min(left.count)
+        if n <= 0 { continue }
+        list[i] = list[i].more(n)
+        left = left.less(n)
+    }
+    if not left.is_empty() { list.push(left) }
+}
+
+/// Every slot, empty ones too: `writeSlots`.
+pub fn save_slots(w: World, i: usize) -> Tag { return Tag.List(w.invs.at[i].slots.map(|s| save_tag(w, s))) }
+
+/// `readSlots`, and what `write` and the `Stacks` of `ItemStackHandler.CODEC` hold.
+pub fn load_slots(w: mut World, i: usize, t: Tag?) {
+    var now = List<Stack>()
+    if let v = t {
+        if let Tag.List(all) = v {
+            for e in all { now.push(load_tag(mut w, e)) }
+        }
+    }
+    for s in 0..w.invs.at[i].slots.len() { w.invs.at[i].slots[s] = if s < now.len() { now[s] } else { EMPTY } }
+}
+
+/// `write`: only what's there.
+pub fn save_filled(w: World, i: usize) -> Tag {
+    var out = List<Tag>()
+    for s in w.invs.at[i].slots {
+        if not s.is_empty() { out.push(save_tag(w, s)) }
+    }
+    return Tag.List(out)
+}
+
+/// `ItemStackHandler.CODEC`.
+pub fn save_sized(w: World, i: usize) -> Tag {
+    var m = LinkedMap<String, Tag>()
+    m.insert("Size", Tag.Int(i32.wrap(w.invs.at[i].slots.len())))
+    m.insert("Stacks", save_filled(w, i))
+    return Tag.Compound(m)
+}

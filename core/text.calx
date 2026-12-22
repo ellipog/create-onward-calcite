@@ -1,0 +1,48 @@
+/// Text components as NBT. The mod's own texts are translated by the client: `lang("...")` is
+/// Java's `CreateLang.translate`.
+module core.text
+
+import core.nbt.{Nbt, text_tag}
+import std.nbt.{Tag}
+
+pub fn literal(s: String) -> Nbt {
+    var n = Nbt.new()
+    n.put("text", Tag.String(s.copy()))
+    return n
+}
+
+/// `Component.translatable`.
+pub fn translate(key: String, with: List<Nbt> = []) -> Nbt {
+    var n = Nbt.new()
+    n.put("translate", Tag.String(key.copy()))
+    if not with.is_empty() { n.put("with", Tag.List(with.map(|t| t.copy().tag()))) }
+    return n
+}
+
+/// `CreateLang.translateDirect(key)`: a text of the mod's.
+pub fn lang(key: String, with: List<Nbt> = []) -> Nbt { return translate("create.{key}", with) }
+
+/// A number, as an argument of a translation.
+pub fn number(n: i32) -> Nbt { return literal("{n}") }
+
+/// `withStyle` with a color, such as `"gold"` or `"#7f7f7f"`.
+pub fn colored(t: own Nbt, color: str) -> Nbt {
+    var n = t
+    n.put("color", text_tag(color))
+    return n
+}
+
+pub fn flagged(t: own Nbt, flag: str) -> Nbt {
+    var n = t
+    n.put_bool(flag, true)
+    return n
+}
+
+/// `append`.
+pub fn joined(t: own Nbt, more: Nbt) -> Nbt {
+    var n = t
+    var extra = n.list("extra")
+    extra.push(more.copy().tag())
+    n.put_list("extra", extra)
+    return n
+}

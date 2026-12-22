@@ -1,0 +1,187 @@
+/// `SmartFluidTankBehaviour`: tanks of a block entity whose contents clients see.
+module core.smart_tanks
+
+import core.lerp.{CHASE_EXP, Lerped}
+import core.level.{add_behaviour, behaviour, changed, send}
+import core.nbt.{Nbt}
+import core.tanks.{fluid_in, load_fluid, new_tanks, save_fluid}
+import core.types.{BEHAVIOUR_INPUT_TANK, BEHAVIOUR_OUTPUT_TANK, BEHAVIOUR_TANK, Be, Fluid}
+import core.world.{BehaviourClass, SmartTank, TankKind, Tanks, World}
+
+/// The row of `w.tank_kinds` for them.
+pub const TANKS_SMART: u32 = 1
+
+const SYNC_RATE: i32 = 8
+const TANK_KEYS: [str; 3] = ["Tanks", "InputTanks", "OutputTanks"]
+
+pub fn register(w: mut World) {
+    w.tank_kinds[usize(TANKS_SMART)] = TankKind { may_fill: some(may_fill), may_drain: some(may_drain), changed: some(tanks_changed) }
+    let row = BehaviourClass { ready: some(ready), tick: some(tick), free: some(free), write: some(write), read: some(read) }
+    w.behaviours[usize(BEHAVIOUR_TANK)] = row
+    w.behaviours[usize(BEHAVIOUR_INPUT_TANK)] = row
+    w.behaviours[usize(BEHAVIOUR_OUTPUT_TANK)] = row
+}
+
+/// Gives a block entity tanks in its `create`: `kind` is `BEHAVIOUR_TANK`, `_INPUT_TANK` or
+/// `_OUTPUT_TANK`, `most` what each holds. With `variety` no two hold the same.
+pub fn add_tanks(w: mut World, be: Be, kind: u32, count: usize, most: i32, variety: bool = false, updated: fn(mut World, Be)? = none, fills: bool = true, drains: bool = true) {
+    let tanks = new_tanks(mut w, count, most, TANKS_SMART, some(be))
+    var levels = List<Lerped>()
+    for _ in 0..count {
+        var one = Lerped {}
+        one.chase(0.0, 0.25, CHASE_EXP)
+        levels.push(one)
+    }
+    let at = w.smart_tanks.add(SmartTank { tanks: tanks, levels: levels, variety: variety, updated: updated, fills: fills, drains: drains })
+    add_behaviour(mut w, be, kind, at)
+}
+
+/// Those tanks, for `core.tanks`.
+pub fn smart(w: World, be: Be, kind: u32 = BEHAVIOUR_TANK) -> Tanks {
+    return if let at = behaviour(w, be, kind) { Tanks.Own(w.smart_tanks.at[at].tanks) } else { Tanks.Nothing }
+}
+
+/// `allowInsertion`, `forbidInsertion` and the same for extraction.
+pub fn allow(w: mut World, be: Be, kind: u32, fills: bool, drains: bool) {
+    let at = behaviour(w, be, kind) else return
+    w.smart_tanks.at[at].fills = fills
+    w.smart_tanks.at[at].drains = drains
+}
+
+/// `getPrimaryTank().getFluidLevel()` and the like.
+pub fn tank_level(w: World, be: Be, kind: u32 = BEHAVIOUR_TANK, tank: usize = 0) -> Lerped {
+    return if let at = behaviour(w, be, kind) { w.smart_tanks.at[at].levels[tank] } else { Lerped {} }
+}
+
+/// Sets one tank and tells of just that one: `TankSegment.setFluid` and its `markDirty`.
+pub fn set_tank(w: mut World, be: Be, kind: u32, tank: usize, fluid: Fluid) {
+    let at = behaviour(w, be, kind) else return
+    let i = w.smart_tanks.at[at].tanks
+    w.tanks.at[i].fluids[tank] = fluid.of_amount(fluid.amount.min(w.tanks.at[i].capacity))
+    mark_one(mut w, be, at, tank)
+}
+
+/// `sendDataImmediately`.
+pub fn send_tanks_now(w: mut World, be: Be, kind: u32 = BEHAVIOUR_TANK) {
+    let at = behaviour(w, be, kind) else return
+    w.smart_tanks.at[at].cooldown = 0
+    w.smart_tanks.at[at].queued = false
+    tell(mut w, be, at)
+}
+
+/// `sendDataLazily`.
+pub fn send_tanks(w: mut World, be: Be, kind: u32 = BEHAVIOUR_TANK) {
+    if let at = behaviour(w, be, kind) { lazily(mut w, be, at) }
+}
+
+fn lazily(w: mut World, be: Be, at: usize) {
+    if w.smart_tanks.at[at].cooldown > 0 {
+        w.smart_tanks.at[at].queued = true
+        return
+    }
+    tell(mut w, be, at)
+    w.smart_tanks.at[at].queued = false
+    w.smart_tanks.at[at].cooldown = SYNC_RATE
+}
+
+// `updateFluids`.
+fn tell(w: mut World, be: Be, at: usize) {
+    if let f = w.smart_tanks.at[at].updated { f(mut w, be) }
+    if not w.bes.contains(be) { return }
+    send(mut w, be)
+    changed(mut w, be)
+}
+
+fn mark_one(w: mut World, be: Be, at: usize, tank: usize) {
+    let i = w.smart_tanks.at[at].tanks
+    let part = f32.nearest(w.tanks.at[i].fluids[tank].amount) / f32.nearest(w.tanks.at[i].capacity)
+    w.smart_tanks.at[at].levels[tank].chase(part, 0.25, CHASE_EXP)
+    lazily(mut w, be, at)
+}
+
+// Which of its owner's behaviours some tanks are.
+fn owner(w: World, t: Tanks) -> (Be, usize)? {
+    let Tanks.Own(i) = t else return none
+    let be = w.tanks.at[i].owner else return none
+    let e = w.bes.find(be) else return none
+    for b in e.behaviours {
+        if (b.kind == BEHAVIOUR_TANK or b.kind == BEHAVIOUR_INPUT_TANK or b.kind == BEHAVIOUR_OUTPUT_TANK) and w.smart_tanks.at[b.at].tanks == i { return some((be, b.at)) }
+    }
+    return none
+}
+
+fn may_fill(w: mut World, t: Tanks, tank: usize, fluid: Fluid) -> bool {
+    let (_, at) = owner(w, t) else return true
+    if not w.smart_tanks.at[at].fills { return false }
+    if not w.smart_tanks.at[at].variety { return true }
+    let there = fluid_in(mut w, t, tank)
+    if not there.is_empty() { return there.mixes_with(fluid) }
+    for other in w.tanks.at[w.smart_tanks.at[at].tanks].fluids {
+        if not other.is_empty() and other.mixes_with(fluid) { return false }
+    }
+    return true
+}
+
+fn may_drain(w: mut World, t: Tanks, _tank: usize, _fluid: Fluid) -> bool {
+    w.same()
+    let (_, at) = owner(w, t) else return true
+    return w.smart_tanks.at[at].drains
+}
+
+fn tanks_changed(w: mut World, t: Tanks) {
+    let (be, at) = owner(w, t) else return
+    for tank in 0..w.smart_tanks.at[at].levels.len() { mark_one(mut w, be, at, tank) }
+}
+
+fn ready(w: mut World, be: Be, at: usize) {
+    for tank in 0..w.smart_tanks.at[at].levels.len() {
+        w.smart_tanks.at[at].levels[tank].force()
+        mark_one(mut w, be, at, tank)
+    }
+}
+
+fn tick(w: mut World, be: Be, at: usize) {
+    if w.smart_tanks.at[at].cooldown > 0 {
+        w.smart_tanks.at[at].cooldown -= 1
+        if w.smart_tanks.at[at].cooldown == 0 and w.smart_tanks.at[at].queued { tell(mut w, be, at) }
+    }
+    if not w.bes.contains(be) { return }
+    for tank in 0..w.smart_tanks.at[at].levels.len() { w.smart_tanks.at[at].levels[tank].tick() }
+}
+
+fn free(w: mut World, at: usize) {
+    let tanks = w.smart_tanks.at[at].tanks
+    w.tanks.at[tanks].owner = none
+    w.tanks.give_back(tanks)
+    w.smart_tanks.give_back(at)
+}
+
+// Which key they're saved under goes by the behaviour they are.
+fn key(w: World, be: Be, at: usize) -> str {
+    if behaviour(w, be, BEHAVIOUR_INPUT_TANK) == some(at) { return TANK_KEYS[1] }
+    return if behaviour(w, be, BEHAVIOUR_OUTPUT_TANK) == some(at) { TANK_KEYS[2] } else { TANK_KEYS[0] }
+}
+
+fn write(w: World, be: Be, at: usize, n: mut Nbt, _client: bool) {
+    let t = w.smart_tanks.at[at].tanks
+    var all = List<Nbt>()
+    for i in 0..w.smart_tanks.at[at].levels.len() {
+        var one = Nbt.new()
+        one.put("TankContent", save_fluid(w, w.tanks.at[t].fluids[i]))
+        w.smart_tanks.at[at].levels[i].write(mut one)
+        all.push(one)
+    }
+    n.put_compounds(key(w, be, at), all)
+}
+
+fn read(w: mut World, be: Be, at: usize, n: Nbt, _client: bool) {
+    let t = w.smart_tanks.at[at].tanks
+    var i = 0usize
+    for one in n.compounds(key(w, be, at)) {
+        if i >= w.smart_tanks.at[at].levels.len() { break }
+        let fluid = load_fluid(mut w, one.get("TankContent"))
+        w.tanks.at[t].fluids[i] = fluid.of_amount(fluid.amount.min(w.tanks.at[t].capacity))
+        w.smart_tanks.at[at].levels[i].read(one)
+        i += 1
+    }
+}

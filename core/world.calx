@@ -1,0 +1,874 @@
+/// Everything the mod knows between calls, and the tables that say what each block, item, block
+/// entity type and behaviour does. An area fills in its rows with its `register(w)`, which is how
+/// `core` reaches code it can't import.
+module core.world
+
+import calcite.{AbiError, LOG_LEVEL_ERROR, LiveCtx, STATUS_NOT_FOUND}
+import core.config.{Config}
+import core.nbt.{Nbt, Uuid}
+import core.pos.{Pos, Vec3}
+import core.types.{BEHAVIOURS, Be, BlockEntity, EMPTY, Fluid, Slab, Stack}
+import data.belts.{Belts}
+import data.contraptions.{Contraptions}
+import data.crafting.{Crafting}
+import data.decoration.{Decoration}
+import data.equipment.{Equipment}
+import data.fluids.{Fluids}
+import data.kinetics.{Kinetics}
+import data.items.{Items}
+import data.packages.{Packages}
+import data.processing.{Processing}
+import data.recipes.{Recipes}
+import data.redstone.{Redstone}
+import data.schematics.{Schematics}
+import data.trains.{Trains}
+import core.lerp.{Lerped}
+import std.nbt.{Tag}
+
+pub const BLOCK_COUNT: usize = 1954
+pub const ITEM_COUNT: usize = 2379
+pub const KIND_COUNT: usize = 170
+pub const ENTITY_COUNT: usize = 173
+/// Rows of `w.inv_kinds` and `w.tank_kinds`. Row 0 has no rules; `PORTING.md` says who has which.
+pub const INV_KINDS: usize = 512
+
+/// What using or attacking something came to, `InteractionResult`.
+pub const PASS: i32 = 0
+pub const SUCCESS: i32 = 1
+pub const CONSUME: i32 = 2
+pub const FAIL: i32 = 3
+/// `TRY_WITH_EMPTY_HAND`: the block is used as with an empty hand next.
+pub const TRY_EMPTY: i32 = 4
+
+/// Whether nothing else is to handle it: `consumesAction`.
+pub fn consumes(result: i32) -> bool { return result == SUCCESS or result == CONSUME }
+
+pub const MAIN_HAND: i32 = 0
+pub const OFF_HAND: i32 = 1
+
+/// A world of the server's.
+pub struct Level {
+    pub handle: u64
+    pub name: String
+    /// The mod's block entities in it, and the order they tick in.
+    pub at: Map<Pos, Be>
+    pub ticking: List<Be>
+    pub time: i64
+}
+
+/// A level that isn't one of the server's, such as a schematic or a contraption: level number
+/// `VIRTUAL + i` is `w.virtuals.at[i]`.
+pub struct Virtual {
+    pub blocks: Map<Pos, u32>
+    pub data: Map<Pos, Nbt>
+}
+
+pub const VIRTUAL: usize = 1000
+
+/// A player's use or hit of a block, or their placing one: `UseOnContext` and `BlockPlaceContext`.
+pub struct Use {
+    /// The player's handle, 0 for none, or a stand-in's from `core.player`.
+    pub player: u64
+    pub hand: i32
+    pub stack: Stack
+    pub level: usize
+    pub pos: Pos
+    pub state: u32
+    pub face: i32
+    /// Where in the world it hit.
+    pub hit: Vec3
+    pub inside: bool = false
+    pub sneaking: bool = false
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    /// In placing: whether the block clicked is replaced, so `pos` is its place.
+    pub replaces: bool = false
+}
+
+/// What a kind of block does, for what the server doesn't do by itself. `none` leaves it as a
+/// plain block has it.
+pub struct BlockClass {
+    /// `getStateForPlacement`, with `Use.pos` where it goes. A state of air places nothing.
+    pub placement: (fn(mut World, Use) -> u32)? = none
+    /// `setPlacedBy`.
+    pub placed_by: fn(mut World, Use)? = none
+    /// `onPlace`: level, position, state, the state before.
+    pub placed: fn(mut World, usize, Pos, u32, u32)? = none
+    /// `affectNeighborsAfterRemoval`: level, position, the state that went, the state there now.
+    pub removed: fn(mut World, usize, Pos, u32, u32)? = none
+    /// `neighborChanged` and `neighborUpdate`: level, position, state, the block that changed, where
+    /// that is.
+    pub neighbor: fn(mut World, usize, Pos, u32, u32, Pos)? = none
+    /// `updateShape`: level, position, state, the side, the state there. Gives the new state.
+    pub shape: (fn(mut World, usize, Pos, u32, i32, u32) -> u32)? = none
+    /// `tick`, `randomTick`: level, position, state.
+    pub tick: fn(mut World, usize, Pos, u32)? = none
+    pub random_tick: fn(mut World, usize, Pos, u32)? = none
+    /// Whether its block entity stays as another block with the same type takes its place,
+    /// `shouldChangedStateKeepBlockEntity`.
+    pub keeps_entity: bool = false
+    /// `canSurvive`: level, position, state.
+    pub survives: (fn(mut World, usize, Pos, u32) -> bool)? = none
+    /// `useItemOn` and `useWithoutItem`.
+    pub use_item: (fn(mut World, Use) -> i32)? = none
+    pub use_empty: (fn(mut World, Use) -> i32)? = none
+    /// `attack`: level, position, state, player.
+    pub attack: fn(mut World, usize, Pos, u32, u64)? = none
+    /// `onWrenched` and `onSneakWrenched`; `wrenchable` where it has `IWrenchable`'s own.
+    pub wrenchable: bool = false
+    pub wrench: (fn(mut World, Use) -> i32)? = none
+    pub sneak_wrench: (fn(mut World, Use) -> i32)? = none
+    /// `getRotatedBlockState`: state, the side clicked.
+    pub rotated: (fn(u32, i32) -> u32)? = none
+    /// `updateAfterWrenched`: level, position, the state it was turned to.
+    pub wrenched: (fn(mut World, usize, Pos, u32) -> u32)? = none
+    /// `rotate` by quarter turns clockwise, and `mirror`, 1 left to right and 2 front to back.
+    pub turned: (fn(u32, i32) -> u32)? = none
+    pub mirrored: (fn(u32, i32) -> u32)? = none
+    /// `TransformableBlock.transform`: state, quarter turns, about which axis, how it's mirrored
+    /// before that.
+    pub transform: (fn(u32, i32, i32, i32) -> u32)? = none
+    /// `IRotate`: whether it has a shaft toward a side, and its axis. Level, position, state, side.
+    pub shaft: (fn(World, usize, Pos, u32, i32) -> bool)? = none
+    pub axis: (fn(u32) -> i32)? = none
+    /// `ICogWheel`: 0 no cog, 1 a small one, 2 a large one; and `isDedicatedCogWheel`.
+    pub cog: u8 = 0
+    pub only_cog: bool = false
+    /// `getParticleInitialRadius` and `getParticleTargetRadius`.
+    pub radius: (f32, f32) = (0.75, 0.65)
+    /// `getMinimumRequiredSpeedLevel`, in RPM.
+    pub least_speed: f32 = 0.0
+    /// `areStatesKineticallyEquivalent`.
+    pub same_kinetics: (fn(u32, u32) -> bool)? = none
+    /// What it adds to a network's stress, and the most it can carry, for each RPM.
+    pub impact: f32 = 0.0
+    pub capacity: f32 = 0.0
+    /// `getSignal` and `getDirectSignal` toward each side, 4 bits each from side 0, and
+    /// `getAnalogOutputSignal`, -1 for nothing. Level, position, state.
+    pub signals: (fn(mut World, usize, Pos, u32) -> (u32, u32))? = none
+    pub analog: (fn(mut World, usize, Pos, u32) -> i32)? = none
+    /// `entityInside`: level, position, state, the entity.
+    pub inside: fn(mut World, usize, Pos, u32, u64)? = none
+}
+
+/// What an item of the mod's, or a vanilla one the mod adds to, does.
+pub struct ItemClass {
+    /// `useOn`, before a block item places its block.
+    pub use_on: (fn(mut World, Use) -> i32)? = none
+    /// `use`: player, hand.
+    pub use: (fn(mut World, u64, i32) -> i32)? = none
+    /// `interactLivingEntity`: player, hand, entity.
+    pub use_entity: (fn(mut World, u64, i32, u64) -> i32)? = none
+    /// `hurtEnemy` and what comes of a left click on an entity: player, entity. True where it's handled.
+    pub attack: (fn(mut World, u64, u64) -> bool)? = none
+    /// `BlockItem.updateCustomBlockEntityTag` and what's set as its block is placed.
+    pub placed: fn(mut World, Use)? = none
+}
+
+/// What an entity type of the mod's does. Each is given the level, unless it's a player's hand, and
+/// the entity's handle.
+pub struct EntityClass {
+    /// It's in the level: new, or with its chunk.
+    pub loaded: fn(mut World, usize, u64)? = none
+    /// It left: the last tells whether it's gone for good.
+    pub unloaded: fn(mut World, usize, u64, bool)? = none
+    pub tick: fn(mut World, usize, u64)? = none
+    /// `interact`: player, hand, entity, where it hit.
+    pub interact: (fn(mut World, u64, i32, u64, Vec3) -> i32)? = none
+    /// `hurtServer`: level, entity, the damage type's ID, how much, who's behind it. True where it
+    /// was hurt.
+    pub hurt: (fn(mut World, usize, u64, String, f32, u64) -> bool)? = none
+}
+
+/// What a menu of the mod's a player has open is told: the player, the slot or button, the mouse
+/// button, and a `LIVE_MENU_INPUT_...`. `close` is given the player and the window's number.
+pub struct MenuCalls {
+    pub click: fn(mut World, u64, i32, i32, u32)? = none
+    pub button: fn(mut World, u64, i32)? = none
+    pub close: fn(mut World, u64, i32)? = none
+}
+
+/// What a kind of menu does, by its `MENU_...` of `core.menu`. Each is given the menu's place in
+/// `w.menus`.
+pub struct MenuKind {
+    /// `allowRepeats` of a `GhostItemMenu`.
+    pub repeats: bool = false
+    /// `mayPlace` of the slots that aren't the player's: the slot, the stack.
+    pub may_put: (fn(mut World, usize, usize, Stack) -> bool)? = none
+    /// `quickMoveStack`: the slot. Gives what was moved, nothing to stop.
+    pub quick: (fn(mut World, usize, usize) -> Stack)? = none
+    /// `clicked`, before anything else: slot, button, input. True where it's done.
+    pub click: (fn(mut World, usize, i32, i32, u32) -> bool)? = none
+    /// `canDragTo`.
+    pub drags: (fn(mut World, usize, usize) -> bool)? = none
+    /// `Slot.setChanged`.
+    pub changed: fn(mut World, usize, usize)? = none
+    /// A slot's stack as its client is told of it.
+    pub shown: (fn(mut World, usize, usize, Stack) -> Stack)? = none
+    /// `clickMenuButton`.
+    pub button: fn(mut World, usize, i32)? = none
+    /// `stillValid`. Without it, the block entity has to be near, or the item still in hand.
+    pub valid: (fn(mut World, usize) -> bool)? = none
+    /// `saveData`.
+    pub closed: fn(mut World, usize)? = none
+}
+
+pub struct MenuSlot {
+    pub inv: Inv
+    pub slot: usize
+    /// It's one of the player's own, and `inv` is nothing.
+    pub mine: bool = false
+    pub ghost: bool = false
+}
+
+/// `MenuBase`: a menu of the mod's that a player has open.
+pub struct OpenMenu {
+    pub player: u64
+    pub kind: u32
+    pub window: i32 = 0
+    /// `contentHolder`: a block entity, an entity, or the item in the player's hand, whose slot is
+    /// `hand` and whose kind is `item`; and a number of the area's own.
+    pub be: Be? = none
+    pub entity: u64 = 0
+    pub hand: u32? = none
+    pub item: u32 = 0
+    pub number: usize = 0
+    pub slots: List<MenuSlot>
+    /// `ghostInventory`, a place in `w.invs`.
+    pub ghosts: usize? = none
+    pub carried: Stack = EMPTY
+    /// What the client was last told.
+    pub sent: List<Stack>
+    pub sent_carried: Stack = EMPTY
+    /// `quickcraftStatus`, `quickcraftType` and `quickcraftSlots`.
+    pub drag_stage: i32 = 0
+    pub drag_kind: i32 = 0
+    pub dragged: List<usize>
+}
+
+/// `AnimatedContainerBehaviour`.
+pub struct OpenCount {
+    pub count: i32 = 0
+    pub lazy: i32 = 10
+    /// `onOpenChanged`.
+    pub opened: fn(mut World, Be, bool)? = none
+}
+
+/// What a block entity type does. Those left out do nothing.
+pub struct KindClass {
+    pub known: bool = false
+    /// Whether it's a `KineticBlockEntity`, and a `GeneratingKineticBlockEntity`.
+    pub kinetic: bool = false
+    pub generator: bool = false
+    /// Makes its data and behaviours, `addBehaviours`.
+    pub create: fn(mut World, Be)? = none
+    /// Gives its data's place back once it's gone.
+    pub free: fn(mut World, usize)? = none
+    pub ready: fn(mut World, Be)? = none
+    pub tick: fn(mut World, Be)? = none
+    pub lazy_tick: fn(mut World, Be)? = none
+    /// `remove`: broken or picked up by a contraption, but not unloaded.
+    pub removed: fn(mut World, Be)? = none
+    /// `destroy`: broken or replaced, so what it holds drops.
+    pub destroyed: fn(mut World, Be)? = none
+    /// `invalidate`: broken or unloaded.
+    pub closed: fn(mut World, Be)? = none
+    /// `write` and `read`; the last tells whether it's for clients.
+    pub write: fn(World, Be, mut Nbt, bool)? = none
+    pub read: fn(mut World, Be, Nbt, bool)? = none
+    /// `getGeneratedSpeed`, `calculateStressApplied`, `calculateAddedStressCapacity`.
+    pub generated: (fn(World, Be) -> f32)? = none
+    pub stress: (fn(World, Be) -> f32)? = none
+    pub capacity: (fn(World, Be) -> f32)? = none
+    /// `onSpeedChanged`, with the speed before.
+    pub speed_changed: fn(mut World, Be, f32)? = none
+    /// `propagateRotationTo`: from, to, whether by their shafts, whether by their cogs.
+    pub ratio: (fn(World, Be, Be, bool, bool) -> f32)? = none
+    /// `getAxisModifier` for a shaft toward a side.
+    pub side_ratio: (fn(World, Be, i32) -> f32)? = none
+    /// `addPropagationLocations`, after the six beside it.
+    pub reaches: fn(World, Be, mut List<Pos>)? = none
+    /// `isCustomConnection`.
+    pub connects: (fn(World, Be, Be) -> bool)? = none
+    /// Whether it leaves out the diagonal places `canPropagateDiagonally` is about.
+    pub no_diagonals: bool = false
+    /// After `updateFromNetwork`, `clearKineticInformation` and `updateGeneratedRotation`.
+    pub network_changed: fn(mut World, Be)? = none
+    pub cleared: fn(mut World, Be)? = none
+    pub regenerated: fn(mut World, Be)? = none
+    /// `copySequenceContextFrom`: it, its source. And `syncSequenceContext`.
+    pub sequence_from: fn(mut World, Be, Be)? = none
+    pub shows_sequence: bool = false
+    /// The items and the fluids it takes and gives through a side, or -1 for none.
+    pub items: (fn(mut World, Be, i32) -> Inv)? = none
+    pub fluids: (fn(mut World, Be, i32) -> Tanks)? = none
+    /// A value a player set in its scroll or filter behaviour, by the behaviour's kind.
+    pub value_changed: fn(mut World, Be, u32)? = none
+    /// Its scroll or filter behaviour was tapped, `onShortInteract`: the player, their hand.
+    pub tapped: fn(mut World, Be, u64, i32)? = none
+    /// What it drops or keeps when a contraption or a schematic takes it: `writeSafe`.
+    pub safe: fn(World, Be, mut Nbt)? = none
+    /// The block entity as a `ClipboardCloneable`, like a behaviour's.
+    pub copies: (fn(mut World, Be, mut Nbt, i32) -> bool)? = none
+    pub pastes: (fn(mut World, Be, Nbt, u64, i32) -> bool)? = none
+    /// `ServerBulkScrollValueBehaviour.getBulk`: all those a value goes to with control held.
+    pub group: (fn(mut World, Be) -> List<Be>)? = none
+    /// What it does as one block of several that make up one, `IMultiBlockEntityContainer`.
+    pub multi: MultiClass? = none
+    /// What it does with items on belts and depots, `core.transported`.
+    pub transported: TransportedClass? = none
+    pub belt_work: BeltWorkClass? = none
+    pub belt_input: BeltInputClass? = none
+}
+
+/// What a kind of behaviour does; each is given the block entity and its place in its slab. A block
+/// entity's own functions run after its behaviours'.
+pub struct BehaviourClass {
+    /// At the very start of its block entity's tick, before anything's made ready.
+    pub before: fn(mut World, Be, usize)? = none
+    pub ready: fn(mut World, Be, usize)? = none
+    pub tick: fn(mut World, Be, usize)? = none
+    /// After all of them ticked.
+    pub after: fn(mut World, Be, usize)? = none
+    /// Its block's state changed, before the block's own `placed`: the state before.
+    pub settled: fn(mut World, Be, usize, u32)? = none
+    /// Someone placed its block, before the block's own `placed_by`.
+    pub placed_by: fn(mut World, Be, usize, Use)? = none
+    pub removed: fn(mut World, Be, usize)? = none
+    pub destroyed: fn(mut World, Be, usize)? = none
+    pub closed: fn(mut World, Be, usize)? = none
+    pub free: fn(mut World, usize)? = none
+    pub write: fn(World, Be, usize, mut Nbt, bool)? = none
+    pub read: fn(mut World, Be, usize, Nbt, bool)? = none
+    pub safe: bool = false
+    /// `ClipboardCloneable`: puts its settings in, under its own key, and takes them over from what
+    /// a player copied. The last is the side that's clicked.
+    pub copies: (fn(mut World, Be, usize, mut Nbt, i32) -> bool)? = none
+    pub pastes: (fn(mut World, Be, usize, Nbt, u64, i32) -> bool)? = none
+}
+
+/// `TransportedItemStack`: an item on a belt or a depot.
+pub struct Transported {
+    /// Which one it is, as long as it lies there.
+    pub id: u64
+    pub stack: Stack
+    /// `beltPosition` and `sideOffset`, now and a tick ago.
+    pub at: f32 = 0.0
+    pub was_at: f32 = 0.0
+    pub side: f32 = 0.0
+    pub was_side: f32 = 0.0
+    pub angle: i32 = 0
+    /// `insertedAt`, and the side it came from.
+    pub segment: i32 = 0
+    pub from: i32 = 1
+    pub locked: bool = false
+    pub locked_outside: bool = false
+    /// `processedBy`, a `FAN_...` of `core.transported`, and for how long.
+    pub fan: u32 = 0
+    pub fan_time: i32 = 0
+}
+
+/// `TransportedResult`: what becomes of one.
+pub struct Moved {
+    pub outputs: List<Transported>
+    pub held: Transported?
+    /// `doesNothing`.
+    pub nothing: bool
+}
+
+/// `TransportedItemStackHandlerBehaviour`: something items lie on.
+pub struct TransportedClass {
+    /// Those nearer to its middle than so much.
+    pub near: fn(mut World, Be, f32) -> List<Transported>
+    /// Changes the one with that number to what it's now, then does with it what's said.
+    pub apply: fn(mut World, Be, Transported, Moved)
+    /// `getWorldPositionOf`.
+    pub place: fn(World, Be, Transported) -> Vec3
+}
+
+/// `BeltProcessingBehaviour`: something that works on items two blocks below it. Each is given the
+/// item, which it may change, and what it lies on, and gives a `WORK_...` of `core.transported`.
+pub struct BeltWorkClass {
+    pub enters: fn(mut World, Be, mut Transported, Be) -> i32
+    pub held: fn(mut World, Be, mut Transported, Be) -> i32
+}
+
+/// `DirectBeltInputBehaviour`: something belts put items into.
+pub struct BeltInputClass {
+    /// Puts one in from a side, or with the last only says what would be left. `none` puts it in its
+    /// kind's `items`.
+    pub insert: (fn(mut World, Be, Transported, i32, bool) -> Stack)? = none
+    pub from: (fn(World, Be, i32) -> bool)? = none
+    pub occupied: (fn(World, Be, i32) -> bool)? = none
+    pub funnels: (fn(World, Be) -> bool)? = none
+}
+
+/// What a kind of block entity that `core.multi` joins to one does.
+pub struct MultiClass {
+    /// `getMainConnectionAxis` of a state.
+    pub axis: fn(u32) -> i32
+    /// `getMaxLength` along it for a width.
+    pub longest: fn(World, i32) -> i32
+    /// What its length is saved as, and whether `Window` is.
+    pub length_key: str
+    pub window: bool = false
+    /// `removeController`, once it's on its own: whether it keeps what's in it.
+    pub alone: fn(mut World, Be, bool)
+    /// `setController`, once it has another.
+    pub joined: fn(mut World, Be)
+    /// `notifyMultiUpdated`.
+    pub updated: fn(mut World, Be)
+    /// `getTank`, a place in `w.tanks`, and `setTankSize` in blocks.
+    pub tank: (fn(World, Be) -> usize)? = none
+    pub resize: fn(mut World, Be, i32)? = none
+}
+
+/// What each block entity `core.multi` joins to others keeps.
+pub struct Multi {
+    /// `controller`: none where it's its own.
+    pub controller: Pos? = none
+    /// `lastKnownPos`.
+    pub known: Pos? = none
+    /// `updateConnectivity`.
+    pub update: bool = false
+    pub width: i32 = 1
+    pub length: i32 = 1
+    pub window: bool = true
+}
+
+/// `CapManipulationBehaviourBase`: the inventory or the tanks beside a block that it works with.
+pub struct Target {
+    /// `InterfaceProvider`: the side of the block they're at, for its state.
+    pub side: fn(u32) -> i32
+    /// `bypassSidedness`.
+    pub any_side: bool = false
+    /// `withFilter`: level, position, the block entity of the mod's there.
+    pub accepts: (fn(mut World, usize, Pos, Be?) -> bool)? = none
+    pub found: bool = false
+    pub look: bool = true
+    pub lazy: i32 = 5
+}
+
+/// `SmartFluidTankBehaviour`.
+pub struct SmartTank {
+    /// A place in `w.tanks`.
+    pub tanks: usize
+    /// How full each looks to clients.
+    pub levels: List<Lerped>
+    pub cooldown: i32 = 0
+    pub queued: bool = false
+    /// `enforceVariety`: no two of them hold the same.
+    pub variety: bool = false
+    pub fills: bool = true
+    pub drains: bool = true
+    /// `whenFluidUpdates`.
+    pub updated: fn(mut World, Be)? = none
+}
+
+/// `DeferralBehaviour`: what's tried every tick once it's asked for, until it says it's done.
+pub struct Deferred {
+    pub run: fn(mut World, Be) -> bool
+    pub needed: bool = false
+}
+
+/// Something that holds items. `core.inventory` has the functions.
+pub enum Inv {
+    Nothing
+    /// `w.invs.at[i]`.
+    Own(usize)
+    /// A container of the server's, reached through a side, or -1 for none.
+    Block(usize, Pos, i32)
+    /// Several one after the other, `w.joined.at[i]`.
+    Joined(usize)
+    /// One whose slots a table works out, `w.inv_kinds[kind]`, for a block entity and a number.
+    Made(u32, Be, i32)
+}
+
+/// Something that holds fluids. `core.tanks` has the functions.
+pub enum Tanks {
+    Nothing
+    /// `w.tanks.at[i]`.
+    Own(usize)
+    Joined(usize)
+    Made(u32, Be, i32)
+}
+
+/// Which stacks are meant, for `core.inventory`.
+pub enum Pick {
+    Any
+    /// Those with the same item and components.
+    Like(Stack)
+    Item(u32)
+    /// Those a filter item lets through; an empty one lets all through.
+    Filter(Stack)
+    /// What a function says of each: the stack, and the two values given here.
+    Test(fn(mut World, Stack, Be?, i64) -> bool, Be?, i64)
+}
+
+/// The same for fluids.
+pub enum PickFluid {
+    Any
+    Like(Fluid)
+    Id(u32)
+    Filter(Stack)
+    Test(fn(mut World, Fluid, Be?, i64) -> bool, Be?, i64)
+}
+
+/// Slots of items.
+pub struct ItemInv {
+    pub slots: List<Stack>
+    pub limit: i32 = 99
+    /// Whose rules it has, a row of `w.inv_kinds`, 0 for none.
+    pub kind: u32 = 0
+    pub owner: Be? = none
+}
+
+/// The rules of an inventory. Each function's first `usize` or `Inv` says which inventory.
+pub struct InvKind {
+    /// `canPlaceItem`, for `ItemInv` number and slot.
+    pub may_put: (fn(mut World, Inv, usize, Stack) -> bool)? = none
+    pub may_take: (fn(mut World, Inv, usize, Stack) -> bool)? = none
+    pub limit: (fn(mut World, Inv, usize) -> i32)? = none
+    /// `setChanged`.
+    pub changed: fn(mut World, Inv)? = none
+    /// `VersionedInventory`: its number, and one that grows with each change to it.
+    pub version: (fn(mut World, Inv) -> (i32, i32))? = none
+    /// For `Inv.Made`.
+    pub size: (fn(mut World, Inv) -> usize)? = none
+    pub get: (fn(mut World, Inv, usize) -> Stack)? = none
+    pub set: fn(mut World, Inv, usize, Stack)? = none
+}
+
+/// Tanks of fluids.
+pub struct TankInv {
+    pub fluids: List<Fluid>
+    /// What each holds at most, in droplets.
+    pub capacity: i32
+    pub kind: u32 = 0
+    pub owner: Be? = none
+}
+
+pub struct TankKind {
+    pub may_fill: (fn(mut World, Tanks, usize, Fluid) -> bool)? = none
+    pub may_drain: (fn(mut World, Tanks, usize, Fluid) -> bool)? = none
+    pub changed: fn(mut World, Tanks)? = none
+    /// It takes and gives without end, as a creative tank does.
+    pub endless: bool = false
+    pub size: (fn(mut World, Tanks) -> usize)? = none
+    pub get: (fn(mut World, Tanks, usize) -> Fluid)? = none
+    pub set: fn(mut World, Tanks, usize, Fluid)? = none
+    pub capacity: (fn(mut World, Tanks, usize) -> i32)? = none
+}
+
+/// What stacks' components differ in, by number: number 0 is nothing.
+pub struct Patches {
+    pub rows: List<Patch>
+    pub by_bytes: Map<List<u8>, u32>
+}
+
+pub struct Patch {
+    pub tags: LinkedMap<String, Tag>
+    /// The same as nameless binary NBT, keys in order.
+    pub bytes: List<u8>
+}
+
+/// `BlockSoundSet`. A sound without an ID isn't played.
+pub struct SoundSet {
+    pub volume: f32
+    pub pitch: f32
+    pub breaks: String
+    pub steps: String
+    pub places: String
+    pub hits: String
+}
+
+/// Someone who uses and hits things without being a player, such as a deployer.
+pub struct StandIn {
+    pub uuid: Uuid
+    pub level: usize
+    pub at: Vec3
+    pub yaw: f32
+    pub pitch: f32
+    pub main: Stack
+    pub off: Stack
+    pub sneaking: bool = false
+    pub creative: bool = false
+    /// What would have gone into its inventory.
+    pub got: List<Stack>
+}
+
+/// `ServerScrollValueBehaviour`: a number set on the block's side.
+pub struct Scroll {
+    pub value: i32 = 0
+    pub min: i32 = 0
+    pub max: i32 = 1
+    /// How the value's laid out for the client, a `SCROLL_...` of `core.values`.
+    pub style: u32 = 0
+    /// `getClipboardKey`.
+    pub key: str
+}
+
+/// `ServerFilteringBehaviour`: an item set on the block's side.
+pub struct Filter {
+    pub item: Stack = EMPTY
+    pub count: i32 = 99
+    pub up_to: bool = true
+    pub for_recipes: bool = false
+    pub for_fluids: bool = false
+    pub show_count: bool = false
+    /// What may be set, `withPredicate`.
+    pub accepts: (fn(mut World, Be, Stack) -> bool)? = none
+    /// `onlyActiveWhen`.
+    pub active: (fn(World, Be) -> bool)? = none
+    /// `canShortInteract`, for the stack that's in hand.
+    pub takes: (fn(mut World, Be, Stack) -> bool)? = none
+    /// `ServerSidedFilteringBehaviour`: the filter of each side, by its place in `World.filters`.
+    pub sided: bool = false
+    pub sides: List<usize?> = []
+}
+
+/// Functions of one area that others call where importing it would go round in a circle.
+pub struct Links {
+    /// `core.values.passes` and `passes_fluid`: whether what's set on a block lets a stack through.
+    pub passes: (fn(mut World, Be, Stack) -> bool)? = none
+    pub passes_fluid: (fn(mut World, Be, Fluid) -> bool)? = none
+    /// `FluidHelper.hasFluidInventory` of a stack.
+    pub holds_fluid: (fn(mut World, Stack) -> bool)? = none
+    /// `AbstractFunnelBlock.isFunnel` of a state.
+    pub is_funnel: (fn(u32) -> bool)? = none
+    /// `tryExportingToBeltFunnel`: block entity, stack, side or -1, only to see. None without one.
+    pub belt_funnel: (fn(mut World, Be, Stack, i32, bool) -> Stack?)? = none
+    /// `ShaftBlock.pickCorrectShaftType`: level, position, the shaft's state.
+    pub powered_shaft: (fn(mut World, usize, Pos, u32) -> u32)? = none
+    /// `FluidPropagator.getStraightPipeAxis` of a pipe's state, -1 where it isn't straight.
+    pub pipe_axis: (fn(u32) -> i32)? = none
+    /// Values set on a factory gauge: the block entity, player, hand if it was tapped, side, row,
+    /// value, whether control was held, which behaviour. True where it's one.
+    pub value_settings: (fn(mut World, Be, u64, i32?, i32, i32, i32, bool, i32) -> bool)? = none
+}
+
+/// What's called at set moments, in the order it was added.
+pub struct Hooks {
+    /// Before a block or an item does anything with a click on it; anything but `PASS` ends it.
+    pub use_block: List<fn(mut World, Use) -> i32>
+    pub attack_block: List<fn(mut World, Use) -> bool>
+    /// Whether what's in hand is used before the block, `itemComesBeforeBlock`, and whether the
+    /// block is used although they're sneaking, `shouldCancelInteraction`.
+    pub item_first: List<fn(mut World, Use) -> bool>
+    pub block_first: List<fn(mut World, Use) -> bool>
+    /// A block item placed its block: `ExtendoGripItem.postPlace` and the like.
+    pub item_placed: List<fn(mut World, Use)>
+    /// A wrench is about to take a block up.
+    pub wrenched_up: List<fn(mut World, Use)>
+    /// Player, hand.
+    pub use_item: List<fn(mut World, u64, i32) -> i32>
+    /// Player, hand, entity.
+    pub use_entity: List<fn(mut World, u64, i32, u64) -> i32>
+    pub attack_entity: List<fn(mut World, u64, u64) -> bool>
+    /// After the block entities of a level ticked, `END_WORLD_TICK`.
+    pub level_tick: List<fn(mut World, usize)>
+    /// After every level ticked.
+    pub server_tick: List<fn(mut World)>
+    pub started: List<fn(mut World)>
+    pub saved: List<fn(mut World)>
+    /// The data packs were read again.
+    pub reloaded: List<fn(mut World)>
+    /// The recipes were read: adds those made of others to `w.recipes.all`.
+    pub recipes: List<fn(mut World)>
+    pub joined: List<fn(mut World, u64)>
+    pub left: List<fn(mut World, u64)>
+}
+
+pub struct World {
+    pub ctx: LiveCtx
+    pub ticks: i64
+    pub seed: u64
+    /// The last number given to something that needs one of its own till the server stops.
+    pub next_id: u64
+    pub config: Config
+    pub levels: List<Level>
+    pub virtuals: Slab<Virtual>
+    pub bes: SlotMap<BlockEntity>
+    /// Those to save or send once the tick ends.
+    pub stale: List<Be>
+    pub blocks: List<BlockClass>
+    pub items: List<ItemClass>
+    pub kinds: List<KindClass>
+    /// By the entity type's number.
+    pub entities: List<EntityClass>
+    pub menu: MenuCalls
+    pub menu_kinds: List<MenuKind>
+    pub menus: List<OpenMenu>
+    pub open_counts: Slab<OpenCount>
+    pub behaviours: List<BehaviourClass>
+    pub hooks: Hooks
+    pub patches: Patches
+    pub invs: Slab<ItemInv>
+    pub inv_kinds: List<InvKind>
+    pub joined: Slab<List<Inv>>
+    pub tanks: Slab<TankInv>
+    pub tank_kinds: List<TankKind>
+    pub joined_tanks: Slab<List<Tanks>>
+    pub stand_ins: Slab<StandIn>
+    pub scrolls: Slab<Scroll>
+    pub filters: Slab<Filter>
+    pub targets: Slab<Target>
+    /// The inventory and its version each `VersionedInventoryTrackerBehaviour` waits for to change.
+    pub versions: Slab<(i32, i32)>
+    pub smart_tanks: Slab<SmartTank>
+    pub deferred: Slab<Deferred>
+    pub multis: Slab<Multi>
+    pub links: Links
+    /// The flags of the change the mod's blocks are hearing of, `UPDATE_ALL` for the server's own.
+    pub flags: u32
+    /// The entries of each tag asked for so far, `item/create:sandpaper`, till the packs are read again.
+    pub tags: Map<String, Set<u32>>
+    /// Volume, pitch and the sounds of breaking, stepping on, placing and hitting blocks, for each
+    /// row of `gen.block_names.SOUND_SETS`.
+    pub sound_sets: List<SoundSet>
+    /// Each item's burn time and default components, as they're asked for.
+    pub burn_times: Map<u32, i32>
+    pub item_components: Map<u32, Nbt>
+    /// `FilterItemStack.test` for items and fluids: the filter, what's tested.
+    pub filter: (fn(mut World, Stack, Stack) -> bool)?
+    pub filter_fluid: (fn(mut World, Stack, Fluid) -> bool)?
+    /// C2S payloads by their channel: player, what's in it.
+    pub packets: Map<String, fn(mut World, u64, List<u8>)>
+    /// Whether the mod's blocks are being told of changes beside them, and what those told so far
+    /// brought about: `CollectingNeighborUpdater`.
+    pub updating: bool
+    pub added: List<List<u8>>
+    /// What a `registry_entry` handle holds beside the entry's number, for each registry.
+    pub handles: List<u64>
+    pub recipes: Recipes
+    pub belts: Belts
+    pub contraptions: Contraptions
+    pub crafting: Crafting
+    pub decoration: Decoration
+    pub equipment: Equipment
+    pub fluids: Fluids
+    pub kinetics: Kinetics
+    pub goods: Items
+    pub packages: Packages
+    pub processing: Processing
+    pub redstone: Redstone
+    pub schematics: Schematics
+    pub trains: Trains
+}
+
+impl World {
+    pub fn new() -> World {
+        var w = World {
+            ctx: LiveCtx { token: 0 },
+            ticks: 0,
+            next_id: 0,
+            seed: 0x9E3779B97F4A7C15,
+            config: Config {},
+            levels: [],
+            virtuals: Slab.new(),
+            bes: SlotMap<BlockEntity>(),
+            stale: [],
+            blocks: [],
+            items: [],
+            kinds: [],
+            entities: [],
+            menu: MenuCalls {},
+            menu_kinds: [],
+            menus: [],
+            open_counts: Slab.new(),
+            behaviours: [],
+            hooks: Hooks { use_block: [], attack_block: [], item_first: [], block_first: [], item_placed: [], wrenched_up: [], use_item: [], use_entity: [], attack_entity: [], level_tick: [], server_tick: [], started: [], saved: [], reloaded: [], recipes: [], joined: [], left: [] },
+            patches: Patches { rows: [Patch { tags: LinkedMap<String, Tag>(), bytes: [] }], by_bytes: Map<List<u8>, u32>() },
+            invs: Slab.new(),
+            inv_kinds: [],
+            joined: Slab.new(),
+            tanks: Slab.new(),
+            tank_kinds: [],
+            joined_tanks: Slab.new(),
+            stand_ins: Slab.new(),
+            scrolls: Slab.new(),
+            filters: Slab.new(),
+            targets: Slab.new(),
+            versions: Slab.new(),
+            smart_tanks: Slab.new(),
+            deferred: Slab.new(),
+            multis: Slab.new(),
+            links: Links {},
+            flags: 3,
+            tags: Map<String, Set<u32>>(),
+            sound_sets: [],
+            burn_times: Map<u32, i32>(),
+            item_components: Map<u32, Nbt>(),
+            filter: none,
+            filter_fluid: none,
+            packets: Map<String, fn(mut World, u64, List<u8>)>(),
+            updating: false,
+            added: [],
+            handles: [],
+            recipes: Recipes.new(),
+            belts: Belts.new(),
+            contraptions: Contraptions.new(),
+            crafting: Crafting.new(),
+            decoration: Decoration.new(),
+            equipment: Equipment.new(),
+            fluids: Fluids.new(),
+            kinetics: Kinetics.new(),
+            goods: Items.new(),
+            packages: Packages.new(),
+            processing: Processing.new(),
+            redstone: Redstone.new(),
+            schematics: Schematics.new(),
+            trains: Trains.new(),
+        }
+        for _ in 0..BLOCK_COUNT { w.blocks.push(BlockClass {}) }
+        for _ in 0..ITEM_COUNT { w.items.push(ItemClass {}) }
+        for _ in 0..KIND_COUNT { w.kinds.push(KindClass {}) }
+        for _ in 0..ENTITY_COUNT { w.entities.push(EntityClass {}) }
+        for _ in 0..BEHAVIOURS { w.behaviours.push(BehaviourClass {}) }
+        for _ in 0..64 { w.handles.push(0) }
+        for _ in 0..14 { w.menu_kinds.push(MenuKind {}) }
+        for _ in 0..INV_KINDS {
+            w.inv_kinds.push(InvKind {})
+            w.tank_kinds.push(TankKind {})
+        }
+        return w
+    }
+
+    /// For a function that has to take the world as `mut` to go in a table, but changes nothing.
+    pub fn same(mut self) { self.ticks += 0 }
+
+    /// Logs that a call of the server's failed, unless that's for a place or an entity that's gone.
+    pub fn failed(self, what: str, e: AbiError) {
+        if e.code == STATUS_NOT_FOUND { return }
+        let why = match self.ctx.last_error() {
+            ok(text) => text,
+            err(_) => String(),
+        }
+        self.say("{what}: {e} {why}")
+    }
+
+    pub fn say(self, text: String) {
+        match self.ctx.log(LOG_LEVEL_ERROR, text.copy()) {
+            ok => {},
+            err(_) => {},
+        }
+    }
+
+    /// A number below `n`, as `RandomSource.nextInt`.
+    pub fn random(mut self, n: i32) -> i32 { return i32.wrap(i64.wrap(self.bits() >> 1) % i64(n)) }
+
+    /// From 0 up to 1.
+    pub fn random_f64(mut self) -> f64 { return f64.nearest(self.bits() >> 11) / 9007199254740992.0 }
+
+    pub fn random_f32(mut self) -> f32 { return f32.nearest(self.bits() >> 40) / 16777216.0 }
+
+    pub fn random_bool(mut self) -> bool { return self.bits() >> 63 == 1 }
+
+    /// xorshift64*.
+    fn bits(mut self) -> u64 {
+        self.seed ^= self.seed >> 12
+        self.seed ^= self.seed << 25
+        self.seed ^= self.seed >> 27
+        return self.seed.wrapping_mul(0x2545F4914F6CDD1D)
+    }
+}

@@ -1,0 +1,10 @@
+/// What millstones, crushers, presses, mixers, basins, saws and burners keep.
+module data.processing
+
+pub struct Processing {
+    pub any: bool = false
+}
+
+impl Processing {
+    pub fn new() -> Processing { return Processing {} }
+}

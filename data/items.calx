@@ -1,0 +1,10 @@
+/// What funnels, tunnels, chutes, depots, vaults, crates and arms keep.
+module data.items
+
+pub struct Items {
+    pub any: bool = false
+}
+
+impl Items {
+    pub fn new() -> Items { return Items {} }
+}

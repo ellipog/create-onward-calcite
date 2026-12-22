@@ -1,0 +1,10 @@
+/// What links, displays, gauges and other redstone keep.
+module data.redstone
+
+pub struct Redstone {
+    pub any: bool = false
+}
+
+impl Redstone {
+    pub fn new() -> Redstone { return Redstone {} }
+}

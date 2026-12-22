@@ -1,0 +1,274 @@
+/// Entities, by the server's handles for them: finding, moving, hurting and changing them.
+module core.entity
+
+import calcite.{Aabb as HostBox, Entity, LIVE_ENTITIES_ITEMS, LIVE_ENTITIES_LIVING, LIVE_ENTITIES_OTHERS, LIVE_ENTITIES_OWN, LIVE_ENTITIES_PLAYERS, LIVE_MOVER_SELF, LIVE_PLACE_SET, LIVE_PLACE_TELEPORT, LIVE_REMOVE_DISCARD, LIVE_REMOVE_KILL, LIVE_SLOT_ITEM, LiveEntity, Location, REGISTRY_ENTITY_TYPE, RegistryEntry, Uuid as HostUuid, Vec3 as HostVec}
+import core.level.{host, level_of}
+import core.nbt.{Nbt, Uuid}
+import core.pos.{Aabb, Pos, Vec3}
+import core.stack.{pack, unpack}
+import core.types.{EMPTY, Stack}
+import core.world.{VIRTUAL, World}
+import std.bytes.{u64_le}
+
+/// What `entities_in` looks for.
+pub const PLAYERS: u32 = LIVE_ENTITIES_PLAYERS
+pub const ITEMS: u32 = LIVE_ENTITIES_ITEMS
+pub const LIVING: u32 = LIVE_ENTITIES_LIVING
+pub const OWN: u32 = LIVE_ENTITIES_OWN
+pub const OTHERS: u32 = LIVE_ENTITIES_OTHERS
+pub const EVERY: u32 = 31
+
+/// The bits of `LiveEntity.flags`.
+pub const ON_GROUND: u32 = 1
+pub const SNEAKING: u32 = 2
+pub const SPRINTING: u32 = 4
+pub const ON_FIRE: u32 = 8
+pub const IS_LIVING: u32 = 64
+pub const IS_PLAYER: u32 = 128
+pub const GONE: u32 = 256
+pub const IS_ITEM: u32 = 512
+pub const IN_WATER: u32 = 1024
+pub const BABY: u32 = 2048
+pub const HAS_RIDERS: u32 = 8192
+pub const COLLIDES: u32 = 16384
+pub const PUSHABLE: u32 = 32768
+pub const SPECTATOR: u32 = 65536
+pub const FIREPROOF: u32 = 131072
+pub const IGNORES_PISTONS: u32 = 262144
+
+/// A registry entry's handle by its number.
+pub fn entry(w: World, registry: u32, number: u32) -> RegistryEntry { return RegistryEntry { raw: w.handles[usize(registry)] | u64(number) } }
+
+pub fn host_vec(v: Vec3) -> HostVec { return HostVec { x: v.x, y: v.y, z: v.z } }
+
+pub fn host_box(b: Aabb) -> HostBox { return HostBox { min_x: b.min.x, min_y: b.min.y, min_z: b.min.z, max_x: b.max.x, max_y: b.max.y, max_z: b.max.z } }
+
+/// The entity as it is now, or none once it's gone.
+pub fn entity(w: World, e: u64) -> LiveEntity? {
+    if e == 0 { return none }
+    return match w.ctx.live_entity(Entity { raw: e }) {
+        ok(now) => if now.flags & GONE == 0 { some(now) } else { none },
+        err(_) => none,
+    }
+}
+
+/// Its type's number, `gen.entity_types`.
+pub fn kind(e: LiveEntity) -> u32 { return u32.wrap(e.kind) }
+
+pub fn feet(e: LiveEntity) -> Vec3 { return Vec3 { x: e.x, y: e.y, z: e.z } }
+
+pub fn eyes(e: LiveEntity) -> Vec3 { return Vec3 { x: e.x, y: e.y + f64(e.eye_height), z: e.z } }
+
+pub fn motion(e: LiveEntity) -> Vec3 { return Vec3 { x: e.vx, y: e.vy, z: e.vz } }
+
+pub fn bounds(e: LiveEntity) -> Aabb { return Aabb.new(e.min_x, e.min_y, e.min_z, e.max_x, e.max_y, e.max_z) }
+
+pub fn uuid(e: LiveEntity) -> Uuid { return Uuid { most: e.uuid_most, least: e.uuid_least } }
+
+pub fn is(e: LiveEntity, bit: u32) -> bool { return e.flags & bit != 0 }
+
+/// `blockPosition`.
+pub fn block_pos(e: LiveEntity) -> Pos { return feet(e).block() }
+
+/// The entities of the kinds asked for whose boxes touch a box: `getEntities`.
+pub fn entities_in(w: World, l: usize, box: Aabb, what: u32 = EVERY) -> List<LiveEntity> {
+    if l >= VIRTUAL { return [] }
+    return match w.ctx.live_entities(host(w, l), host_box(box), what) {
+        ok(list) => list,
+        err(e) => {
+            w.failed("live_entities", e)
+            []
+        },
+    }
+}
+
+/// The entity with a UUID, 0 where there's none.
+pub fn by_uuid(w: World, u: Uuid) -> u64 {
+    if u.is_nil() { return 0 }
+    return match w.ctx.live_entity_named(HostUuid { most: u.most, least: u.least }) {
+        ok(e) => e.raw,
+        err(_) => 0u64,
+    }
+}
+
+/// The number of the level it's in.
+pub fn level_in(w: mut World, e: LiveEntity) -> usize { return level_of(mut w, e.world) }
+
+/// Adds an entity of a type and gives its handle, or 0. `data` is what `/summon` would take, `nbt.bytes()`.
+pub fn spawn(w: World, l: usize, type_number: u32, at: Vec3, yaw: f32 = 0.0, pitch: f32 = 0.0, data: List<u8> = []) -> u64 {
+    if l >= VIRTUAL { return 0 }
+
+    return match w.ctx.live_entity_spawn(host(w, l), entry(w, REGISTRY_ENTITY_TYPE, type_number), Location { x: at.x, y: at.y, z: at.z, yaw: yaw, pitch: pitch }, data) {
+        ok(e) => e.raw,
+        err(e) => {
+            w.failed("live_entity_spawn", e)
+            0u64
+        },
+    }
+}
+
+/// `discard`, or `kill`.
+pub fn remove(w: World, e: u64, kill: bool = false) {
+    if let err(x) = w.ctx.live_entity_remove(Entity { raw: e }, if kill { LIVE_REMOVE_KILL } else { LIVE_REMOVE_DISCARD }) { w.failed("live_entity_remove", x) }
+}
+
+/// `setPos` and its rotation. `teleport` shows clients at once.
+pub fn place(w: World, e: u64, at: Vec3, yaw: f32, pitch: f32, teleport: bool = false) {
+    let to = Location { x: at.x, y: at.y, z: at.z, yaw: yaw, pitch: pitch }
+    if let err(x) = w.ctx.live_entity_place(Entity { raw: e }, to, if teleport { LIVE_PLACE_TELEPORT } else { LIVE_PLACE_SET }) { w.failed("live_entity_place", x) }
+}
+
+/// `setPos` alone.
+pub fn put_at(w: World, e: u64, at: Vec3) {
+    let now = entity(w, e) else return
+    place(w, e, at, now.yaw, now.pitch)
+}
+
+/// `Entity.move`: gives how far it went.
+pub fn move_by(w: World, e: u64, by: Vec3, mover: u32 = LIVE_MOVER_SELF) -> Vec3 {
+    return match w.ctx.live_entity_move(Entity { raw: e }, mover, host_vec(by)) {
+        ok(v) => Vec3 { x: v.x, y: v.y, z: v.z },
+        err(_) => Vec3.zero(),
+    }
+}
+
+/// `setDeltaMovement`. `sync` is `hurtMarked`.
+pub fn set_motion(w: World, e: u64, v: Vec3, sync: bool = false) {
+    if let err(x) = w.ctx.live_entity_motion(Entity { raw: e }, host_vec(v), sync) { w.failed("live_entity_motion", x) }
+}
+
+/// Sets one number of it, a `LIVE_FIELD_...`.
+pub fn set_field(w: World, e: u64, field: u32, value: f64) {
+    if let err(x) = w.ctx.live_entity_set(Entity { raw: e }, field, value) { w.failed("live_entity_set", x) }
+}
+
+/// Hurts it with a damage type, `create:crush`. `source` is who's behind it, `direct` what hit it.
+pub fn hurt(w: World, e: u64, damage: String, amount: f32, source: u64 = 0, direct: u64 = 0) -> bool {
+    return match w.ctx.live_entity_hurt(Entity { raw: e }, damage.copy(), amount, Entity { raw: source }, Entity { raw: direct }) {
+        ok(done) => done,
+        err(_) => false,
+    }
+}
+
+/// Everything it saves: `saveWithoutId`.
+pub fn read(w: World, e: u64) -> Nbt {
+    return match w.ctx.live_entity_read(Entity { raw: e }) {
+        ok(bytes) => Nbt.read(bytes),
+        err(_) => Nbt.new(),
+    }
+}
+
+/// Merges into what it saves.
+pub fn write(w: World, e: u64, n: Nbt) {
+    if let err(x) = w.ctx.live_entity_write(Entity { raw: e }, n.bytes()) { w.failed("live_entity_write", x) }
+}
+
+/// What the mod keeps with it, saved with the entity.
+pub fn kept(w: World, e: u64) -> Nbt {
+    return match w.ctx.live_entity_kept(Entity { raw: e }) {
+        ok(bytes) => Nbt.read(bytes),
+        err(_) => Nbt.new(),
+    }
+}
+
+pub fn keep(w: World, e: u64, n: Nbt) {
+    if let err(x) = w.ctx.live_entity_keep(Entity { raw: e }, n.bytes()) { w.failed("live_entity_keep", x) }
+}
+
+/// Seats it on another; `stopRiding` with 0.
+pub fn ride(w: World, e: u64, vehicle: u64, force: bool = false) -> bool {
+    return match w.ctx.live_entity_ride(Entity { raw: e }, Entity { raw: vehicle }, force) {
+        ok(done) => done,
+        err(_) => false,
+    }
+}
+
+/// `getPassengers`.
+pub fn riders(w: World, e: u64) -> List<u64> {
+    return match w.ctx.live_entity_riders(Entity { raw: e }) {
+        ok(bytes) => handles(bytes),
+        err(_) => [],
+    }
+}
+
+/// Handles one after the other, as the server gives them.
+pub fn handles(bytes: List<u8>) -> List<u64> {
+    var out = List<u64>()
+    for i in 0..bytes.len() / 8 { out.push(u64_le(bytes, i * 8)) }
+    return out
+}
+
+/// What it holds or wears, a `LIVE_SLOT_...`, or an item entity's stack.
+pub fn slot(w: mut World, e: u64, which: u32) -> Stack {
+    return match w.ctx.live_entity_stack(Entity { raw: e }, which) {
+        ok(bytes) => unpack(mut w, bytes),
+        err(_) => EMPTY,
+    }
+}
+
+pub fn set_slot(w: World, e: u64, which: u32, s: Stack) {
+    if let err(x) = w.ctx.live_entity_stack_set(Entity { raw: e }, which, pack(w, s)) { w.failed("live_entity_stack_set", x) }
+}
+
+/// An item entity's stack: `ItemEntity.getItem`.
+pub fn item_of(w: mut World, e: u64) -> Stack { return slot(mut w, e, LIVE_SLOT_ITEM) }
+
+/// `setItem`, which takes the entity away once there's nothing left.
+pub fn set_item(w: World, e: u64, s: Stack) { if s.is_empty() { remove(w, e) } else { set_slot(w, e, LIVE_SLOT_ITEM, s) } }
+
+/// Drops a stack as an item entity, and gives its handle, or 0.
+pub fn spawn_item(w: World, l: usize, at: Vec3, s: Stack, going: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }, delay: i32 = 10) -> u64 {
+    if s.is_empty() or l >= VIRTUAL { return 0 }
+    return match w.ctx.live_item_spawn(host(w, l), host_vec(at), host_vec(going), pack(w, s), delay) {
+        ok(e) => e.raw,
+        err(e) => {
+            w.failed("live_item_spawn", e)
+            0u64
+        },
+    }
+}
+
+/// `Block.popResource`: near the block's middle.
+pub fn pop(w: mut World, l: usize, p: Pos, s: Stack) {
+    if s.is_empty() { return }
+    let at = Vec3 { x: f64(p.x) + 0.5 + w.random_f64() * 0.5 - 0.25, y: f64(p.y) + 0.375 + w.random_f64() * 0.5 - 0.25, z: f64(p.z) + 0.5 + w.random_f64() * 0.5 - 0.25 }
+    let going = Vec3 { x: w.random_f64() * 0.2 - 0.1, y: 0.2, z: w.random_f64() * 0.2 - 0.1 }
+    _ = spawn_item(w, l, at, s, going)
+}
+
+/// `Containers.dropItemStack`: scattered in the block, a few at a time.
+pub fn scatter(w: mut World, l: usize, p: Pos, s: Stack) {
+    var left = s
+    let at = Vec3 { x: f64(p.x) + w.random_f64() * 0.75 + 0.125, y: f64(p.y) + w.random_f64() * 0.75, z: f64(p.z) + w.random_f64() * 0.75 + 0.125 }
+    while not left.is_empty() {
+        let n = (w.random(21) + 10).min(left.count)
+        let going = Vec3 { x: spread_about(mut w, 0.0), y: spread_about(mut w, 0.2), z: spread_about(mut w, 0.0) }
+        _ = spawn_item(w, l, at, left.of_count(n), going)
+        left = left.less(n)
+    }
+}
+
+// `RandomSource.triangle(mean, 0.11485000171139836)`.
+fn spread_about(w: mut World, mean: f64) -> f64 { return mean + 0.11485000171139836 * (w.random_f64() - w.random_f64()) }
+
+/// `Containers.dropContents`.
+pub fn scatter_all(w: mut World, l: usize, p: Pos, all: List<Stack>) {
+    for s in all { scatter(mut w, l, p, s) }
+}
+
+/// The players who see an entity.
+pub fn watchers(w: World, e: u64) -> List<u64> {
+    return match w.ctx.live_watchers(Entity { raw: e }) {
+        ok(bytes) => handles(bytes),
+        err(_) => [],
+    }
+}
+
+/// How far a box can move against blocks and solid entities: `Entity.collideBoundingBox`.
+pub fn collide(w: World, l: usize, box: Aabb, by: Vec3, who: u64 = 0) -> Vec3 {
+    if l >= VIRTUAL { return by }
+    return match w.ctx.live_collide(host(w, l), host_box(box), host_vec(by), Entity { raw: who }) {
+        ok(v) => Vec3 { x: v.x, y: v.y, z: v.z },
+        err(_) => by,
+    }
+}

@@ -1,0 +1,268 @@
+/// Item stacks: their components, their forms in NBT and between the plugin and the server, and what
+/// an item is. A component is NBT by its full ID, as data packs write it.
+module core.stack
+
+import core.nbt.{Nbt, text_tag}
+import core.types.{EMPTY, Stack}
+import core.world.{Patch, World}
+import gen.item_names
+import gen.tables.{BLOCK_ITEM, ITEM_BLOCK, ITEM_REMAINDER, ITEM_STACK}
+import std.bytes.{put_i32_le, put_u32_le, u32_le}
+import std.nbt.{Tag, encode_any}
+
+const ITEMS: usize = 2379
+
+/// The number of the patch with `tags`, 0 for none. Two patches with the same components have the
+/// same number, whatever order they're in.
+pub fn patch_of(w: mut World, tags: LinkedMap<String, Tag>) -> u32 {
+    if tags.is_empty() { return 0 }
+    var keys = List<String>()
+    for (k, _) in tags { keys.push(k.copy()) }
+    keys.sort()
+    var sorted = LinkedMap<String, Tag>()
+    for k in keys { sorted.insert(k.copy(), tags[k].copy()) }
+    var bytes = List<u8>()
+    encode_any(Tag.Compound(sorted.copy()), mut bytes)
+    if let n = w.patches.by_bytes.get(bytes) { return n }
+    let n = u32.wrap(w.patches.rows.len())
+    w.patches.by_bytes.insert(bytes.copy(), n)
+    w.patches.rows.push(Patch { tags: sorted, bytes: bytes })
+    return n
+}
+
+/// The component `id` the stack has of its own, not its item's default. A removed one gives none.
+pub fn component(w: World, s: Stack, id: str) -> Tag? {
+    if s.patch == 0 { return none }
+    if let t = w.patches.rows[usize(s.patch)].tags.find(id) { return some(t.copy()) }
+    return none
+}
+
+pub fn has_component(w: World, s: Stack, id: str) -> bool { return s.patch != 0 and w.patches.rows[usize(s.patch)].tags.contains(id) }
+
+/// The component as a compound, an empty one where it has none.
+pub fn component_nbt(w: World, s: Stack, id: str) -> Nbt {
+    let t = component(w, s, id) else return Nbt.new()
+    return Nbt.of(t)
+}
+
+pub fn component_int(w: World, s: Stack, id: str) -> i32? {
+    let t = component(w, s, id) else return none
+    let n = t.as_int() else return none
+    return some(i32.wrap(n))
+}
+
+pub fn component_text(w: World, s: Stack, id: str) -> String? {
+    let t = component(w, s, id) else return none
+    return t.as_str()
+}
+
+/// The stack with the component `id` set.
+pub fn with_component(w: mut World, s: Stack, id: str, value: own Tag) -> Stack {
+    if s.is_empty() { return s }
+    var tags = w.patches.rows[usize(s.patch)].tags.copy()
+    tags.insert(String(id), value)
+    return Stack { item: s.item, count: s.count, patch: patch_of(mut w, tags) }
+}
+
+/// The stack with its item's own value of `id`.
+pub fn without_component(w: mut World, s: Stack, id: str) -> Stack {
+    if not has_component(w, s, id) { return s }
+    var tags = w.patches.rows[usize(s.patch)].tags.copy()
+    _ = tags.remove(id)
+    return Stack { item: s.item, count: s.count, patch: patch_of(mut w, tags) }
+}
+
+/// The same item and components in another item: `transmuteCopy`.
+pub fn as_item(s: Stack, item: u32, count: i32) -> Stack { return if s.is_empty() { EMPTY } else { Stack { item: item, count: count, patch: s.patch } } }
+
+/// An item's default components, by their IDs.
+pub fn defaults(w: mut World, item: u32) -> Nbt {
+    if let n = w.item_components.find(item) { return n.copy() }
+    let found = match w.ctx.live_item(item) {
+        ok(bytes) => Nbt.read(bytes),
+        err(_) => Nbt.new(),
+    }
+    w.item_components.insert(item, found.copy())
+    return found
+}
+
+/// The component, the stack's own or its item's.
+pub fn full_component(w: mut World, s: Stack, id: str) -> Tag? {
+    if s.is_empty() { return none }
+    if let t = component(w, s, id) { return some(t) }
+    if s.patch != 0 and w.patches.rows[usize(s.patch)].tags.contains("!{id}") { return none }
+    return defaults(mut w, s.item).get(id)
+}
+
+/// `getMaxStackSize`.
+pub fn max_count(w: World, s: Stack) -> i32 {
+    if s.is_empty() { return 64 }
+    return component_int(w, s, "minecraft:max_stack_size") ?? i32(ITEM_STACK[usize(s.item)])
+}
+
+pub fn damage(w: World, s: Stack) -> i32 { return component_int(w, s, "minecraft:damage") ?? 0 }
+
+pub fn max_damage(w: mut World, s: Stack) -> i32 {
+    let t = full_component(mut w, s, "minecraft:max_damage") else return 0
+    return i32.wrap(t.as_int() ?? 0)
+}
+
+/// The stack with `by` more damage, or `EMPTY` where that breaks one.
+pub fn damaged(w: mut World, s: Stack, by: i32) -> Stack {
+    let most = max_damage(mut w, s)
+    if most <= 0 or by == 0 { return s }
+    let now = damage(w, s) + by
+    if now >= most { return s.less(1) }
+    return with_component(mut w, s, "minecraft:damage", Tag.Int(now.max(0)))
+}
+
+/// The level of an enchantment on the stack.
+pub fn enchantment(w: World, s: Stack, id: str) -> i32 { return component_nbt(w, s, "minecraft:enchantments").i32(id) }
+
+pub fn item_name(item: u32) -> String { return String(item_names.ITEMS[usize(item)]) }
+
+/// The item with an ID, or none.
+pub fn item_named(id: String) -> u32? {
+    // The names are in no order, and they're only looked up as something is loaded.
+    for i in 0..ITEMS {
+        if id == item_names.ITEMS[i] { return some(u32.wrap(i)) }
+    }
+    return none
+}
+
+/// The block an item places, 0 for none.
+pub fn block_of_item(item: u32) -> u32 { return if usize(item) < ITEMS { u32(ITEM_BLOCK[usize(item)]) } else { 0 } }
+
+/// The item a block is picked as.
+pub fn item_of_block(block: u32) -> u32 { return u32(BLOCK_ITEM[usize(block)]) }
+
+/// What's left in the crafting grid.
+pub fn remainder(s: Stack) -> Stack { return if s.is_empty() { EMPTY } else { Stack.new(u32(ITEM_REMAINDER[usize(s.item)])) } }
+
+/// `Item.getDescriptionId`: `item.create.wrench`.
+pub fn description_id(item: u32) -> String {
+    let kind = if block_of_item(item) != 0 { "block" } else { "item" }
+    return "{kind}.{item_name(item).replace(":", ".").replace("/", ".")}"
+}
+
+/// `ItemStack.CODEC`.
+pub fn save(w: World, s: Stack) -> Nbt {
+    var n = Nbt.new()
+    if s.is_empty() { return n }
+    n.put("id", text_tag(item_names.ITEMS[usize(s.item)]))
+    n.put_i32("count", s.count)
+    if s.patch != 0 { n.put("components", Tag.Compound(w.patches.rows[usize(s.patch)].tags.copy())) }
+    return n
+}
+
+/// `ItemStack.OPTIONAL_CODEC`: an empty compound for nothing.
+pub fn load(w: mut World, n: Nbt) -> Stack {
+    let id = n.find_text("id") else return EMPTY
+    let item = item_named(full_id(id)) else return EMPTY
+    if item == 0 { return EMPTY }
+    let patch = if n.has("components") { patch_of(mut w, n.compound("components").tags) } else { 0 }
+    return Stack { item: item, count: n.i32("count", 1), patch: patch }
+}
+
+pub fn save_tag(w: World, s: Stack) -> Tag { return save(w, s).tag() }
+
+pub fn load_tag(w: mut World, t: Tag) -> Stack { return load(mut w, Nbt.of(t.copy())) }
+
+pub fn save_all(w: World, stacks: List<Stack>) -> Tag { return Tag.List(stacks.map(|s| save_tag(w, s))) }
+
+pub fn load_all(w: mut World, t: Tag?) -> List<Stack> {
+    var out = List<Stack>()
+    let list = t else return out
+    if let List(items) = list {
+        for i in items { out.push(load_tag(mut w, i)) }
+    }
+    return out
+}
+
+/// An ID with its namespace, `minecraft` where it has none.
+pub fn full_id(id: String) -> String { return if id.contains(":") { id.copy() } else { "minecraft:{id}" } }
+
+/// A stack as the server's live functions take one.
+pub fn pack(w: World, s: Stack) -> List<u8> {
+    var out = List<u8>()
+    if s.is_empty() { return out }
+    put_u32_le(mut out, s.item)
+    put_i32_le(mut out, s.count)
+    if s.patch != 0 { out.extend(w.patches.rows[usize(s.patch)].bytes) }
+    return out
+}
+
+/// A stack as the server's live functions give one.
+pub fn unpack(w: mut World, bytes: List<u8>) -> Stack {
+    var at = 0usize
+    return unpack_at(mut w, bytes, mut at, bytes.len())
+}
+
+/// The stack in the `size` bytes from `at`, which goes past them.
+fn unpack_at(w: mut World, bytes: List<u8>, at: mut usize, size: usize) -> Stack {
+    let from = at
+    at += size
+    if size < 8 { return EMPTY }
+    let patch = if size > 8 {
+        var place = from + 8
+        patch_of(mut w, Nbt.read_at(bytes, mut place).tags)
+    } else { 0 }
+    return Stack { item: u32_le(bytes, from), count: i32.wrap(u32_le(bytes, from + 4)), patch: patch }
+}
+
+/// Stacks each with their length before them.
+pub fn unpack_all(w: mut World, bytes: List<u8>, start: usize = 0) -> List<Stack> {
+    var out = List<Stack>()
+    var at = start
+    while at + 4 <= bytes.len() {
+        let size = usize(u32_le(bytes, at))
+        at += 4
+        out.push(unpack_at(mut w, bytes, mut at, size))
+    }
+    return out
+}
+
+pub fn pack_all(w: World, stacks: List<Stack>) -> List<u8> {
+    var out = List<u8>()
+    for s in stacks {
+        let one = pack(w, s)
+        put_u32_le(mut out, u32.wrap(one.len()))
+        out.extend(one)
+    }
+    return out
+}
+
+/// Whether the item is in a tag, `create:sandpaper`.
+pub fn in_tag(w: mut World, item: u32, tag: str) -> bool { return tagged(mut w, "minecraft:item", tag, item) }
+
+pub fn block_in_tag(w: mut World, block: u32, tag: str) -> bool { return tagged(mut w, "minecraft:block", tag, block) }
+
+pub fn fluid_in_tag(w: mut World, fluid: u32, tag: str) -> bool { return tagged(mut w, "minecraft:fluid", tag, fluid) }
+
+/// Whether the entry `id` of a registry is in a tag.
+pub fn tagged(w: mut World, registry: str, tag: str, id: u32) -> bool {
+    let key = "{registry} {tag}"
+    if let have = w.tags.find(key) { return have.contains(id) }
+    let ids = tag_entries(w, registry, tag)
+    var found = Set<u32>()
+    for i in ids { found.insert(i) }
+    let there = found.contains(id)
+    w.tags.insert(key, found)
+    return there
+}
+
+/// What a tag holds, in its order.
+pub fn tag_entries(w: World, registry: str, tag: String) -> List<u32> {
+    var out = List<u32>()
+    match w.ctx.live_tag(String(registry), tag.copy()) {
+        ok(bytes) => {
+            var at = 0usize
+            while at + 4 <= bytes.len() {
+                out.push(u32_le(bytes, at))
+                at += 4
+            }
+        },
+        err(_) => {},
+    }
+    return out
+}

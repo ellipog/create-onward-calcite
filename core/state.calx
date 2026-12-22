@@ -1,0 +1,274 @@
+/// Block states by number: what their block is, the values of their properties, and what the
+/// client has on record of each. A property's value is an `i32` code: 0 or 1 for a bool, a number,
+/// a direction's or an axis's, or a constant of `gen.props`.
+module core.state
+
+import core.pos.{Aabb, Vec3}
+import gen.block_names
+import gen.props
+import std.nbt.{Tag}
+import gen.tables.{BLOCK_DEFAULT, BLOCK_FIRST, BLOCK_FLAGS, BLOCK_ITEM, BLOCK_KIND, BLOCK_NUMBERS, FACTS, PROP_ROWS, PROP_START, SHAPE_BOXES, SHAPE_START, STATE_BLOCK, STATE_FACT, VALUE_CODES}
+
+pub const BLOCKS: u32 = 1954
+pub const STATES: u32 = 69659
+pub const AIR: u32 = 0
+
+const FACT_SIZE: usize = 20
+
+pub const CONDUCTOR: u32 = 1
+pub const SUFFOCATING: u32 = 2
+pub const SIGNAL_SOURCE: u32 = 4
+pub const ANALOG_OUTPUT: u32 = 8
+pub const SOLID: u32 = 16
+pub const SOLID_RENDER: u32 = 32
+pub const CAN_OCCLUDE: u32 = 64
+pub const SHAPE_OCCLUDES: u32 = 128
+pub const SKYLIGHT_THROUGH: u32 = 256
+pub const IS_AIR: u32 = 512
+pub const REPLACEABLE: u32 = 1024
+pub const RANDOM_TICKS: u32 = 2048
+pub const BURNS: u32 = 4096
+pub const FULL_COLLISION: u32 = 8192
+
+pub const PUSH_PULL: i32 = 0
+pub const PUSH_ONLY: i32 = 1
+pub const POPPED: i32 = 2
+pub const IMMOVEABLE: i32 = 3
+pub const IGNORE_ENTITY: i32 = 4
+
+/// The block of the state.
+pub fn block_of(state: u32) -> u32 { return if state < STATES { u32(STATE_BLOCK[usize(state)]) } else { 0 } }
+
+pub fn is(state: u32, block: u32) -> bool { return block_of(state) == block }
+
+pub fn default_state(block: u32) -> u32 { return BLOCK_FIRST[usize(block)] + u32(BLOCK_DEFAULT[usize(block)]) }
+
+pub fn first_state(block: u32) -> u32 { return BLOCK_FIRST[usize(block)] }
+
+pub fn state_count(block: u32) -> u32 { return BLOCK_FIRST[usize(block) + 1] - BLOCK_FIRST[usize(block)] }
+
+/// Where `prop` is among the rows of `block`'s properties: the row's place, or none.
+fn row_of(block: u32, prop: u32) -> usize? {
+    for i in usize(PROP_START[usize(block)])..usize(PROP_START[usize(block) + 1]) {
+        if u32(PROP_ROWS[i * 4]) == prop { return some(i * 4) }
+    }
+    return none
+}
+
+pub fn has(state: u32, prop: u32) -> bool { return row_of(block_of(state), prop) != none }
+
+pub fn block_has(block: u32, prop: u32) -> bool { return row_of(block, prop) != none }
+
+/// The value of `prop`, or -1 where the block doesn't have it.
+pub fn get(state: u32, prop: u32) -> i32 {
+    let block = block_of(state)
+    let r = row_of(block, prop) else return -1
+    let place = (state - BLOCK_FIRST[usize(block)]) / u32(PROP_ROWS[r + 3]) % u32(PROP_ROWS[r + 2])
+    return i32(i16.wrap(VALUE_CODES[usize(PROP_ROWS[r + 1]) + usize(place)]))
+}
+
+/// Whether the bool `prop` is there and true.
+pub fn on(state: u32, prop: u32) -> bool { return get(state, prop) == 1 }
+
+/// The state with `prop` at `value`, or the state itself where its block has no such property or
+/// value.
+pub fn with(state: u32, prop: u32, value: i32) -> u32 {
+    let block = block_of(state)
+    let r = row_of(block, prop) else return state
+    let (at, count, stride) = (usize(PROP_ROWS[r + 1]), u32(PROP_ROWS[r + 2]), u32(PROP_ROWS[r + 3]))
+    for i in 0..count {
+        if i32(i16.wrap(VALUE_CODES[at + usize(i)])) == value {
+            let now = (state - BLOCK_FIRST[usize(block)]) / stride % count
+            return state - now * stride + i * stride
+        }
+    }
+    return state
+}
+
+pub fn with_flag(state: u32, prop: u32, value: bool) -> u32 { return with(state, prop, if value { 1 } else { 0 }) }
+
+/// `BlockState.cycle`.
+pub fn cycled(state: u32, prop: u32) -> u32 {
+    let block = block_of(state)
+    let r = row_of(block, prop) else return state
+    let (count, stride) = (u32(PROP_ROWS[r + 2]), u32(PROP_ROWS[r + 3]))
+    let now = (state - BLOCK_FIRST[usize(block)]) / stride % count
+    return state - now * stride + (now + 1) % count * stride
+}
+
+/// The values `prop` has on `block`, in order.
+pub fn values(block: u32, prop: u32) -> List<i32> {
+    var out = List<i32>()
+    let r = row_of(block, prop) else return out
+    for i in 0..usize(PROP_ROWS[r + 2]) { out.push(i32(i16.wrap(VALUE_CODES[usize(PROP_ROWS[r + 1]) + i]))) }
+    return out
+}
+
+/// `state`'s values of the properties `block` has too, on `block`'s default state:
+/// `BlockHelper.copyProperties`.
+pub fn copied(state: u32, block: u32) -> u32 {
+    var out = default_state(block)
+    let from = block_of(state)
+    for i in usize(PROP_START[usize(from)])..usize(PROP_START[usize(from) + 1]) {
+        let p = u32(PROP_ROWS[i * 4])
+        out = with(out, p, get(state, p))
+    }
+    return out
+}
+
+pub fn block_name(block: u32) -> String { return String(block_names.BLOCKS[usize(block)]) }
+
+/// The state's properties and their values, by name.
+pub fn named_values(state: u32) -> List<(String, String)> {
+    let block = block_of(state)
+    var out = List<(String, String)>()
+    for i in usize(PROP_START[usize(block)])..usize(PROP_START[usize(block) + 1]) {
+        let place = (state - BLOCK_FIRST[usize(block)]) / u32(PROP_ROWS[i * 4 + 3]) % u32(PROP_ROWS[i * 4 + 2])
+        out.push((String(props.NAMES[usize(PROP_ROWS[i * 4])]), String(block_names.VALUES[usize(PROP_ROWS[i * 4 + 1]) + usize(place)])))
+    }
+    return out
+}
+
+/// The state of `block` with the values named in `given`, its defaults for the rest.
+pub fn state_named(block: u32, given: List<(String, String)>) -> u32 {
+    var out = default_state(block)
+    for (name, value) in given {
+        for i in usize(PROP_START[usize(block)])..usize(PROP_START[usize(block) + 1]) {
+            if name != props.NAMES[usize(PROP_ROWS[i * 4])] { continue }
+            for v in 0..usize(PROP_ROWS[i * 4 + 2]) {
+                if value == block_names.VALUES[usize(PROP_ROWS[i * 4 + 1]) + v] {
+                    out = with(out, u32(PROP_ROWS[i * 4]), i32(i16.wrap(VALUE_CODES[usize(PROP_ROWS[i * 4 + 1]) + v])))
+                }
+            }
+        }
+    }
+    return out
+}
+
+fn fact(state: u32) -> usize { return usize(STATE_FACT[usize(if state < STATES { state } else { 0 })]) * FACT_SIZE }
+
+fn fact_u16(state: u32, at: usize) -> u32 {
+    let i = fact(state) + at
+    return u32(FACTS[i]) | (u32(FACTS[i + 1]) << 8)
+}
+
+pub fn light(state: u32) -> i32 { return i32(FACTS[fact(state)]) }
+
+pub fn dampening(state: u32) -> i32 { return i32(FACTS[fact(state) + 1]) }
+
+/// `getPistonPushReaction`.
+pub fn push_reaction(state: u32) -> i32 { return i32(FACTS[fact(state) + 2]) }
+
+pub fn map_color(state: u32) -> i32 { return i32(FACTS[fact(state) + 3]) }
+
+/// `isFaceSturdy` with `SupportType.FULL`, away from any neighbour.
+pub fn sturdy(state: u32, d: i32) -> bool { return u32(FACTS[fact(state) + 4]) & (1u32 << u32.wrap(d)) != 0 }
+
+/// The fluid in the block, by its number in the fluid registry.
+pub fn fluid(state: u32) -> u32 { return u32(FACTS[fact(state) + 6]) }
+
+pub fn flag(state: u32, bit: u32) -> bool { return fact_u16(state, 8) & bit != 0 }
+
+pub fn is_air(state: u32) -> bool { return flag(state, IS_AIR) }
+
+pub fn is_solid(state: u32) -> bool { return flag(state, SOLID) }
+
+pub fn conductor(state: u32) -> bool { return flag(state, CONDUCTOR) }
+
+pub fn replaceable(state: u32) -> bool { return flag(state, REPLACEABLE) }
+
+fn shape(index: u32) -> List<Aabb> {
+    var out = List<Aabb>()
+    // A shape only a world gives counts as whole.
+    if index == 65535 { return [Aabb { min: Vec3.zero(), max: Vec3 { x: 1.0, y: 1.0, z: 1.0 } }] }
+    var i = usize(SHAPE_START[usize(index)])
+    let end = usize(SHAPE_START[usize(index) + 1])
+    while i < end {
+        out.push(Aabb {
+            min: Vec3 { x: corner(i), y: corner(i + 1), z: corner(i + 2) },
+            max: Vec3 { x: corner(i + 3), y: corner(i + 4), z: corner(i + 5) },
+        })
+        i += 6
+    }
+    return out
+}
+
+fn corner(i: usize) -> f64 { return f64.from_bits(SHAPE_BOXES[i]) }
+
+/// `getCollisionShape`'s boxes, away from any neighbour.
+pub fn collision(state: u32) -> List<Aabb> { return shape(fact_u16(state, 10)) }
+
+pub fn outline(state: u32) -> List<Aabb> { return shape(fact_u16(state, 12)) }
+
+pub fn no_collision(state: u32) -> bool {
+    let i = fact_u16(state, 10)
+    return i != 65535 and SHAPE_START[usize(i)] == SHAPE_START[usize(i) + 1]
+}
+
+/// `getDestroySpeed`.
+pub fn hardness(state: u32) -> f32 { return f32.from_bits(BLOCK_NUMBERS[usize(block_of(state)) * 6]) }
+
+pub fn resistance(state: u32) -> f32 { return f32.from_bits(BLOCK_NUMBERS[usize(block_of(state)) * 6 + 1]) }
+
+pub fn friction(state: u32) -> f32 { return f32.from_bits(BLOCK_NUMBERS[usize(block_of(state)) * 6 + 2]) }
+
+pub fn needs_tool(state: u32) -> bool { return BLOCK_FLAGS[usize(block_of(state))] & 1 != 0 }
+
+/// Whether the mod places the block from its item. Those modeled on a vanilla block, such as stairs
+/// and doors, are the server's to place unless their class has a `placement`.
+pub fn placed_here(block: u32) -> bool { return BLOCK_FLAGS[usize(block)] & 4 != 0 }
+
+/// The item the block is as an item, 0 for none.
+pub fn item_of(block: u32) -> u32 { return u32(BLOCK_ITEM[usize(block)]) }
+
+/// The block's block entity type by its number, or none.
+pub fn kind_of(block: u32) -> u32? {
+    let kind = u32(BLOCK_KIND[usize(block)])
+    return if kind == 65535 { none } else { some(kind) }
+}
+
+/// The number of a block by its ID.
+pub fn block_named(id: String) -> u32? {
+    let full = if id.contains(":") { id.copy() } else { "minecraft:{id}" }
+    for i in 0..block_names.BLOCKS.len() {
+        if full == block_names.BLOCKS[i] { return some(u32.wrap(i)) }
+    }
+    return none
+}
+
+/// A state as `BlockState.CODEC` writes it: the block's ID alone where the state is its default.
+pub fn state_tag(state: u32) -> Tag {
+    let block = block_of(state)
+    if state == default_state(block) { return Tag.String(block_name(block)) }
+    var m = LinkedMap<String, Tag>()
+    m.insert("id", Tag.String(block_name(block)))
+    var values_of = LinkedMap<String, Tag>()
+    for (name, value) in named_values(state) { values_of.insert(name.copy(), Tag.String(value.copy())) }
+    m.insert("properties", Tag.Compound(values_of))
+    return Tag.Compound(m)
+}
+
+/// Reads what `state_tag` and older versions write, or gives air.
+pub fn tag_state(t: Tag) -> u32 {
+    match t {
+        Tag.String(id) => {
+            let block = block_named(id) else return AIR
+            return default_state(block)
+        },
+        Tag.Compound(m) => {
+            var id = String()
+            if let Tag.String(name) = m.find("id") { id = name.copy() } else if let Tag.String(name) = m.find("Name") { id = name.copy() }
+            let block = block_named(id) else return AIR
+            var given = List<(String, String)>()
+            for key in ["properties", "Properties"] {
+                if let Tag.Compound(p) = m.find(key) {
+                    for (k, v) in p {
+                        if let Tag.String(text) = v { given.push((k.copy(), text.copy())) }
+                    }
+                }
+            }
+            return state_named(block, given)
+        },
+        _ => return AIR,
+    }
+}

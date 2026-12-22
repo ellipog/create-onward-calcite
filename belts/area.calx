@@ -1,0 +1,8 @@
+/// Belts: `content/kinetics/belt` and what lies on them.
+module belts.area
+
+import core.world.{World}
+
+pub fn register(w: mut World) {
+    w.same()
+}

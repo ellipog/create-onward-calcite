@@ -1,0 +1,30 @@
+# A motor turns a line of shafts, a meshed cog and a gearbox; a powered gearshift turns what's after it the other way.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=east]
+setblock 1 80 0 create:shaft[axis=x]
+setblock 2 80 0 create:cogwheel[axis=x]
+setblock 2 81 0 create:cogwheel[axis=x]
+setblock 3 80 0 create:gearbox[axis=y]
+setblock 3 80 1 create:shaft[axis=z]
+setblock 3 80 2 create:gearshift[axis=z]
+setblock 3 80 3 create:shaft[axis=z]
+tick 5
+data get block 0 80 0
+expect Speed: 16.0f
+data get block 2 80 0
+expect Speed: 16.0f
+data get block 2 81 0
+expect Speed: -16.0f
+data get block 3 80 3
+expect Size: 8
+setblock 4 80 2 minecraft:redstone_block
+tick 5
+data get block 3 80 1
+expect Speed: -16.0f
+data get block 3 80 3
+expect Speed: 16.0f
+setblock 0 80 0 minecraft:air
+tick 5
+data get block 3 80 3
+expect-not Speed: 16.0f

@@ -1,0 +1,238 @@
+/// What the server calls the mod for, each brought to the blocks, items and entities it's about.
+module core.calls
+
+import calcite.{BlockUseCall, CALL_KIND_CALLBACK, CALL_KIND_LIVE, ENTITY_CALLBACK_HURT, ENTITY_CALLBACK_INTERACT, ENTITY_CALLBACK_TICK, EntityHurtCall, EntityInteractCall, EntityTickCall, LIVE_CALL_ATTACK_BLOCK, LIVE_CALL_ATTACK_ENTITY, LIVE_CALL_CHUNK_LOAD, LIVE_CALL_CHUNK_UNLOAD, LIVE_CALL_ENTITY_LOAD, LIVE_CALL_ENTITY_UNLOAD, LIVE_CALL_ITEM_USE, LIVE_CALL_ITEM_USE_ON, LIVE_CALL_LEVEL_TICK, LIVE_CALL_MENU_BUTTON, LIVE_CALL_MENU_CLICK, LIVE_CALL_MENU_CLOSE, LIVE_CALL_PLAYER_JOIN, LIVE_CALL_PLAYER_LEAVE, LIVE_CALL_RELOAD, LIVE_CALL_SAVE, LIVE_CALL_START, LIVE_CALL_STOP, LIVE_CALL_TICK_END, LIVE_CALL_USE_BLOCK, LIVE_CALL_USE_ENTITY, LiveEntityCall, LiveMenuCall, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_MENU, REGISTRY_PARTICLE_TYPE, REGISTRY_SOUND_EVENT, RegistryEntry}
+import core.check.{numbers_agree}
+import core.entity.{handles}
+import core.level.{callback, flush, hear, level_of, load, save_all, tick, unload}
+import core.placing.{is_block_item, place_item}
+import core.player.{cooling, facing, held}
+import core.pos.{Pos, Vec3}
+import core.stack.{block_of_item}
+import core.state.{block_of, placed_here}
+import core.world.{MAIN_HAND, OFF_HAND, PASS, TRY_EMPTY, Use, World, consumes}
+import std.bytes.{u32_le, u64_le}
+
+/// Handles a call. True where the server is to leave it at that.
+pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
+    if kind == CALL_KIND_CALLBACK {
+        // The registry's number is in the handle of the entry it's for.
+        if (RegistryEntry { raw: target }).raw >> 32 == w.handles[usize(REGISTRY_ENTITY_TYPE)] >> 32 { return entity_callback(mut w, u32.wrap(target), input) }
+        callback(mut w, input)
+        return false
+    }
+    if kind != CALL_KIND_LIVE { return false }
+    let what = u32.wrap(target)
+    if what == LIVE_CALL_LEVEL_TICK {
+        let l = level_of(mut w, u64_le(input, 0))
+        tick(mut w, l)
+        for f in w.hooks.level_tick.copy() { f(mut w, l) }
+        hear(mut w)
+    } else if what == LIVE_CALL_TICK_END {
+        w.ticks += 1
+        for f in w.hooks.server_tick.copy() { f(mut w) }
+        flush(mut w)
+    } else if what == LIVE_CALL_START {
+        start(mut w)
+    } else if what == LIVE_CALL_STOP or what == LIVE_CALL_SAVE {
+        save_all(mut w)
+        for f in w.hooks.saved.copy() { f(mut w) }
+    } else if what == LIVE_CALL_CHUNK_LOAD or what == LIVE_CALL_CHUNK_UNLOAD {
+        let l = level_of(mut w, u64_le(input, 0))
+        var at = 16usize
+        while at + 16 <= input.len() {
+            let p = Pos { x: i32.wrap(u32_le(input, at)), y: i32.wrap(u32_le(input, at + 4)), z: i32.wrap(u32_le(input, at + 8)) }
+            if what == LIVE_CALL_CHUNK_LOAD { load(mut w, l, p, u32_le(input, at + 12)) } else { unload(mut w, l, p) }
+            at += 16
+        }
+    } else if what == LIVE_CALL_USE_BLOCK {
+        return use_block(mut w, BlockUseCall.read(input, 0))
+    } else if what == LIVE_CALL_ITEM_USE_ON {
+        let u = use_of(mut w, BlockUseCall.read(input, 0))
+        return consumes(use_item_on(mut w, u))
+    } else if what == LIVE_CALL_ATTACK_BLOCK {
+        let u = use_of(mut w, BlockUseCall.read(input, 0))
+        for f in w.hooks.attack_block.copy() {
+            if f(mut w, u) { return true }
+        }
+        if let f = w.blocks[usize(block_of(u.state))].attack { f(mut w, u.level, u.pos, u.state, u.player) }
+    } else if what == LIVE_CALL_ITEM_USE {
+        let c = EntityInteractCall.read(input, 0)
+        for f in w.hooks.use_item.copy() {
+            if f(mut w, c.player, i32.wrap(c.hand)) != PASS { return true }
+        }
+        let s = held(mut w, c.player, i32.wrap(c.hand))
+        if s.is_empty() or cooling(w, c.player, s.item) { return false }
+        let f = w.items[usize(s.item)].use else return false
+        return consumes(f(mut w, c.player, i32.wrap(c.hand)))
+    } else if what == LIVE_CALL_USE_ENTITY {
+        let c = EntityInteractCall.read(input, 0)
+        for f in w.hooks.use_entity.copy() {
+            if f(mut w, c.player, i32.wrap(c.hand), c.entity) != PASS { return true }
+        }
+        let s = held(mut w, c.player, i32.wrap(c.hand))
+        if s.is_empty() { return false }
+        let f = w.items[usize(s.item)].use_entity else return false
+        return consumes(f(mut w, c.player, i32.wrap(c.hand), c.entity))
+    } else if what == LIVE_CALL_ATTACK_ENTITY {
+        let c = EntityInteractCall.read(input, 0)
+        for f in w.hooks.attack_entity.copy() {
+            if f(mut w, c.player, c.entity) { return true }
+        }
+        let s = held(mut w, c.player)
+        if s.is_empty() { return false }
+        let f = w.items[usize(s.item)].attack else return false
+        return f(mut w, c.player, c.entity)
+    } else if what == LIVE_CALL_ENTITY_LOAD or what == LIVE_CALL_ENTITY_UNLOAD {
+        let c = LiveEntityCall.read(input, 0)
+        let l = level_of(mut w, c.world)
+        let row = usize(u32.wrap(c.kind))
+        if what == LIVE_CALL_ENTITY_LOAD {
+            if let f = w.entities[row].loaded { f(mut w, l, c.entity) }
+        } else if let f = w.entities[row].unloaded {
+            f(mut w, l, c.entity, u32_le(input, 32) != 0)
+        }
+    } else if what == LIVE_CALL_MENU_CLICK {
+        let c = LiveMenuCall.read(input, 0)
+        if let f = w.menu.click { f(mut w, c.player, c.slot, c.button, c.input) }
+    } else if what == LIVE_CALL_MENU_BUTTON {
+        let c = LiveMenuCall.read(input, 0)
+        if let f = w.menu.button { f(mut w, c.player, c.slot) }
+    } else if what == LIVE_CALL_MENU_CLOSE {
+        let c = LiveMenuCall.read(input, 0)
+        if let f = w.menu.close { f(mut w, c.player, i32.wrap(c.window)) }
+    } else if what == LIVE_CALL_RELOAD {
+        reload(mut w)
+    } else if what == LIVE_CALL_PLAYER_JOIN {
+        for f in w.hooks.joined.copy() { f(mut w, u64_le(input, 0)) }
+    } else if what == LIVE_CALL_PLAYER_LEAVE {
+        for f in w.hooks.left.copy() { f(mut w, u64_le(input, 0)) }
+    }
+    return false
+}
+
+fn start(w: mut World) {
+    for (registry, name) in [(REGISTRY_BLOCK, "minecraft:stone"), (REGISTRY_ITEM, "minecraft:stone"), (REGISTRY_ENTITY_TYPE, "minecraft:pig"), (REGISTRY_BLOCK_ENTITY_TYPE, "minecraft:chest"), (REGISTRY_FLUID, "minecraft:water"), (REGISTRY_SOUND_EVENT, "minecraft:block.stone.break"), (REGISTRY_PARTICLE_TYPE, "minecraft:cloud"), (REGISTRY_MENU, "minecraft:anvil")] {
+        match w.ctx.id_resolve(registry, name) {
+            ok(e) => w.handles[usize(registry)] = e.raw & 0xFFFFFFFF00000000,
+            err(e) => w.failed("id_resolve", e),
+        }
+    }
+    _ = numbers_agree(w)
+    if let ok(seed) = w.ctx.random_u64() { w.seed = seed | 1 }
+    if let ok(bytes) = w.ctx.live_worlds() {
+        for h in handles(bytes) { _ = level_of(mut w, h) }
+    }
+    reload(mut w)
+    for f in w.hooks.started.copy() { f(mut w) }
+}
+
+fn reload(w: mut World) {
+    w.tags.clear()
+    w.burn_times.clear()
+    w.item_components.clear()
+    w.sound_sets.clear()
+    for f in w.hooks.reloaded.copy() { f(mut w) }
+}
+
+fn use_of(w: mut World, c: BlockUseCall) -> Use {
+    let (yaw, pitch) = facing(w, c.player)
+    return Use {
+        player: c.player,
+        hand: i32.wrap(c.hand),
+        stack: held(mut w, c.player, i32.wrap(c.hand)),
+        level: level_of(mut w, c.world),
+        pos: Pos { x: c.x, y: c.y, z: c.z },
+        state: c.state,
+        face: i32.wrap(c.face),
+        hit: Vec3 { x: c.hit_x, y: c.hit_y, z: c.hit_z },
+        sneaking: c.flags & 1 != 0,
+        yaw: yaw,
+        pitch: pitch,
+    }
+}
+
+// `ServerPlayerGameMode.useItemOn`, as far as the mod changes it.
+fn use_block(w: mut World, c: BlockUseCall) -> bool {
+    let u = use_of(mut w, c)
+    for f in w.hooks.use_block.copy() {
+        if f(mut w, u) != PASS { return true }
+    }
+    let mod_block = w.blocks[usize(block_of(u.state))].use_item != none or w.blocks[usize(block_of(u.state))].use_empty != none
+    let skips = skips_block(mut w, u)
+    if not skips {
+        if not mod_block { return false }
+        return consumes(use_own_block(mut w, u))
+    }
+    // It's the item's turn. The server would leave a block out only while they're sneaking.
+    if u.sneaking or u.stack.is_empty() or cooling(w, u.player, u.stack.item) { return false }
+    return consumes(use_item_on(mut w, u))
+}
+
+/// Whether what's in hand comes before the block: `isSecondaryUseActive` with something in either
+/// hand, and what the mod changes about that.
+pub fn skips_block(w: mut World, u: Use) -> bool {
+    if not u.sneaking {
+        for f in w.hooks.item_first.copy() {
+            if f(mut w, u) { return true }
+        }
+        return false
+    }
+    let other = held(mut w, u.player, if u.hand == MAIN_HAND { OFF_HAND } else { MAIN_HAND })
+    if u.stack.is_empty() and other.is_empty() { return false }
+    for f in w.hooks.block_first.copy() {
+        if f(mut w, u) { return false }
+    }
+    return true
+}
+
+/// `useItemOn` and `useWithoutItem` of one of the mod's blocks.
+pub fn use_own_block(w: mut World, u: Use) -> i32 {
+    let row = usize(block_of(u.state))
+    var result = TRY_EMPTY
+    if let f = w.blocks[row].use_item { result = f(mut w, u) }
+    if consumes(result) or result != TRY_EMPTY or u.hand != MAIN_HAND { return result }
+    if let f = w.blocks[row].use_empty { return f(mut w, u) }
+    return PASS
+}
+
+/// `useOn` of one of the mod's items, and placing its block.
+pub fn use_item_on(w: mut World, u: Use) -> i32 {
+    if u.stack.is_empty() or cooling(w, u.player, u.stack.item) { return PASS }
+    if let f = w.items[usize(u.stack.item)].use_on {
+        let result = f(mut w, u)
+        if result != PASS { return result }
+    }
+    if is_block_item(u.stack) {
+        let block = block_of_item(u.stack.item)
+        if placed_here(block) or w.blocks[usize(block)].placement != none { return place_item(mut w, u) }
+    }
+    return PASS
+}
+
+fn entity_callback(w: mut World, kind: u32, input: List<u8>) -> bool {
+    let bit = u32_le(input, 0)
+    let row = usize(kind)
+    if bit == ENTITY_CALLBACK_TICK {
+        let c = EntityTickCall.read(input, 4)
+        let l = level_of(mut w, c.world)
+        if let f = w.entities[row].tick { f(mut w, l, c.entity) }
+        return false
+    }
+    if bit == ENTITY_CALLBACK_INTERACT {
+        let c = EntityInteractCall.read(input, 4)
+        let f = w.entities[row].interact else return false
+        return consumes(f(mut w, c.player, i32.wrap(c.hand), c.entity, Vec3 { x: c.x, y: c.y, z: c.z }))
+    }
+    if bit == ENTITY_CALLBACK_HURT {
+        let c = EntityHurtCall.read(input, 4)
+        let f = w.entities[row].hurt else return false
+        let l = level_of(mut w, c.world)
+        let name = match w.ctx.id_name(RegistryEntry { raw: c.damage_type }) {
+            ok(n) => n,
+            err(_) => String(),
+        }
+        return f(mut w, l, c.entity, name, c.amount, c.attacker)
+    }
+    return false
+}

@@ -1,0 +1,8 @@
+/// Basins, burners and the machines that run recipes: `content/processing` and the presses, mixers, mills, crushers, saws, fans and drills of `content/kinetics`.
+module processing.area
+
+import core.world.{World}
+
+pub fn register(w: mut World) {
+    w.same()
+}

@@ -1,0 +1,582 @@
+/// Shafts, cogs, their cased forms, the gearbox, clutch and gearshift, chain drives, and the
+/// rotation speed controller.
+module kinetics.relays
+
+import core.assist.{by_distance, default_of, place_offer, pole_offer, sides_off, sides_on, with_water}
+import core.awards.{award, award_player}
+import core.level.{UPDATE_ALL, UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE, be_of, best_signal, powered, schedule, set_block, set_lazy_rate, state}
+import core.nbt.{Nbt}
+import core.placing.{place_sound}
+import core.player.{creative, hold, may_build}
+import core.pos.{DOWN, Pos, UP, X, Y, Z, axis_of, clockwise, clockwise_about, direction_on, is_positive, opposite}
+import core.stack.{block_of_item}
+import core.state.{block_of, cycled, default_state, get, has, on, replaceable, with, with_flag}
+import core.types.{Be}
+import core.values.{SCROLL_SPEED, add_scroll}
+import core.world.{BlockClass, KindClass, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import decoration.brackets.{add_bracket, wrench_bracket}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{follow_power, heading, horizontal_axis_state, looking, pillar, pillar_state, plain_wrenched_state, rotate_sound, shaft_axis, shaft_heading, turn_block, uncase, with_power}
+import kinetics.network.{attach, axis, chain_axis, chain_drive, detach, has_network, has_source, kinetic_at, large_cog, leave, remove_source, shaft_toward, small_cog, source_side, speed, spread, switch_state}
+
+pub fn register(w: mut World) {
+    var shaft = simple(place_shaft)
+    shaft.use_item = some(use_shaft)
+    shaft.radius = (0.125, 0.35)
+    w.blocks[usize(blocks.SHAFT)] = shaft
+    for b in [blocks.COGWHEEL, blocks.LARGE_COGWHEEL] {
+        let large = b == blocks.LARGE_COGWHEEL
+        var cog = simple(place_cog)
+        cog.cog = if large { 2 } else { 1 }
+        cog.only_cog = true
+        cog.radius = if large { (1.0, 1.125) } else { (0.75, 0.65) }
+        cog.survives = some(cog_survives)
+        cog.placed_by = some(cog_placed_by)
+        cog.use_item = some(use_cog)
+        w.blocks[usize(b)] = cog
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_SIMPLE_KINETIC)] = KindClass { known: true, kinetic: true, create: some(add_bracket) }
+
+    for b in [blocks.ANDESITE_ENCASED_SHAFT, blocks.BRASS_ENCASED_SHAFT] {
+        var cased = pillar(place_pillar)
+        cased.sneak_wrench = some(bare_shaft)
+        w.blocks[usize(b)] = cased
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_ENCASED_SHAFT)] = plain_kinetic()
+    for b in [blocks.ANDESITE_ENCASED_COGWHEEL, blocks.BRASS_ENCASED_COGWHEEL, blocks.ANDESITE_ENCASED_LARGE_COGWHEEL, blocks.BRASS_ENCASED_LARGE_COGWHEEL] {
+        let large = b == blocks.ANDESITE_ENCASED_LARGE_COGWHEEL or b == blocks.BRASS_ENCASED_LARGE_COGWHEEL
+        var cased = pillar(place_cased_cog)
+        cased.cog = if large { 2 } else { 1 }
+        cased.survives = some(cog_survives)
+        cased.wrench = some(wrench_cased_cog)
+        cased.sneak_wrench = some(if large { bare_large_cog } else { bare_cog })
+        cased.rotated = some(rotated_cased_cog)
+        cased.turned = some(turned_cased_cog)
+        cased.mirrored = some(mirrored_cased_cog)
+        cased.transform = some(transformed_cased_cog)
+        cased.shaft = some(cased_cog_shaft)
+        cased.same_kinetics = some(same_shafts)
+        w.blocks[usize(b)] = cased
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_ENCASED_COGWHEEL)] = plain_kinetic()
+    w.kinds[usize(ids.BLOCK_ENTITY_ENCASED_LARGE_COGWHEEL)] = plain_kinetic()
+
+    var gearbox = pillar(place_gearbox)
+    gearbox.shaft = some(gearbox_shaft)
+    w.blocks[usize(blocks.GEARBOX)] = gearbox
+    w.kinds[usize(ids.BLOCK_ENTITY_GEARBOX)] = KindClass { known: true, kinetic: true, side_ratio: some(gearbox_ratio) }
+
+    var clutch = pillar(place_powered)
+    clutch.neighbor = some(clutch_neighbor)
+    clutch.tick = some(reattach)
+    w.blocks[usize(blocks.CLUTCH)] = clutch
+    w.kinds[usize(ids.BLOCK_ENTITY_CLUTCH)] = KindClass { known: true, kinetic: true, side_ratio: some(clutch_ratio) }
+    var gearshift = pillar(place_powered)
+    gearshift.neighbor = some(gearshift_neighbor)
+    gearshift.tick = some(reattach)
+    w.blocks[usize(blocks.GEARSHIFT)] = gearshift
+    w.kinds[usize(ids.BLOCK_ENTITY_GEARSHIFT)] = KindClass { known: true, kinetic: true, side_ratio: some(gearshift_ratio) }
+
+    w.blocks[usize(blocks.ENCASED_CHAIN_DRIVE)] = chain(place_chain)
+    var adjustable = chain(place_chain)
+    adjustable.placed = some(chain_placed)
+    adjustable.neighbor = some(chain_neighbor)
+    adjustable.same_kinetics = some(same_power)
+    w.blocks[usize(blocks.ADJUSTABLE_CHAIN_GEARSHIFT)] = adjustable
+    w.kinds[usize(ids.BLOCK_ENTITY_ADJUSTABLE_CHAIN_GEARSHIFT)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(chain_create),
+        tick: some(chain_tick),
+        lazy_tick: some(chain_lazy_tick),
+        write: some(chain_write),
+        read: some(chain_read),
+    }
+
+    var controller = pillar(place_controller)
+    controller.neighbor = some(controller_neighbor)
+    controller.use_item = some(use_controller)
+    w.blocks[usize(blocks.ROTATION_SPEED_CONTROLLER)] = controller
+    w.kinds[usize(ids.BLOCK_ENTITY_ROTATION_SPEED_CONTROLLER)] = KindClass { known: true, kinetic: true, create: some(controller_create), value_changed: some(target_changed) }
+
+    w.hooks.use_block.push(use_cog_item)
+}
+
+fn plain_kinetic() -> KindClass { return KindClass { known: true, kinetic: true } }
+
+// AbstractSimpleShaftBlock
+
+fn simple(placement: fn(mut World, Use) -> u32) -> BlockClass {
+    var c = pillar(placement)
+    c.wrench = some(wrench_simple)
+    return c
+}
+
+fn wrench_simple(w: mut World, u: Use) -> i32 { return if wrench_bracket(mut w, u) { SUCCESS } else { turn_block(mut w, u) } }
+
+pub fn is_simple_shaft(b: u32) -> bool { return b == blocks.SHAFT or b == blocks.COGWHEEL or b == blocks.LARGE_COGWHEEL }
+
+// ShaftBlock
+
+fn place_shaft(w: mut World, u: Use) -> u32 {
+    let s = with_water(w, u.level, u.pos, pillar_state(w, u, default_state(blocks.SHAFT)))
+    return right_shaft(mut w, u.level, u.pos, s)
+}
+
+/// `pickCorrectShaftType`: a powered shaft where a steam engine turns it.
+pub fn right_shaft(w: mut World, l: usize, p: Pos, s: u32) -> u32 { return if let f = w.links.powered_shaft { f(mut w, l, p, s) } else { s } }
+
+fn use_shaft(w: mut World, u: Use) -> i32 {
+    if u.sneaking or not may_build(w, u.player) { return TRY_EMPTY }
+    if encase(mut w, u) { return SUCCESS }
+    let along = get(u.state, props.AXIS)
+    if u.stack.item == items.METAL_GIRDER and along != Y {
+        let girder = with(default_state(blocks.METAL_GIRDER_ENCASED_SHAFT), props.WATERLOGGED, get(u.state, props.WATERLOGGED))
+        switch_state(mut w, u.level, u.pos, with(girder, props.AXIS, along))
+        if not creative(w, u.player) { hold(mut w, u.player, u.hand, u.stack.less(1)) }
+        return SUCCESS
+    }
+    return extend_shaft(mut w, u)
+}
+
+// The axis of what a row of shafts can be made of.
+fn row_axis(s: u32) -> i32 {
+    let b = block_of(s)
+    return if is_simple_shaft(b) or b == blocks.POWERED_SHAFT { get(s, props.AXIS) } else { -1 }
+}
+
+/// `ShaftBlock.PlacementHelper`: a shaft or cog in hand goes on at the end of the row.
+pub fn extend_shaft(w: mut World, u: Use) -> i32 {
+    if not is_simple_shaft(block_of_item(u.stack.item)) { return TRY_EMPTY }
+    let (p, s) = pole_offer(w, u, row_axis, props.AXIS) else return TRY_EMPTY
+    let fit = right_shaft(mut w, u.level, p, s)
+    return place_offer(mut w, u, some((p, fit)))
+}
+
+// EncasableBlock
+
+// What a block is with a casing around it, 0 if that isn't one for it: `EncasingRegistry`.
+fn cased_as(bare: u32, casing: u32) -> u32 {
+    let brass = casing == items.BRASS_CASING
+    if not brass and casing != items.ANDESITE_CASING { return 0 }
+    if bare == blocks.SHAFT { return if brass { blocks.BRASS_ENCASED_SHAFT } else { blocks.ANDESITE_ENCASED_SHAFT } }
+    if bare == blocks.COGWHEEL { return if brass { blocks.BRASS_ENCASED_COGWHEEL } else { blocks.ANDESITE_ENCASED_COGWHEEL } }
+    if bare == blocks.LARGE_COGWHEEL { return if brass { blocks.BRASS_ENCASED_LARGE_COGWHEEL } else { blocks.ANDESITE_ENCASED_LARGE_COGWHEEL } }
+    return 0
+}
+
+// `tryEncase`, which doesn't use the casing up.
+fn encase(w: mut World, u: Use) -> bool {
+    let cased = cased_as(block_of(u.state), u.stack.item)
+    if cased == 0 { return false }
+    let along = get(u.state, props.AXIS)
+    var s = with(default_state(cased), props.AXIS, along)
+    if has(s, props.TOP_SHAFT) {
+        for d in sides_on(along) {
+            let p = u.pos.to(d)
+            if shaft_toward(w, u.level, p, state(w, u.level, p), opposite(d)) { s = cycled(s, end_prop(d)) }
+        }
+    }
+    switch_state(mut w, u.level, u.pos, s)
+    let now = state(w, u.level, u.pos)
+    place_sound(mut w, u.level, u.pos, block_of(now))
+    return true
+}
+
+fn place_pillar(w: mut World, u: Use) -> u32 {
+    w.same()
+    return pillar_state(w, u, default_state(block_of_item(u.stack.item)))
+}
+
+fn bare_shaft(w: mut World, u: Use) -> i32 { return uncase(mut w, u, blocks.SHAFT) }
+
+// CogWheelBlock
+
+fn place_cog(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = default_of(u)
+    return with_water(w, u.level, u.pos, with(s, props.AXIS, cog_axis(w, u, large_cog(w, s))))
+}
+
+// `getAxisForPlacement`.
+fn cog_axis(w: World, u: Use, large: bool) -> i32 {
+    if u.sneaking { return axis_of(u.face) }
+    let below = state(w, u.level, u.pos.to(DOWN))
+    if large and block_of(below) == blocks.ROTATION_SPEED_CONTROLLER { return other_flat(get(below, props.AXIS)) }
+    let against = state(w, u.level, u.pos.to(opposite(u.face)))
+    if small_cog(w, against) { return axis(w, against) }
+    return shaft_axis(w, u) ?? axis_of(u.face)
+}
+
+fn other_flat(a: i32) -> i32 { return if a == X { Z } else { X } }
+
+/// `isValidCogwheelPosition`: no large cog beside it, nor a small one if it's large itself.
+pub fn cog_fits(w: World, large: bool, l: usize, p: Pos, along: i32) -> bool {
+    for d in sides_off(along) {
+        let s = state(w, l, p.to(d))
+        if get(s, props.AXIS) == axis_of(d) { continue }
+        if large_cog(w, s) or (large and small_cog(w, s)) { return false }
+    }
+    return true
+}
+
+fn cog_survives(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    return cog_fits(w, large_cog(w, s), l, p, get(s, props.AXIS))
+}
+
+// `triggerShiftingGearsAdvancement`: a small and a large cog in mesh.
+fn cog_placed_by(w: mut World, u: Use) {
+    w.same()
+    let along = get(u.state, props.AXIS)
+    let large = large_cog(w, u.state)
+    for d in sides_off(along) {
+        let s = state(w, u.level, u.pos.to(d).to(clockwise_about(d, along)))
+        let b = block_of(s)
+        if b != (if large { blocks.COGWHEEL } else { blocks.LARGE_COGWHEEL }) or get(s, props.AXIS) != along { continue }
+        award_player(w, u.player, "shifting_gears")
+        return
+    }
+}
+
+fn use_cog(w: mut World, u: Use) -> i32 {
+    if u.sneaking or not may_build(w, u.player) { return TRY_EMPTY }
+    return if encase(mut w, u) { SUCCESS } else { TRY_EMPTY }
+}
+
+// CogwheelBlockItem
+
+// `onItemUseFirst`: a cog in hand clicked onto another goes where they mesh.
+fn use_cog_item(w: mut World, u: Use) -> i32 {
+    let b = block_of_item(u.stack.item)
+    if (b != blocks.COGWHEEL and b != blocks.LARGE_COGWHEEL) or u.sneaking or u.player == 0 { return PASS }
+    let large = b == blocks.LARGE_COGWHEEL
+    if small_cog(w, u.state) or large_cog(w, u.state) {
+        let offer = meshing(w, u, large)
+        let result = place_offer(mut w, u, offer)
+        if result != TRY_EMPTY { return result }
+        return PASS
+    }
+    return PASS
+}
+
+// Where a cog goes beside, or across from, the one that's clicked.
+fn meshing(w: World, u: Use, large: bool) -> (Pos, u32)? {
+    let along = axis(w, u.state)
+    if on_shaft(u, along) { return none }
+    let clicked_large = large_cog(w, u.state)
+    let around = by_distance(u.pos, u.hit, sides_off(along))
+    if not large and not clicked_large {
+        for d in around {
+            let p = u.pos.to(d)
+            if cog_fits(w, false, u.level, p, along) and free(w, u.level, p) { return cog_at(u, p, along) }
+        }
+        return none
+    }
+    if large and clicked_large {
+        let side = by_distance(u.pos, u.hit, sides_on(along))[0]
+        for d in around {
+            let p = u.pos.to(d).to(side)
+            if cog_fits(w, true, u.level, p, axis_of(d)) and free(w, u.level, p) { return cog_at(u, p, axis_of(d)) }
+        }
+        return none
+    }
+    // A small one and a large one, diagonally.
+    let closest = around[0]
+    for d in around {
+        if axis_of(d) == axis_of(closest) { continue }
+        let p = u.pos.to(d).to(closest)
+        if free(w, u.level, p) and cog_fits(w, clicked_large, u.level, p, along) { return cog_at(u, p, along) }
+    }
+    return none
+}
+
+fn cog_at(u: Use, p: Pos, along: i32) -> (Pos, u32)? { return some((p, with(default_of(u), props.AXIS, along))) }
+
+fn free(w: World, l: usize, p: Pos) -> bool { return replaceable(state(w, l, p)) }
+
+// `hitOnShaft`: within the shaft at its middle, as seen along its axis.
+fn on_shaft(u: Use, along: i32) -> bool {
+    for a in [X, Y, Z] {
+        if a == along { continue }
+        let at = u.hit.along(a) - u.hit.along(a).floor()
+        if at < 0.3115 or at > 0.6885 { return false }
+    }
+    return true
+}
+
+// EncasedCogwheelBlock
+
+fn end_prop(d: i32) -> u32 { return if is_positive(d) { props.TOP_SHAFT } else { props.BOTTOM_SHAFT } }
+
+fn place_cased_cog(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = pillar_state(w, u, default_of(u))
+    let against = state(w, u.level, u.pos.to(opposite(u.face)))
+    return if small_cog(w, against) { with(s, props.AXIS, axis(w, against)) } else { s }
+}
+
+fn cased_cog_shaft(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return axis_of(d) == get(s, props.AXIS) and on(s, end_prop(d)) }
+
+fn same_shafts(old: u32, new: u32) -> bool {
+    if not has(old, props.TOP_SHAFT) or not has(new, props.TOP_SHAFT) { return true }
+    return on(old, props.TOP_SHAFT) == on(new, props.TOP_SHAFT) and on(old, props.BOTTOM_SHAFT) == on(new, props.BOTTOM_SHAFT)
+}
+
+// Clicked on an end, it opens or closes the shaft there.
+fn wrench_cased_cog(w: mut World, u: Use) -> i32 {
+    if axis_of(u.face) != get(u.state, props.AXIS) { return turn_block(mut w, u) }
+    switch_state(mut w, u.level, u.pos, cycled(u.state, end_prop(u.face)))
+    rotate_sound(mut w, u.level, u.pos)
+    return SUCCESS
+}
+
+fn bare_cog(w: mut World, u: Use) -> i32 { return uncase(mut w, u, blocks.COGWHEEL) }
+
+fn bare_large_cog(w: mut World, u: Use) -> i32 { return uncase(mut w, u, blocks.LARGE_COGWHEEL) }
+
+fn swapped_ends(s: u32) -> u32 { return with_flag(with_flag(s, props.TOP_SHAFT, on(s, props.BOTTOM_SHAFT)), props.BOTTOM_SHAFT, on(s, props.TOP_SHAFT)) }
+
+// `swapShaftsForRotation` and the axis after quarter turns about an axis.
+fn turned_ends(s: u32, quarters: i32, about: i32) -> u32 {
+    var d = direction_on(get(s, props.AXIS), true)
+    for _ in 0..(quarters & 3) { d = clockwise_about(d, about) }
+    let out = with(s, props.AXIS, axis_of(d))
+    return if is_positive(d) { out } else { swapped_ends(out) }
+}
+
+fn rotated_cased_cog(s: u32, side: i32) -> u32 { return turned_ends(s, 1, axis_of(side)) }
+
+fn turned_cased_cog(s: u32, quarters: i32) -> u32 { return turned_ends(s, quarters, Y) }
+
+fn mirrored_cased_cog(s: u32, how: i32) -> u32 {
+    let a = get(s, props.AXIS)
+    return if (a == X and how == 2) or (a == Z and how == 1) { swapped_ends(s) } else { s }
+}
+
+fn transformed_cased_cog(s: u32, quarters: i32, about: i32, how: i32) -> u32 { return turned_ends(mirrored_cased_cog(s, how), quarters, about) }
+
+// GearboxBlock
+
+fn place_gearbox(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = default_state(blocks.GEARBOX)
+    if u.stack.item != items.VERTICAL_GEARBOX { return with(s, props.AXIS, Y) }
+    // `VerticalGearboxItem`: across the shafts beside it.
+    if let d = shaft_heading(w, u) { return with(s, props.AXIS, other_flat(axis_of(d))) }
+    return with(s, props.AXIS, axis_of(clockwise(heading(u))))
+}
+
+fn gearbox_shaft(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return axis_of(d) != get(s, props.AXIS) }
+
+fn gearbox_ratio(w: World, be: Be, d: i32) -> f32 {
+    let from = source_side(w, be)
+    if from < 0 { return 1.0 }
+    if axis_of(d) == axis_of(from) { return if d == from { 1.0 } else { -1.0 } }
+    return if is_positive(d) == is_positive(from) { -1.0 } else { 1.0 }
+}
+
+// ClutchBlock, GearshiftBlock
+
+fn place_powered(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_power(w, u, pillar_state(w, u, default_of(u)))
+}
+
+fn split_ratio(w: World, be: Be, d: i32, turned: f32) -> f32 {
+    return if has_source(w, be) and d != source_side(w, be) and on(w.bes[be].state, props.POWERED) { turned } else { 1.0 }
+}
+
+fn clutch_ratio(w: World, be: Be, d: i32) -> f32 { return split_ratio(w, be, d, 0.0) }
+
+fn gearshift_ratio(w: World, be: Be, d: i32) -> f32 { return split_ratio(w, be, d, -1.0) }
+
+// `detachKinetics`, joined again in the next tick if `again`.
+fn let_go(w: mut World, l: usize, p: Pos, again: bool) {
+    let be = kinetic_at(w, l, p) else return
+    detach(mut w, be)
+    if again { schedule(w, l, p, 1, -3) }
+}
+
+fn clutch_neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, _from: Pos) {
+    if follow_power(mut w, l, p, s, UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE) { let_go(mut w, l, p, on(s, props.POWERED)) }
+}
+
+fn gearshift_neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, _from: Pos) {
+    if on(s, props.POWERED) == powered(w, l, p) { return }
+    let_go(mut w, l, p, true)
+    _ = follow_power(mut w, l, p, s, UPDATE_CLIENTS)
+}
+
+fn reattach(w: mut World, l: usize, p: Pos, _: u32) {
+    let be = kinetic_at(w, l, p) else return
+    spread(mut w, be)
+}
+
+// ChainDriveBlock
+
+fn chain(placement: fn(mut World, Use) -> u32) -> BlockClass {
+    var c = pillar(placement)
+    c.shape = some(chain_shape)
+    c.rotated = some(rotated_chain)
+    c.wrenched = some(wrenched_chain)
+    c.turned = some(turned_chain)
+    c.mirrored = some(mirrored_chain)
+    c.transform = some(transformed_chain)
+    return c
+}
+
+fn place_chain(w: mut World, u: Use) -> u32 {
+    let looks = axis_of(looking(u))
+    let along = if u.sneaking { looks } else { shaft_axis(w, u) ?? looks }
+    let s = joined_chain(mut w, u.level, u.pos, with(default_of(u), props.AXIS, along))
+    return with_power(w, u, s)
+}
+
+// A chain drive on its own, joined to those beside it.
+fn joined_chain(w: mut World, l: usize, p: Pos, s: u32) -> u32 {
+    var out = s
+    for d in sides_off(get(s, props.AXIS)) {
+        let there = state(w, l, p.to(d))
+        out = chain_shape(mut w, l, p, out, d, there)
+    }
+    return out
+}
+
+fn chain_shape(w: mut World, _at: usize, _p: Pos, s: u32, d: i32, there: u32) -> u32 {
+    w.same()
+    let along = get(s, props.AXIS)
+    let side = axis_of(d)
+    if along == side { return s }
+    var part = get(s, props.PART)
+    let first = on(s, props.AXIS_ALONG_FIRST)
+    let side_first = if along == X { side == Y } else { side == X }
+    let after = is_positive(d)
+    if not chain_drive(there) {
+        if side_first != first or part == props.PART_NONE { return s }
+        if part == props.PART_MIDDLE { return with(s, props.PART, if after { props.PART_END } else { props.PART_START }) }
+        return if (part == props.PART_START) == after { with(s, props.PART, props.PART_NONE) } else { s }
+    }
+    if get(there, props.AXIS) == side { return s }
+    if get(there, props.PART) != props.PART_NONE and chain_axis(there) != side { return s }
+    var along_first = first
+    if part == props.PART_NONE {
+        part = if after { props.PART_START } else { props.PART_END }
+        along_first = side_first
+    } else if chain_axis(s) != side {
+        return s
+    }
+    if (part == props.PART_START) != after { part = props.PART_MIDDLE }
+    return with_flag(with(s, props.PART, part), props.AXIS_ALONG_FIRST, along_first)
+}
+
+fn rotated_chain(s: u32, side: i32) -> u32 { return plain_wrenched_state(s, if get(s, props.PART) == props.PART_NONE { side } else { direction_on(chain_axis(s), true) }) }
+
+fn wrenched_chain(w: mut World, l: usize, p: Pos, s: u32) -> u32 {
+    let bare = with(default_state(block_of(s)), props.AXIS, get(s, props.AXIS))
+    let fresh = with_flag(bare, props.POWERED, powered(w, l, p))
+    return joined_chain(mut w, l, p, fresh)
+}
+
+fn turned_chain_about(s: u32, quarters: i32, about: i32) -> u32 {
+    var d = direction_on(chain_axis(s), true)
+    var normal = direction_on(get(s, props.AXIS), true)
+    for _ in 0..(quarters & 3) {
+        d = clockwise_about(d, about)
+        normal = clockwise_about(normal, about)
+    }
+    let (along, joins) = (axis_of(normal), axis_of(d))
+    let out = with(if is_positive(d) { s } else { reversed_chain(s) }, props.AXIS, along)
+    return with_flag(out, props.AXIS_ALONG_FIRST, if along == X { joins == Y } else { joins == X })
+}
+
+fn turned_chain(s: u32, quarters: i32) -> u32 { return turned_chain_about(s, quarters, Y) }
+
+fn mirrored_chain(s: u32, how: i32) -> u32 {
+    let a = chain_axis(s)
+    return if (a == X and how == 2) or (a == Z and how == 1) { reversed_chain(s) } else { s }
+}
+
+fn transformed_chain(s: u32, quarters: i32, about: i32, how: i32) -> u32 { return turned_chain_about(mirrored_chain(s, how), quarters, about) }
+
+fn reversed_chain(s: u32) -> u32 {
+    let part = get(s, props.PART)
+    return if part == props.PART_START { with(s, props.PART, props.PART_END) } else if part == props.PART_END { with(s, props.PART, props.PART_START) } else { s }
+}
+
+// ChainGearshiftBlock. Its signal is the low four bits of the block entity's `data`, and `HEED` is
+// `signalChanged`.
+
+const HEED: usize = 16
+
+fn same_power(old: u32, new: u32) -> bool { return on(old, props.POWERED) == on(new, props.POWERED) }
+
+fn chain_placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) { if block_of(old) != block_of(s) { heed_signal(mut w, l, p) } }
+
+fn chain_neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, _from: Pos) {
+    heed_signal(mut w, l, p)
+    _ = follow_power(mut w, l, p, s, UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE)
+}
+
+fn heed_signal(w: mut World, l: usize, p: Pos) {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_ADJUSTABLE_CHAIN_GEARSHIFT) else return
+    chain_lazy_tick(mut w, be)
+}
+
+fn chain_create(w: mut World, be: Be) { set_lazy_rate(mut w, be, 40) }
+
+fn chain_lazy_tick(w: mut World, be: Be) { if usize.wrap(best_signal(w, w.bes[be].level, w.bes[be].pos)) != w.bes[be].data & 15 { w.bes[be].data |= HEED } }
+
+fn chain_tick(w: mut World, be: Be) {
+    if w.bes[be].data & HEED == 0 { return }
+    w.bes[be].data &= 15
+    detach(mut w, be)
+    remove_source(mut w, be)
+    w.bes[be].data = usize.wrap(best_signal(w, w.bes[be].level, w.bes[be].pos))
+    attach(mut w, be)
+}
+
+fn chain_write(w: World, be: Be, n: mut Nbt, _: bool) { n.put_i32("Signal", i32.wrap(w.bes[be].data & 15)) }
+
+fn chain_read(w: mut World, be: Be, n: Nbt, _: bool) { w.bes[be].data = usize.wrap(n.i32("Signal")) & 15 }
+
+// SpeedControllerBlock
+
+fn place_controller(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = default_state(blocks.ROTATION_SPEED_CONTROLLER)
+    let above = state(w, u.level, u.pos.to(UP))
+    if large_cog(w, above) and get(above, props.AXIS) != Y { return with_flag(with(s, props.AXIS, other_flat(get(above, props.AXIS))), props.BRACKET, true) }
+    return horizontal_axis_state(w, u, s)
+}
+
+fn controller_neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, _from: Pos) {
+    let above = state(w, l, p.to(UP))
+    let holds = block_of(above) == blocks.LARGE_COGWHEEL and get(above, props.AXIS) != Y
+    if holds != on(s, props.BRACKET) { _ = set_block(mut w, l, p, with_flag(s, props.BRACKET, holds), UPDATE_ALL) }
+}
+
+fn use_controller(w: mut World, u: Use) -> i32 {
+    if u.stack.item != items.LARGE_COGWHEEL { return TRY_EMPTY }
+    let p = u.pos.to(UP)
+    let along = other_flat(get(u.state, props.AXIS))
+    if not free(w, u.level, p) or not cog_fits(w, true, u.level, p, along) { return TRY_EMPTY }
+    return place_offer(mut w, u, cog_at(u, p, along))
+}
+
+fn controller_create(w: mut World, be: Be) {
+    let most = w.config.max_rotation_speed
+    add_scroll(mut w, be, -most, most, 16, SCROLL_SPEED, "Speed")
+}
+
+// `updateTargetRotation`.
+fn target_changed(w: mut World, be: Be, _: u32) {
+    if has_network(w, be) { leave(mut w, be) }
+    detach(mut w, be)
+    remove_source(mut w, be)
+    attach(mut w, be)
+    if on(w.bes[be].state, props.BRACKET) and speed(w, be) != 0.0 { award(mut w, be, "speed_controller") }
+}

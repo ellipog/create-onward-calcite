@@ -1,0 +1,261 @@
+/// NBT compounds as Create reads and writes them, with vanilla's forms of positions, UUIDs and the
+/// like. Reading a key that isn't there, or holds something else, gives what vanilla's getters give.
+module core.nbt
+
+import core.pos.{Aabb, Pos, Vec3, direction_named, DIRECTION_NAMES}
+import std.nbt.{Tag, decode_any, encode_any, parse_snbt}
+
+pub const NIL: Uuid = Uuid { most: 0, least: 0 }
+
+/// A player's or an entity's UUID, its two halves.
+pub struct Uuid {
+    pub most: u64
+    pub least: u64
+}
+
+impl Uuid {
+    pub fn is_nil(self) -> bool { return self.most == 0 and self.least == 0 }
+
+    /// As vanilla saves one: four ints.
+    pub fn tag(self) -> Tag {
+        return Tag.IntArray([i32.wrap(self.most >> 32), i32.wrap(self.most), i32.wrap(self.least >> 32), i32.wrap(self.least)])
+    }
+
+    pub fn of(tag: Tag) -> Uuid? {
+        let Tag.IntArray(v) = tag else return none
+        if v.len() != 4 { return none }
+        return some(Uuid { most: (u64(u32.wrap(v[0])) << 32) | u64(u32.wrap(v[1])), least: (u64(u32.wrap(v[2])) << 32) | u64(u32.wrap(v[3])) })
+    }
+}
+
+/// A compound.
+pub struct Nbt {
+    pub tags: LinkedMap<String, Tag>
+}
+
+impl Nbt {
+    pub fn new() -> Nbt { return Nbt { tags: LinkedMap<String, Tag>() } }
+
+    /// The compound `tag` is, or an empty one.
+    pub fn of(tag: own Tag) -> Nbt {
+        return match tag {
+            Compound(tags) => Nbt { tags: tags },
+            _ => Nbt.new(),
+        }
+    }
+
+    /// The nameless compound in `bytes`, or an empty one.
+    pub fn read(bytes: List<u8>) -> Nbt {
+        var at = 0usize
+        return Nbt.read_at(bytes, mut at)
+    }
+
+    /// The nameless compound at `at`, which goes past it, or an empty one.
+    pub fn read_at(bytes: List<u8>, at: mut usize) -> Nbt {
+        if at >= bytes.len() { return Nbt.new() }
+        return match decode_any(bytes, mut at) {
+            ok(tag) => Nbt.of(tag),
+            err(_) => Nbt.new(),
+        }
+    }
+
+    pub fn parse(snbt: String) -> Nbt {
+        return match parse_snbt(snbt) {
+            ok(tag) => Nbt.of(tag),
+            err(_) => Nbt.new(),
+        }
+    }
+
+    pub fn is_empty(self) -> bool { return self.tags.is_empty() }
+
+    pub fn tag(own self) -> Tag { return Tag.Compound(self.tags) }
+
+    /// Nameless binary NBT.
+    pub fn bytes(self) -> List<u8> {
+        var out = List<u8>()
+        self.write(mut out)
+        return out
+    }
+
+    pub fn write(self, out: mut List<u8>) { encode_any(Tag.Compound(self.tags.copy()), mut out) }
+
+    pub fn has(self, key: str) -> bool { return self.tags.contains(key) }
+
+    pub fn remove(mut self, key: str) { _ = self.tags.remove(key) }
+
+    /// A copy of what's at `key`.
+    pub fn get(self, key: str) -> Tag? {
+        if let t = self.tags.find(key) { return some(t.copy()) }
+        return none
+    }
+
+    pub fn put(mut self, key: str, value: own Tag) { self.tags.insert(String(key), value) }
+
+    /// Adds every key of `other`, over what's here.
+    pub fn merge(mut self, other: Nbt) {
+        for (k, v) in other.tags { self.tags.insert(k.copy(), v.copy()) }
+    }
+
+    pub fn find_i64(self, key: str) -> i64? {
+        let t = self.tags.find(key) else return none
+        return match t {
+            Float(v) => some(i64.saturate(v)),
+            Double(v) => some(i64.saturate(v)),
+            _ => t.as_int(),
+        }
+    }
+
+    pub fn find_f64(self, key: str) -> f64? {
+        let t = self.tags.find(key) else return none
+        return t.as_float()
+    }
+
+    pub fn find_text(self, key: str) -> String? {
+        let t = self.tags.find(key) else return none
+        return t.as_str()
+    }
+
+    pub fn i32(self, key: str, other: i32 = 0) -> i32 { return if let v = self.find_i64(key) { i32.wrap(v) } else { other } }
+
+    pub fn u32(self, key: str) -> u32 { return u32.wrap(self.find_i64(key) ?? 0) }
+
+    pub fn i64(self, key: str, other: i64 = 0) -> i64 { return self.find_i64(key) ?? other }
+
+    pub fn f32(self, key: str, other: f32 = 0.0) -> f32 { return if let v = self.find_f64(key) { f32.nearest(v) } else { other } }
+
+    pub fn f64(self, key: str, other: f64 = 0.0) -> f64 { return self.find_f64(key) ?? other }
+
+    pub fn bool(self, key: str, other: bool = false) -> bool { return if let v = self.find_i64(key) { v != 0 } else { other } }
+
+    pub fn text(self, key: str) -> String { return self.find_text(key) ?? String() }
+
+    pub fn compound(self, key: str) -> Nbt {
+        if let t = self.tags.find(key) { return Nbt.of(t.copy()) }
+        return Nbt.new()
+    }
+
+    pub fn find_compound(self, key: str) -> Nbt? {
+        if let t = self.tags.find(key) {
+            if let Compound(tags) = t { return some(Nbt { tags: tags.copy() }) }
+        }
+        return none
+    }
+
+    /// The list at `key`, or an empty one.
+    pub fn list(self, key: str) -> List<Tag> {
+        if let t = self.tags.find(key) {
+            if let List(items) = t { return items.copy() }
+        }
+        return List<Tag>()
+    }
+
+    /// The compounds of the list at `key`.
+    pub fn compounds(self, key: str) -> List<Nbt> { return self.list(key).map(|t| Nbt.of(t.copy())) }
+
+    pub fn find_pos(self, key: str) -> Pos? {
+        let t = self.tags.find(key) else return none
+        return pos_of(t)
+    }
+
+    pub fn pos(self, key: str) -> Pos { return self.find_pos(key) ?? Pos.zero() }
+
+    pub fn positions(self, key: str) -> List<Pos> {
+        var out = List<Pos>()
+        for t in self.list(key) {
+            if let p = pos_of(t) { out.push(p) }
+        }
+        return out
+    }
+
+    pub fn find_uuid(self, key: str) -> Uuid? {
+        let t = self.tags.find(key) else return none
+        return Uuid.of(t)
+    }
+
+    pub fn find_vec(self, key: str) -> Vec3? {
+        let t = self.tags.find(key) else return none
+        return vec_of(t)
+    }
+
+    pub fn vec(self, key: str) -> Vec3 { return self.find_vec(key) ?? Vec3.zero() }
+
+    /// A direction saved by its name.
+    pub fn find_direction(self, key: str) -> i32? {
+        let name = self.find_text(key) else return none
+        return direction_named(name)
+    }
+
+    pub fn find_box(self, key: str) -> Aabb? {
+        let v = self.list(key).map(|t| t.as_float() ?? 0.0)
+        return if v.len() == 6 { some(Aabb.new(v[0], v[1], v[2], v[3], v[4], v[5])) } else { none }
+    }
+
+    pub fn put_i32(mut self, key: str, v: i32) { self.put(key, Tag.Int(v)) }
+
+    pub fn put_i64(mut self, key: str, v: i64) { self.put(key, Tag.Long(v)) }
+
+    pub fn put_f32(mut self, key: str, v: f32) { self.put(key, Tag.Float(v)) }
+
+    pub fn put_f64(mut self, key: str, v: f64) { self.put(key, Tag.Double(v)) }
+
+    pub fn put_bool(mut self, key: str, v: bool) { self.put(key, Tag.Byte(if v { 1 } else { 0 })) }
+
+    pub fn put_text(mut self, key: str, v: own String) { self.put(key, Tag.String(v)) }
+
+    pub fn put_compound(mut self, key: str, v: own Nbt) { self.put(key, Tag.Compound(v.tags)) }
+
+    pub fn put_list(mut self, key: str, v: own List<Tag>) { self.put(key, Tag.List(v)) }
+
+    pub fn put_compounds(mut self, key: str, v: own List<Nbt>) {
+        var items = List<Tag>()
+        for n in v { items.push(Tag.Compound(n.tags.copy())) }
+        self.put(key, Tag.List(items))
+    }
+
+    pub fn put_pos(mut self, key: str, v: Pos) { self.put(key, pos_tag(v)) }
+
+    pub fn put_positions(mut self, key: str, v: List<Pos>) { self.put(key, Tag.List(v.map(|p| pos_tag(p)))) }
+
+    pub fn put_uuid(mut self, key: str, v: Uuid) { self.put(key, v.tag()) }
+
+    pub fn put_vec(mut self, key: str, v: Vec3) { self.put(key, vec_tag(v)) }
+
+    pub fn put_direction(mut self, key: str, d: i32) { self.put_text(key, String(DIRECTION_NAMES[usize.wrap(d)])) }
+
+    pub fn put_box(mut self, key: str, b: Aabb) {
+        self.put(key, Tag.List([Tag.Double(b.min.x), Tag.Double(b.min.y), Tag.Double(b.min.z), Tag.Double(b.max.x), Tag.Double(b.max.y), Tag.Double(b.max.z)]))
+    }
+}
+
+/// `BlockPos.CODEC`: three ints.
+pub fn pos_tag(p: Pos) -> Tag { return Tag.IntArray([p.x, p.y, p.z]) }
+
+pub fn pos_of(t: Tag) -> Pos? {
+    match t {
+        IntArray(v) => return if v.len() == 3 { some(Pos { x: v[0], y: v[1], z: v[2] }) } else { none },
+        List(v) => {
+            if v.len() != 3 { return none }
+            return some(Pos { x: i32.wrap(v[0].as_int() ?? 0), y: i32.wrap(v[1].as_int() ?? 0), z: i32.wrap(v[2].as_int() ?? 0) })
+        },
+        _ => return none,
+    }
+}
+
+/// `Vec3.CODEC`: three doubles.
+pub fn vec_tag(v: Vec3) -> Tag { return Tag.List([Tag.Double(v.x), Tag.Double(v.y), Tag.Double(v.z)]) }
+
+pub fn vec_of(t: Tag) -> Vec3? {
+    let List(v) = t else return none
+    if v.len() != 3 { return none }
+    return some(Vec3 { x: v[0].as_float() ?? 0.0, y: v[1].as_float() ?? 0.0, z: v[2].as_float() ?? 0.0 })
+}
+
+pub fn text_tag(s: str) -> Tag { return Tag.String(String(s)) }
+
+/// `Codec.unboundedMap`-like pairs Create saves as `Keys` and `Values`, `CreateCodecs.getCodecMap`.
+pub fn paired(keys: own List<Tag>, values: own List<Tag>) -> Tag {
+    var n = Nbt.new()
+    n.put_list("Keys", keys)
+    n.put_list("Values", values)
+    return n.tag()
+}

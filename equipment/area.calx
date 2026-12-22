@@ -1,0 +1,9 @@
+/// Tools, armor, toolboxes, clipboards and the rest of `content/equipment`.
+module equipment.area
+
+import core.world.{World}
+import equipment.wrench
+
+pub fn register(w: mut World) {
+    wrench.register(mut w)
+}

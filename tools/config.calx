@@ -1,0 +1,51 @@
+/// Writes `core/config.calx` from the port's settings: `calx tools/config.calx PORT`, with the port's
+/// folder of `infrastructure/config`.
+import std.env
+import std.fs
+import std.regex.{Regex}
+
+const ENUMS: [(str, i32); 11] = [
+    ("DeployerAggroSetting.ALL", 0), ("DeployerAggroSetting.CREEPERS", 1), ("DeployerAggroSetting.NONE", 2),
+    ("ContraptionMovementSetting.MOVABLE", 0), ("ContraptionMovementSetting.NO_PICKUP", 1), ("ContraptionMovementSetting.UNMOVABLE", 2),
+    ("BottomlessFluidMode.ALLOW_ALL", 0), ("BottomlessFluidMode.DENY_ALL", 1), ("BottomlessFluidMode.ALLOW_BY_TAG", 2), ("BottomlessFluidMode.DENY_BY_TAG", 3), ("PlacementPatterns.None", 0),
+]
+
+fn snake(name: String) -> String {
+    var out = String()
+    for c in name.split("") {
+        let low = c.to_lower_root()
+        if low != c { out.push_str("_") }
+        out.push_str(low)
+    }
+    return out.replace("_r_p_m", "_rpm").replace("_n_b_t", "_nbt")
+}
+
+fn main() ! Error {
+    let args = env.args()
+    var field = Regex.new("public final Config(Bool|Int|Float|Enum<\\w+>) (\\w+) = [a-z]\\(\\s*([^,]+),")!
+    var out = String("/// The mod's server settings, at their defaults. Written by `tools/config.calx`.\nmodule core.config\n\npub struct Config \{\n")
+    for name in ["CServer", "CKinetics", "CFluids", "CLogistics", "CRecipes", "CSchematics", "CTrains", "CEquipment"] {
+        let text = try fs.read_text("{args[0]}/{name}.java") else continue
+        for m in field.captures_all(text) {
+            let kind = m.get(1) ?? String()
+            let value = (m.get(3) ?? String()).trim().copy()
+            let id = snake(m.get(2) ?? String())
+            if kind == "Bool" {
+                out.push_str("    pub {id}: bool = {value}\n")
+            } else if kind == "Int" {
+                out.push_str("    pub {id}: i32 = {value.replace("_", "")}\n")
+            } else if kind == "Float" {
+                let number = value.trim_suffix("f").copy()
+                out.push_str("    pub {id}: f32 = {if number.contains(".") { number.copy() } else { "{number}.0" }}\n")
+            } else {
+                var n = -1
+                for (word, place) in ENUMS {
+                    if word == value { n = place }
+                }
+                out.push_str("    /// `{kind}`: {value} is {n}.\n    pub {id}: i32 = {n}\n")
+            }
+        }
+    }
+    out.push_str("\}\n")
+    try fs.write_text("core/config.calx", out)
+}

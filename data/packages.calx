@@ -1,0 +1,10 @@
+/// What packagers, stock links, factory gauges, frogports and chain conveyors keep.
+module data.packages
+
+pub struct Packages {
+    pub any: bool = false
+}
+
+impl Packages {
+    pub fn new() -> Packages { return Packages {} }
+}

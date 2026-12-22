@@ -1,0 +1,416 @@
+/// `ConnectivityHandler`: blocks that make up one bigger one, such as fluid tanks and item vaults.
+module core.multi
+
+import core.level.{add_behaviour, be_at, behaviour, changed, send}
+import core.nbt.{Nbt}
+import core.pos.{Pos}
+import core.state.{get, has}
+import core.tanks.{drain, fill, fluid_in, mark_tanks, set_fluid}
+import core.types.{BEHAVIOUR_MULTI, Be, NO_FLUID}
+import core.world.{BehaviourClass, Multi, MultiClass, PickFluid, Tanks, World}
+import gen.props
+
+/// `getMaxWidth`: the same for all of them.
+pub const WIDEST: i32 = 3
+
+pub fn register(w: mut World) {
+    w.behaviours[usize(BEHAVIOUR_MULTI)] = BehaviourClass { tick: some(tick), free: some(free), write: some(write), read: some(read) }
+}
+
+/// Makes a block entity one that joins others like it, in its `create`. Its kind's `multi` says how.
+pub fn add_multi(w: mut World, be: Be) {
+    let at = w.multis.add(Multi {})
+    add_behaviour(mut w, be, BEHAVIOUR_MULTI, at)
+}
+
+/// `getMainAxisOf`.
+pub fn main_axis(s: u32) -> i32 {
+    if has(s, props.AXIS) { return get(s, props.AXIS) }
+    return if has(s, props.FACING) { get(s, props.FACING) / 2 } else { 1 }
+}
+
+fn place(w: World, be: Be) -> usize { return behaviour(w, be, BEHAVIOUR_MULTI) ?? 0 }
+
+fn class_of(w: World, be: Be) -> MultiClass {
+    let class = w.kinds[usize(w.bes[be].kind)].multi else panic("not a block of several")
+    return class
+}
+
+/// What it keeps: its size where it's the controller, and whether it has windows.
+pub fn multi(w: World, be: Be) -> Multi { return w.multis.at[place(w, be)] }
+
+pub fn is_controller(w: World, be: Be) -> bool {
+    let c = multi(w, be).controller else return true
+    return c == w.bes[be].pos
+}
+
+/// `getController`.
+pub fn controller_pos(w: World, be: Be) -> Pos { return multi(w, be).controller ?? w.bes[be].pos }
+
+/// `getControllerBE`.
+pub fn controller(w: World, be: Be) -> Be? {
+    if is_controller(w, be) { return some(be) }
+    let there = be_at(w, w.bes[be].level, controller_pos(w, be)) else return none
+    return if behaviour(w, there, BEHAVIOUR_MULTI) != none { some(there) } else { none }
+}
+
+/// `partAt`: the block entity of that kind at a position.
+fn part_at(w: World, l: usize, p: Pos, kind: u32, gone: Be?) -> Be? {
+    let be = be_at(w, l, p) else return none
+    return if w.bes[be].kind == kind and some(be) != gone { some(be) } else { none }
+}
+
+/// The positions of a bigger block, layer by layer along its axis.
+pub fn cells(origin: Pos, axis: i32, width: i32, length: i32) -> List<Pos> {
+    var out = List<Pos>()
+    for y in 0..length {
+        for x in 0..width {
+            for z in 0..width { out.push(cell(origin, axis, x, y, z)) }
+        }
+    }
+    return out
+}
+
+fn cell(origin: Pos, axis: i32, x: i32, y: i32, z: i32) -> Pos {
+    return if axis == 0 { origin.offset(y, x, z) } else if axis == 1 { origin.offset(x, y, z) } else { origin.offset(x, z, y) }
+}
+
+/// Every block entity it's made of, for its controller.
+pub fn parts(w: World, be: Be) -> List<Be> {
+    let m = multi(w, be)
+    var out = List<Be>()
+    for p in cells(w.bes[be].pos, (class_of(w, be).axis)(w.bes[be].state), m.width, m.length) {
+        if let one = part_at(w, w.bes[be].level, p, w.bes[be].kind, none) { out.push(one) }
+    }
+    return out
+}
+
+/// `isConnected`.
+pub fn connected(w: World, l: usize, a: Pos, b: Pos) -> bool {
+    let one = be_at(w, l, a) else return false
+    let two = be_at(w, l, b) else return false
+    if behaviour(w, one, BEHAVIOUR_MULTI) == none or behaviour(w, two, BEHAVIOUR_MULTI) == none { return false }
+    return controller_pos(w, one) == controller_pos(w, two)
+}
+
+/// Has it join with others in its next tick, as `updateConnectivity` does.
+pub fn join_soon(w: mut World, be: Be) {
+    let at = place(w, be)
+    w.multis.at[at].update = true
+}
+
+pub fn set_window(w: mut World, be: Be, window: bool) {
+    let at = place(w, be)
+    w.multis.at[at].window = window
+}
+
+/// `removeController`: it's on its own again.
+pub fn leave(w: mut World, be: Be, keep: bool) {
+    let at = place(w, be)
+    w.multis.at[at].update = true
+    w.multis.at[at].controller = none
+    w.multis.at[at].width = 1
+    w.multis.at[at].length = 1
+    let f = class_of(w, be).alone
+    f(mut w, be, keep)
+    if not w.bes.contains(be) { return }
+    changed(mut w, be)
+    send(mut w, be)
+}
+
+fn set_controller(w: mut World, be: Be, p: Pos) {
+    let at = place(w, be)
+    if w.multis.at[at].controller == some(p) { return }
+    w.multis.at[at].controller = some(p)
+    let f = class_of(w, be).joined
+    f(mut w, be)
+    changed(mut w, be)
+    send(mut w, be)
+}
+
+fn set_size(w: mut World, be: Be, width: i32, length: i32) {
+    let at = place(w, be)
+    w.multis.at[at].update = false
+    w.multis.at[at].width = width
+    w.multis.at[at].length = length
+    let f = class_of(w, be).updated
+    f(mut w, be)
+}
+
+fn tank(w: World, be: Be) -> usize? {
+    let f = class_of(w, be).tank else return none
+    return some(f(w, be))
+}
+
+fn resize(w: mut World, be: Be, count: i32) {
+    if let f = class_of(w, be).resize { f(mut w, be, count) }
+}
+
+// `SearchCache`: the controller at each position looked at.
+struct Seen {
+    at: Map<Pos, Be?>
+}
+
+fn look(w: World, seen: mut Seen, l: usize, p: Pos, kind: u32) -> Be? {
+    if let known = seen.at.get(p) { return known }
+    var found: Be? = none
+    if let be = part_at(w, l, p, kind, none) {
+        let c = be_at(w, l, controller_pos(w, be))
+        if let one = c {
+            if behaviour(w, one, BEHAVIOUR_MULTI) != none { found = c }
+        }
+    }
+    seen.at.insert(p, found)
+    return found
+}
+
+/// `formMulti`: joins it with those like it around it, as big as they get.
+pub fn form(w: mut World, be: Be) {
+    let l = w.bes[be].level
+    let kind = w.bes[be].kind
+    let main = (class_of(w, be).axis)(w.bes[be].state)
+    let start = w.bes[be].pos
+    // Upright ones aren't held to a height, and lying ones not to a side.
+    let least = Pos {
+        x: if main == 1 { start.x - WIDEST } else { i32.MIN },
+        y: if main == 1 { i32.MIN } else { start.y - WIDEST },
+        z: if main == 1 { start.z - WIDEST } else { i32.MIN },
+    }
+    var seen = Seen { at: Map<Pos, Be?>() }
+    var frontier: List<Be> = [be]
+    var visited = Set<Pos>()
+    var queue = List<(i32, Be)>()
+    var i = 0usize
+    while i < frontier.len() {
+        let part = frontier[i]
+        i += 1
+        let p = w.bes[part].pos
+        if visited.contains(p) { continue }
+        visited.insert(p)
+        let amount = grow(mut w, part, mut seen, true)
+        if amount > 1 { queue_up(mut queue, (amount, part)) }
+        for d in [4, 0, 2] {
+            let next = p.to(d)
+            if next.x <= least.x or next.y <= least.y or next.z <= least.z or visited.contains(next) { continue }
+            if let other = part_at(w, l, next, kind, none) { frontier.push(other) }
+        }
+    }
+    visited = Set<Pos>()
+    while let next = first_up(mut queue) {
+        let (_, part) = next
+        if visited.contains(w.bes[part].pos) { continue }
+        visited.insert(w.bes[part].pos)
+        _ = grow(mut w, part, mut seen, false)
+    }
+}
+
+// `PriorityQueue.offer` and `poll`, the biggest first: which of two alike comes first matters.
+fn queue_up(q: mut List<(i32, Be)>, one: (i32, Be)) {
+    q.push(one)
+    var at = q.len() - 1
+    while at > 0 {
+        let up = (at - 1) / 2
+        if one.0 <= q[up].0 { break }
+        q[at] = q[up]
+        at = up
+    }
+    q[at] = one
+}
+
+fn first_up(q: mut List<(i32, Be)>) -> (i32, Be)? {
+    let last = q.pop() else return none
+    if q.is_empty() { return some(last) }
+    let top = q[0]
+    let n = q.len()
+    var at = 0usize
+    while at < n / 2 {
+        var down = 2 * at + 1
+        if down + 1 < n and q[down].0 < q[down + 1].0 { down += 1 }
+        if last.0 >= q[down].0 { break }
+        q[at] = q[down]
+        at = down
+    }
+    q[at] = last
+    return some(top)
+}
+
+// `tryToFormNewMulti`: how many blocks it can be with this one as its corner.
+fn grow(w: mut World, be: Be, seen: mut Seen, simulate: bool) -> i32 {
+    var best_width = 1
+    var best = -1
+    if not is_controller(w, be) { return 0 }
+    for width in 1..WIDEST + 1 {
+        let amount = fit(mut w, be, width, mut seen, true)
+        if amount < best { continue }
+        best_width = width
+        best = amount
+    }
+    if not simulate {
+        let m = multi(w, be)
+        if m.width == best_width and m.width * m.width * m.length == best { return best }
+        split_up(mut w, be, mut seen, none)
+        resize(mut w, be, best)
+        _ = fit(mut w, be, best_width, mut seen, false)
+        set_size(mut w, be, best_width, best / best_width / best_width)
+    }
+    return best
+}
+
+// `tryToFormNewMultiOfWidth`.
+fn fit(w: mut World, be: Be, width: i32, seen: mut Seen, simulate: bool) -> i32 {
+    let l = w.bes[be].level
+    let kind = w.bes[be].kind
+    let class = class_of(w, be)
+    let axis = (class.axis)(w.bes[be].state)
+    let origin = w.bes[be].pos
+    let longest = (class.longest)(w, width)
+    let mine = tank(w, be)
+    let fluid = if let t = mine { w.tanks.at[t].fluids[0] } else { NO_FLUID }
+    var length = 0
+    while length < longest {
+        if not layer_fits(w, be, axis, width, longest, length, mut seen, fluid.id, fluid.patch) { break }
+        length += 1
+    }
+    let amount = length * width * width
+    if simulate { return amount }
+    for p in cells(origin, axis, width, length) {
+        let part = part_at(w, l, p, kind, none) else continue
+        if part == be { continue }
+        if let t = tank(w, part) {
+            let there = w.tanks.at[t].fluids[0]
+            if not there.is_empty() {
+                if let own_tank = mine {
+                    let t0 = Tanks.Own(own_tank)
+                    if w.tank_kinds[usize(w.tanks.at[own_tank].kind)].endless {
+                        if fluid_in(mut w, t0).is_empty() {
+                            set_fluid(mut w, t0, 0, there)
+                            mark_tanks(mut w, t0)
+                        }
+                    } else { _ = fill(mut w, t0, there) }
+                }
+            }
+            if not there.is_empty() { _ = drain(mut w, Tanks.Own(t), there.amount, PickFluid.Like(there)) }
+        }
+        split_up(mut w, part, mut seen, none)
+        set_controller(mut w, part, origin)
+        seen.at.insert(p, some(be))
+        set_size(mut w, part, width, length)
+    }
+    return amount
+}
+
+fn layer_fits(w: World, be: Be, axis: i32, width: i32, longest: i32, y: i32, seen: mut Seen, fluid: u32, patch: u32) -> bool {
+    let (l, kind, o) = (w.bes[be].level, w.bes[be].kind, w.bes[be].pos)
+    for x in 0..width {
+        for z in 0..width {
+            let c = look(w, mut seen, l, cell(o, axis, x, y, z), kind) else return false
+            let m = multi(w, c)
+            if m.width > width or (m.width == width and m.length == longest) { return false }
+            if (class_of(w, c).axis)(w.bes[c].state) != axis { return false }
+            let p = w.bes[c].pos
+            if p != o {
+                // It has to lie within the bigger one on both sides across its axis.
+                for a in 0..3 {
+                    if a == axis { continue }
+                    if p.along(a) < o.along(a) or p.along(a) + m.width > o.along(a) + width { return false }
+                }
+            }
+            if let t = tank(w, c) {
+                let there = w.tanks.at[t].fluids[0]
+                if fluid != 0 and not there.is_empty() and (there.id != fluid or there.patch != patch) { return false }
+            }
+        }
+    }
+    return true
+}
+
+/// `splitMulti`: every block it's part of is on its own again. `gone` where it's this block that
+/// goes: it's not in the level any more then.
+pub fn split(w: mut World, be: Be, gone: bool) {
+    var seen = Seen { at: Map<Pos, Be?>() }
+    split_up(mut w, be, mut seen, if gone { some(be) } else { none })
+}
+
+fn split_up(w: mut World, part: Be, seen: mut Seen, gone: Be?) {
+    let be = controller(w, part) else return
+    let m = multi(w, be)
+    if m.width == 1 and m.length == 1 { return }
+    let (l, kind, origin) = (w.bes[be].level, w.bes[be].kind, w.bes[be].pos)
+    let axis = (class_of(w, be).axis)(w.bes[be].state)
+    var left = NO_FLUID
+    var each = 0
+    if let t = tank(w, be) {
+        left = w.tanks.at[t].fluids[0]
+        each = w.tanks.at[t].capacity / (m.width * m.width * m.length)
+        if some(be) != gone { left = left.of_amount(left.amount - each) }
+        resize(mut w, be, 1)
+    }
+    for p in cells(origin, axis, m.width, m.length) {
+        let one = part_at(w, l, p, kind, gone) else continue
+        if controller_pos(w, one) != origin { continue }
+        let window = multi(w, be).window
+        if class_of(w, one).window and some(be) != gone { set_window(mut w, one, window) }
+        leave(mut w, one, true)
+        if not left.is_empty() and one != be {
+            if let t = tank(w, one) {
+                let to = Tanks.Own(t)
+                if w.tank_kinds[usize(w.tanks.at[t].kind)].endless {
+                    if w.tanks.at[t].fluids[0].is_empty() {
+                        set_fluid(mut w, to, 0, left)
+                        mark_tanks(mut w, to)
+                    }
+                } else {
+                    let n = each.min(left.amount)
+                    let some_of_it = left.of_amount(n)
+                    left = left.of_amount(left.amount - n)
+                    _ = fill(mut w, to, some_of_it)
+                }
+            }
+        }
+        seen.at.insert(p, some(one))
+    }
+}
+
+fn tick(w: mut World, be: Be, at: usize) {
+    let here = w.bes[be].pos
+    let known = w.multis.at[at].known
+    if known == none {
+        w.multis.at[at].known = some(here)
+    } else if known != some(here) {
+        leave(mut w, be, true)
+        w.multis.at[at].known = some(here)
+        return
+    }
+    if w.multis.at[at].update {
+        w.multis.at[at].update = false
+        if is_controller(w, be) { form(mut w, be) }
+    }
+}
+
+fn free(w: mut World, at: usize) { w.multis.give_back(at) }
+
+fn write(w: World, be: Be, at: usize, n: mut Nbt, _client: bool) {
+    let m = w.multis.at[at]
+    let class = class_of(w, be)
+    if m.update { n.put_bool("Uninitialized", true) }
+    if let p = m.known { n.put_pos("LastKnownPos", p) }
+    if not is_controller(w, be) {
+        if let p = m.controller { n.put_pos("Controller", p) }
+        return
+    }
+    n.put_i32("Size", m.width)
+    n.put_i32(class.length_key, m.length)
+    if class.window { n.put_bool("Window", m.window) }
+}
+
+fn read(w: mut World, be: Be, at: usize, n: Nbt, _client: bool) {
+    let class = class_of(w, be)
+    w.multis.at[at].update = n.bool("Uninitialized")
+    w.multis.at[at].known = n.find_pos("LastKnownPos")
+    w.multis.at[at].controller = n.find_pos("Controller")
+    if is_controller(w, be) {
+        w.multis.at[at].width = n.i32("Size")
+        w.multis.at[at].length = n.i32(class.length_key)
+        if class.window { w.multis.at[at].window = n.bool("Window") }
+    }
+}

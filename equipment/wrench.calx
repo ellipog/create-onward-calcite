@@ -1,0 +1,51 @@
+/// The wrench: `WrenchItem` and `WrenchEventHandler`.
+module equipment.wrench
+
+import core.effects.{drops}
+import core.entity.{entity, hurt, kind}
+import core.level.{break_block}
+import core.player.{body, creative, give, may_build}
+import core.stack.{block_in_tag, in_tag}
+import core.state.{block_of}
+import core.world.{PASS, SUCCESS, Use, World}
+import gen.entity_types
+import gen.items
+import kinetics.blocks.{remove_sound, sneak_wrench, wrench}
+
+pub fn register(w: mut World) {
+    w.items[usize(items.WRENCH)].use_on = some(use_wrench)
+    w.items[usize(items.WRENCH)].attack = some(break_cart)
+    w.hooks.use_block.push(use_other_wrench)
+}
+
+// `WrenchItem.useOn`.
+fn use_wrench(w: mut World, u: Use) -> i32 {
+    if u.player == 0 or not may_build(w, u.player) { return PASS }
+    let b = block_of(u.state)
+    if w.blocks[usize(b)].wrenchable { return if u.sneaking { sneak_wrench(mut w, u) } else { wrench(mut w, u) } }
+    if not u.sneaking or not block_in_tag(mut w, b, "create:wrench_pickup") { return PASS }
+    if not creative(w, u.player) {
+        let who = body(w, u.player)
+        for s in drops(mut w, u.level, u.pos, u.state, u.stack, who) { give(mut w, u.player, s) }
+    }
+    _ = break_block(mut w, u.level, u.pos, false)
+    remove_sound(mut w, u.level, u.pos)
+    return SUCCESS
+}
+
+// `wrenchInstaKillsMinecarts`.
+fn break_cart(w: mut World, player: u64, target: u64) -> bool {
+    w.same()
+    let e = entity(w, target) else return false
+    let carts = [entity_types.MINECART, entity_types.CHEST_MINECART, entity_types.COMMAND_BLOCK_MINECART, entity_types.FURNACE_MINECART, entity_types.HOPPER_MINECART, entity_types.SPAWNER_MINECART, entity_types.TNT_MINECART]
+    if not carts.contains(kind(e)) or creative(w, player) { return false }
+    _ = hurt(w, target, "minecraft:player_attack", 100.0, body(w, player))
+    return true
+}
+
+// `useOwnWrenchLogicForCreateBlocks`: another mod's wrench on one of the mod's blocks.
+fn use_other_wrench(w: mut World, u: Use) -> i32 {
+    if u.player == 0 or u.stack.is_empty() or u.stack.item == items.WRENCH or not w.blocks[usize(block_of(u.state))].wrenchable { return PASS }
+    if not may_build(w, u.player) or not in_tag(mut w, u.stack.item, "c:tools/wrench") { return PASS }
+    return if u.sneaking { sneak_wrench(mut w, u) } else { wrench(mut w, u) }
+}

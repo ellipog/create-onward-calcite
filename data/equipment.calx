@@ -1,0 +1,10 @@
+/// What tools, armour, toolboxes, clipboards and symmetry wands keep.
+module data.equipment
+
+pub struct Equipment {
+    pub any: bool = false
+}
+
+impl Equipment {
+    pub fn new() -> Equipment { return Equipment {} }
+}

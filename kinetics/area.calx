@@ -1,0 +1,13 @@
+/// Shafts, cogs, generators, gauges and the rest of `content/kinetics` that works on no items.
+module kinetics.area
+
+import core.world.{World}
+import kinetics.motor
+import kinetics.network
+import kinetics.relays
+
+pub fn register(w: mut World) {
+    network.register(mut w)
+    relays.register(mut w)
+    motor.register(mut w)
+}

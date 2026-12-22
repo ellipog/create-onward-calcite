@@ -1,0 +1,155 @@
+/// Placing the mod's blocks from their items: `BlockItem.place`.
+module core.placing
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.effects.{game_event, sound_named, survives}
+import core.entity.{COLLIDES, IS_LIVING, LIVING, OTHERS, PLAYERS, PUSHABLE, SPECTATOR, entities_in, is}
+import core.level.{be_at, changed, load_into, set_block, state}
+import core.nbt.{Nbt}
+import core.player.{count_stat, creative, hold, is_stand_in, uuid}
+import core.pos.{Aabb, Pos}
+import core.stack.{block_of_item, component, component_nbt, item_name}
+import core.state.{block_of, collision, default_state, is_air, named_values, replaceable, state_named}
+import core.types.{Stack}
+import core.world.{FAIL, SUCCESS, SoundSet, Use, World}
+import gen.block_names.{SOUND_SETS}
+import gen.tables.{BLOCK_SOUND}
+import std.nbt.{Tag}
+
+/// The sounds of a block: `getSounds`.
+pub fn sounds_of(w: mut World, block: u32) -> usize {
+    if w.sound_sets.is_empty() {
+        for id in SOUND_SETS {
+            var set = SoundSet { volume: 1.0, pitch: 1.0, breaks: "", steps: "", places: "", hits: "" }
+            let name = String(id)
+            let path = name[(name.find(":") ?? 0) + 1..]
+            if let ok(bytes) = w.ctx.live_resource("minecraft:block_sound_set/{path}.json") {
+                let n = Nbt.parse(String.from_utf8(bytes) ?? String())
+                set = SoundSet { volume: n.f32("volume", 1.0), pitch: n.f32("pitch", 1.0), breaks: n.text("break_sound"), steps: n.text("step_sound"), places: n.text("place_sound"), hits: n.text("hit_sound") }
+            }
+            w.sound_sets.push(set)
+        }
+    }
+    return usize(BLOCK_SOUND[usize(block)])
+}
+
+/// Plays a block's placing sound, as loud as an item placing it does.
+pub fn place_sound(w: mut World, l: usize, p: Pos, block: u32, except: u64 = 0) {
+    let i = sounds_of(mut w, block)
+    let set = w.sound_sets[i].copy()
+    if not set.places.is_empty() { sound_named(w, l, p.center(), set.places, SOUND_SOURCE_BLOCKS, (set.volume + 1.0) / 2.0, set.pitch * 0.8, except) }
+}
+
+/// The same sound as loud and as high as it's given.
+pub fn place_sound_at(w: mut World, l: usize, p: Pos, block: u32, volume: f32, pitch: f32) {
+    let i = sounds_of(mut w, block)
+    let set = w.sound_sets[i].copy()
+    if not set.places.is_empty() { sound_named(w, l, p.center(), set.places, SOUND_SOURCE_BLOCKS, volume, pitch) }
+}
+
+/// Where a click with a block item puts the block: the block clicked where that's replaced, else
+/// the one beside it: `BlockPlaceContext`.
+pub fn place_use(w: World, u: Use) -> Use {
+    var v = u
+    v.replaces = replaceable(u.state)
+    if not v.replaces {
+        v.pos = u.pos.to(u.face)
+        v.state = state(w, u.level, v.pos)
+    }
+    return v
+}
+
+/// `isUnobstructed`: whether no one stands where the state's collision shape goes.
+pub fn unobstructed(w: World, l: usize, p: Pos, s: u32) -> bool {
+    for box in collision(s) {
+        let there = Aabb { min: box.min + p.corner(), max: box.max + p.corner() }
+        for e in entities_in(w, l, there, PLAYERS | LIVING | OTHERS) {
+            if is(e, SPECTATOR) or not is(e, IS_LIVING | COLLIDES | PUSHABLE) { continue }
+            let b = Aabb.new(e.min_x, e.min_y, e.min_z, e.max_x, e.max_y, e.max_z)
+            if b.intersects(there) { return false }
+        }
+    }
+    return true
+}
+
+/// `canSurvive`.
+pub fn can_stay(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    if let f = w.blocks[usize(block_of(s))].survives { return f(mut w, l, p, s) }
+    return survives(w, l, p, s)
+}
+
+/// The state a block's placed with, air where it can't be: `getPlacementState`.
+pub fn placement(w: mut World, block: u32, v: Use) -> u32 {
+    let s = if let f = w.blocks[usize(block)].placement { f(mut w, v) } else { default_state(block) }
+    if is_air(s) or not can_stay(mut w, v.level, v.pos, s) or not unobstructed(w, v.level, v.pos, s) { return 0 }
+    return s
+}
+
+/// Uses a stack of a block item on a block: places its block, and uses one of the stack up.
+pub fn place_item(w: mut World, u: Use) -> i32 {
+    let block = block_of_item(u.stack.item)
+    if block == 0 { return FAIL }
+    let v = place_use(w, u)
+    return place_at(mut w, v, block)
+}
+
+/// Places a block at `v.pos`, which has to be replaceable, with all that comes of it.
+pub fn place_at(w: mut World, v: Use, block: u32) -> i32 {
+    if not replaceable(v.state) { return FAIL }
+    let s = placement(mut w, block, v)
+    if is_air(s) or not set_block(mut w, v.level, v.pos, s, 11) { return FAIL }
+    placed(mut w, v, block)
+    return SUCCESS
+}
+
+/// What comes after the block is there: its stack's data, `setPlacedBy`, sound and using it up.
+pub fn placed(w: mut World, v: Use, block: u32) {
+    let (l, p) = (v.level, v.pos)
+    var now = state(w, l, p)
+    if block_of(now) == block {
+        if let Tag.Compound(m) = component(w, v.stack, "minecraft:block_state") ?? Tag.Int(0) {
+            var given = named_values(now)
+            for (k, t) in m {
+                if let Tag.String(text) = t { given.push((k.copy(), text.copy())) }
+            }
+            let other = state_named(block, given)
+            if other != now {
+                _ = set_block(mut w, l, p, other, 2)
+                now = other
+            }
+        }
+        let data = component_nbt(w, v.stack, "minecraft:block_entity_data")
+        if let be = be_at(w, l, p) {
+            if not data.is_empty() { load_into(mut w, be, data) }
+        }
+        var u = v
+        u.state = now
+        if let f = w.items[usize(v.stack.item)].placed { f(mut w, u) }
+        placed_by(mut w, u)
+        for f in w.hooks.item_placed.copy() { f(mut w, u) }
+    }
+    // The client plays it for them.
+    place_sound(mut w, l, p, block, if is_stand_in(v.player) { 0 } else { v.player })
+    game_event(w, l, p.center(), "minecraft:block_place")
+    if v.player != 0 {
+        count_stat(w, v.player, "minecraft:used", item_name(v.stack.item))
+        if not creative(w, v.player) { hold(mut w, v.player, v.hand, v.stack.less(1)) }
+    }
+}
+
+/// `setPlacedBy`, with who placed it kept for advancements.
+pub fn placed_by(w: mut World, u: Use) {
+    if let be = be_at(w, u.level, u.pos) {
+        if u.player != 0 and not is_stand_in(u.player) {
+            w.bes[be].owner = uuid(w, u.player)
+            changed(mut w, be)
+        }
+        for b in w.bes[be].behaviours.copy() {
+            if let f = w.behaviours[usize(b.kind)].placed_by { f(mut w, be, b.at, u) }
+        }
+    }
+    if let f = w.blocks[usize(block_of(u.state))].placed_by { f(mut w, u) }
+}
+
+/// Whether a stack is a block item of the mod's.
+pub fn is_block_item(s: Stack) -> bool { return not s.is_empty() and block_of_item(s.item) != 0 }

@@ -1,0 +1,42 @@
+/// Registers what `gen/definitions.bin` holds, in the order the client numbers it.
+module core.setup
+
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_ERROR, LOG_LEVEL_INFO, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_ITEM, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT}
+import gen.tables.{DEFINITIONS}
+
+pub fn register(ctx: GlobalCtx) ! AbiError {
+    var at = 0usize
+    var count = 0
+    while at < DEFINITIONS.len() {
+        let registry = text(mut at)
+        let name = text(mut at)
+        var size = 0usize
+        for i in 0..4u32 { size |= usize(DEFINITIONS[at + usize(i)]) << usize(i * 8) }
+        at += 4
+        var definition = List<u8>()
+        definition.reserve(size)
+        for i in at..at + size { definition.push(DEFINITIONS[i]) }
+        at += size
+        let id = match registry {
+            "sound_event" => REGISTRY_SOUND_EVENT,
+            "block" => REGISTRY_BLOCK,
+            "block_entity_type" => REGISTRY_BLOCK_ENTITY_TYPE,
+            "item" => REGISTRY_ITEM,
+            _ => fail AbiError { code: STATUS_BAD_ARGUMENT },
+        }
+        if let err(e) = ctx.registry_register(id, name.copy(), definition) {
+            try ctx.log(LOG_LEVEL_ERROR, "{registry} {name}: {e}: {try ctx.last_error()}")
+            fail e
+        }
+        count += 1
+    }
+    try ctx.log(LOG_LEVEL_INFO, "registered {count} entries")
+}
+
+fn text(at: mut usize) -> String {
+    let size = usize(DEFINITIONS[at])
+    var bytes = List<u8>()
+    for i in at + 1..at + 1 + size { bytes.push(DEFINITIONS[i]) }
+    at += 1 + size
+    return String.from_utf8(bytes)!
+}

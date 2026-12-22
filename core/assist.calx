@@ -1,0 +1,73 @@
+/// Placing a block next to one that's clicked, where it fits best: `IPlacementHelper`,
+/// `PlacementOffset` and `PoleHelper`.
+module core.assist
+
+import core.effects.{game_event}
+import core.level.{set_block, state}
+import core.placing.{place_sound, placed_by}
+import core.player.{count_stat, creative, hold, reach_grown}
+import core.pos.{Pos, Vec3, axis_of}
+import core.stack.{block_of_item, item_name}
+import core.state.{block_of, default_state, fluid, get, has, is_air, replaceable, with, with_flag}
+import core.world.{SUCCESS, TRY_EMPTY, Use, World}
+import gen.fluids.{WATER}
+import gen.props
+
+/// The six sides, those on an axis, those that aren't on it, or on neither of two.
+pub fn sides_on(axis: i32) -> List<i32> { return [0, 1, 2, 3, 4, 5].filter(|d| axis_of(d) == axis) }
+
+pub fn sides_off(axis: i32, other: i32 = -1) -> List<i32> { return [0, 1, 2, 3, 4, 5].filter(|d| axis_of(d) != axis and axis_of(d) != other) }
+
+/// The sides given, the one nearest to where it was hit first: `orderedByDistance`.
+pub fn by_distance(p: Pos, hit: Vec3, sides: List<i32>) -> List<i32> {
+    let from = hit - p.center()
+    var out = sides.copy()
+    out.sort_by(|a, b| Vec3.unit(a).distance_squared(from).total_cmp(Vec3.unit(b).distance_squared(from)))
+    return out
+}
+
+/// `withWater`: the state with water in it where there's water now.
+pub fn with_water(w: World, l: usize, p: Pos, s: u32) -> u32 {
+    return if has(s, props.WATERLOGGED) { with_flag(s, props.WATERLOGGED, fluid(state(w, l, p)) == WATER) } else { s }
+}
+
+/// Places what's in hand as `offer` says, a position and the block's state, or lets the block be
+/// used as with an empty hand where there's no place for it: `placeInWorld`.
+pub fn place_offer(w: mut World, u: Use, offer: (Pos, u32)?) -> i32 {
+    let (p, wanted) = offer else return TRY_EMPTY
+    if is_air(wanted) or not replaceable(state(w, u.level, p)) { return TRY_EMPTY }
+    let s = with_water(w, u.level, p, wanted)
+    _ = set_block(mut w, u.level, p, s)
+    place_sound(mut w, u.level, p, block_of(s))
+    game_event(w, u.level, p.center(), "minecraft:block_place")
+    count_stat(w, u.player, "minecraft:used", item_name(u.stack.item))
+    var v = u
+    v.pos = p
+    v.state = s
+    placed_by(mut w, v)
+    if not creative(w, u.player) { hold(mut w, u.player, u.hand, u.stack.less(1)) }
+    for f in w.hooks.item_placed.copy() { f(mut w, v) }
+    return SUCCESS
+}
+
+/// `PoleHelper.getOffset`: the next free place at the end of a row of blocks like the one clicked,
+/// all along the same axis. `along` gives a state's axis, or -1 for one that isn't part of it, and
+/// `prop` is what the new block takes over from the one clicked.
+pub fn pole_offer(w: World, u: Use, along: fn(u32) -> i32, prop: u32) -> (Pos, u32)? {
+    let axis = along(u.state)
+    let most = w.config.placement_assist_range + (if reach_grown(w, u.player) { 4 } else { 0 })
+    for d in by_distance(u.pos, u.hit, sides_on(axis)) {
+        var count = 0
+        var p = u.pos.to(d)
+        while along(state(w, u.level, p)) == axis {
+            count += 1
+            p = p.to(d)
+        }
+        if count >= most or not replaceable(state(w, u.level, p)) { continue }
+        return some((p, with(default_of(u), prop, get(u.state, prop))))
+    }
+    return none
+}
+
+/// The state the block in hand has by default.
+pub fn default_of(u: Use) -> u32 { return default_state(block_of_item(u.stack.item)) }

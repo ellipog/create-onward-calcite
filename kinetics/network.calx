@@ -1,0 +1,869 @@
+/// What turns: `KineticBlockEntity`, `GeneratingKineticBlockEntity`, `KineticNetwork` and
+/// `RotationPropagator`. Every block entity type with `kinetic` set gets it as its first behaviour.
+module kinetics.network
+
+import core.effects.{particle, particles}
+import core.level.{alive, be_at, break_block, changed, loaded, send, set_block, state}
+import core.nbt.{Nbt, text_tag}
+import core.pos.{AXIS_NAMES, Pos, Vec3, axis_of, is_positive, nearest_direction, opposite}
+import core.state.{block_of, get, on}
+import core.types.{BEHAVIOUR_KINETIC, BEHAVIOUR_SCROLL, Be, Kinetic, Sequence}
+import core.level.{behaviour}
+import core.world.{BehaviourClass, Use, World}
+import data.kinetics.{Network}
+import gen.blocks
+import gen.props
+
+const MAX_FLICKER: i32 = 128
+
+pub const TURN_ANGLE: i32 = 0
+pub const TURN_DISTANCE: i32 = 1
+/// `SequencerInstructions`, by number.
+pub const INSTRUCTIONS: [str; 5] = ["turn_angle", "turn_distance", "delay", "await", "end"]
+
+pub fn register(w: mut World) {
+    w.behaviours[usize(BEHAVIOUR_KINETIC)] = BehaviourClass {
+        before: some(before),
+        ready: some(ready),
+        after: some(after),
+        removed: some(removed),
+        settled: some(settled),
+        placed_by: some(placed_by),
+        write: some(write),
+        read: some(read),
+    }
+}
+
+/// `convertToDirection`: a speed as seen along a side.
+pub fn toward(turning: f32, d: i32) -> f32 { return if is_positive(d) { turning } else { -turning } }
+
+/// `convertToLinear`: blocks a tick.
+pub fn linear(turning: f32) -> f32 { return turning / 512.0 }
+
+/// `convertToAngular`: degrees a tick.
+pub fn angular(turning: f32) -> f32 { return turning * 360.0 / 60.0 / 20.0 }
+
+pub fn sign(v: f32) -> i32 { return if v > 0.0 { 1 } else if v < 0.0 { -1 } else { 0 } }
+
+/// Whether a block is an `IRotate`.
+pub fn rotates(w: World, s: u32) -> bool { return w.blocks[usize(block_of(s))].axis != none }
+
+/// `getRotationAxis`, -1 for a block that doesn't turn.
+pub fn axis(w: World, s: u32) -> i32 { return if let f = w.blocks[usize(block_of(s))].axis { f(s) } else { -1 } }
+
+/// `hasShaftTowards`.
+pub fn shaft_toward(w: World, l: usize, p: Pos, s: u32, d: i32) -> bool {
+    let f = w.blocks[usize(block_of(s))].shaft else return false
+    return f(w, l, p, s, d)
+}
+
+pub fn small_cog(w: World, s: u32) -> bool { return w.blocks[usize(block_of(s))].cog == 1 }
+
+pub fn large_cog(w: World, s: u32) -> bool { return w.blocks[usize(block_of(s))].cog == 2 }
+
+pub fn is_kinetic(w: World, be: Be) -> bool { return w.kinds[usize(w.bes[be].kind)].kinetic }
+
+/// The kinetic block entity at a position.
+pub fn kinetic_at(w: World, l: usize, p: Pos) -> Be? {
+    let be = be_at(w, l, p) else return none
+    return if is_kinetic(w, be) { some(be) } else { none }
+}
+
+/// `getSpeed`: how fast it turns, 0 while there's too much stress on it.
+pub fn speed(w: World, be: Be) -> f32 { return if w.bes[be].kin.overstressed { 0.0 } else { w.bes[be].kin.speed } }
+
+/// `getTheoreticalSpeed`: how fast it would turn.
+pub fn full_speed(w: World, be: Be) -> f32 { return w.bes[be].kin.speed }
+
+/// `getGeneratedSpeed`.
+pub fn generated(w: World, be: Be) -> f32 { return if let f = w.kinds[usize(w.bes[be].kind)].generated { f(w, be) } else { 0.0 } }
+
+pub fn is_source(w: World, be: Be) -> bool { return generated(w, be) != 0.0 }
+
+pub fn has_source(w: World, be: Be) -> bool { return w.bes[be].kin.source != none }
+
+pub fn has_network(w: World, be: Be) -> bool { return w.bes[be].kin.network != none }
+
+/// `getSourceFacing`: the side its source is on, -1 without one.
+pub fn source_side(w: World, be: Be) -> i32 {
+    let from = w.bes[be].kin.source else return -1
+    return nearest_direction((from - w.bes[be].pos).corner())
+}
+
+/// `isSpeedRequirementFulfilled`.
+pub fn fast_enough(w: World, be: Be) -> bool { return speed(w, be).abs() >= w.blocks[usize(block_of(w.bes[be].state))].least_speed }
+
+/// `SpeedLevel.of`: 0 none, 1 slow, 2 medium, 3 fast.
+pub fn speed_level(w: World, turning: f32) -> i32 {
+    let s = turning.abs()
+    return if s >= w.config.fast_speed { 3 } else if s >= w.config.medium_speed { 2 } else if s >= 1.0 { 1 } else { 0 }
+}
+
+// KineticNetwork
+
+/// The network a block entity is in, made where it isn't there yet: `getOrCreateNetwork`.
+pub fn network(w: mut World, be: Be) -> usize? {
+    let id = w.bes[be].kin.network else return none
+    let l = w.bes[be].level
+    while w.kinetics.ids.len() <= l { w.kinetics.ids.push(Map<u64, usize>()) }
+    if let i = w.kinetics.ids[l].get(id) { return some(i) }
+    let i = w.kinetics.networks.add(Network { id: id, sources: LinkedMap<Be, f32>(), members: LinkedMap<Be, f32>() })
+    w.kinetics.ids[l].insert(id, i)
+    return some(i)
+}
+
+/// `calculateStressApplied`.
+pub fn stress_of(w: mut World, be: Be) -> f32 {
+    let v = if let f = w.kinds[usize(w.bes[be].kind)].stress { f(w, be) } else { w.blocks[usize(block_of(w.bes[be].state))].impact }
+    w.bes[be].kin.last_stress = v
+    return v
+}
+
+/// `calculateAddedStressCapacity`.
+pub fn capacity_of(w: mut World, be: Be) -> f32 {
+    let v = if let f = w.kinds[usize(w.bes[be].kind)].capacity { f(w, be) } else { w.blocks[usize(block_of(w.bes[be].state))].capacity }
+    w.bes[be].kin.last_capacity = v
+    return v
+}
+
+// `addSilently`: one that was loaded with its network's numbers.
+fn join_loaded(w: mut World, n: usize, be: Be) {
+    if w.kinetics.networks.at[n].members.contains(be) { return }
+    let k = w.bes[be].kin
+    if is_source(w, be) {
+        w.kinetics.networks.at[n].unloaded_capacity -= k.last_capacity * generated(w, be).abs()
+        let gives = capacity_of(mut w, be)
+        w.kinetics.networks.at[n].sources.insert(be, gives)
+    }
+    w.kinetics.networks.at[n].unloaded_stress -= k.last_stress * k.speed.abs()
+    let takes = stress_of(mut w, be)
+    w.kinetics.networks.at[n].members.insert(be, takes)
+    w.kinetics.networks.at[n].unloaded = (w.kinetics.networks.at[n].unloaded - 1).max(0)
+    w.kinetics.networks.at[n].unloaded_capacity = w.kinetics.networks.at[n].unloaded_capacity.max(0.0)
+    w.kinetics.networks.at[n].unloaded_stress = w.kinetics.networks.at[n].unloaded_stress.max(0.0)
+}
+
+fn join(w: mut World, n: usize, be: Be) {
+    if w.kinetics.networks.at[n].members.contains(be) { return }
+    if is_source(w, be) {
+        let gives = capacity_of(mut w, be)
+        w.kinetics.networks.at[n].sources.insert(be, gives)
+    }
+    let takes = stress_of(mut w, be)
+    w.kinetics.networks.at[n].members.insert(be, takes)
+    tell(mut w, n, be)
+    if alive(w, be) { w.bes[be].kin.dirty = true }
+}
+
+/// Takes a block entity out of its network: `KineticNetwork.remove`.
+pub fn leave(w: mut World, be: Be) {
+    let n = network(mut w, be) else return
+    if not w.kinetics.networks.at[n].members.contains(be) { return }
+    _ = w.kinetics.networks.at[n].sources.remove(be)
+    _ = w.kinetics.networks.at[n].members.remove(be)
+    network_told(mut w, be, 0.0, 0.0, 0)
+    if w.kinetics.networks.at[n].members.is_empty() {
+        _ = w.kinetics.ids[w.bes[be].level].remove(w.kinetics.networks.at[n].id)
+        w.kinetics.networks.give_back(n)
+        return
+    }
+    for (other, _) in w.kinetics.networks.at[n].members {
+        if w.bes.contains(other) { w.bes[other].kin.dirty = true }
+        break
+    }
+}
+
+fn members(w: World, n: usize) -> List<Be> {
+    var out = List<Be>()
+    for (be, _) in w.kinetics.networks.at[n].members { out.push(be) }
+    return out
+}
+
+fn sync(w: mut World, n: usize) {
+    for be in members(w, n) {
+        if alive(w, be) { tell(mut w, n, be) }
+    }
+}
+
+fn tell(w: mut World, n: usize, be: Be) {
+    let (most, now) = (w.kinetics.networks.at[n].capacity, w.kinetics.networks.at[n].stress)
+    let size = w.kinetics.networks.at[n].unloaded + i32.wrap(w.kinetics.networks.at[n].members.len())
+    network_told(mut w, be, most, now, size)
+}
+
+/// `updateCapacityFor`.
+pub fn set_capacity(w: mut World, be: Be, gives: f32) {
+    let n = network(mut w, be) else return
+    w.kinetics.networks.at[n].sources.insert(be, gives)
+    let most = sum(mut w, n, true)
+    if w.kinetics.networks.at[n].capacity != most {
+        w.kinetics.networks.at[n].capacity = most
+        sync(mut w, n)
+    }
+}
+
+/// `updateStressFor`.
+pub fn set_stress(w: mut World, be: Be, takes: f32) {
+    let n = network(mut w, be) else return
+    w.kinetics.networks.at[n].members.insert(be, takes)
+    let now = sum(mut w, n, false)
+    if w.kinetics.networks.at[n].stress != now {
+        w.kinetics.networks.at[n].stress = now
+        sync(mut w, n)
+    }
+}
+
+fn recount(w: mut World, n: usize) {
+    let now = sum(mut w, n, false)
+    let most = sum(mut w, n, true)
+    if w.kinetics.networks.at[n].stress == now and w.kinetics.networks.at[n].capacity == most { return }
+    w.kinetics.networks.at[n].stress = now
+    w.kinetics.networks.at[n].capacity = most
+    sync(mut w, n)
+}
+
+// `calculateCapacity` or `calculateStress`; drops those that are gone.
+fn sum(w: mut World, n: usize, sources: bool) -> f32 {
+    var gone = List<Be>()
+    let total = if sources { sum_of(w, w.kinetics.networks.at[n].sources, true, mut gone) } else { sum_of(w, w.kinetics.networks.at[n].members, false, mut gone) }
+    for be in gone {
+        if sources { _ = w.kinetics.networks.at[n].sources.remove(be) } else { _ = w.kinetics.networks.at[n].members.remove(be) }
+    }
+    return total + (if sources { w.kinetics.networks.at[n].unloaded_capacity } else { w.kinetics.networks.at[n].unloaded_stress })
+}
+
+fn sum_of(w: World, all: LinkedMap<Be, f32>, sources: bool, gone: mut List<Be>) -> f32 {
+    var total: f32 = 0.0
+    for (be, each) in all {
+        if alive(w, be) { total += each * (if sources { generated(w, be) } else { w.bes[be].kin.speed }).abs() } else { gone.push(be) }
+    }
+    return total
+}
+
+// KineticBlockEntity
+
+// `updateFromNetwork`.
+fn network_told(w: mut World, be: Be, most: f32, now: f32, size: i32) {
+    w.bes[be].kin.dirty = false
+    w.bes[be].kin.capacity = most
+    w.bes[be].kin.stress = now
+    w.bes[be].kin.size = size
+    changed(mut w, be)
+    let over = most < now and not w.config.disable_stress
+    if over != w.bes[be].kin.overstressed {
+        let was = speed(w, be)
+        w.bes[be].kin.overstressed = over
+        speed_changed(mut w, be, was)
+        if not alive(w, be) { return }
+        send(mut w, be)
+    }
+    if let f = w.kinds[usize(w.bes[be].kind)].network_changed { f(mut w, be) }
+}
+
+/// `onSpeedChanged`.
+pub fn speed_changed(w: mut World, be: Be, was: f32) {
+    let now = speed(w, be)
+    if (was == 0.0) != (now == 0.0) or sign(was) * sign(now) < 0 { w.bes[be].kin.flicker += 5 }
+    changed(mut w, be)
+    if let f = w.kinds[usize(w.bes[be].kind)].speed_changed { f(mut w, be, was) }
+}
+
+/// `setSpeed`.
+pub fn set_speed(w: mut World, be: Be, turning: f32) { w.bes[be].kin.speed = turning }
+
+/// `setSource`.
+pub fn set_source(w: mut World, be: Be, at: Pos) {
+    w.bes[be].kin.source = some(at)
+    let from = kinetic_at(w, w.bes[be].level, at) else {
+        remove_source(mut w, be)
+        return
+    }
+    let id = w.bes[from].kin.network
+    set_network(mut w, be, id)
+    if not alive(w, be) or not alive(w, from) { return }
+    let kind = usize(w.bes[be].kind)
+    if let f = w.kinds[kind].sequence_from { f(mut w, be, from) } else { w.bes[be].kin.sequence = w.bes[from].kin.sequence }
+    if w.kinds[kind].generator and w.bes[be].kin.reactivate and speed(w, from).abs() >= generated(w, be).abs() { w.bes[be].kin.reactivate = false }
+}
+
+/// `removeSource`.
+pub fn remove_source(w: mut World, be: Be) {
+    if w.kinds[usize(w.bes[be].kind)].generator and has_source(w, be) and is_source(w, be) { w.bes[be].kin.reactivate = true }
+    let was = speed(w, be)
+    w.bes[be].kin.speed = 0.0
+    w.bes[be].kin.source = none
+    set_network(mut w, be, none)
+    if not alive(w, be) { return }
+    w.bes[be].kin.sequence = none
+    speed_changed(mut w, be, was)
+}
+
+/// `setNetwork`.
+pub fn set_network(w: mut World, be: Be, id: u64?) {
+    if w.bes[be].kin.network == id { return }
+    if has_network(w, be) { leave(mut w, be) }
+    if not alive(w, be) { return }
+    w.bes[be].kin.network = id
+    changed(mut w, be)
+    let n = network(mut w, be) else return
+    w.kinetics.networks.at[n].ready = true
+    join(mut w, n, be)
+}
+
+/// `attachKinetics`.
+pub fn attach(w: mut World, be: Be) {
+    w.bes[be].kin.update_speed = false
+    spread(mut w, be)
+}
+
+/// `clearKineticInformation`.
+pub fn clear(w: mut World, be: Be) {
+    let k = w.bes[be].kin
+    w.bes[be].kin = Kinetic { dirty: k.dirty, update_speed: k.update_speed, hold_speed: k.hold_speed, sequence: k.sequence, moved: k.moved, flicker: k.flicker, show_in: k.show_in, size: k.size, check_in: k.check_in, reactivate: k.reactivate }
+    if let f = w.kinds[usize(w.bes[be].kind)].cleared { f(mut w, be) }
+}
+
+/// `resetForPlacement`: it's turned or put somewhere else, so what it knew is wrong.
+pub fn reset(w: mut World, be: Be) {
+    w.bes[be].kin.moved = true
+    clear(mut w, be)
+    w.bes[be].kin.update_speed = true
+}
+
+/// `areStatesKineticallyEquivalent`.
+pub fn same_kinetics(w: World, old: u32, new: u32) -> bool {
+    if let f = w.blocks[usize(block_of(new))].same_kinetics { return f(old, new) }
+    return block_of(old) == block_of(new) and axis(w, old) == axis(w, new)
+}
+
+/// `switchToBlockState`: sets a kinetic block's state, letting go of what it's joined to where that
+/// changes.
+pub fn switch_state(w: mut World, l: usize, p: Pos, s: u32) {
+    let now = state(w, l, p)
+    if now == s { return }
+    if let be = kinetic_at(w, l, p) {
+        if rotates(w, s) and not same_kinetics(w, now, s) {
+            leave(mut w, be)
+            detach(mut w, be)
+            if not alive(w, be) { return }
+            remove_source(mut w, be)
+            if not alive(w, be) { return }
+        }
+        if w.kinds[usize(w.bes[be].kind)].generator { w.bes[be].kin.reactivate = true }
+    }
+    _ = set_block(mut w, l, p, s)
+}
+
+/// `effects.queueRotationIndicators`.
+pub fn show_rotation(w: mut World, be: Be) { w.bes[be].kin.show_in = 2 }
+
+fn ready(w: mut World, be: Be, _: usize) {
+    let n = network(mut w, be) else return
+    let k = w.bes[be].kin
+    if not w.kinetics.networks.at[n].ready {
+        w.kinetics.networks.at[n].unloaded_capacity = k.capacity
+        w.kinetics.networks.at[n].unloaded_stress = k.stress
+        w.kinetics.networks.at[n].unloaded = k.size
+        w.kinetics.networks.at[n].ready = true
+        w.kinetics.networks.at[n].stress = k.stress
+        w.kinetics.networks.at[n].capacity = k.capacity
+    }
+    join_loaded(mut w, n, be)
+}
+
+fn before(w: mut World, be: Be, _: usize) {
+    if w.bes[be].kin.update_speed { attach(mut w, be) }
+}
+
+fn after(w: mut World, be: Be, _: usize) {
+    if w.bes[be].kin.show_in > 0 {
+        w.bes[be].kin.show_in -= 1
+        if w.bes[be].kin.show_in == 0 { indicate(w, be) }
+    }
+    w.bes[be].kin.hold_speed = 0
+    let check = w.bes[be].kin.check_in <= 0
+    w.bes[be].kin.check_in -= 1
+    if check {
+        w.bes[be].kin.check_in = w.config.kinetic_validation_frequency
+        validate(mut w, be)
+        if not alive(w, be) { return }
+    }
+    if w.bes[be].kin.flicker > 0 { w.bes[be].kin.flicker -= 1 }
+    if w.bes[be].kin.dirty {
+        if let n = network(mut w, be) { recount(mut w, n) }
+        if not alive(w, be) { return }
+        w.bes[be].kin.dirty = false
+    }
+    if w.bes[be].kin.reactivate and w.kinds[usize(w.bes[be].kind)].generator {
+        regenerate(mut w, be)
+        if alive(w, be) { w.bes[be].kin.reactivate = false }
+    }
+}
+
+fn validate(w: mut World, be: Be) {
+    let l = w.bes[be].level
+    if let from = w.bes[be].kin.source {
+        if not has_network(w, be) {
+            remove_source(mut w, be)
+            return
+        }
+        if let source = kinetic_at(w, l, from) {
+            if w.bes[source].kin.speed != 0.0 { return }
+        } else if not loaded(w, l, from) {
+            return
+        }
+        remove_source(mut w, be)
+        if alive(w, be) { detach(mut w, be) }
+        return
+    }
+    if w.bes[be].kin.speed != 0.0 and generated(w, be) == 0.0 { w.bes[be].kin.speed = 0.0 }
+}
+
+fn removed(w: mut World, be: Be, _: usize) {
+    leave(mut w, be)
+    detach(mut w, be)
+}
+
+// `KineticBlock.onPlace` and `updateIndirectNeighbourShapes`.
+fn settled(w: mut World, be: Be, _: usize, old: u32) {
+    let s = w.bes[be].state
+    w.bes[be].kin.hold_speed = 0
+    if block_of(old) == block_of(s) and same_kinetics(w, old, s) {
+        w.bes[be].kin.hold_speed = 2
+        return
+    }
+    if w.flags & 16 == 0 { reset(mut w, be) }
+}
+
+fn placed_by(w: mut World, be: Be, _at: usize, _u: Use) { show_rotation(mut w, be) }
+
+// `spawnRotationIndicators`.
+fn indicate(w: World, be: Be) {
+    let now = speed(w, be)
+    let a = axis(w, w.bes[be].state)
+    if now == 0.0 or a < 0 { return }
+    let (from, to) = w.blocks[usize(block_of(w.bes[be].state))].radius
+    let (color, fast) = match speed_level(w, now) {
+        3 => (0xFF55FF, 30),
+        2 => (0x0084FF, 20),
+        1 => (0x22FF22, 10),
+        _ => (0, 0),
+    }
+    var n = particle("create:rotation_indicator")
+    n.put_i32("color", color)
+    n.put_f32("speed", f32.nearest(fast * sign(now)))
+    n.put_f32("radius1", from)
+    n.put_f32("radius2", to)
+    n.put_i32("life_span", 10)
+    n.put("axis", text_tag(AXIS_NAMES[usize.wrap(a)]))
+    particles(w, w.bes[be].level, n, w.bes[be].pos.center(), 20, Vec3.zero(), 1.0)
+}
+
+fn write(w: World, be: Be, _: usize, n: mut Nbt, client: bool) {
+    let k = w.bes[be].kin
+    n.put_f32("Speed", k.speed)
+    if let s = k.sequence {
+        if not client or w.kinds[usize(w.bes[be].kind)].shows_sequence { n.put_compound("Sequence", save_sequence(s)) }
+    }
+    if k.update_speed { n.put_bool("NeedsSpeedUpdate", true) }
+    if let from = k.source { n.put_pos("Source", from) }
+    let id = k.network else return
+    var net = Nbt.new()
+    net.put_i64("Id", i64.wrap(id))
+    net.put_f32("Stress", k.stress)
+    net.put_f32("Capacity", k.capacity)
+    net.put_i32("Size", k.size)
+    if k.last_stress != 0.0 { net.put_f32("AddedStress", k.last_stress) }
+    if k.last_capacity != 0.0 { net.put_f32("AddedCapacity", k.last_capacity) }
+    n.put_compound("Network", net)
+}
+
+fn read(w: mut World, be: Be, _at: usize, n: Nbt, _client: bool) {
+    clear(mut w, be)
+    // Not once it was moved: what it was joined to is elsewhere.
+    if w.bes[be].kin.moved { return }
+    w.bes[be].kin.speed = n.f32("Speed")
+    w.bes[be].kin.sequence = if let s = n.find_compound("Sequence") { load_sequence(s) } else { none }
+    w.bes[be].kin.source = n.find_pos("Source")
+    let net = n.find_compound("Network") else return
+    w.bes[be].kin.network = some(u64.wrap(net.i64("Id")))
+    w.bes[be].kin.stress = net.f32("Stress")
+    w.bes[be].kin.capacity = net.f32("Capacity")
+    w.bes[be].kin.size = net.i32("Size")
+    w.bes[be].kin.last_stress = net.f32("AddedStress")
+    w.bes[be].kin.last_capacity = net.f32("AddedCapacity")
+    w.bes[be].kin.overstressed = w.bes[be].kin.capacity < w.bes[be].kin.stress and not w.config.disable_stress
+}
+
+pub fn save_sequence(s: Sequence) -> Nbt {
+    var n = Nbt.new()
+    n.put("Mode", text_tag(INSTRUCTIONS[usize.wrap(s.instruction)]))
+    n.put_f64("Value", s.ratio)
+    return n
+}
+
+pub fn load_sequence(n: Nbt) -> Sequence? {
+    let mode = n.text("Mode")
+    for i in 0..INSTRUCTIONS.len() {
+        if mode == INSTRUCTIONS[i] { return some(Sequence { instruction: i32.wrap(i), ratio: n.f64("Value") }) }
+    }
+    return none
+}
+
+/// `SequenceContext.getEffectiveValue`.
+pub fn sequence_value(s: Sequence, turning: f32) -> f64 { return (s.ratio * f64(turning)).abs() }
+
+// GeneratingKineticBlockEntity
+
+/// `updateGeneratedRotation`: what it generates may have changed.
+pub fn regenerate(w: mut World, be: Be) {
+    let now = generated(w, be)
+    let was = w.bes[be].kin.speed
+    if was != now {
+        if not has_source(w, be) and speed_level(w, was) != speed_level(w, now) { show_rotation(mut w, be) }
+        apply_speed(mut w, be, was, now)
+        if not alive(w, be) { return }
+    }
+    if has_network(w, be) and now != 0.0 {
+        let gives = capacity_of(mut w, be)
+        set_capacity(mut w, be, gives)
+        if not alive(w, be) { return }
+        let takes = stress_of(mut w, be)
+        set_stress(mut w, be, takes)
+        if not alive(w, be) { return }
+    }
+    speed_changed(mut w, be, was)
+    if not alive(w, be) { return }
+    send(mut w, be)
+    if let f = w.kinds[usize(w.bes[be].kind)].regenerated { f(mut w, be) }
+}
+
+fn own_network(w: World, be: Be) -> u64? { return some(u64.wrap(w.bes[be].pos.packed())) }
+
+fn apply_speed(w: mut World, be: Be, was: f32, now: f32) {
+    if now == 0.0 {
+        if has_source(w, be) {
+            set_capacity(mut w, be, 0.0)
+            if not alive(w, be) { return }
+            let takes = stress_of(mut w, be)
+            set_stress(mut w, be, takes)
+            return
+        }
+        detach(mut w, be)
+        set_speed(mut w, be, 0.0)
+        set_network(mut w, be, none)
+        return
+    }
+    if was == 0.0 {
+        set_speed(mut w, be, now)
+        let id = own_network(w, be)
+        set_network(mut w, be, id)
+        if alive(w, be) { attach(mut w, be) }
+        return
+    }
+    if has_source(w, be) {
+        if was.abs() >= now.abs() {
+            // Slower than what drives it: only the way it turns matters.
+            let (l, p) = (w.bes[be].level, w.bes[be].pos)
+            if sign(was) != sign(now) { _ = break_block(mut w, l, p) }
+            return
+        }
+        detach(mut w, be)
+        set_speed(mut w, be, now)
+        w.bes[be].kin.source = none
+        let id = own_network(w, be)
+        set_network(mut w, be, id)
+        if alive(w, be) { attach(mut w, be) }
+        return
+    }
+    detach(mut w, be)
+    set_speed(mut w, be, now)
+    attach(mut w, be)
+}
+
+// RotationPropagator
+
+// Which way one position is from another, and whether that's straight along an axis.
+fn way(from: Pos, to: Pos) -> (i32, bool) {
+    let diff = to - from
+    let d = nearest_direction(diff.corner())
+    for a in 0..3 {
+        if a != axis_of(d) and diff.along(a) != 0 { return (d, false) }
+    }
+    return (d, true)
+}
+
+/// `getRotationSpeedModifier`: how many times as fast as `from` it turns `to`, 0 where they aren't
+/// joined.
+pub fn ratio(w: World, from: Be, to: Be) -> f32 {
+    let (sf, st) = (w.bes[from].state, w.bes[to].state)
+    if not rotates(w, sf) or not rotates(w, st) { return 0.0 }
+    let (l, pf, pt) = (w.bes[from].level, w.bes[from].pos, w.bes[to].pos)
+    let diff = pt - pf
+    let (d, straight) = way(pf, pt)
+    let by_axis = straight and shaft_toward(w, l, pf, sf, d) and shaft_toward(w, l, pt, st, opposite(d))
+    let by_cogs = small_cog(w, sf) and small_cog(w, st)
+    if let f = w.kinds[usize(w.bes[from].kind)].ratio {
+        let custom = f(w, from, to, by_axis, by_cogs)
+        if custom != 0.0 { return custom }
+    }
+    if by_axis {
+        let other = side_ratio(w, to, opposite(d))
+        return side_ratio(w, from, d) * (if other != 0.0 { 1.0 / other } else { 0.0 })
+    }
+    if chain_drive(sf) and chain_drive(st) { return if chained(sf, st, d) { chain_ratio(w, from) / chain_ratio(w, to) } else { 0.0 } }
+    if both_large(w, sf, st, diff) {
+        let (a, b) = (diff.along(get(sf, props.AXIS)), diff.along(get(st, props.AXIS)))
+        return if (a > 0) != (b > 0) { -1.0 } else { 1.0 }
+    }
+    if large_cog(w, sf) and small_cog(w, st) and large_to_small(w, sf, st, diff) { return -2.0 }
+    if large_cog(w, st) and small_cog(w, sf) and large_to_small(w, st, sf, diff) { return -0.5 }
+    if by_cogs {
+        if diff.manhattan(Pos.zero()) != 1 or axis_of(d) == axis(w, sf) { return 0.0 }
+        if axis(w, sf) == axis(w, st) { return -1.0 }
+    }
+    return 0.0
+}
+
+fn conveyed(w: World, from: Be, to: Be) -> f32 {
+    let (sf, st) = (w.bes[from].state, w.bes[to].state)
+    let diff = w.bes[to].pos - w.bes[from].pos
+    if cog_to_controller(w, sf, st, diff) { return controller_speed(w, from, to, true) }
+    if cog_to_controller(w, st, sf, Pos.zero() - diff) { return controller_speed(w, to, from, false) }
+    return w.bes[from].kin.speed * ratio(w, from, to)
+}
+
+fn both_large(w: World, a: u32, b: u32, diff: Pos) -> bool {
+    if not large_cog(w, a) or not large_cog(w, b) { return false }
+    let (x, y) = (get(a, props.AXIS), get(b, props.AXIS))
+    if x == y { return false }
+    for i in 0..3 {
+        if (i == x or i == y) == (diff.along(i) == 0) { return false }
+    }
+    return true
+}
+
+fn large_to_small(w: World, large: u32, small: u32, diff: Pos) -> bool {
+    let a = get(large, props.AXIS)
+    if a != axis(w, small) { return false }
+    for i in 0..3 {
+        if diff.along(i).abs() != (if i == a { 0 } else { 1 }) { return false }
+    }
+    return true
+}
+
+// `getAxisModifier`.
+fn side_ratio(w: World, be: Be, d: i32) -> f32 {
+    let f = w.kinds[usize(w.bes[be].kind)].side_ratio else return 1.0
+    return if has_source(w, be) or is_source(w, be) { f(w, be, d) } else { 1.0 }
+}
+
+pub fn chain_drive(s: u32) -> bool { return block_of(s) == blocks.ENCASED_CHAIN_DRIVE or block_of(s) == blocks.ADJUSTABLE_CHAIN_GEARSHIFT }
+
+/// `ChainDriveBlock.getConnectionAxis`.
+pub fn chain_axis(s: u32) -> i32 {
+    let a = get(s, props.AXIS)
+    return if on(s, props.AXIS_ALONG_FIRST) { if a == 0 { 1 } else { 0 } } else { if a == 2 { 1 } else { 2 } }
+}
+
+// `areBlocksConnected`.
+fn chained(s: u32, other: u32, d: i32) -> bool {
+    let a = chain_axis(s)
+    if a != chain_axis(other) or axis_of(d) != a { return false }
+    let part = get(s, props.PART)
+    return part == props.PART_MIDDLE or part == (if is_positive(d) { props.PART_START } else { props.PART_END })
+}
+
+// `ChainGearshiftBlockEntity.getModifier`, with the signal in the low four bits of its `data`.
+fn chain_ratio(w: World, be: Be) -> f32 {
+    let signal = w.bes[be].data & 15
+    if block_of(w.bes[be].state) != blocks.ADJUSTABLE_CHAIN_GEARSHIFT or signal == 0 { return 1.0 }
+    return 1.0 + (f32.nearest(signal) + 1.0) / 16.0
+}
+
+fn cog_to_controller(w: World, cog: u32, other: u32, diff: Pos) -> bool {
+    if not large_cog(w, cog) or block_of(other) != blocks.ROTATION_SPEED_CONTROLLER { return false }
+    if diff != Pos.new(0, -1, 0) { return false }
+    let a = get(cog, props.AXIS)
+    return a != 1 and get(other, props.AXIS) != a
+}
+
+// `SpeedControllerBlockEntity.getConveyedSpeed`.
+fn controller_speed(w: World, cog: Be, controller: Be, to_controller: bool) -> f32 {
+    let wanted = wanted_speed(w, cog, controller, to_controller)
+    let now = if to_controller { w.bes[controller].kin.speed } else { w.bes[cog].kin.speed }
+    if wanted >= 0.0 and now >= 0.0 { return wanted.max(now) }
+    if wanted < 0.0 and now < 0.0 { return wanted.min(now) }
+    return wanted
+}
+
+fn wanted_speed(w: World, cog: Be, controller: Be, to_controller: bool) -> f32 {
+    let at = behaviour(w, controller, BEHAVIOUR_SCROLL) else return 0.0
+    let target = f32.nearest(w.scrolls.at[at].value)
+    let cog_speed = w.bes[cog].kin.speed
+    if target == 0.0 or (to_controller and cog_speed == 0.0) { return 0.0 }
+    let from = w.bes[controller].kin.source else return if to_controller { target } else { 0.0 }
+    if from == w.bes[cog].pos { return if to_controller { target } else { cog_speed } }
+    return if to_controller { w.bes[controller].kin.speed } else { target }
+}
+
+struct Spreading {
+    be: Be
+    near: List<Be>
+    at: usize = 0
+}
+
+/// `propagateNewSource`: gives what it's joined to its speed, or takes theirs. Two that can't turn
+/// together break it.
+pub fn spread(w: mut World, start: Be) {
+    var stack = List<Spreading>()
+    stack.push(Spreading { be: start, near: joined_to(w, start) })
+    while not stack.is_empty() {
+        let top = stack.len() - 1
+        let be = stack[top].be
+        if not alive(w, be) or stack[top].at >= stack[top].near.len() {
+            _ = stack.pop()
+            continue
+        }
+        let other = stack[top].near[stack[top].at]
+        stack[top].at += 1
+        if not alive(w, other) { continue }
+        let (l, p) = (w.bes[be].level, w.bes[be].pos)
+        let (mine, theirs) = (w.bes[be].kin.speed, w.bes[other].kin.speed)
+        let (given, taken) = (conveyed(w, be, other), conveyed(w, other, be))
+        if given == 0.0 and taken == 0.0 { continue }
+        let most = f32.nearest(w.config.max_rotation_speed)
+        let against = sign(given) * sign(theirs) < 0
+        if given.abs() > most or taken.abs() > most or w.bes[be].kin.flicker > MAX_FLICKER or against {
+            _ = break_block(mut w, l, p)
+            _ = stack.pop()
+            continue
+        }
+        if taken.abs() > mine.abs() {
+            // It's faster: this one is driven by it.
+            let was = speed(w, be)
+            let there = w.bes[other].pos
+            set_source(mut w, be, there)
+            if not alive(w, be) or not alive(w, other) { continue }
+            w.bes[be].kin.speed = conveyed(w, other, be)
+            speed_changed(mut w, be, was)
+            _ = stack.pop()
+            if not alive(w, be) { continue }
+            send(mut w, be)
+            stack.push(Spreading { be: be, near: joined_to(w, be) })
+            continue
+        }
+        if given.abs() >= theirs.abs() {
+            if not has_network(w, be) or w.bes[be].kin.network == w.bes[other].kin.network {
+                // Round in a circle: a loop that speeds itself up breaks.
+                if given.abs() > theirs.abs() + theirs.abs() / 256.0 / 256.0 { _ = break_block(mut w, l, p) }
+                continue
+            }
+            if w.bes[be].kin.source == some(w.bes[other].pos) { remove_source(mut w, be) }
+            if not alive(w, be) or not alive(w, other) { continue }
+            drive(mut w, other, be, none)
+        } else if (theirs - given).abs() > 0.0001 {
+            drive(mut w, other, be, some(given))
+        } else {
+            continue
+        }
+        if alive(w, other) { stack.push(Spreading { be: other, near: joined_to(w, other) }) }
+    }
+}
+
+// Has `be` driven by `from`, at `turning` or what `from` conveys.
+fn drive(w: mut World, be: Be, from: Be, turning: f32?) {
+    let was = speed(w, be)
+    if let v = turning { set_speed(mut w, be, v) }
+    let there = w.bes[from].pos
+    set_source(mut w, be, there)
+    if not alive(w, be) or not alive(w, from) { return }
+    if turning == none { w.bes[be].kin.speed = conveyed(w, from, be) }
+    speed_changed(mut w, be, was)
+    if alive(w, be) { send(mut w, be) }
+}
+
+/// `detachKinetics`, `handleRemoved`: those it drives look for another source.
+pub fn detach(w: mut World, be: Be) {
+    if w.bes[be].kin.speed == 0.0 { return }
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    for at in reach(w, be) {
+        let other = kinetic_at(w, l, at) else continue
+        if not rotates(w, w.bes[other].state) or w.bes[other].kin.source != some(p) { continue }
+        lose_source(mut w, other)
+    }
+}
+
+// `propagateMissingSource`.
+fn lose_source(w: mut World, start: Be) {
+    let l = w.bes[start].level
+    let missing = w.bes[start].kin.source
+    var sources = List<Be>()
+    var frontier: List<Pos> = [w.bes[start].pos]
+    var at = 0usize
+    while at < frontier.len() {
+        let p = frontier[at]
+        at += 1
+        let be = kinetic_at(w, l, p) else continue
+        remove_source(mut w, be)
+        if not alive(w, be) { continue }
+        send(mut w, be)
+        for other in joined_to(w, be) {
+            if some(w.bes[other].pos) == missing { continue }
+            let from = w.bes[other].kin.source else continue
+            if from != p {
+                sources.push(other)
+                continue
+            }
+            if is_source(w, other) { sources.push(other) }
+            frontier.push(w.bes[other].pos)
+        }
+    }
+    for be in sources {
+        if alive(w, be) and (has_source(w, be) or is_source(w, be)) {
+            spread(mut w, be)
+            return
+        }
+    }
+}
+
+/// `isConnected`.
+pub fn joins(w: World, from: Be, to: Be) -> bool {
+    if cog_to_controller(w, w.bes[from].state, w.bes[to].state, w.bes[to].pos - w.bes[from].pos) or ratio(w, from, to) != 0.0 { return true }
+    let f = w.kinds[usize(w.bes[from].kind)].connects else return false
+    return f(w, from, to)
+}
+
+/// `getConnectedNeighbours`.
+pub fn joined_to(w: World, be: Be) -> List<Be> {
+    var out = List<Be>()
+    let l = w.bes[be].level
+    for p in reach(w, be) {
+        let other = kinetic_at(w, l, p) else continue
+        if not rotates(w, w.bes[other].state) { continue }
+        if joins(w, be, other) or joins(w, other, be) { out.push(other) }
+    }
+    return out
+}
+
+// `getPotentialNeighbourLocations`.
+fn reach(w: World, be: Be) -> List<Pos> {
+    let (p, s, kind) = (w.bes[be].pos, w.bes[be].state, usize(w.bes[be].kind))
+    var out = List<Pos>()
+    for d in 0..6 { out.push(p.to(d)) }
+    if not rotates(w, s) { return out }
+    let large = large_cog(w, s)
+    if large or (small_cog(w, s) and not w.kinds[kind].no_diagonals) {
+        let a = axis(w, s)
+        for z in -1..2 {
+            for y in -1..2 {
+                for x in -1..2 {
+                    let o = Pos.new(x, y, z)
+                    if o.manhattan(Pos.zero()) == 2 and (large or o.along(a) == 0) { out.push(p + o) }
+                }
+            }
+        }
+    }
+    if let f = w.kinds[kind].reaches { f(w, be, mut out) }
+    return out
+}

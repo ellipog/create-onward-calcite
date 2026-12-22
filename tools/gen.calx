@@ -1,0 +1,727 @@
+/// Writes `gen/` from what the Fabric port registers, which its `dumpRegistries` run writes to
+/// `build/registries.json`: `calx tools/gen.calx <registries.json>`.
+///
+/// `gen/*.bin` are tables the plugin embeds, `gen/*.calx` the IDs as constants. Everything is
+/// numbered as the 26.4.1 client numbers it with only the mod installed.
+module gen
+
+import std.env
+import std.fs
+import std.json.{Json, parse}
+import std.nbt.{Tag, encode_any, parse_snbt}
+
+const DIRECTIONS: [str; 6] = ["down", "up", "north", "south", "west", "east"]
+
+// The vanilla block each class of the mod's behaves as in the server's own code.
+const TEMPLATES: [(str, str); 21] = [
+    ("mc.world.level.block.StairBlock", "minecraft:stone_stairs"),
+    ("mc.world.level.block.WeatheringCopperStairBlock", "minecraft:stone_stairs"),
+    ("mc.world.level.block.SlabBlock", "minecraft:stone_slab"),
+    ("mc.world.level.block.WeatheringCopperSlabBlock", "minecraft:stone_slab"),
+    ("mc.world.level.block.WallBlock", "minecraft:cobblestone_wall"),
+    ("mc.world.level.block.IronBarsBlock", "minecraft:iron_bars"),
+    ("content.decoration.palettes.ConnectedGlassPaneBlock", "minecraft:glass_pane"),
+    ("content.decoration.palettes.GlassPaneBlock", "minecraft:glass_pane"),
+    ("content.decoration.palettes.WindowBlock", "minecraft:glass"),
+    ("content.decoration.palettes.ConnectedGlassBlock", "minecraft:glass"),
+    ("mc.world.level.block.TransparentBlock", "minecraft:glass"),
+    ("mc.world.level.block.RotatedPillarBlock", "minecraft:basalt"),
+    ("content.decoration.palettes.ConnectedPillarBlock", "minecraft:basalt"),
+    ("content.decoration.slidingDoor.SlidingDoorBlock", "minecraft:oak_door"),
+    ("content.decoration.TrainTrapdoorBlock", "minecraft:oak_trapdoor"),
+    ("content.decoration.MetalLadderBlock", "minecraft:ladder"),
+    ("content.decoration.MetalScaffoldingBlock", "minecraft:scaffolding"),
+    ("content.redstone.rail.ControllerRailBlock", "minecraft:powered_rail"),
+    ("content.redstone.link.controller.LecternControllerBlock", "minecraft:lectern"),
+    ("infrastructure.fluids.FluidBlock", "minecraft:water"),
+    ("content.redstone.diodes.PoweredLatchBlock", "minecraft:repeater"),
+]
+
+struct Property {
+    name: String
+    id: usize
+    values: List<String>
+    codes: List<i32>
+}
+
+// The names of the block state properties, and of each one's values that aren't a number, a
+// direction, an axis or a bool: its code is its place in this list, from 2 up.
+struct Properties {
+    ids: LinkedMap<String, usize>
+    named: LinkedMap<String, List<String>>
+}
+
+impl Properties {
+    fn read(mut self, name: String, values: List<String>) -> Property {
+        let id = self.ids.get(name) ?? self.ids.len()
+        self.ids.insert(name.copy(), id)
+        var directions = true
+        for v in values { directions = directions and direction(v) >= 0 }
+        var codes = List<i32>()
+        for v in values {
+            if directions {
+                codes.push(direction(v))
+            } else if v == "true" {
+                codes.push(1)
+            } else if v == "false" {
+                codes.push(0)
+            } else if let n = i32.parse(v) {
+                codes.push(n)
+            } else if name == "axis" or name == "horizontal_axis" {
+                codes.push(match v {
+                    "x" => 0,
+                    "y" => 1,
+                    _ => 2,
+                })
+            } else {
+                if not self.named.contains(name) { self.named.insert(name.copy(), List<String>()) }
+                var place = self.named[name].len()
+                for i in 0..self.named[name].len() {
+                    if self.named[name][i] == v { place = i }
+                }
+                if place == self.named[name].len() { self.named[name].push(v.copy()) }
+                codes.push(i32.wrap(place) + 2)
+            }
+        }
+        return Property { name: name.copy(), id: id, values: values.copy(), codes: codes }
+    }
+}
+
+fn direction(name: String) -> i32 {
+    for i in 0usize..6 {
+        if DIRECTIONS[i] == name { return i32.wrap(i) }
+    }
+    return -1
+}
+
+fn u16s(out: mut List<u8>, n: usize) {
+    if n > 65535 { panic("{n} doesn't fit 16 bits") }
+    out.push(u8.wrap(n & 255))
+    out.push(u8.wrap(n >> 8))
+}
+
+fn u32s(out: mut List<u8>, n: u32) {
+    for i in 0..4u32 { out.push(u8.wrap(n >> (i * 8))) }
+}
+
+fn u64s(out: mut List<u8>, n: u64) {
+    for i in 0..8u64 { out.push(u8.wrap(n >> (i * 8))) }
+}
+
+fn text(v: Json, key: str) -> String {
+    return (v.get(String(key)) ?? Json.Null).as_str() ?? ""
+}
+
+fn int(v: Json, key: str) -> i64 {
+    return (v.get(String(key)) ?? Json.Null).as_i64() ?? panic("no number {key}")
+}
+
+fn float(v: Json, key: str) -> f64 {
+    return (v.get(String(key)) ?? Json.Null).as_f64() ?? panic("no number {key}")
+}
+
+fn bool_of(v: Json, key: str) -> bool {
+    return (v.get(String(key)) ?? Json.Null).as_bool() ?? panic("no bool {key}")
+}
+
+fn array(v: Json, key: str) -> List<Json> {
+    return match v.get(String(key)) {
+        some(Json.Array(list)) => list,
+        _ => panic("no array {key}"),
+    }
+}
+
+fn constant(id: String) -> String {
+    return id.replace("/", "_").replace(".", "_").replace("-", "_").replace(":", "_").to_upper_root()
+}
+
+struct Out {
+    dir: String
+    constants: List<String>
+}
+
+impl Out {
+    fn bin(mut self, name: str, element: str, bytes: List<u8>) ! Error {
+        let size = match element {
+            "u8" => 1usize,
+            "u16" => 2,
+            "u32" => 4,
+            _ => 8,
+        }
+        let upper = constant(String(name))
+        try fs.write("{self.dir}/{name}.bin", bytes)
+        self.constants.push("pub const {upper}: [{element}; {bytes.len() / size}] = embed(\"{name}.bin\")")
+    }
+}
+
+fn names(lines: mut List<String>, name: str, entries: List<String>) {
+    lines.push("pub const {name}: [str; {entries.len()}] = [")
+    for e in entries { lines.push("    \"{e}\",") }
+    lines.push("]")
+}
+
+fn write_module(dir: String, name: str, about: str, lines: List<String>) ! Error {
+    try fs.write_text("{dir}/{name}.calx", "/// {about}\n/// Written by `tools/gen.calx`.\nmodule gen.{name}\n\n{lines.join("\n")}\n")
+}
+
+fn main() ! Error {
+    let args = env.args()
+    if args.is_empty() { panic("calx tools/gen.calx <registries.json>") }
+    let source = (try fs.read_text(args[0])) ?? panic("{args[0]} isn't there")
+    let root = try parse(source)
+    let dir = String("gen")
+    try fs.make_dir_all(dir)
+    var out = Out { dir: dir.copy(), constants: List<String>() }
+    try blocks(root, mut out)
+    try items(root, mut out)
+    try others(root, out)
+    try definitions(root, mut out)
+    try write_module(dir, "tables", "The tables `gen/*.bin` hold.", out.constants)
+}
+
+fn blocks(root: Json, out: mut Out) ! Error {
+    let list = array(root, "blocks")
+    var props = Properties { ids: LinkedMap<String, usize>(), named: LinkedMap<String, List<String>>() }
+    var block_names = List<String>()
+    var vanilla = List<String>()
+    var ours = List<String>()
+    var first = List<u8>()
+    var state_block = List<u8>()
+    var state_fact = List<u8>()
+    var facts = List<u8>()
+    var fact_ids = Map<String, usize>()
+    var prop_start = List<u8>()
+    var prop_rows = List<u8>()
+    var value_codes = List<u8>()
+    var value_names = List<String>()
+    var value_ids = Map<String, usize>()
+    var default = List<u8>()
+    var numbers = List<u8>()
+    var block_item = List<u8>()
+    var block_kind = List<u8>()
+    var block_sound = List<u8>()
+    var sound_sets = List<String>()
+    var flags = List<u8>()
+    let item_ids = ids(root, "items")
+    let kinds = ids(root, "block_entity_types")
+    let fluid_ids = ids(root, "fluids")
+    let pushes: List<String> = ["push_pull", "push", "popped", "immoveable", "ignore_entity"]
+    let instruments = instrument_names(list)
+    var total = 0usize
+    var rows = 0usize
+    for b in list {
+        let id = text(b, "id")
+        let n = block_names.len()
+        block_names.push(id.copy())
+        if usize.wrap(int(b, "first")) != total { panic("{id} starts at {int(b, "first")}, not {total}") }
+        let line = "pub const {constant(id[id.find(":")! + 1..])}: u32 = {n}"
+        if id.starts_with("create:") { ours.push(line) } else { vanilla.push(line) }
+        u32s(mut first, u32.wrap(total))
+        u16s(mut default, usize.wrap(int(b, "default")))
+        u16s(mut block_item, item_ids.get(text(b, "item")) ?? 0)
+        let kind = text(b, "block_entity")
+        u16s(mut block_kind, if kind.is_empty() { 65535usize } else { kinds.get(kind)! })
+        let sound_set = text(b, "sound")
+        let known = sound_sets.position(|s| s == sound_set)
+        block_sound.push(u8.wrap(known ?? sound_sets.len()))
+        if known == none { sound_sets.push(sound_set) }
+        for key in ["hardness", "resistance", "friction", "speed", "jump", "bounce"] { u32s(mut numbers, f32.nearest(float(b, key)).to_bits()) }
+        // Its item is placed by the mod, not as a vanilla block it's modeled on.
+        let class = text(b, "class")
+        let placed_here = not callbacks_of(class, [], false).is_empty() and not TEMPLATES.any(|t| t.0 == class)
+        flags.push((if bool_of(b, "tool") { 1u8 } else { 0u8 }) | (if bool_of(b, "dynamic") { 2u8 } else { 0u8 }) | (if placed_here { 4u8 } else { 0u8 }))
+        u16s(mut prop_start, rows)
+        var strides = List<usize>()
+        var stride = 1usize
+        let given = array(b, "properties")
+        for i in (0..given.len()).rev() {
+            strides.push(stride)
+            let Json.Array(values) = given[i].at(1)! else panic("no values")
+            stride *= values.len()
+        }
+        for i in 0..given.len() {
+            let Json.Array(vs) = given[i].at(1)! else panic("no values")
+            var values = List<String>()
+            for v in vs { values.push(v.as_str()!) }
+            let p = props.read(given[i].at(0)!.as_str()!, values)
+            let key = "{p.id} {p.values}"
+            let at = value_ids.get(key) ?? value_names.len()
+            if not value_ids.contains(key) {
+                value_ids.insert(key, at)
+                for j in 0..p.values.len() {
+                    u16s(mut value_codes, usize(u16.wrap(p.codes[j])))
+                    value_names.push(p.values[j].copy())
+                }
+            }
+            u16s(mut prop_rows, p.id)
+            u16s(mut prop_rows, at)
+            u16s(mut prop_rows, p.values.len())
+            u16s(mut prop_rows, strides[given.len() - 1 - i])
+            rows += 1
+        }
+        for s in array(b, "states") {
+            let key = "{s}"
+            var at = fact_ids.get(key) ?? fact_ids.len()
+            if not fact_ids.contains(key) {
+                at = fact_ids.len()
+                fact_ids.insert(key, at)
+                facts.push(u8.wrap(int(s, "light")))
+                facts.push(u8.wrap(int(s, "dampening")))
+                facts.push(u8.wrap(index_of(pushes, text(s, "push"))))
+                facts.push(u8.wrap(int(s, "map_color")))
+                facts.push(u8.wrap(int(s, "sturdy")))
+                facts.push(u8.wrap(index_of(instruments, text(s, "instrument"))))
+                let fluid = text(s, "fluid")
+                facts.push(if fluid.is_empty() { 0u8 } else { u8.wrap(fluid_ids.get(fluid)!) })
+                facts.push(0)
+                u16s(mut facts, usize(flag_bits(text(s, "flags"))))
+                for shape in ["collision", "outline", "occlusion", "support", "interaction"] {
+                    let i = int(s, shape)
+                    u16s(mut facts, if i < 0 { 65535usize } else { usize.wrap(i) })
+                }
+            }
+            u16s(mut state_fact, at)
+            u16s(mut state_block, n)
+            total += 1
+        }
+    }
+    u32s(mut first, u32.wrap(total))
+    u16s(mut prop_start, rows)
+    var shape_start = List<u8>()
+    var shape_boxes = List<u8>()
+    var corners = 0usize
+    for shape in array(root, "shapes") {
+        u32s(mut shape_start, u32.wrap(corners))
+        let Json.Array(parts) = shape else panic("a shape isn't a list")
+        for box in parts {
+            for i in 0usize..6 {
+                u64s(mut shape_boxes, (box.at(i)!.as_f64()! / 16.0).to_bits())
+                corners += 1
+            }
+        }
+    }
+    u32s(mut shape_start, u32.wrap(corners))
+    try out.bin("block_first", "u32", first)
+    try out.bin("block_default", "u16", default)
+    try out.bin("block_item", "u16", block_item)
+    try out.bin("block_kind", "u16", block_kind)
+    try out.bin("block_sound", "u8", block_sound)
+    try out.bin("block_flags", "u8", flags)
+    try out.bin("block_numbers", "u32", numbers)
+    try out.bin("state_block", "u16", state_block)
+    try out.bin("state_fact", "u16", state_fact)
+    try out.bin("facts", "u8", facts)
+    try out.bin("prop_start", "u16", prop_start)
+    try out.bin("prop_rows", "u16", prop_rows)
+    try out.bin("value_codes", "u16", value_codes)
+    try out.bin("shape_start", "u32", shape_start)
+    try out.bin("shape_boxes", "u64", shape_boxes)
+    try write_module(out.dir, "vanilla_blocks", "Vanilla's blocks, by their numbers.", vanilla)
+    try write_module(out.dir, "blocks", "The mod's blocks, by their numbers.", ours)
+    var lines = List<String>()
+    var prop_names = List<String>()
+    for (name, id) in props.ids {
+        lines.push("pub const {constant(name)}: u32 = {id}")
+        prop_names.push(name.copy())
+    }
+    for (name, values) in props.named {
+        for i in 0..values.len() { lines.push("pub const {constant(name)}_{constant(values[i])}: i32 = {i + 2}") }
+    }
+    names(mut lines, "NAMES", prop_names)
+    try write_module(out.dir, "props", "The block state properties by number, and the codes of their values that aren't bools, numbers, directions or axes.", lines)
+    var text_lines = List<String>()
+    names(mut text_lines, "BLOCKS", block_names)
+    names(mut text_lines, "VALUES", value_names)
+    names(mut text_lines, "INSTRUMENTS", instruments)
+    names(mut text_lines, "SOUND_SETS", sound_sets)
+    try write_module(out.dir, "block_names", "The blocks' IDs, and the names of their properties' values.", text_lines)
+    println("{block_names.len()} blocks, {total} states, {fact_ids.len()} kinds of state, {props.ids.len()} properties")
+}
+
+fn flag_bits(given: String) -> u32 {
+    var bits = 0u32
+    for f in given.split(" ") {
+        if f.is_empty() { continue }
+        bits |= match f {
+            "conductor" => 1u32,
+            "suffocating" => 2,
+            "signal" => 4,
+            "analog" => 8,
+            "solid" => 16,
+            "solid_render" => 32,
+            "occludes" => 64,
+            "shape_occludes" => 128,
+            "skylight" => 256,
+            "air" => 512,
+            "replaceable" => 1024,
+            "random_ticks" => 2048,
+            "burns" => 4096,
+            "full_collision" => 8192,
+            _ => panic("a flag {f}"),
+        }
+    }
+    return bits
+}
+
+fn index_of(list: List<String>, name: String) -> usize {
+    for i in 0..list.len() {
+        if list[i] == name { return i }
+    }
+    panic("{name} isn't one of {list}")
+}
+
+fn instrument_names(list: List<Json>) -> List<String> {
+    var out = List<String>()
+    for b in list {
+        for s in array(b, "states") {
+            let name = text(s, "instrument")
+            if not out.contains(name) { out.push(name) }
+        }
+    }
+    return out
+}
+
+fn ids(root: Json, key: str) -> Map<String, usize> {
+    var out = Map<String, usize>()
+    for e in array(root, key) { out.insert(text(e, "id"), out.len()) }
+    return out
+}
+
+fn items(root: Json, out: mut Out) ! Error {
+    let list = array(root, "items")
+    let block_ids = ids(root, "blocks")
+    let item_ids = ids(root, "items")
+    var item_names = List<String>()
+    var vanilla = List<String>()
+    var ours = List<String>()
+    var stacks = List<u8>()
+    var item_block = List<u8>()
+    var remainders = List<u8>()
+    var fits = List<u8>()
+    for i in list {
+        let id = text(i, "id")
+        let line = "pub const {constant(id[id.find(":")! + 1..])}: u32 = {item_names.len()}"
+        if id.starts_with("create:") { ours.push(line) } else { vanilla.push(line) }
+        item_names.push(id)
+        stacks.push(u8.wrap(int(i, "max_stack")))
+        let block = text(i, "block")
+        u16s(mut item_block, if block.is_empty() { 65535usize } else { block_ids.get(block)! })
+        let left = text(i, "remainder")
+        u16s(mut remainders, if left.is_empty() { 0usize } else { item_ids.get(left)! })
+        fits.push(if bool_of(i, "fits_in_containers") { 1 } else { 0 })
+    }
+    try out.bin("item_stack", "u8", stacks)
+    try out.bin("item_block", "u16", item_block)
+    try out.bin("item_remainder", "u16", remainders)
+    try out.bin("item_fits", "u8", fits)
+    try write_module(out.dir, "vanilla_items", "Vanilla's items, by their numbers.", vanilla)
+    try write_module(out.dir, "items", "The mod's items, by their numbers.", ours)
+    var lines = List<String>()
+    names(mut lines, "ITEMS", item_names)
+    try write_module(out.dir, "item_names", "The items' IDs.", lines)
+    println("{item_names.len()} items")
+}
+
+// The mod's entries of the other registries, by their numbers.
+fn others(root: Json, out: Out) ! Error {
+    let Json.Object(registries) = root.get("registries")! else panic("no registries")
+    var lines = List<String>()
+    for (name, r) in registries {
+        if name == "minecraft:block" or name == "minecraft:item" or name == "minecraft:test_function" { continue }
+        let Json.Object(entries) = r.get("entries")! else panic("no entries")
+        let short = constant(name[name.find(":")! + 1..]).replace("WORLDGEN_", "").replace("_TYPE", "")
+        for (id, n) in entries {
+            if not id.starts_with("create:") { continue }
+            lines.push("pub const {short}_{constant(id[7..])}: u32 = {n.as_i64()!}")
+        }
+    }
+    try write_module(out.dir, "ids", "The mod's entries of the other registries, by their numbers.", lines)
+    for (title, file, about) in [("FLUIDS", "fluids", "Every fluid, by its number."), ("ENTITY_TYPES", "entity_types", "Every entity type, by its number.")] {
+        var all = List<String>()
+        for e in array(root, file) { all.push(text(e, "id")) }
+        var consts = List<String>()
+        for i in 0..all.len() { consts.push("pub const {constant(all[i][all[i].find(":")! + 1..])}: u32 = {i}") }
+        var text_lines = List<String>()
+        names(mut text_lines, title, all)
+        text_lines.push(String())
+        text_lines.extend(consts)
+        try write_module(out.dir, file, about, text_lines)
+    }
+}
+
+// What the plugin registers as it loads, in the client's order: a registry's number in the
+// plugin API, a name and a definition in NBT each, with their lengths.
+fn definitions(root: Json, out: mut Out) ! Error {
+    var bytes = List<u8>()
+    let Json.Object(registries) = root.get("registries")! else panic("no registries")
+    var count = 0
+    for (id, _) in entries_of(registries["minecraft:sound_event"].copy()) {
+        define(mut bytes, "sound_event", id, Tag.Compound(LinkedMap<String, Tag>()))
+        count += 1
+    }
+    let shapes = array(root, "shapes")
+    var templates = Map<String, List<LinkedMap<String, Tag>>>()
+    var template_properties = Map<String, String>()
+    for b in array(root, "blocks") {
+        let id = text(b, "id")
+        if not id.starts_with("create:") {
+            for (_, block) in TEMPLATES {
+                if id != block or templates.contains(id) { continue }
+                var settings = List<LinkedMap<String, Tag>>()
+                for s in array(b, "states") { settings.push(state_settings(s, shapes)) }
+                templates.insert(id.copy(), settings)
+                template_properties.insert(id.copy(), "{b.get("properties")!}")
+            }
+            continue
+        }
+        define(mut bytes, "block", id, block_definition(b, shapes, templates, template_properties))
+        count += 1
+    }
+    for e in array(root, "block_entity_types") {
+        let id = text(e, "id")
+        if not id.starts_with("create:") { continue }
+        var m = LinkedMap<String, Tag>()
+        var list = List<Tag>()
+        for b in array(e, "blocks") { list.push(Tag.String(b.as_str()!)) }
+        m.insert("blocks", Tag.List(list))
+        define(mut bytes, "block_entity_type", id, Tag.Compound(m))
+        count += 1
+    }
+    for i in array(root, "items") {
+        let id = text(i, "id")
+        if not id.starts_with("create:") { continue }
+        var m = LinkedMap<String, Tag>()
+        m.insert("max_stack", Tag.Int(i32.wrap(int(i, "max_stack"))))
+        let components = parse_snbt(text(i, "components"))!
+        m.insert("components", components)
+        let block = text(i, "block")
+        if not block.is_empty() { m.insert("block", Tag.String(block)) }
+        define(mut bytes, "item", id, Tag.Compound(m))
+        count += 1
+    }
+    try out.bin("definitions", "u8", bytes)
+    println("{count} definitions, {bytes.len()} bytes")
+}
+
+fn entries_of(registry: Json) -> LinkedMap<String, Json> {
+    let Json.Object(entries) = registry.get("entries")! else panic("no entries")
+    return entries.copy()
+}
+
+fn define(bytes: mut List<u8>, registry: str, id: String, definition: Tag) {
+    var body = List<u8>()
+    encode_any(definition, mut body)
+    for part in [String(registry), id[id.find(":")! + 1..].copy()] {
+        bytes.push(u8.wrap(part.len()))
+        bytes.extend(part.to_bytes())
+    }
+    u32s(mut bytes, u32.wrap(body.len()))
+    bytes.extend(body)
+    if body.len() > 40000 { println("{id}: {body.len()} bytes") }
+}
+
+fn boxes(shapes: List<Json>, index: i64) -> Tag {
+    var list = List<Tag>()
+    if index < 0 { return Tag.List([Tag.IntArray([0, 0, 0, 16, 16, 16])]) }
+    let Json.Array(given) = shapes[usize.wrap(index)] else panic("a shape isn't a list")
+    for box in given {
+        var whole = true
+        var ints = List<i32>()
+        var doubles = List<Tag>()
+        for i in 0usize..6 {
+            let v = box.at(i)!.as_f64()!
+            whole = whole and v == v.floor()
+            ints.push(i32.saturate(v))
+            doubles.push(Tag.Double(v))
+        }
+        list.push(if whole { Tag.IntArray(ints) } else { Tag.List(doubles) })
+    }
+    return Tag.List(list)
+}
+
+// The faces a shape covers whole, a bit each in `Direction` order, by sixteenths.
+fn covered(shapes: List<Json>, index: i64) -> i32 {
+    if index < 0 { return 0 }
+    let Json.Array(given) = shapes[usize.wrap(index)] else panic("a shape isn't a list")
+    var out = 0
+    for d in 0..6 {
+        let axis = if d < 2 { 1usize } else if d < 4 { 2usize } else { 0usize }
+        let (a, b) = if axis == 1 { (0usize, 2usize) } else if axis == 2 { (0usize, 1usize) } else { (1usize, 2usize) }
+        var full = true
+        for u in 0..16 {
+            for v in 0..16 {
+                var hit = false
+                for box in given {
+                    let edge = if d % 2 == 0 { box.at(axis)!.as_f64()! <= 0.0 } else { box.at(axis + 3)!.as_f64()! >= 16.0 }
+                    let (cu, cv) = (f64(u) + 0.5, f64(v) + 0.5)
+                    hit = hit or (edge and box.at(a)!.as_f64()! < cu and box.at(a + 3)!.as_f64()! > cu and box.at(b)!.as_f64()! < cv and box.at(b + 3)!.as_f64()! > cv)
+                }
+                full = full and hit
+            }
+            if not full { break }
+        }
+        if full { out |= 1 << d }
+    }
+    return out
+}
+
+fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<LinkedMap<String, Tag>>>, template_properties: Map<String, String>) -> Tag {
+    var m = LinkedMap<String, Tag>()
+    let class = text(b, "class")
+    var template = String("minecraft:stone")
+    for (name, block) in TEMPLATES {
+        if name == class { template = String(block) }
+    }
+    m.insert("template", Tag.String(template.copy()))
+    m.insert("hardness", Tag.Float(f32.nearest(float(b, "hardness"))))
+    m.insert("resistance", Tag.Float(f32.nearest(float(b, "resistance"))))
+    let sound = text(b, "sound")
+    m.insert("sound", Tag.String(if sound.is_empty() { String("minecraft:empty") } else { sound }))
+    m.insert("tool", Tag.Byte(if bool_of(b, "tool") { 1 } else { 0 }))
+    let bounce = float(b, "bounce")
+    if bounce != 0.0 { m.insert("bounce", Tag.Float(f32.nearest(bounce))) }
+    let loot = text(b, "loot")
+    if not loot.is_empty() { m.insert("loot_table", Tag.String(loot)) }
+    let kind = text(b, "block_entity")
+    if not kind.is_empty() { m.insert("block_entity", Tag.String(kind.copy())) }
+    let item = text(b, "item")
+    if item != "minecraft:air" { m.insert("item", Tag.String(item)) }
+    let states = array(b, "states")
+    m.insert("push", Tag.String(text(states[0], "push")))
+    var analog = false
+    for s in states { analog = analog or text(s, "flags").contains("analog") }
+    if analog { m.insert("analog", Tag.Byte(1)) }
+    var callbacks = List<Tag>()
+    for name in callbacks_of(class, states, not kind.is_empty()) { callbacks.push(Tag.String(name.copy())) }
+    if not callbacks.is_empty() { m.insert("callbacks", Tag.List(callbacks)) }
+    // The states' own settings, each with the fewest properties that tell it apart.
+    var given = List<(String, List<String>)>()
+    for p in array(b, "properties") {
+        let Json.Array(vs) = p.at(1)! else panic("no values")
+        var values = List<String>()
+        for v in vs { values.push(v.as_str()!) }
+        given.push((p.at(0)!.as_str()!, values))
+    }
+    var settings = List<LinkedMap<String, Tag>>()
+    for s in states { settings.push(state_settings(s, shapes)) }
+    var overrides = List<Tag>()
+    var by_properties = LinkedMap<String, LinkedMap<String, LinkedMap<String, Tag>>>()
+    let alike = template_properties.contains(template) and template_properties[template] == "{b.get("properties")!}"
+    for (key, _) in settings[0] {
+        var values = List<String>()
+        for s in settings { values.push("{s[key]}") }
+        if alike {
+            // What it has as its template does is left out.
+            var same = true
+            for i in 0..values.len() { same = same and values[i] == "{templates[template][i][key]}" }
+            if same { continue }
+        }
+        let needed = needed_properties(given, values)
+        if needed.is_empty() {
+            m.insert(key.copy(), settings[0][key].copy())
+            continue
+        }
+        let group = "{needed}"
+        if not by_properties.contains(group) { by_properties.insert(group.copy(), LinkedMap<String, LinkedMap<String, Tag>>()) }
+        for i in 0..settings.len() {
+            let at = values_at(given, i)
+            var when = List<String>()
+            for n in needed { when.push("{given[n].0}={at[n]}") }
+            let name = when.join(",")
+            if not by_properties[group].contains(name) {
+                var fresh = LinkedMap<String, Tag>()
+                var tags = LinkedMap<String, Tag>()
+                for n in needed { tags.insert(given[n].0.copy(), Tag.String(at[n].copy())) }
+                fresh.insert("when", Tag.Compound(tags))
+                by_properties[group].insert(name.copy(), fresh)
+            }
+            by_properties[group][name].insert(key.copy(), settings[i][key].copy())
+        }
+    }
+    for (_, group) in by_properties {
+        for (_, o) in group { overrides.push(Tag.Compound(o.copy())) }
+    }
+    if not overrides.is_empty() { m.insert("states", Tag.List(overrides)) }
+    var properties = LinkedMap<String, Tag>()
+    for (name, values) in given {
+        var list = List<Tag>()
+        for v in values { list.push(Tag.String(v.copy())) }
+        properties.insert(name.copy(), Tag.List(list))
+    }
+    m.insert("properties", Tag.Compound(properties))
+    let chosen = values_at(given, usize.wrap(int(b, "default")))
+    var defaults = LinkedMap<String, Tag>()
+    for i in 0..given.len() { defaults.insert(given[i].0.copy(), Tag.String(chosen[i].copy())) }
+    m.insert("default", Tag.Compound(defaults))
+    return Tag.Compound(m)
+}
+
+// The values of the state at `offset`, the last property changing fastest.
+fn values_at(given: List<(String, List<String>)>, offset: usize) -> List<String> {
+    var rest = offset
+    var reversed = List<String>()
+    for i in (0..given.len()).rev() {
+        let n = given[i].1.len()
+        reversed.push(given[i].1[rest % n].copy())
+        rest /= n
+    }
+    reversed.reverse()
+    return reversed
+}
+
+// The properties a setting depends on: without each of the others, states that differ only in it
+// have the same value.
+fn needed_properties(given: List<(String, List<String>)>, values: List<String>) -> List<usize> {
+    var out = List<usize>()
+    var stride = 1usize
+    for i in (0..given.len()).rev() {
+        let n = given[i].1.len()
+        var differs = false
+        for s in 0..values.len() {
+            let mine = (s / stride) % n
+            if values[s] != values[s - mine * stride] {
+                differs = true
+                break
+            }
+        }
+        if differs { out.push(i) }
+        stride *= n
+    }
+    out.reverse()
+    return out
+}
+
+fn state_settings(s: Json, shapes: List<Json>) -> LinkedMap<String, Tag> {
+    var m = LinkedMap<String, Tag>()
+    let flags = text(s, "flags").split(" ")
+    m.insert("light", Tag.Int(i32.wrap(int(s, "light"))))
+    m.insert("opacity", Tag.Int(i32.wrap(int(s, "dampening"))))
+    m.insert("collision", boxes(shapes, int(s, "collision")))
+    m.insert("outline", boxes(shapes, int(s, "outline")))
+    m.insert("occlusion", Tag.Int(covered(shapes, int(s, "occlusion"))))
+    m.insert("map_color", Tag.Int(i32.wrap(int(s, "map_color"))))
+    let fluid = text(s, "fluid")
+    m.insert("fluid", Tag.String(if fluid.is_empty() { String("minecraft:empty") } else { fluid }))
+    for (key, flag) in [("conductor", "conductor"), ("replaceable", "replaceable"), ("random_ticks", "random_ticks"), ("occludes", "occludes"), ("shape_occludes", "shape_occludes"), ("skylight", "skylight"), ("solid", "solid"), ("suffocates", "suffocating"), ("burns", "burns"), ("air", "air")] {
+        m.insert(String(key), Tag.Byte(if flags.contains(String(flag)) { 1 } else { 0 }))
+    }
+    return m
+}
+
+// The mod's own blocks hear of everything. What's vanilla's class stays the server's.
+fn callbacks_of(class: String, states: List<Json>, kind: bool) -> List<String> {
+    if class.starts_with("mc.") {
+        let weathers = class.contains("Weathering")
+        return if weathers { [String("random_tick")] } else { List<String>() }
+    }
+    if class.starts_with("content.decoration.palettes.") or class == "infrastructure.fluids.FluidBlock" { return List<String>() }
+    var out: List<String> = ["neighbor", "tick", "place", "remove", "shape"]
+    for s in states {
+        if text(s, "flags").contains("random_ticks") {
+            out.push("random_tick")
+            break
+        }
+    }
+    if kind { out.push("break") }
+    return out
+}

@@ -1,0 +1,8 @@
+/// Mechanical crafters, deployers and mechanical arms.
+module crafting.area
+
+import core.world.{World}
+
+pub fn register(w: mut World) {
+    w.same()
+}

@@ -1,0 +1,213 @@
+/// The inventory or the tanks beside a block that it takes from and puts into,
+/// `InvManipulationBehaviour` and `TankManipulationBehaviour`; and two small behaviours that go with
+/// them, `VersionedInventoryTrackerBehaviour` and `DeferralBehaviour`.
+module core.targets
+
+import core.inventory.{container_at, count, count_exact, extract_exact, extract_stack, insert_merging, is_nothing, space}
+import core.level.{add_behaviour, be_at, behaviour, loaded}
+import core.nbt.{Nbt}
+import core.pos.{Pos, opposite}
+import core.stack.{max_count}
+import core.state.{get, has}
+import core.tanks.{drain, drainable, no_tanks, tanks_at}
+import core.types.{BEHAVIOUR_DEFERRED, BEHAVIOUR_EXTRACT, BEHAVIOUR_FILTER, BEHAVIOUR_INSERT, BEHAVIOUR_OBSERVE, BEHAVIOUR_TANK_OBSERVE, BEHAVIOUR_VERSIONED, Be, EMPTY, Fluid, Stack}
+import core.values.{filter_amount}
+import core.world.{BehaviourClass, Deferred, Inv, Pick, PickFluid, Tanks, Target, World}
+import gen.props
+
+pub fn register(w: mut World) {
+    let row = BehaviourClass { ready: some(ready), tick: some(tick), free: some(free) }
+    w.behaviours[usize(BEHAVIOUR_OBSERVE)] = row
+    w.behaviours[usize(BEHAVIOUR_EXTRACT)] = row
+    w.behaviours[usize(BEHAVIOUR_INSERT)] = row
+    w.behaviours[usize(BEHAVIOUR_TANK_OBSERVE)] = row
+    w.behaviours[usize(BEHAVIOUR_VERSIONED)] = BehaviourClass { free: some(free_version) }
+    w.behaviours[usize(BEHAVIOUR_DEFERRED)] = BehaviourClass { tick: some(tick_deferred), free: some(free_deferred), write: some(write_deferred), read: some(read_deferred), safe: true }
+}
+
+/// `towardBlockFacing`.
+pub fn ahead(s: u32) -> i32 { return get(s, props.FACING) }
+
+/// `oppositeOfBlockFacing`.
+pub fn behind(s: u32) -> i32 { return opposite(get(s, props.FACING)) }
+
+/// Gives a block entity a target in its `create`: `kind` is `BEHAVIOUR_OBSERVE`, `_EXTRACT` or
+/// `_INSERT` for items and `BEHAVIOUR_TANK_OBSERVE` for fluids, `side` which side of the block it's at.
+pub fn add_target(w: mut World, be: Be, kind: u32, side: fn(u32) -> i32, any_side: bool = false, accepts: (fn(mut World, usize, Pos, Be?) -> bool)? = none) {
+    let at = w.targets.add(Target { side: side, any_side: any_side, accepts: accepts })
+    add_behaviour(mut w, be, kind, at)
+}
+
+/// Where the target is, and the side of it that's worked on, -1 for any.
+pub fn target_place(w: World, be: Be, kind: u32) -> (Pos, i32) {
+    let at = behaviour(w, be, kind) else return (w.bes[be].pos, -1)
+    let f = w.targets.at[at].side
+    let d = f(w.bes[be].state)
+    return (w.bes[be].pos.to(d), if w.targets.at[at].any_side { -1 } else { opposite(d) })
+}
+
+/// `getInventory`: `Inv.Nothing` where it has none.
+pub fn target_inv(w: mut World, be: Be, kind: u32) -> Inv {
+    let at = behaviour(w, be, kind) else return Inv.Nothing
+    if not w.targets.at[at].found { return Inv.Nothing }
+    let (p, side) = target_place(w, be, kind)
+    let l = w.bes[be].level
+    return container_at(mut w, l, p, side)
+}
+
+pub fn target_tanks(w: mut World, be: Be, kind: u32 = BEHAVIOUR_TANK_OBSERVE) -> Tanks {
+    let at = behaviour(w, be, kind) else return Tanks.Nothing
+    if not w.targets.at[at].found { return Tanks.Nothing }
+    let (p, side) = target_place(w, be, kind)
+    let l = w.bes[be].level
+    return tanks_at(mut w, l, p, side)
+}
+
+/// `hasInventory`.
+pub fn has_target(w: World, be: Be, kind: u32) -> bool { return if let at = behaviour(w, be, kind) { w.targets.at[at].found } else { false } }
+
+/// For a block's `neighbor`: `onNeighborChanged` of each of its targets.
+pub fn target_changed(w: mut World, l: usize, p: Pos, from: Pos) {
+    let be = be_at(w, l, p) else return
+    for b in w.bes[be].behaviours.copy() {
+        if b.kind != BEHAVIOUR_OBSERVE and b.kind != BEHAVIOUR_EXTRACT and b.kind != BEHAVIOUR_INSERT and b.kind != BEHAVIOUR_TANK_OBSERVE { continue }
+        let (at, _) = target_place(w, be, b.kind)
+        if at != from or not w.targets.at[b.at].found { continue }
+        w.targets.at[b.at].look = true
+        w.targets.at[b.at].found = false
+    }
+}
+
+/// `findNewCapability`.
+pub fn find_target(w: mut World, be: Be, kind: u32) {
+    let at = behaviour(w, be, kind) else return
+    w.targets.at[at].found = false
+    let (p, side) = target_place(w, be, kind)
+    let l = w.bes[be].level
+    if not loaded(w, l, p) { return }
+    if let f = w.targets.at[at].accepts {
+        let there = be_at(w, l, p)
+        if not f(mut w, l, p, there) { return }
+    }
+    w.targets.at[at].found = if kind == BEHAVIOUR_TANK_OBSERVE { not no_tanks(tanks_at(mut w, l, p, side)) } else { not is_nothing(container_at(mut w, l, p, side)) }
+}
+
+fn ready(w: mut World, _be: Be, at: usize) { w.targets.at[at].look = true }
+
+fn tick(w: mut World, be: Be, at: usize) {
+    var kind = BEHAVIOUR_OBSERVE
+    for k in [BEHAVIOUR_EXTRACT, BEHAVIOUR_INSERT, BEHAVIOUR_TANK_OBSERVE] {
+        if behaviour(w, be, k) == some(at) { kind = k }
+    }
+    w.targets.at[at].lazy -= 1
+    if w.targets.at[at].lazy < 0 {
+        w.targets.at[at].lazy = 5
+        if not w.targets.at[at].found { find_target(mut w, be, kind) }
+    }
+    if w.targets.at[at].look or w.levels[w.bes[be].level].time % 64 == 0 {
+        w.targets.at[at].look = false
+        find_target(mut w, be, kind)
+    }
+}
+
+fn free(w: mut World, at: usize) { w.targets.give_back(at) }
+
+/// `getAmountFromFilter`, -1 without a number set, and whether it's that many or none,
+/// `getModeFromFilter`.
+pub fn filter_asks(w: World, be: Be) -> (i32, bool) {
+    if behaviour(w, be, BEHAVIOUR_FILTER) == none { return (-1, false) }
+    let (n, up_to) = filter_amount(w, be)
+    return (if n == 0 { -1 } else { n }, not up_to)
+}
+
+/// `extract`: up to `most`, or with `exact` that many or none, of what `pick` and the block entity's
+/// own filter agree to, a full stack at most. With `simulate` it stays there.
+pub fn target_extract(w: mut World, be: Be, kind: u32, most: i32, exact: bool, pick: Pick, simulate: bool = false) -> Stack {
+    let inv = target_inv(mut w, be, kind)
+    let found = if exact { count_exact(mut w, inv, most, pick, some(be)) } else { count(mut w, inv, most, pick, some(be)) }
+    if found.is_empty() { return EMPTY }
+    let s = found.of_count(found.count.min(max_count(w, found)))
+    if simulate { return s }
+    if not exact { return s.of_count(extract_stack(mut w, inv, s)) }
+    return extract_exact(mut w, inv, s.count, Pick.Like(s))
+}
+
+/// `insert`: gives back what didn't fit.
+pub fn target_insert(w: mut World, be: Be, kind: u32, s: Stack, simulate: bool = false) -> Stack {
+    let inv = target_inv(mut w, be, kind)
+    if is_nothing(inv) { return s }
+    return s.less(if simulate { space(mut w, inv, s) } else { insert_merging(mut w, inv, s) })
+}
+
+/// `TankManipulationBehaviour.extractAny`.
+pub fn target_drain(w: mut World, be: Be, simulate: bool) -> Fluid {
+    let t = target_tanks(mut w, be)
+    return if simulate { drainable(mut w, t, i32.MAX, PickFluid.Any, some(be)) } else { drain(mut w, t, i32.MAX, PickFluid.Any, some(be)) }
+}
+
+// Versions
+
+const NO_VERSION: (i32, i32) = (-1, -1)
+
+pub fn add_version_tracker(w: mut World, be: Be) {
+    let at = w.versions.add(NO_VERSION)
+    add_behaviour(mut w, be, BEHAVIOUR_VERSIONED, at)
+}
+
+fn version(w: mut World, inv: Inv) -> (i32, i32)? {
+    let kind = match inv {
+        Inv.Own(i) => w.invs.at[i].kind,
+        Inv.Made(k, _, _) => k,
+        _ => 0,
+    }
+    let f = w.inv_kinds[usize(kind)].version else return none
+    return some(f(mut w, inv))
+}
+
+/// `stillWaiting`: an inventory hasn't changed since `await_version`.
+pub fn still_waiting(w: mut World, be: Be, inv: Inv) -> bool {
+    let at = behaviour(w, be, BEHAVIOUR_VERSIONED) else return false
+    let now = version(mut w, inv) else return false
+    return now == w.versions.at[at]
+}
+
+/// `awaitNewVersion`.
+pub fn await_version(w: mut World, be: Be, inv: Inv) {
+    let at = behaviour(w, be, BEHAVIOUR_VERSIONED) else return
+    if let now = version(mut w, inv) { w.versions.at[at] = now }
+}
+
+/// `reset`.
+pub fn forget_version(w: mut World, be: Be) {
+    if let at = behaviour(w, be, BEHAVIOUR_VERSIONED) { w.versions.at[at] = NO_VERSION }
+}
+
+fn free_version(w: mut World, at: usize) { w.versions.give_back(at) }
+
+// Deferral
+
+/// Gives a block entity something to try each tick once `defer` asked for it, until it says true.
+pub fn add_deferred(w: mut World, be: Be, run: fn(mut World, Be) -> bool) {
+    let at = w.deferred.add(Deferred { run: run })
+    add_behaviour(mut w, be, BEHAVIOUR_DEFERRED, at)
+}
+
+/// `scheduleUpdate`.
+pub fn defer(w: mut World, be: Be) {
+    if let at = behaviour(w, be, BEHAVIOUR_DEFERRED) { w.deferred.at[at].needed = true }
+}
+
+fn tick_deferred(w: mut World, be: Be, at: usize) {
+    if not w.deferred.at[at].needed { return }
+    let f = w.deferred.at[at].run
+    if f(mut w, be) { w.deferred.at[at].needed = false }
+}
+
+fn free_deferred(w: mut World, at: usize) { w.deferred.give_back(at) }
+
+fn write_deferred(w: World, _be: Be, at: usize, n: mut Nbt, _client: bool) { n.put_bool("NeedsUpdate", w.deferred.at[at].needed) }
+
+fn read_deferred(w: mut World, _be: Be, at: usize, n: Nbt, _client: bool) { w.deferred.at[at].needed = n.bool("NeedsUpdate") }
+
+/// Whether a state says which way a block faces.
+pub fn has_facing(s: u32) -> bool { return has(s, props.FACING) }

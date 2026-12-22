@@ -1,0 +1,516 @@
+/// The block state properties by number, and the codes of their values that aren't bools, numbers, directions or axes.
+/// Written by `tools/gen.calx`.
+module gen.props
+
+pub const SNOWY: u32 = 0
+pub const AXIS: u32 = 1
+pub const STAGE: u32 = 2
+pub const AGE: u32 = 3
+pub const HANGING: u32 = 4
+pub const WATERLOGGED: u32 = 5
+pub const LEVEL: u32 = 6
+pub const DUSTED: u32 = 7
+pub const DISTANCE: u32 = 8
+pub const PERSISTENT: u32 = 9
+pub const FACING: u32 = 10
+pub const TRIGGERED: u32 = 11
+pub const INSTRUMENT: u32 = 12
+pub const NOTE: u32 = 13
+pub const POWERED: u32 = 14
+pub const OCCUPIED: u32 = 15
+pub const PART: u32 = 16
+pub const SHAPE: u32 = 17
+pub const EXTENDED: u32 = 18
+pub const HALF: u32 = 19
+pub const SHORT: u32 = 20
+pub const TYPE: u32 = 21
+pub const UNSTABLE: u32 = 22
+pub const SLOT_0_OCCUPIED: u32 = 23
+pub const SLOT_1_OCCUPIED: u32 = 24
+pub const SLOT_2_OCCUPIED: u32 = 25
+pub const SLOT_3_OCCUPIED: u32 = 26
+pub const SLOT_4_OCCUPIED: u32 = 27
+pub const SLOT_5_OCCUPIED: u32 = 28
+pub const SIDE_CHAIN: u32 = 29
+pub const EAST: u32 = 30
+pub const NORTH: u32 = 31
+pub const SOUTH: u32 = 32
+pub const UP: u32 = 33
+pub const WEST: u32 = 34
+pub const CREAKING_HEART_STATE: u32 = 35
+pub const NATURAL: u32 = 36
+pub const POWER: u32 = 37
+pub const MOISTURE: u32 = 38
+pub const LIT: u32 = 39
+pub const ROTATION: u32 = 40
+pub const HINGE: u32 = 41
+pub const OPEN: u32 = 42
+pub const ATTACHED: u32 = 43
+pub const FACE: u32 = 44
+pub const LAYERS: u32 = 45
+pub const HAS_RECORD: u32 = 46
+pub const PLAYLIST_MODE: u32 = 47
+pub const BITES: u32 = 48
+pub const DELAY: u32 = 49
+pub const LOCKED: u32 = 50
+pub const DOWN: u32 = 51
+pub const IN_WALL: u32 = 52
+pub const HAS_BOTTLE_0: u32 = 53
+pub const HAS_BOTTLE_1: u32 = 54
+pub const HAS_BOTTLE_2: u32 = 55
+pub const EYE: u32 = 56
+pub const DISARMED: u32 = 57
+pub const CONDITIONAL: u32 = 58
+pub const MODE: u32 = 59
+pub const INVERTED: u32 = 60
+pub const ENABLED: u32 = 61
+pub const EGGS: u32 = 62
+pub const HATCH: u32 = 63
+pub const HYDRATION: u32 = 64
+pub const PICKLES: u32 = 65
+pub const LEAVES: u32 = 66
+pub const DRAG: u32 = 67
+pub const BOTTOM: u32 = 68
+pub const HAS_BOOK: u32 = 69
+pub const ATTACHMENT: u32 = 70
+pub const SIGNAL_FIRE: u32 = 71
+pub const ORIENTATION: u32 = 72
+pub const HONEY_LEVEL: u32 = 73
+pub const CHARGES: u32 = 74
+pub const CANDLES: u32 = 75
+pub const POTENT_SULFUR_STATE: u32 = 76
+pub const SCULK_SENSOR_PHASE: u32 = 77
+pub const BLOOM: u32 = 78
+pub const CAN_SUMMON: u32 = 79
+pub const SHRIEKING: u32 = 80
+pub const COPPER_GOLEM_POSE: u32 = 81
+pub const THICKNESS: u32 = 82
+pub const VERTICAL_DIRECTION: u32 = 83
+pub const BERRIES: u32 = 84
+pub const FLOWER_AMOUNT: u32 = 85
+pub const SEGMENT_AMOUNT: u32 = 86
+pub const TILT: u32 = 87
+pub const CRACKED: u32 = 88
+pub const CRAFTING: u32 = 89
+pub const OMINOUS: u32 = 90
+pub const TRIAL_SPAWNER_STATE: u32 = 91
+pub const VAULT_STATE: u32 = 92
+pub const TIP: u32 = 93
+pub const STATE: u32 = 94
+pub const VERTICAL: u32 = 95
+pub const AXIS_ALONG_FIRST: u32 = 96
+pub const BRACKET: u32 = 97
+pub const EXTENSION: u32 = 98
+pub const LARGE: u32 = 99
+pub const CEILING: u32 = 100
+pub const CASING: u32 = 101
+pub const SLOPE: u32 = 102
+pub const BOTTOM_SHAFT: u32 = 103
+pub const TOP_SHAFT: u32 = 104
+pub const STICKY_EAST: u32 = 105
+pub const STICKY_NORTH: u32 = 106
+pub const STICKY_SOUTH: u32 = 107
+pub const STICKY_WEST: u32 = 108
+pub const STICKY_BOTTOM: u32 = 109
+pub const STICKY_TOP: u32 = 110
+pub const ALT: u32 = 111
+pub const BLAZE: u32 = 112
+pub const FLAME_TYPE: u32 = 113
+pub const TOP: u32 = 114
+pub const FLIPPED: u32 = 115
+pub const EXTRACTING: u32 = 116
+pub const BACKWARDS: u32 = 117
+pub const RAIL_TYPE: u32 = 118
+pub const SIZE: u32 = 119
+pub const WALL: u32 = 120
+pub const VALID: u32 = 121
+pub const WRITTEN: u32 = 122
+pub const DOUBLE_FACE: u32 = 123
+pub const X: u32 = 124
+pub const Z: u32 = 125
+pub const RECEIVER: u32 = 126
+pub const POWERING: u32 = 127
+pub const POWERED_SIDE: u32 = 128
+pub const ACTIVATE: u32 = 129
+pub const TARGET: u32 = 130
+pub const VIRTUAL: u32 = 131
+pub const CALLING: u32 = 132
+pub const POINTING: u32 = 133
+pub const TURN: u32 = 134
+pub const ASSEMBLING: u32 = 135
+pub const LINKED: u32 = 136
+pub const ENTITY: u32 = 137
+pub const EMISSIVE: u32 = 138
+pub const INSTRUMENT_HARP: i32 = 2
+pub const INSTRUMENT_BASEDRUM: i32 = 3
+pub const INSTRUMENT_SNARE: i32 = 4
+pub const INSTRUMENT_HAT: i32 = 5
+pub const INSTRUMENT_BASS: i32 = 6
+pub const INSTRUMENT_FLUTE: i32 = 7
+pub const INSTRUMENT_BELL: i32 = 8
+pub const INSTRUMENT_GUITAR: i32 = 9
+pub const INSTRUMENT_CHIME: i32 = 10
+pub const INSTRUMENT_XYLOPHONE: i32 = 11
+pub const INSTRUMENT_IRON_XYLOPHONE: i32 = 12
+pub const INSTRUMENT_COW_BELL: i32 = 13
+pub const INSTRUMENT_DIDGERIDOO: i32 = 14
+pub const INSTRUMENT_BIT: i32 = 15
+pub const INSTRUMENT_BANJO: i32 = 16
+pub const INSTRUMENT_PLING: i32 = 17
+pub const INSTRUMENT_TRUMPET: i32 = 18
+pub const INSTRUMENT_TRUMPET_EXPOSED: i32 = 19
+pub const INSTRUMENT_TRUMPET_OXIDIZED: i32 = 20
+pub const INSTRUMENT_TRUMPET_WEATHERED: i32 = 21
+pub const INSTRUMENT_ZOMBIE: i32 = 22
+pub const INSTRUMENT_SKELETON: i32 = 23
+pub const INSTRUMENT_CREEPER: i32 = 24
+pub const INSTRUMENT_DRAGON: i32 = 25
+pub const INSTRUMENT_WITHER_SKELETON: i32 = 26
+pub const INSTRUMENT_PIGLIN: i32 = 27
+pub const INSTRUMENT_CUSTOM_HEAD: i32 = 28
+pub const PART_HEAD: i32 = 2
+pub const PART_FOOT: i32 = 3
+pub const PART_START: i32 = 4
+pub const PART_MIDDLE: i32 = 5
+pub const PART_END: i32 = 6
+pub const PART_SINGLE: i32 = 7
+pub const PART_PULLEY: i32 = 8
+pub const PART_NONE: i32 = 9
+pub const SHAPE_NORTH_SOUTH: i32 = 2
+pub const SHAPE_EAST_WEST: i32 = 3
+pub const SHAPE_ASCENDING_EAST: i32 = 4
+pub const SHAPE_ASCENDING_WEST: i32 = 5
+pub const SHAPE_ASCENDING_NORTH: i32 = 6
+pub const SHAPE_ASCENDING_SOUTH: i32 = 7
+pub const SHAPE_STRAIGHT: i32 = 8
+pub const SHAPE_INNER_LEFT: i32 = 9
+pub const SHAPE_INNER_RIGHT: i32 = 10
+pub const SHAPE_OUTER_LEFT: i32 = 11
+pub const SHAPE_OUTER_RIGHT: i32 = 12
+pub const SHAPE_SOUTH_EAST: i32 = 13
+pub const SHAPE_SOUTH_WEST: i32 = 14
+pub const SHAPE_NORTH_WEST: i32 = 15
+pub const SHAPE_NORTH_EAST: i32 = 16
+pub const SHAPE_PLAIN: i32 = 17
+pub const SHAPE_WINDOW: i32 = 18
+pub const SHAPE_WINDOW_NW: i32 = 19
+pub const SHAPE_WINDOW_SW: i32 = 20
+pub const SHAPE_WINDOW_NE: i32 = 21
+pub const SHAPE_WINDOW_SE: i32 = 22
+pub const SHAPE_RETRACTED: i32 = 23
+pub const SHAPE_EXTENDED: i32 = 24
+pub const SHAPE_PUSHING: i32 = 25
+pub const SHAPE_PULLING: i32 = 26
+pub const SHAPE_CLOSED: i32 = 27
+pub const SHAPE_T_LEFT: i32 = 28
+pub const SHAPE_T_RIGHT: i32 = 29
+pub const SHAPE_CROSS: i32 = 30
+pub const SHAPE_INTERSECTION: i32 = 31
+pub const SHAPE_NORMAL: i32 = 32
+pub const SHAPE_ENCASED: i32 = 33
+pub const SHAPE_SINGLE: i32 = 34
+pub const SHAPE_DOUBLE: i32 = 35
+pub const SHAPE_DOUBLE_CONNECTED: i32 = 36
+pub const SHAPE_NONE: i32 = 37
+pub const SHAPE_ZO: i32 = 38
+pub const SHAPE_XO: i32 = 39
+pub const SHAPE_PD: i32 = 40
+pub const SHAPE_ND: i32 = 41
+pub const SHAPE_AN: i32 = 42
+pub const SHAPE_AS: i32 = 43
+pub const SHAPE_AE: i32 = 44
+pub const SHAPE_AW: i32 = 45
+pub const SHAPE_TN: i32 = 46
+pub const SHAPE_TS: i32 = 47
+pub const SHAPE_TE: i32 = 48
+pub const SHAPE_TW: i32 = 49
+pub const SHAPE_CR_O: i32 = 50
+pub const SHAPE_CR_D: i32 = 51
+pub const SHAPE_CR_PDX: i32 = 52
+pub const SHAPE_CR_PDZ: i32 = 53
+pub const SHAPE_CR_NDX: i32 = 54
+pub const SHAPE_CR_NDZ: i32 = 55
+pub const HALF_UPPER: i32 = 2
+pub const HALF_LOWER: i32 = 3
+pub const HALF_TOP: i32 = 4
+pub const HALF_BOTTOM: i32 = 5
+pub const TYPE_NORMAL: i32 = 2
+pub const TYPE_STICKY: i32 = 3
+pub const TYPE_TOP: i32 = 4
+pub const TYPE_BOTTOM: i32 = 5
+pub const TYPE_DOUBLE: i32 = 6
+pub const TYPE_SINGLE: i32 = 7
+pub const TYPE_LEFT: i32 = 8
+pub const TYPE_RIGHT: i32 = 9
+pub const TYPE_PIPE: i32 = 10
+pub const TYPE_COG: i32 = 11
+pub const TYPE_SHAFT: i32 = 12
+pub const TYPE_ENTRY_SIGNAL: i32 = 13
+pub const TYPE_CROSS_SIGNAL: i32 = 14
+pub const SIDE_CHAIN_UNCONNECTED: i32 = 2
+pub const SIDE_CHAIN_RIGHT: i32 = 3
+pub const SIDE_CHAIN_CENTER: i32 = 4
+pub const SIDE_CHAIN_LEFT: i32 = 5
+pub const CREAKING_HEART_STATE_UPROOTED: i32 = 2
+pub const CREAKING_HEART_STATE_DORMANT: i32 = 3
+pub const CREAKING_HEART_STATE_AWAKE: i32 = 4
+pub const EAST_UP: i32 = 2
+pub const EAST_SIDE: i32 = 3
+pub const EAST_NONE: i32 = 4
+pub const EAST_LOW: i32 = 5
+pub const EAST_TALL: i32 = 6
+pub const NORTH_UP: i32 = 2
+pub const NORTH_SIDE: i32 = 3
+pub const NORTH_NONE: i32 = 4
+pub const NORTH_LOW: i32 = 5
+pub const NORTH_TALL: i32 = 6
+pub const SOUTH_UP: i32 = 2
+pub const SOUTH_SIDE: i32 = 3
+pub const SOUTH_NONE: i32 = 4
+pub const SOUTH_LOW: i32 = 5
+pub const SOUTH_TALL: i32 = 6
+pub const WEST_UP: i32 = 2
+pub const WEST_SIDE: i32 = 3
+pub const WEST_NONE: i32 = 4
+pub const WEST_LOW: i32 = 5
+pub const WEST_TALL: i32 = 6
+pub const HINGE_LEFT: i32 = 2
+pub const HINGE_RIGHT: i32 = 3
+pub const FACE_FLOOR: i32 = 2
+pub const FACE_WALL: i32 = 3
+pub const FACE_CEILING: i32 = 4
+pub const MODE_COMPARE: i32 = 2
+pub const MODE_SUBTRACT: i32 = 3
+pub const MODE_SAVE: i32 = 4
+pub const MODE_LOAD: i32 = 5
+pub const MODE_CORNER: i32 = 6
+pub const MODE_DATA: i32 = 7
+pub const MODE_START: i32 = 8
+pub const MODE_LOG: i32 = 9
+pub const MODE_FAIL: i32 = 10
+pub const MODE_ACCEPT: i32 = 11
+pub const LEAVES_NONE: i32 = 2
+pub const LEAVES_SMALL: i32 = 3
+pub const LEAVES_LARGE: i32 = 4
+pub const ATTACHMENT_FLOOR: i32 = 2
+pub const ATTACHMENT_CEILING: i32 = 3
+pub const ATTACHMENT_SINGLE_WALL: i32 = 4
+pub const ATTACHMENT_DOUBLE_WALL: i32 = 5
+pub const ORIENTATION_DOWN_EAST: i32 = 2
+pub const ORIENTATION_DOWN_NORTH: i32 = 3
+pub const ORIENTATION_DOWN_SOUTH: i32 = 4
+pub const ORIENTATION_DOWN_WEST: i32 = 5
+pub const ORIENTATION_UP_EAST: i32 = 6
+pub const ORIENTATION_UP_NORTH: i32 = 7
+pub const ORIENTATION_UP_SOUTH: i32 = 8
+pub const ORIENTATION_UP_WEST: i32 = 9
+pub const ORIENTATION_WEST_UP: i32 = 10
+pub const ORIENTATION_EAST_UP: i32 = 11
+pub const ORIENTATION_NORTH_UP: i32 = 12
+pub const ORIENTATION_SOUTH_UP: i32 = 13
+pub const POTENT_SULFUR_STATE_DRY: i32 = 2
+pub const POTENT_SULFUR_STATE_WET: i32 = 3
+pub const POTENT_SULFUR_STATE_DORMANT: i32 = 4
+pub const POTENT_SULFUR_STATE_ERUPTING: i32 = 5
+pub const POTENT_SULFUR_STATE_CONTINUOUS: i32 = 6
+pub const SCULK_SENSOR_PHASE_INACTIVE: i32 = 2
+pub const SCULK_SENSOR_PHASE_ACTIVE: i32 = 3
+pub const SCULK_SENSOR_PHASE_COOLDOWN: i32 = 4
+pub const COPPER_GOLEM_POSE_STANDING: i32 = 2
+pub const COPPER_GOLEM_POSE_SITTING: i32 = 3
+pub const COPPER_GOLEM_POSE_RUNNING: i32 = 4
+pub const COPPER_GOLEM_POSE_STAR: i32 = 5
+pub const THICKNESS_TIP_MERGE: i32 = 2
+pub const THICKNESS_TIP: i32 = 3
+pub const THICKNESS_FRUSTUM: i32 = 4
+pub const THICKNESS_MIDDLE: i32 = 5
+pub const THICKNESS_BASE: i32 = 6
+pub const TILT_NONE: i32 = 2
+pub const TILT_UNSTABLE: i32 = 3
+pub const TILT_PARTIAL: i32 = 4
+pub const TILT_FULL: i32 = 5
+pub const TRIAL_SPAWNER_STATE_INACTIVE: i32 = 2
+pub const TRIAL_SPAWNER_STATE_WAITING_FOR_PLAYERS: i32 = 3
+pub const TRIAL_SPAWNER_STATE_ACTIVE: i32 = 4
+pub const TRIAL_SPAWNER_STATE_WAITING_FOR_REWARD_EJECTION: i32 = 5
+pub const TRIAL_SPAWNER_STATE_EJECTING_REWARD: i32 = 6
+pub const TRIAL_SPAWNER_STATE_COOLDOWN: i32 = 7
+pub const VAULT_STATE_INACTIVE: i32 = 2
+pub const VAULT_STATE_ACTIVE: i32 = 3
+pub const VAULT_STATE_UNLOCKING: i32 = 4
+pub const VAULT_STATE_EJECTING: i32 = 5
+pub const SLOPE_HORIZONTAL: i32 = 2
+pub const SLOPE_UPWARD: i32 = 3
+pub const SLOPE_DOWNWARD: i32 = 4
+pub const SLOPE_VERTICAL: i32 = 5
+pub const SLOPE_SIDEWAYS: i32 = 6
+pub const STATE_RETRACTED: i32 = 2
+pub const STATE_MOVING: i32 = 3
+pub const STATE_EXTENDED: i32 = 4
+pub const BLAZE_NONE: i32 = 2
+pub const BLAZE_SMOULDERING: i32 = 3
+pub const BLAZE_FADING: i32 = 4
+pub const BLAZE_KINDLED: i32 = 5
+pub const BLAZE_SEETHING: i32 = 6
+pub const FLAME_TYPE_REGULAR: i32 = 2
+pub const FLAME_TYPE_SOUL: i32 = 3
+pub const RAIL_TYPE_REGULAR: i32 = 2
+pub const RAIL_TYPE_POWERED_RAIL: i32 = 3
+pub const RAIL_TYPE_DETECTOR_RAIL: i32 = 4
+pub const RAIL_TYPE_ACTIVATOR_RAIL: i32 = 5
+pub const RAIL_TYPE_CONTROLLER_RAIL: i32 = 6
+pub const SIZE_SMALL: i32 = 2
+pub const SIZE_MEDIUM: i32 = 3
+pub const SIZE_LARGE: i32 = 4
+pub const DOUBLE_FACE_FLOOR: i32 = 2
+pub const DOUBLE_FACE_WALL: i32 = 3
+pub const DOUBLE_FACE_WALL_REVERSED: i32 = 4
+pub const DOUBLE_FACE_CEILING: i32 = 5
+pub const TARGET_FLOOR: i32 = 2
+pub const TARGET_WALL: i32 = 3
+pub const TARGET_CEILING: i32 = 4
+pub const POINTING_UP: i32 = 2
+pub const POINTING_LEFT: i32 = 3
+pub const POINTING_DOWN: i32 = 4
+pub const POINTING_RIGHT: i32 = 5
+pub const NAMES: [str; 139] = [
+    "snowy",
+    "axis",
+    "stage",
+    "age",
+    "hanging",
+    "waterlogged",
+    "level",
+    "dusted",
+    "distance",
+    "persistent",
+    "facing",
+    "triggered",
+    "instrument",
+    "note",
+    "powered",
+    "occupied",
+    "part",
+    "shape",
+    "extended",
+    "half",
+    "short",
+    "type",
+    "unstable",
+    "slot_0_occupied",
+    "slot_1_occupied",
+    "slot_2_occupied",
+    "slot_3_occupied",
+    "slot_4_occupied",
+    "slot_5_occupied",
+    "side_chain",
+    "east",
+    "north",
+    "south",
+    "up",
+    "west",
+    "creaking_heart_state",
+    "natural",
+    "power",
+    "moisture",
+    "lit",
+    "rotation",
+    "hinge",
+    "open",
+    "attached",
+    "face",
+    "layers",
+    "has_record",
+    "playlist_mode",
+    "bites",
+    "delay",
+    "locked",
+    "down",
+    "in_wall",
+    "has_bottle_0",
+    "has_bottle_1",
+    "has_bottle_2",
+    "eye",
+    "disarmed",
+    "conditional",
+    "mode",
+    "inverted",
+    "enabled",
+    "eggs",
+    "hatch",
+    "hydration",
+    "pickles",
+    "leaves",
+    "drag",
+    "bottom",
+    "has_book",
+    "attachment",
+    "signal_fire",
+    "orientation",
+    "honey_level",
+    "charges",
+    "candles",
+    "potent_sulfur_state",
+    "sculk_sensor_phase",
+    "bloom",
+    "can_summon",
+    "shrieking",
+    "copper_golem_pose",
+    "thickness",
+    "vertical_direction",
+    "berries",
+    "flower_amount",
+    "segment_amount",
+    "tilt",
+    "cracked",
+    "crafting",
+    "ominous",
+    "trial_spawner_state",
+    "vault_state",
+    "tip",
+    "state",
+    "vertical",
+    "axis_along_first",
+    "bracket",
+    "extension",
+    "large",
+    "ceiling",
+    "casing",
+    "slope",
+    "bottom_shaft",
+    "top_shaft",
+    "sticky_east",
+    "sticky_north",
+    "sticky_south",
+    "sticky_west",
+    "sticky_bottom",
+    "sticky_top",
+    "alt",
+    "blaze",
+    "flame_type",
+    "top",
+    "flipped",
+    "extracting",
+    "backwards",
+    "rail_type",
+    "size",
+    "wall",
+    "valid",
+    "written",
+    "double_face",
+    "x",
+    "z",
+    "receiver",
+    "powering",
+    "powered_side",
+    "activate",
+    "target",
+    "virtual",
+    "calling",
+    "pointing",
+    "turn",
+    "assembling",
+    "linked",
+    "entity",
+    "emissive",
+]

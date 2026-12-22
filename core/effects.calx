@@ -1,0 +1,160 @@
+/// Sounds, particles, level events, explosions, light and what a level is like.
+module core.effects
+
+import calcite.{Entity, LIVE_CLIP_COLLIDER, LIVE_CLIP_FLUID_NONE, LIVE_LIGHT_BOTH, LiveHit, LiveWorld, Player, REGISTRY_SOUND_EVENT, RegistryEntry, SOUND_SOURCE_BLOCKS}
+import core.entity.{entry, host_vec}
+import core.level.{hear, host}
+import core.nbt.{Nbt, text_tag}
+import core.pos.{Pos, Vec3}
+import core.sounds.{Sound}
+import core.stack.{pack, save_tag, unpack_all}
+import core.state.{state_tag}
+import core.types.{EMPTY, Stack}
+import core.world.{VIRTUAL, World}
+
+/// Plays one of the mod's sounds, `SoundEntry.play`. `except` is a player who has heard it already.
+pub fn sound(w: World, l: usize, at: Vec3, s: Sound, volume: f32 = 1.0, pitch: f32 = 1.0, except: u64 = 0) {
+    play(w, l, at, entry(w, REGISTRY_SOUND_EVENT, s.event), s.source, s.volume * volume, s.pitch * pitch, except)
+    if s.also != 0 { play(w, l, at, entry(w, REGISTRY_SOUND_EVENT, s.also), s.source, s.also_volume * volume, s.also_pitch * pitch, except) }
+}
+
+/// `playOnServer`, in the middle of a block.
+pub fn sound_at(w: World, l: usize, p: Pos, s: Sound, volume: f32 = 1.0, pitch: f32 = 1.0) { sound(w, l, p.center(), s, volume, pitch) }
+
+/// Plays a sound by its ID, `minecraft:block.anvil.place`: `Level.playSound`.
+pub fn sound_named(w: World, l: usize, at: Vec3, id: String, source: u32 = SOUND_SOURCE_BLOCKS, volume: f32 = 1.0, pitch: f32 = 1.0, except: u64 = 0) {
+    match w.ctx.id_resolve(REGISTRY_SOUND_EVENT, id.copy()) {
+        ok(e) => play(w, l, at, e, source, volume, pitch, except),
+        err(_) => w.say("there's no sound {id}"),
+    }
+}
+
+fn play(w: World, l: usize, at: Vec3, s: RegistryEntry, source: u32, volume: f32, pitch: f32, except: u64) {
+    if l >= VIRTUAL { return }
+    if let err(e) = w.ctx.live_sound(host(w, l), s, source, host_vec(at), volume, pitch, Player { raw: except }) { w.failed("live_sound", e) }
+}
+
+/// `ServerLevel.sendParticles`. `what` has the particle's `type` and options, as `/particle` reads them.
+pub fn particles(w: World, l: usize, what: Nbt, at: Vec3, count: i32, spread: Vec3, speed: f32 = 0.0, far: bool = false, only: u64 = 0) {
+    if l >= VIRTUAL { return }
+    if let err(e) = w.ctx.live_particles(host(w, l), what.bytes(), host_vec(at), host_vec(spread), speed, count, far, Player { raw: only }) { w.failed("live_particles", e) }
+}
+
+/// A particle without options, `minecraft:cloud`.
+pub fn particle(id: str) -> Nbt {
+    var n = Nbt.new()
+    n.put("type", text_tag(id))
+    return n
+}
+
+/// `BlockParticleOption`, with `minecraft:block`, `minecraft:falling_dust` and the like.
+pub fn block_particle(id: str, s: u32) -> Nbt {
+    var n = particle(id)
+    n.put("block_state", state_tag(s))
+    return n
+}
+
+/// `ItemParticleOption`.
+pub fn item_particle(w: World, s: Stack) -> Nbt {
+    var n = particle("minecraft:item")
+    n.put("item", save_tag(w, s.of_count(1)))
+    return n
+}
+
+/// `DustParticleOptions`.
+pub fn dust_particle(color: i32, scale: f32) -> Nbt {
+    var n = particle("minecraft:dust")
+    n.put_i32("color", color)
+    n.put_f32("scale", scale)
+    return n
+}
+
+/// `levelEvent`.
+pub fn level_event(w: World, l: usize, p: Pos, event: i32, data: i32 = 0, except: u64 = 0) {
+    if l >= VIRTUAL { return }
+    if let err(e) = w.ctx.live_level_event(host(w, l), p.x, p.y, p.z, event, data, Player { raw: except }) { w.failed("live_level_event", e) }
+}
+
+/// The particles and sound of a block that breaks, `levelEvent(2001)`.
+pub fn break_effects(w: World, l: usize, p: Pos, s: u32) { level_event(w, l, p, 2001, i32.wrap(s)) }
+
+/// `destroyBlockProgress`. `breaker` is an entity's network ID, or a number below 0.
+pub fn destroy_progress(w: World, l: usize, breaker: i32, p: Pos, progress: i32) {
+    if l >= VIRTUAL { return }
+    if let err(e) = w.ctx.live_destroy_progress(breaker, host(w, l), p.x, p.y, p.z, progress) { w.failed("live_destroy_progress", e) }
+}
+
+pub fn game_event(w: World, l: usize, at: Vec3, event: String, who: u64 = 0) {
+    if l >= VIRTUAL { return }
+    if let err(e) = w.ctx.live_game_event(host(w, l), event.copy(), host_vec(at), Entity { raw: who }) { w.failed("live_game_event", e) }
+}
+
+/// `Level.explode`. `blocks` is a `LIVE_EXPLOSION_...`.
+pub fn explode(w: mut World, l: usize, at: Vec3, power: f32, blocks: u32, fire: bool = false, source: u64 = 0, damage: String = "") {
+    if l >= VIRTUAL { return }
+    if let err(e) = w.ctx.live_explode(host(w, l), host_vec(at), power, fire, blocks, Entity { raw: source }, damage.copy()) { w.failed("live_explode", e) }
+    hear(mut w)
+}
+
+/// `Block.getDrops`.
+pub fn drops(w: mut World, l: usize, p: Pos, s: u32, tool: Stack = EMPTY, who: u64 = 0) -> List<Stack> {
+    if l >= VIRTUAL { return [] }
+    return match w.ctx.live_drops(host(w, l), p.x, p.y, p.z, s, pack(w, tool), Entity { raw: who }) {
+        ok(bytes) => unpack_all(mut w, bytes),
+        err(_) => [],
+    }
+}
+
+/// Rolls a loot table.
+pub fn loot(w: mut World, l: usize, table: String, at: Vec3, tool: Stack = EMPTY, who: u64 = 0) -> List<Stack> {
+    if l >= VIRTUAL { return [] }
+    return match w.ctx.live_loot(host(w, l), table.copy(), host_vec(at), pack(w, tool), Entity { raw: who }) {
+        ok(bytes) => unpack_all(mut w, bytes),
+        err(_) => [],
+    }
+}
+
+/// `getMaxLocalRawBrightness`, or the sky's or blocks' light alone, a `LIVE_LIGHT_...`.
+pub fn light_at(w: World, l: usize, p: Pos, which: u32 = LIVE_LIGHT_BOTH) -> i32 {
+    if l >= VIRTUAL { return 15 }
+    return match w.ctx.live_light(host(w, l), p.x, p.y, p.z, which) {
+        ok(n) => n,
+        err(_) => 0,
+    }
+}
+
+pub fn biome_at(w: World, l: usize, p: Pos) -> String {
+    if l >= VIRTUAL { return "minecraft:plains" }
+    return match w.ctx.live_biome(host(w, l), p.x, p.y, p.z) {
+        ok(bytes) => String.from_utf8(bytes) ?? String(),
+        err(_) => String(),
+    }
+}
+
+/// `canSurvive` of any block's state.
+pub fn survives(w: World, l: usize, p: Pos, s: u32) -> bool {
+    if l >= VIRTUAL { return true }
+    return match w.ctx.live_survives(host(w, l), p.x, p.y, p.z, s) {
+        ok(yes) => yes,
+        err(_) => false,
+    }
+}
+
+/// The level's time, weather and height.
+pub fn conditions(w: World, l: usize) -> LiveWorld {
+    if l >= VIRTUAL { return LiveWorld { min_y: -64, height: 384 } }
+    return match w.ctx.live_world(host(w, l)) {
+        ok(now) => now,
+        err(_) => LiveWorld { min_y: -64, height: 384 },
+    }
+}
+
+/// `Level.clip`: what a line meets first, with `LIVE_CLIP_...` for the shapes and `LIVE_CLIP_FLUID_...`.
+pub fn clip(w: World, l: usize, from: Vec3, to: Vec3, blocks: u32 = LIVE_CLIP_COLLIDER, fluids: u32 = LIVE_CLIP_FLUID_NONE) -> LiveHit {
+    let missed = LiveHit { x: to.x, y: to.y, z: to.z }
+    if l >= VIRTUAL { return missed }
+    return match w.ctx.live_clip(host(w, l), host_vec(from), host_vec(to), blocks, fluids) {
+        ok(hit) => hit,
+        err(_) => missed,
+    }
+}
