@@ -41,7 +41,7 @@ tick 2
 close
 payload create:sync_schematic 0801000000000000a0500000
 tick 2
-payload create:place_schematic 01c012070098010703039401076f6e652e6e62749701019501000000000000a050930103416e6e920101960100
+payload create:place_schematic 01c012070098010703039401076f6e652e6e62749701009501000000000000a050930103416e6e920101960100
 tick 20
 execute if block 2 81 10 cobblestone_slab[type=double]
 expect passed
@@ -83,3 +83,20 @@ expect Uploading: 1b
 tick 110
 data get block 8 80 6
 expect-not Uploading
+# One an older version saved, in Create's form for NeoForge, comes up to date. What it was is kept.
+payload create:upload_schematic 00b20201076f6c642e6e627400
+payload create:upload_schematic 01b20201076f6c642e6e627401b2021f8b08000000000000ff8d905f4bc33014c54f97aeb61d387cf5a3ec4551193e880c1cfa38b2f56e86b649696e27fa897df42398fed34ec4190821b9e7fe6ece890181c98d64f948a5554603531bc1b7ea8d04ea2230eab617e1a4901931535c3f85f0ef654e98e64ad3a6945b9e59369ad017ce372549a65973a83dadb659a592154b9d2242b0cecc26b5354a441085b1fdc0af2530b6ec08cde550e3fd43835e37e07831845e7388914afefaa080ffe032a83b04825b52bb676e2ff15de50c1babf8b51d103c299d9817470eae8ccaa8448cc952eaf4da6826cd31c6f39adbce3cfd4e2b937be9e03237957670f1deda0c5d8f62454d345e6b3bf819cd7045089b2c17bf4438b47bd6d9b55541e56a9755e4e08ba3707f5e9afc8866b4348de2b27bb9f8383c017c02ac1ee5046b020000
+payload create:upload_schematic 020001076f6c642e6e627400
+tick 10
+data get block 8 80 6
+expect "create:schematic_file": "old.nbt"
+expect "create:schematic_bounds": [I; 2, 2, 1]
+payload create:place_schematic 01c012070098010202019401076f6c642e6e62749701009501000000000000e050930103416e6e920101960100
+tick 20
+execute if block 0 80 14 stone
+expect passed
+data get block 0 81 14
+expect id: "minecraft:lava"
+expect 81000
+execute if entity @e[type=create:super_glue,x=1,y=80,z=14,distance=..2]
+expect passed
