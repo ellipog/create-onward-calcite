@@ -1,0 +1,19 @@
+/// `ServerSpeedProvider`: clients work out from how often this comes how fast the server ticks, and move trains,
+/// contraptions and what's on belts at that speed. Until it came twice, they don't move them at all.
+module core.speed
+
+import core.bytes.{Writer}
+import core.player.{broadcast}
+import core.world.{World}
+
+pub fn register(w: mut World) { w.hooks.server_tick.push(tick) }
+
+fn tick(w: mut World) {
+    w.speed_told += 1
+    let wait = w.config.tickrate_sync_timer
+    if w.speed_told <= wait { return }
+    w.speed_told = 0
+    var out = Writer.new()
+    out.i32(wait)
+    broadcast(w, "create:server_speed", out.bytes)
+}

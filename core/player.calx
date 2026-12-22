@@ -384,6 +384,11 @@ pub fn send_payload(w: World, p: u64, channel: String, payload: List<u8>) {
     if let err(e) = w.ctx.custom_payload_send(Connection { raw: now.connection }, channel.copy(), payload.copy()) { w.failed("custom_payload_send", e) }
 }
 
+/// Sends a payload to every player.
+pub fn broadcast(w: World, channel: str, payload: List<u8>) {
+    for p in players(w) { send_payload(w, p, String(channel), payload) }
+}
+
 pub fn cooldown(w: World, p: u64, item: u32, ticks: i32) {
     if is_stand_in(p) { return }
     if let err(e) = w.ctx.live_player_cooldown(Player { raw: p }, item, ticks) { w.failed("live_player_cooldown", e) }

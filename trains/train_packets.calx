@@ -9,7 +9,7 @@ import core.bytes.{Reader, Writer}
 import core.effects.{sound_named}
 import core.entity.{block_pos, bounds, entity, hurt}
 import core.nbt.{Uuid}
-import core.player.{hint, level_with, player, reaches}
+import core.player.{broadcast, hint, level_with, player, reaches}
 import core.pos.{Aabb, Vec3}
 import core.text.{colored, literal, translate}
 import core.world.{World}
@@ -18,7 +18,7 @@ import data.trains.{ICONS, TrainH}
 import trains.cars.{movers_of}
 import trains.relocate.{relocate}
 import trains.riding.{carriage_of}
-import trains.sync.{broadcast, send_graph}
+import trains.sync.{send_graph}
 
 pub fn register(w: mut World) {
     w.packets.insert("create:c_configure_train", edit)

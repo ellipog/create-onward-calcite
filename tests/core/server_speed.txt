@@ -1,0 +1,11 @@
+# Clients are told every 21 ticks how fast the server ticks, which they move trains and contraptions by.
+join Ann
+tick 3
+got create:server_speed
+tick 21
+got create:server_speed
+expect 00000014
+expect-not 0000001400000014
+tick 42
+got create:server_speed
+expect 00000014

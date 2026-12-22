@@ -3,7 +3,7 @@ module trains.sync
 
 import core.bytes.{Writer}
 import core.nbt.{NIL, Uuid}
-import core.player.{players, send_payload}
+import core.player.{broadcast, send_payload}
 import core.pos.{Vec3}
 import core.world.{World}
 import data.curve.{Curve, MATERIAL}
@@ -16,11 +16,6 @@ import std.nbt.{Tag}
 const NO_GROUP: i32 = 0
 const PASSIVE_GROUP: i32 = 1
 const GROUP: i32 = 2
-
-/// Sends a payload to every player.
-pub fn broadcast(w: World, channel: str, payload: List<u8>) {
-    for p in players(w) { send_payload(w, p, String(channel), payload) }
-}
 
 /// `TrackGraphSync.serverTick`.
 pub fn sync_tick(w: mut World) {

@@ -1404,6 +1404,10 @@ pub struct World {
     /// What the server's answered with besides whether it's handled: stacks.
     pub answer: List<u8>
     pub ticks: i64
+    /// The server's stopping, and everyone leaves.
+    pub stopping: bool = false
+    /// How many ticks ago clients were told the server's speed.
+    pub speed_told: i32 = 0
     /// `/tick freeze`: nothing turns, also in the ticks `/tick step` lets go by.
     pub frozen: bool = false
     /// While a command or the like takes a block entity away, which parts from others but drops nothing.
