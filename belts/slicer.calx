@@ -3,7 +3,7 @@ module belts.slicer
 
 import calcite.{SOUND_SOURCE_PLAYERS}
 import core.effects.{break_effects, sound_named}
-import core.level.{UPDATE_ALL, remove_entity, set_block, state}
+import core.level.{UPDATE_ALL, alive, remove_entity, set_block, state}
 import core.placing.{sounds_of}
 import core.player.{creative, give, set_stack_in, stack_in}
 import core.pos.{Pos, UP, Y, axis_of}
@@ -38,6 +38,7 @@ fn let_go(w: mut World, l: usize, all: List<Pos>) {
 
 fn let_go_of(w: mut World, be: Be) {
     detach(mut w, be)
+    if not alive(w, be) { return }
     let row = w.bes[be].data
     w.belts.all.at[row].handler = none
     w.belts.all.at[row].length = 0
@@ -93,6 +94,7 @@ pub fn cut(w: mut World, u: Use) -> i32 {
         if not take_parts(mut w, u.player, shafts) { return FAIL }
     }
     let_go(mut w, l, all)
+    if not alive(w, first) { return SUCCESS }
     let inv = own_inventory(w, first)
     switch_state(mut w, l, p, with(s, props.PART, if after { props.PART_END } else { props.PART_START }))
     let other = with(state(w, l, next), props.PART, if after { props.PART_START } else { props.PART_END })
@@ -116,6 +118,7 @@ fn shorten(w: mut World, u: Use, first: Be, all: List<Pos>, many: i32) {
     let (l, p, s) = (u.level, u.pos, u.state)
     let last = get(s, props.PART) == props.PART_END
     let_go(mut w, l, all)
+    if not alive(w, first) { return }
     let inv = own_inventory(w, first)
     let next = if last { p - along(s) } else { p + along(s) }
     let there = state(w, l, next)
@@ -183,14 +186,15 @@ pub fn extend(w: mut World, u: Use) -> i32 {
     }
 
     let all = chain(w, l, w.bes[first].pos)
+    let color = w.belts.all.at[w.bes[first].data].color
     let_go(mut w, l, all)
+    if not alive(w, first) { return SUCCESS }
     let inv = own_inventory(w, first)
     switch_state(mut w, l, p, with(s, props.PART, props.PART_MIDDLE))
     let end = in_water(w, l, next, with_flag(s, props.CASING, false))
     _ = set_block(mut w, l, next, end, UPDATE_KEEP)
     let segment = belt_at(w, l, next)
     if let be = segment {
-        let color = w.belts.all.at[w.bes[first].data].color
         w.belts.all.at[w.bes[be].data].color = color
     }
     wool_sound(mut w, l, p, false, SOUND_SOURCE_PLAYERS, 1.0)
@@ -198,6 +202,8 @@ pub fn extend(w: mut World, u: Use) -> i32 {
         if starts and inv != none {
             set_controller(mut w, be, next)
             let lying = items_on(w, inv)
+            // The Java leaves them on the old first block too, until it ticks.
+            if alive(w, first) { forget(mut w, first) }
             move_onto(mut w, be, lying, 1)
         }
     }
@@ -213,6 +219,7 @@ fn merge(w: mut World, u: Use, first: Be, other: Be, next: Pos) {
     for at in chain(w, l, w.bes[other].pos) {
         let be = belt_at(w, l, at) else continue
         let_go_of(mut w, be)
+        if not alive(w, be) { continue }
         w.belts.all.at[w.bes[be].data].color = color
         if flips {
             let back = flipped(state(w, l, at))
@@ -220,7 +227,7 @@ fn merge(w: mut World, u: Use, first: Be, other: Be, next: Pos) {
         }
     }
     if flips {
-        if let i = own_inventory(w, other) {
+        if let i = if alive(w, other) { own_inventory(w, other) } else { none } {
             for n in 0..w.belts.invs[i].items.len() {
                 let t = w.belts.invs[i].items[n]
                 w.belts.invs[i].items[n].at = f32.nearest(more) - t.at
@@ -228,8 +235,10 @@ fn merge(w: mut World, u: Use, first: Be, other: Be, next: Pos) {
             }
         }
     }
+    if not alive(w, other) { return }
     let all = chain(w, l, w.bes[other].pos)
     let_go(mut w, l, all)
+    if not alive(w, first) or not alive(w, other) { return }
     let (mine, theirs) = (own_inventory(w, first), own_inventory(w, other))
     switch_state(mut w, l, p, with(s, props.PART, props.PART_MIDDLE))
     wool_sound(mut w, l, p, true, SOUND_SOURCE_PLAYERS, 1.3)
@@ -244,6 +253,7 @@ fn merge(w: mut World, u: Use, first: Be, other: Be, next: Pos) {
         if let be = belt_at(w, l, at) { w.belts.all.at[w.bes[be].data].handler = none }
     }
 
+    if not alive(w, first) or not alive(w, other) { return }
     // What lies on the two goes to whichever is the first block now.
     var at = w.bes[first].pos
     for _ in 0..10000 {

@@ -1,0 +1,13 @@
+# Fire on cardboard burns it away.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+join Ada
+fill -4 80 -4 0 80 4 create:cardboard_block
+fill 1 80 -4 4 80 4 create:bound_cardboard_block
+fill -4 81 -4 4 81 4 minecraft:fire
+tick 600
+fill -4 80 -4 0 80 4 minecraft:stone replace create:cardboard_block
+expect-not filled 45
+fill 1 80 -4 4 80 4 minecraft:stone replace create:bound_cardboard_block
+expect-not filled 36

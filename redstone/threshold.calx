@@ -50,10 +50,15 @@ pub fn levels_of(w: World, be: Be) -> (i32, i32, i32) {
 
 fn place(w: mut World, u: Use) -> u32 { return toward(mut w, u, default_state(blocks.STOCKPILE_SWITCH), holds_things) }
 
-fn holds_things(w: mut World, l: usize, p: Pos) -> bool { return not is_nothing(container_at(mut w, l, p)) or not no_tanks(tanks_at(mut w, l, p)) }
+/// Whether a block entity there holds items or fluids. A composter holds items without one.
+pub fn holds_things(w: mut World, l: usize, p: Pos) -> bool {
+    if block(w, l, p) == vanilla_blocks.COMPOSTER { return false }
+    return not is_nothing(container_at(mut w, l, p)) or not no_tanks(tanks_at(mut w, l, p))
+}
 
 fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
-    if block_of(old) == block_of(s) { return }
+    // The Java measures again at every change, also as it's turned. Only its own lamps needn't.
+    if block_of(old) == block_of(s) and target_side(old) == target_side(s) { return }
     if let be = be_of(w, l, p, ids.BLOCK_ENTITY_STOCKPILE_SWITCH) { update_level(mut w, be) }
 }
 

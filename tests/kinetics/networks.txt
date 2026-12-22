@@ -1,0 +1,100 @@
+# What a network has and takes is right in any order of placing and breaking, once there's too much stress on it, and when only a part of it is loaded.
+forceload add -16 -16 16 16
+tick 20
+# A water wheel at 8 is geared up to 32, where one press takes all it gives.
+setblock 1 82 0 minecraft:water
+setblock 0 80 0 create:water_wheel[facing=south]
+setblock 0 80 1 create:large_cogwheel[axis=z]
+setblock 1 81 1 create:cogwheel[axis=z]
+setblock 1 81 2 create:large_cogwheel[axis=z]
+setblock 2 82 2 create:cogwheel[axis=z]
+setblock 2 82 4 create:mechanical_press[facing=south]
+setblock 2 82 5 create:stressometer[facing=up,axis_along_first=false]
+tick 80
+data get block 2 82 4
+expect Speed: 0.0f
+# The missing shaft comes last.
+setblock 2 82 3 create:shaft[axis=z]
+tick 5
+data get block 2 82 4
+expect Speed: 32.0f
+expect Stress: 256.0f
+expect Capacity: 256.0f
+expect Size: 8
+data get block 2 82 5
+expect Value: 1.0f
+# A second press is too much.
+setblock 2 82 6 create:mechanical_press[facing=south]
+tick 5
+data get block 0 80 0
+expect Stress: 512.0f
+expect Capacity: 256.0f
+expect Size: 9
+data get block 2 82 5
+expect Value: 1.125f
+# It turns again without the first one, which takes the way to the others with it.
+setblock 2 82 4 minecraft:air
+tick 5
+data get block 0 80 0
+expect Stress: 0.0f
+data get block 2 82 6
+expect Speed: 0.0f
+expect-not Network
+setblock 2 82 4 create:shaft[axis=z]
+tick 5
+data get block 2 82 5
+expect Value: 1.0f
+expect Stress: 256.0f
+expect Size: 9
+# Without the wheel they all stand, and with another they go on.
+setblock 0 80 0 minecraft:air
+tick 5
+data get block 2 82 6
+expect Speed: 0.0f
+expect-not Network
+setblock 0 80 0 create:water_wheel[facing=south]
+tick 80
+data get block 2 82 6
+expect Speed: 32.0f
+expect Stress: 256.0f
+expect Capacity: 256.0f
+expect Size: 9
+
+# A line through five chunks, whose far end unloads and comes back.
+forceload add 320 0 384 0
+tick 20
+setblock 320 80 0 create:creative_motor[facing=east]
+fill 321 80 0 383 80 0 create:shaft[axis=x]
+setblock 384 80 0 create:encased_fan[facing=east]
+tick 5
+data get block 320 80 0
+expect Size: 65
+expect Stress: 32.0f
+data get block 384 80 0
+expect Speed: 16.0f
+expect Size: 65
+forceload remove 336 0 384 0
+tick 400
+data get block 320 80 0
+expect Speed: 16.0f
+forceload add 336 0 384 0
+tick 70
+data get block 384 80 0
+expect Speed: 16.0f
+setblock 320 81 0 create:encased_fan[facing=up]
+setblock 322 80 0 create:cogwheel[axis=x]
+setblock 322 81 0 create:cogwheel[axis=x]
+setblock 321 81 0 create:encased_fan[facing=west]
+tick 5
+data get block 320 80 0
+expect Stress: 64.0f
+data get block 384 80 0
+expect Speed: 16.0f
+expect Stress: 64.0f
+setblock 340 80 0 minecraft:air
+tick 5
+data get block 320 80 0
+expect Stress: 32.0f
+data get block 384 80 0
+expect Speed: 0.0f
+expect-not Network

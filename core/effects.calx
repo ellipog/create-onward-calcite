@@ -1,7 +1,7 @@
 /// Sounds, particles, level events, explosions, light and what a level is like.
 module core.effects
 
-import calcite.{LIVE_CLIP_COLLIDER, LIVE_CLIP_FLUID_NONE, LIVE_LIGHT_BOTH, LIVE_LIGHT_SKY, LiveHit, LiveWorld, REGISTRY_SOUND_EVENT, RegistryEntry, SOUND_SOURCE_BLOCKS}
+import calcite.{LIVE_CLIP_COLLIDER, LIVE_CLIP_FLUID_NONE, LIVE_LIGHT_BOTH, LIVE_LIGHT_SKY, LiveHit, LiveWorld, REGISTRY_SOUND_EVENT, RegistryEntry, SOUND_SOURCE_BLOCKS, World as HostWorld}
 import core.entity.{entity_or, entry, host_vec, player_or}
 import core.level.{be_at, hear, host, state}
 import core.nbt.{Nbt, text_tag}
@@ -135,6 +135,23 @@ pub fn grown_tree(_w: World, _l: usize, _p: Pos) -> List<(Pos, u32)>? { return n
 pub fn has_room(w: World, l: usize, b: Aabb) -> bool {
     return not b.expanded(Vec3 { x: 0.0, y: -0.5, z: 0.0 }).blocks().any(|p| collision(state(w, l, p)).any(|c| c.moved(p.corner()).intersects(b)))
 }
+
+/// `noBorderCollision`: whether a box doesn't stick out of the world border.
+pub fn in_border(w: World, l: usize, b: Aabb) -> bool {
+    if l >= VIRTUAL { return true }
+    let now = match w.ctx.world_border(HostWorld { raw: host(w, l).raw }) {
+        ok(border) => border,
+        err(_) => return true,
+    }
+    let half = now.diameter / 2.0
+    return b.min.x >= now.center_x - half and b.max.x <= now.center_x + half and b.min.z >= now.center_z - half and b.max.z <= now.center_z + half
+}
+
+/// The game rule `entity_drops`, which the server doesn't tell yet.
+pub fn entity_drops(_w: World, _l: usize) -> bool { return true }
+
+/// The game rule `mob_griefing`, which the server doesn't tell yet.
+pub fn mob_griefing(_w: World, _l: usize) -> bool { return true }
 
 /// `getMaxLocalRawBrightness`, or the sky's or blocks' light alone, a `LIVE_LIGHT_...`.
 pub fn light_at(w: World, l: usize, p: Pos, which: u32 = LIVE_LIGHT_BOTH) -> i32 {

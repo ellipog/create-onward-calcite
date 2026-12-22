@@ -67,7 +67,7 @@ fn free(w: mut World, i: usize) { w.redstone.levers.give_back(i) }
 
 fn tick(w: mut World, be: Be) {
     let i = w.bes[be].data
-    if w.redstone.levers.at[i].tell_in == 0 { return }
+    if w.redstone.levers.at[i].tell_in <= 0 { return }
     w.redstone.levers.at[i].tell_in -= 1
     w.bes[be].changed = true
     if w.redstone.levers.at[i].tell_in == 0 { tell(mut w, be) }

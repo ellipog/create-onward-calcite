@@ -1,0 +1,56 @@
+# What's put on a belt, taken off it or moved to its new first block isn't lost or doubled where the belt breaks in the same tick.
+forceload add -16 -16 16 16
+tick 20
+gamerule doTileDrops false
+fill -3 79 -3 8 79 4 minecraft:stone
+setblock 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 3 80 0 create:belt[facing=east,part=end,slope=horizontal]
+setworldspawn 1 80 2
+join Pat
+gamemode creative Pat
+tick 2
+# Put on.
+item replace entity Pat weapon.mainhand with create:cardboard_package_12x12
+use 1 80 0 up
+setblock 0 80 0 minecraft:air
+execute if entity @e[type=!minecraft:player]
+expect Test passed. Count: 1
+kill @e[type=!minecraft:player]
+# Taken off.
+fill 0 80 0 3 80 0 minecraft:air
+tick 1
+setblock 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 3 80 0 create:belt[facing=east,part=end,slope=horizontal]
+tick 2
+item replace entity Pat weapon.mainhand with create:cardboard_package_12x12
+use 1 80 0 up
+tick 2
+clear Pat
+use 1 80 0 up
+data get entity Pat Inventory
+expect cardboard_package
+setblock 0 80 0 minecraft:air
+execute if entity @e[type=!minecraft:player]
+expect Test failed
+# On a belt that gets a new first block.
+clear Pat
+fill 0 80 0 3 80 0 minecraft:air
+tick 1
+setblock 1 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 2 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 3 80 0 create:belt[facing=east,part=end,slope=horizontal]
+tick 2
+item replace entity Pat weapon.mainhand with create:cardboard_package_12x12
+use 2 80 0 up
+tick 2
+item replace entity Pat weapon.mainhand with create:belt_connector
+use 1 80 0 up 0.2 1.0 0.5
+execute if block 0 80 0 create:belt[part=start]
+expect passed
+setblock 2 80 0 minecraft:air
+execute if entity @e[type=!minecraft:player]
+expect Test passed. Count: 1

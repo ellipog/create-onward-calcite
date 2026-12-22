@@ -34,6 +34,7 @@ import redstone.lines.{LETTER, decimal, list_layout, listed, listed_flaps, on_bo
 import redstone.nixie.{full_text}
 import redstone.threshold.{levels_of}
 import calcite.{REGISTRY_ENTITY_TYPE}
+import std.math.{pow}
 import std.nbt.{Tag}
 
 pub fn register(w: mut World) {
@@ -303,8 +304,7 @@ fn collected_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<Li
 fn rate(w: mut World, link: Be) -> Nbt? {
     var n = config_of(w, link)
     if n.has("Inactive") { return some(literal("0")) }
-    var interval = 20.0
-    for _ in 0..n.i32("Interval") { interval *= 60.0 }
+    let interval = 20.0 * pow(60.0, f64(n.i32("Interval")))
     let per = f64(n.f32("Rate")) * interval
     if per > 0.0 {
         let since = i32.wrap(w.levels[w.bes[link].level].time - n.i64("LastReceived"))

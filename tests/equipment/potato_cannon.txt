@@ -122,3 +122,13 @@ use-item 0 0
 tick 1
 data get entity Ada SelectedItem
 expect-not minecraft:damage
+# Nothing breaks with it in hand, in creative too.
+gamemode creative Ada
+setblock 0 79 4 minecraft:gold_block
+hit 0 79 4 up
+execute if block 0 79 4 minecraft:gold_block
+expect Test passed
+item replace entity Ada weapon.mainhand with minecraft:stick
+hit 0 79 4 up
+execute if block 0 79 4 minecraft:gold_block
+expect Test failed
