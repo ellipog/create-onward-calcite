@@ -6,8 +6,9 @@ setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal]
 setblock 2 80 0 create:belt[facing=east,part=middle,slope=horizontal]
 setblock 3 80 0 create:belt[facing=east,part=end,slope=horizontal]
 tick 2
+setblock 1 79 2 minecraft:stone
+setworldspawn 1 80 2
 join Pat
-tp Pat 1.5 80 2.5
 item replace entity Pat weapon.mainhand with create:andesite_casing
 use 1 80 0 south
 execute if block 1 80 0 create:belt[casing=true,part=middle]

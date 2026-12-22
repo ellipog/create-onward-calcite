@@ -8,16 +8,21 @@ setblock 322 80 0 create:belt[facing=east,part=end,slope=horizontal]
 setblock 322 80 1 create:creative_motor[facing=north]
 setblock 323 80 0 minecraft:stone
 tick 3
-join Pat
-tp Pat 321.5 80 2.5
-item replace entity Pat weapon.mainhand with minecraft:red_dye
+setblock 321 79 2 minecraft:stone
+setworldspawn 321 80 2
+join Pat1
+item replace entity Pat1 weapon.mainhand with minecraft:red_dye
 use 321 80 0 up
-item replace entity Pat weapon.mainhand with create:brass_casing
+item replace entity Pat1 weapon.mainhand with create:brass_casing
 use 321 80 0 up
-item replace entity Pat weapon.mainhand with create:cardboard_package_12x12
+item replace entity Pat1 weapon.mainhand with create:cardboard_package_12x12
 use 321 80 0 up
 tick 60
-tp Pat 0.5 80 0.5
+setblock 0 79 0 minecraft:stone
+setworldspawn 0 80 0
+join Pat2
+item replace entity Pat2 weapon.mainhand with create:cardboard_package_12x12
+kick Pat1
 forceload remove 320 0
 tick 400
 forceload add 320 0

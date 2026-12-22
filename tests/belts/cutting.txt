@@ -9,10 +9,11 @@ setblock 4 80 0 create:belt[facing=east,part=middle,slope=horizontal]
 setblock 5 80 0 create:belt[facing=east,part=middle,slope=horizontal]
 setblock 6 80 0 create:belt[facing=east,part=end,slope=horizontal]
 tick 2
-join Pat
-tp Pat 3.5 80 2.5
+setblock 3 79 2 minecraft:stone
+setworldspawn 3 80 2
+join Pat1
 # Off its end, the outer half of the last block.
-item replace entity Pat weapon.mainhand with create:wrench
+item replace entity Pat1 weapon.mainhand with create:wrench
 use 6 80 0 up 0.8 1.0 0.5
 execute if block 6 80 0 minecraft:air
 expect passed
@@ -33,7 +34,7 @@ expect Length: 5
 expect Controller: [I; 1, 80, 0]
 expect Index: 4
 # Longer at both ends.
-item replace entity Pat weapon.mainhand with create:belt_connector
+item replace entity Pat1 weapon.mainhand with create:belt_connector
 use 5 80 0 up 0.8 1.0 0.5
 execute if block 6 80 0 create:belt[part=end]
 expect passed
@@ -48,20 +49,20 @@ data get block 6 80 0
 expect Length: 7
 expect Controller: [I; 0, 80, 0]
 # In two between blocks 2 and 3. In survival that takes a belt and two shafts.
-gamemode survival Pat
-clear Pat
-item replace entity Pat weapon.mainhand with create:wrench
+gamemode survival Pat1
+clear Pat1
+item replace entity Pat1 weapon.mainhand with create:wrench
 use 2 80 0 up 0.8 1.0 0.5
 execute if block 2 80 0 create:belt[part=middle]
 expect passed
-give Pat create:shaft 3
-give Pat create:belt_connector
+give Pat1 create:shaft 3
+give Pat1 create:belt_connector
 use 2 80 0 up 0.8 1.0 0.5
 execute if block 2 80 0 create:belt[part=end]
 expect passed
 execute if block 3 80 0 create:belt[part=start]
 expect passed
-data get entity Pat Inventory
+data get entity Pat1 Inventory
 expect-not belt_connector
 tick 2
 data get block 2 80 0
@@ -71,7 +72,7 @@ expect Length: 4
 expect Controller: [I; 3, 80, 0]
 expect Index: 3
 # One again, which gives them back.
-item replace entity Pat weapon.mainhand with create:belt_connector
+item replace entity Pat1 weapon.mainhand with create:belt_connector
 use 2 80 0 up 0.8 1.0 0.5
 execute if block 2 80 0 create:belt[part=middle]
 expect passed
@@ -81,7 +82,7 @@ tick 2
 data get block 6 80 0
 expect Length: 7
 expect Controller: [I; 0, 80, 0]
-data get entity Pat Inventory
+data get entity Pat1 Inventory
 expect create:shaft
 # With one that runs the other way, which turns round.
 setblock 7 80 0 create:belt[facing=west,part=end,slope=horizontal]
@@ -90,8 +91,11 @@ setblock 9 80 0 create:belt[facing=west,part=start,slope=horizontal]
 tick 2
 data get block 7 80 0
 expect Controller: [I; 9, 80, 0]
-gamemode creative Pat
-tp Pat 6.5 80 2.5
+gamemode creative Pat1
+setblock 6 79 2 minecraft:stone
+setworldspawn 6 80 2
+join Pat2
+item replace entity Pat2 weapon.mainhand with create:belt_connector
 use 6 80 0 up 0.8 1.0 0.5
 execute if block 7 80 0 create:belt[facing=east,part=middle]
 expect passed

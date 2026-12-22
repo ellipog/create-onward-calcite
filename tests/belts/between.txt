@@ -14,8 +14,9 @@ setblock 1 80 1 create:shaft[axis=z]
 setblock 2 80 1 create:creative_motor[facing=north]
 setblock 3 80 -1 create:creative_motor[facing=east]
 tick 3
+setblock 0 79 3 minecraft:stone
+setworldspawn 0 80 3
 join Pat
-tp Pat 0.5 80 3.5
 item replace entity Pat weapon.mainhand with create:cardboard_package_12x12
 use 0 80 0 up
 tick 2

@@ -1,19 +1,20 @@
 # The connector makes belts between shafts: level, on their side, upright and sloped both ways, whichever shaft is clicked first.
 forceload add -16 -16 16 16
 tick 20
-join Pat
-item replace entity Pat weapon.mainhand with create:belt_connector
 # Level, with a shaft in its middle, clicked from its far end.
 setblock 0 80 0 create:shaft[axis=z]
 setblock 2 80 0 create:shaft[axis=z]
 setblock 4 80 0 create:shaft[axis=z]
-tp Pat 2.5 80 2.5
+setblock 2 79 2 minecraft:stone
+setworldspawn 2 80 2
+join Pat1
+item replace entity Pat1 weapon.mainhand with create:belt_connector
 use 4 80 0 up
-data get entity Pat SelectedItem
+data get entity Pat1 SelectedItem
 expect "create:belt_first_shaft": [I; 4, 80, 0]
 tick 6
 use 0 80 0 up
-data get entity Pat SelectedItem
+data get entity Pat1 SelectedItem
 expect-not belt_first_shaft
 execute if block 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
 expect passed
@@ -30,7 +31,10 @@ expect Index: 2
 # Upright.
 setblock 0 82 5 create:shaft[axis=x]
 setblock 0 85 5 create:shaft[axis=x]
-tp Pat 2.5 82 5.5
+setblock 2 81 5 minecraft:stone
+setworldspawn 2 82 5
+join Pat2
+item replace entity Pat2 weapon.mainhand with create:belt_connector
 tick 6
 use 0 82 5 east
 tick 6
@@ -42,7 +46,10 @@ expect passed
 # Up to the east: it starts at the top and goes down to the west.
 setblock 5 80 5 create:shaft[axis=z]
 setblock 8 83 5 create:shaft[axis=z]
-tp Pat 6.5 81 7.5
+setblock 6 80 7 minecraft:stone
+setworldspawn 6 81 7
+join Pat3
+item replace entity Pat3 weapon.mainhand with create:belt_connector
 tick 6
 use 5 80 5 up
 tick 6
@@ -56,7 +63,10 @@ expect passed
 # Up to the north.
 setblock 10 80 5 create:shaft[axis=x]
 setblock 10 82 3 create:shaft[axis=x]
-tp Pat 12.5 81 5.5
+setblock 12 80 5 minecraft:stone
+setworldspawn 12 81 5
+join Pat4
+item replace entity Pat4 weapon.mainhand with create:belt_connector
 tick 6
 use 10 82 3 up
 tick 6
@@ -68,7 +78,10 @@ expect passed
 # On its side.
 setblock 0 80 9 create:shaft[axis=y]
 setblock 0 80 12 create:shaft[axis=y]
-tp Pat 2.5 80 10.5
+setblock 2 79 10 minecraft:stone
+setworldspawn 2 80 10
+join Pat5
+item replace entity Pat5 weapon.mainhand with create:belt_connector
 tick 6
 use 0 80 9 east
 tick 6
@@ -85,7 +98,10 @@ setblock 5 80 9 create:shaft[axis=z]
 setblock 7 80 9 create:shaft[axis=x]
 setblock 9 80 9 create:shaft[axis=z]
 setblock 8 80 9 minecraft:stone
-tp Pat 7.5 80 11.5
+setblock 7 79 11 minecraft:stone
+setworldspawn 7 80 11
+join Pat6
+item replace entity Pat6 weapon.mainhand with create:belt_connector
 tick 6
 use 5 80 9 up
 tick 6
@@ -99,5 +115,5 @@ expect passed
 sneak on
 use 5 80 9 up
 sneak off
-data get entity Pat SelectedItem
+data get entity Pat6 SelectedItem
 expect-not belt_first_shaft
