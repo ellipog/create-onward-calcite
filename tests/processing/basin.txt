@@ -1,0 +1,50 @@
+# A basin takes nine kinds of items, tells a comparator, is emptied by hand, pours what's made over its spout into what stands beside it, and drops the rest.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 79 0 create:basin
+setblock 1 79 0 minecraft:comparator[facing=west]
+tick 2
+summon item 0.5 79.8 0.5 {Item:{id:"minecraft:cobblestone",count:64}}
+tick 20
+data get block 0 79 0
+expect minecraft:cobblestone
+expect count: 64
+data get block 1 79 0
+expect OutputSignal: 2
+join Steve
+tp Steve 0 81 2
+use 0 79 0 up off
+use 0 79 0 up
+tick 4
+data get block 0 79 0
+expect-not minecraft:cobblestone
+data get entity Steve Inventory
+expect minecraft:cobblestone
+data get block 1 79 0
+expect OutputSignal: 0
+# The spout turns to a depot one down beside it.
+setblock 4 79 0 create:basin
+setblock 5 78 0 create:depot
+setblock 4 81 -1 create:creative_motor[facing=south]
+setblock 4 81 0 create:mechanical_press[facing=south]
+tick 40
+execute if block 4 79 0 create:basin[facing=east]
+expect passed
+summon item 4.5 79.8 0.5 {Item:{id:"minecraft:iron_nugget",count:9}}
+tick 300
+data get block 5 78 0
+expect minecraft:iron_ingot
+data get block 4 79 0
+expect-not minecraft:iron_ingot
+setblock 5 78 0 minecraft:air
+tick 40
+execute if block 4 79 0 create:basin[facing=down]
+expect passed
+# Broken, it drops what it holds.
+kill @e[type=item]
+summon item 4.5 79.8 0.5 {Item:{id:"minecraft:diamond",count:3}}
+tick 20
+setblock 4 79 0 minecraft:air
+tick 2
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:diamond",count:3}}]
+expect passed
