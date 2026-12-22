@@ -1,0 +1,31 @@
+# Tracks under a train that go take it off them, and once they're back it's on them again.
+gamerule spawn_mobs false
+forceload add -16 -16 80 32
+tick 20
+join Ann
+tp Ann 16.5 -60 8.5
+fill 0 -60 3 59 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,4.0d,0.5d]}
+tick 5
+payload create:configure_station 0000010000005fc4000001010000
+tick 5
+setblock 3 -60 3 minecraft:air
+tick 5
+data get block 4 -60 5
+expect-not TrainPresent
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [3.5d, -59.0d, 3.5d]
+setblock 3 -60 3 create:track[shape=xo]
+tick 60
+data get block 4 -60 5
+expect TrainPresent: 1b

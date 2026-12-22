@@ -1,0 +1,60 @@
+# A track laid against a portal joins one on the other side, and a train goes through it.
+forceload add -16 -16 48 32
+execute in minecraft:the_nether run forceload add -32 -32 48 32
+tick 60
+gamerule spawn_mobs false
+join Ann
+tp Ann 10.5 -60 8.5
+fill 34 -61 2 34 -56 5 obsidian
+fill 34 -60 3 34 -57 4 nether_portal[axis=z]
+fill 0 -60 3 33 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+tick 2
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 4 -58 3 create:railway_casing
+setblock 4 -57 3 create:white_seat
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,2.0d,3.0d,0.5d]}
+tick 5
+tick 5
+tick 5
+# The other side, at 9 53 0 in the Nether.
+execute in minecraft:the_nether run execute if block 10 53 0 create:track[shape=tw]
+expect passed
+execute in minecraft:the_nether run fill 11 52 -2 47 52 3 stone
+execute in minecraft:the_nether run fill 11 53 -2 47 58 3 air
+execute in minecraft:the_nether run fill 11 53 0 45 53 0 create:track[shape=xo]
+execute in minecraft:the_nether run setblock 30 53 2 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 10
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"Track*"}}}],Cyclic:0b}}},InDirection:"up"}}
+payload create:configure_station 0000010000005fc4000001010000
+tick 2
+data get block 33 -60 3
+expect BoundDimension: "minecraft:the_nether"
+execute if block 33 -60 3 create:track[shape=te]
+expect passed
+# It's in both levels while it goes through.
+tick 128
+execute if entity @e[type=create:carriage_contraption]
+expect Count: 2
+tick 120
+execute if entity @e[type=create:carriage_contraption]
+expect Count: 1
+execute as @e[type=create:carriage_contraption] run data get entity @s Pos
+expect [29.5d, 54.0d, 0.5d]
+execute in minecraft:the_nether run data get block 30 53 2
+expect TrainPresent: 1b
+# Without the portal both ends go.
+setblock 34 -58 3 air
+tick 5
+execute if block 33 -60 3 create:track
+expect failed
+execute in minecraft:the_nether run execute if block 10 53 0 create:track
+expect failed

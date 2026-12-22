@@ -1,0 +1,64 @@
+# Two trains on one track: the one that drives runs into the one that stands, and both come off the tracks.
+gamerule spawn_mobs false
+forceload add -16 -16 80 32
+tick 20
+join Ann
+tp Ann 16.5 -60 8.5
+fill 0 -60 3 59 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 30 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 50 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+payload create:configure_station 0000078000005fc40000000001034d6964
+tp Ann 30.5 -60 8.5
+tick 2
+payload create:configure_station 00000c8000005fc4000000000103466172
+payload create:configure_station 0000078000005fc40001000000
+tick 2
+setblock 29 -59 3 create:small_bogey[axis=x]
+setblock 29 -58 3 create:railway_casing
+setblock 29 -57 3 create:controls[facing=west]
+setblock 28 -58 3 create:railway_casing
+setblock 28 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+summon create:super_glue 29.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+payload create:configure_station 0000078000005fc4000001010000
+tick 2
+tp Ann 10.5 -60 8.5
+tick 2
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"Far"}}}],Cyclic:0b}}},InDirection:"up"}}
+payload create:configure_station 0000010000005fc4000001010000
+tick 140
+data get entity @e[type=create:carriage_contraption,limit=1,sort=nearest] Pos
+expect [27.784
+# create.train.status.collision
+got system_chat
+expect 6372656174652e747261696e2e7374617475732e636f6c6c6973696f6e
+got explode
+expect 40
+tick 60
+data get entity @e[type=create:carriage_contraption,limit=1,sort=nearest] Pos
+expect [27.784
+# It's put on other tracks, and drives again.
+fill 0 -60 9 59 -60 9 create:track[shape=xo]
+setblock 50 -60 11 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tp Ann 48.5 -60 12.5
+tick 20
+payload create:configure_station 00000c800000bfc4000000000103466172
+setblock 50 -60 5 minecraft:air
+tp Ann 24.5 -60 6.5
+tick 2
+payload create:relocate_train cc0b58df366a463e88bfedb2b9f86dff0000050000009fc43ff000000000000000000000000000000000000000000000000000050100
+tick 260
+execute as @e[type=create:carriage_contraption] run data get entity @s Pos
+expect [49.

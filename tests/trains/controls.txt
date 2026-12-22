@@ -1,0 +1,86 @@
+# Driving a train by hand with its controls.
+forceload add -16 -16 48 32
+tick 20
+gamerule spawn_mobs false
+join Ann
+tp Ann 10.5 -60 8.5
+fill 0 -60 3 39 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 30 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+payload create:configure_station 0000078000005fc4000000000103456e64
+tick 2
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+tick 5
+payload create:configure_station 0000010000005fc4000001010000
+tick 2
+tp Ann 3.5 -60 5.5
+tick 5
+# Its entity has number 3. Ann takes the controls and holds the forward key.
+payload create:contraption_interact 0100000000030000000000000002
+payload create:controls_input 01000100000003000000000000000200
+tick 9
+got create:s_train_hud
+expect 3ff0000000000000
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [3.9124999046325684d
+payload create:controls_input 01000100000003000000000000000200
+tick 9
+# Lets go of the key: it comes to a stop.
+payload create:controls_input 01000000000003000000000000000200
+tick 40
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [6.5d, -59.0d, 3.5d]
+data get block 4 -60 5
+expect-not TrainPresent
+# Backwards.
+payload create:controls_input 01010100000003000000000000000200
+tick 10
+payload create:controls_input 01010000000003000000000000000200
+tick 30
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [5.59
+# With the jump key it goes to the next station by itself, as long as it's held.
+tp Ann 10.5 -60 5.5
+tick 2
+payload create:controls_input 01040100000003000000000000000200
+tick 20
+payload create:controls_input 01040100000003000000000000000200
+tick 20
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [12.36
+tp Ann 25.5 -60 5.5
+tick 2
+payload create:controls_input 01040100000003000000000000000200
+tick 20
+payload create:controls_input 01040100000003000000000000000200
+tick 20
+payload create:controls_input 01040100000003000000000000000200
+tick 20
+payload create:controls_input 01040100000003000000000000000200
+tick 20
+payload create:controls_input 01040100000003000000000000000200
+tick 20
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [29.5d, -59.0d, 3.5d]
+data get block 30 -60 5
+expect TrainPresent: 1b
+# Leaves the controls.
+payload create:controls_input 000000000003000000000000000201
+tick 40
+# Someone else's keys do nothing once she has let go and is far away.
+tp Ann 60.5 -60 5.5
+tick 2
+payload create:controls_input 01000100000003000000000000000200
+tick 20
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [29.5d, -59.0d, 3.5d]
