@@ -4,8 +4,8 @@ The server side of [Gearwright](../gearwright) (Create 6.0.9 for Fabric 26.4.1) 
 Task: CAL-2676. The Fabric client from `../gearwright` joins a Calcite server that runs this plugin. [PORTING.md](PORTING.md) says
 how it's written.
 
-There are no assets here. Nothing is pushed and no PR is opened until everything works. Calcite changes go on one branch:
-`cal-2676-port-the-server-side-of-the-crea`, worktree `~/.t3/worktrees/calcite/cal-2676-create-plugin-api`.
+There are no assets here. Nothing is pushed and no PR is opened until everything works. Everything Calcite lacked for this is on one
+branch, `cal-2676-port-the-server-side-of-the-crea`.
 
 ## How it works
 
@@ -30,15 +30,15 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | processing | basin, burner, mixer, press, millstone, crusher, saw, fan, drill, recipes made of others | all of it, reviewed against the Java |
 | crafting | crafter, deployer, mechanical arm, blueprint, toolbox | all of it, reviewed against the Java |
 | items | depot, ejector, funnel, tunnel, chute, vault, filters, crates | all of it, reviewed against the Java |
-| fluids | tanks, pipes, pumps, spout, drain, hose pulley, boilers, steam engines, whistles | all of it, reviewed against the Java; honey and chocolate that flow, make stone with lava and are swum in like water wait for the server |
+| fluids | tanks, pipes, pumps, spout, drain, hose pulley, boilers, steam engines, whistles, honey and chocolate that flow | all of it, reviewed against the Java |
 | redstone | links, displays, nixie tubes, contacts, controllers, logic | all of it, reviewed against the Java |
 | contraptions | assembly, collision, actors, pistons, bearings, pulleys, gantries, elevators, carts, glue | all of it, compared with the Java and reviewed |
-| trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | all of it but stations on filled maps, which wait for the server; reviewed against the Java, and timed with 20,000 nodes and 50 trains |
+| trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | all of it, reviewed against the Java, and timed with 20,000 nodes and 50 trains |
 | packages | packager, links, factory gauges, stock, requesters, table cloths, ports, chain conveyors | all of it, reviewed against the Java |
 | equipment | wrench, armor, potato cannon, clipboard, symmetry wand, bells, zappers | all of it; reviewed against the Java |
-| schematics | table, cannon, uploads, quill, printing | all of it; vanilla blocks that were renamed since an old schematic was saved wait for the server's data fixers; reviewed against the Java |
+| schematics | table, cannon, uploads, quill, printing | all of it, reviewed against the Java; what old schematics hold is brought up to date by the server's data fixers, compared over Create's own 70 structures for 1.21.1 |
 | decoration | copycats, doors, girders, placards, ladders, slabs, encasing | all of it, reviewed against the Java |
-| worlds | world generation; the port has no commands of its own | zinc, from the pack alone, the same as in a Fabric world of the same seed; the layered ores (striated overworld and nether ores) are written and right by that world, and wait for feature types of plugins in the server; reviewed against the Java |
+| worlds | world generation; the port has no commands of its own | zinc, from the pack alone, the same as in a Fabric world of the same seed; the striated ores, as a feature type of the plugin; reviewed against the Java |
 
 Behaviour is checked with test scripts in `tests/`, with what the port's own game tests expect, and with the Fabric client joining the
 server.

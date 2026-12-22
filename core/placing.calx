@@ -4,11 +4,11 @@ module core.placing
 import calcite.{REGISTRY_BLOCK_ENTITY_TYPE, SOUND_SOURCE_BLOCKS}
 import core.effects.{game_event, sound_named, survives}
 import core.entity.{COLLIDES, IS_LIVING, LIVING, OTHERS, PLAYERS, PUSHABLE, SPECTATOR, entities_in, is}
-import core.level.{be_at, changed, load_into, set_block, state, write}
+import core.level.{be_at, changed, host, load_into, set_block, state, write}
 import core.nbt.{Nbt}
 import core.player.{count_stat, creative, hold, is_stand_in, uuid}
 import core.pos.{Aabb, Pos}
-import core.stack.{block_of_item, component, component_nbt, item_name, item_of_block}
+import core.stack.{block_of_item, component, component_nbt, item_name, item_of_block, pack}
 import core.state.{block_of, collision, default_state, is_air, named_values, placed_here, replaceable, state_named}
 import core.types.{Be, Stack}
 import core.world.{FAIL, Placing, SUCCESS, SoundSet, Use, World}
@@ -209,6 +209,16 @@ pub fn placed_by(w: mut World, u: Use) {
         }
     }
     if let f = w.blocks[usize(block_of(u.state))].placed_by { f(mut w, u) }
+}
+
+/// `placed_by` for one of the server's blocks too, which does what it does where nobody placed it.
+pub fn set_placed(w: mut World, u: Use) {
+    if w.blocks[usize(block_of(u.state))].placed_by != none or be_at(w, u.level, u.pos) != none {
+        placed_by(mut w, u)
+        return
+    }
+    let stack = if u.stack.is_empty() { List<u8>() } else { pack(w, u.stack) }
+    if let err(e) = w.ctx.live_block_placed(host(w, u.level), u.pos.x, u.pos.y, u.pos.z, stack) { w.failed("live_block_placed", e) }
 }
 
 /// Whether a stack is a block item of the mod's.

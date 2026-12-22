@@ -19,4 +19,4 @@ expect Successfully filled
 # There's none in dirt.
 fill -12 20 -12 12 44 12 minecraft:dirt
 place feature create:zinc_ore 0 32 0
-expect failed
+expect Failed

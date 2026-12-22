@@ -32,7 +32,7 @@ tick 40
 data get block 6 83 0
 expect gold_ingot
 expect ItemPosition: 0.5f
-setblock 6 83 0 minecraft:air
+setblock 6 83 0 minecraft:air destroy
 tick 2
 execute as @e[type=item,x=6,y=83,z=0,distance=..4] run data get entity @s Item
 expect gold_ingot

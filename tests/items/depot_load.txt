@@ -20,7 +20,7 @@ expect iron_ingot
 expect gold_ingot
 data get block 166 80 165
 expect OutputSignal: 8
-setblock 165 80 165 minecraft:air
+setblock 165 80 165 minecraft:air destroy
 tick 2
 execute as @e[type=item] run data get entity @s Item
 expect iron_ingot

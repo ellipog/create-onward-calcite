@@ -14,8 +14,8 @@ tick 2
 # Put on.
 item replace entity Pat weapon.mainhand with create:cardboard_package_12x12
 use 1 80 0 up
-setblock 0 80 0 minecraft:air
-execute if entity @e[type=!minecraft:player]
+setblock 0 80 0 minecraft:air destroy
+execute if entity @e[type=create:package]
 expect Test passed. Count: 1
 kill @e[type=!minecraft:player]
 # Taken off.
@@ -33,8 +33,8 @@ clear Pat
 use 1 80 0 up
 data get entity Pat Inventory
 expect cardboard_package
-setblock 0 80 0 minecraft:air
-execute if entity @e[type=!minecraft:player]
+setblock 0 80 0 minecraft:air destroy
+execute if entity @e[type=create:package]
 expect Test failed
 # On a belt that gets a new first block.
 clear Pat
@@ -52,5 +52,5 @@ use 1 80 0 up 0.2 1.0 0.5
 execute if block 0 80 0 create:belt[part=start]
 expect passed
 setblock 2 80 0 minecraft:air
-execute if entity @e[type=!minecraft:player]
+execute if entity @e[type=create:package]
 expect Test passed. Count: 1

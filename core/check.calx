@@ -2,7 +2,7 @@
 /// blocks or items before this one, or another version of the game, would shift them.
 module core.check
 
-import calcite.{REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_SOUND_EVENT}
+import calcite.{REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_MAP_DECORATION_TYPE, REGISTRY_SOUND_EVENT}
 import core.world.{World}
 import gen.block_names.{BLOCKS}
 import gen.fluids.{FLUIDS}
@@ -25,6 +25,7 @@ pub fn numbers_agree(w: World) -> bool {
         (REGISTRY_BLOCK_ENTITY_TYPE, "create:motor", ids.BLOCK_ENTITY_MOTOR),
         (REGISTRY_BLOCK_ENTITY_TYPE, "create:track", ids.BLOCK_ENTITY_TRACK),
         (REGISTRY_SOUND_EVENT, "create:depot_slide", ids.SOUND_EVENT_DEPOT_SLIDE),
+        (REGISTRY_MAP_DECORATION_TYPE, "create:station", ids.MAP_DECORATION_STATION),
     ] {
         if number(w, registry, String(name)) == some(here) { continue }
         if wrong == 0 { first = String(name) }

@@ -5,13 +5,13 @@ module schematics.placing
 import contraptions.glue.{add_glue}
 import core.entity.{keep, spawn}
 import core.effects.{drops}
-import core.level.{UPDATE_CLIENTS, be_at, load_into, restore, saved, schedule, set_block, signal_from, state, update_one, write, write_safe}
+import core.level.{UPDATE_CLIENTS, be_at, load_into, restore, saved, set_block, state, update_one, write, write_safe}
 import core.multi.{controller_pos, is_controller}
 import core.nbt.{Nbt}
-import core.placing.{placed_by}
+import core.placing.{set_placed}
 import core.pos.{Pos, UP}
 import core.stack.{block_in_tag}
-import core.state.{block_of, default_state, fluid, get, has, kind_of, with, with_flag}
+import core.state.{block_of, default_state, fluid, has, kind_of, with, with_flag}
 import core.types.{Be, Stack}
 import core.world.{Use, World}
 import core.entity.{scatter_all}
@@ -85,7 +85,7 @@ pub fn place_block(w: mut World, l: usize, p: Pos, given: u32, stack: Stack, dat
         _ = set_block(mut w, l, p, s, QUIETLY)
     }
     if let n = data { if not put_data(mut w, l, p, before, n) { return } }
-    set_placed(mut w, l, p, s, stack)
+    set_placed(mut w, Use { player: 0, hand: 0, stack: stack, level: l, pos: p, state: s, face: UP, hit: p.center(), sneaking: false, yaw: 0.0, pitch: 0.0 })
 }
 
 // Gives the block its data. False where another block entity took it over, which ends it.
@@ -111,28 +111,6 @@ fn put_data(w: mut World, l: usize, p: Pos, before: Be?, data: Nbt) -> bool {
 }
 
 fn is_rail(w: mut World, s: u32) -> bool { return block_in_tag(mut w, block_of(s), "minecraft:rails") }
-
-// `setPlacedBy` without someone who placed it: the mod's own, and those of the server's blocks that
-// don't look at the stack.
-fn set_placed(w: mut World, l: usize, p: Pos, s: u32, stack: Stack) {
-    if w.blocks[usize(block_of(s))].placed_by != none or be_at(w, l, p) != none {
-        placed_by(mut w, Use { player: 0, hand: 0, stack: stack, level: l, pos: p, state: s, face: UP, hit: p.center(), sneaking: false, yaw: 0.0, pitch: 0.0 })
-        return
-    }
-    let b = block_of(s)
-    if has(s, props.PART) and get(s, props.PART) == props.PART_FOOT {
-        _ = set_block(mut w, l, p.to(get(s, props.FACING)), with(s, props.PART, props.PART_HEAD))
-    } else if has(s, props.HALF) and get(s, props.HALF) == props.HALF_LOWER and b != vanilla_blocks.PITCHER_CROP {
-        // Doors, tall flowers and small dripleaves.
-        let above = p.above()
-        let top = with(if has(s, props.HINGE) or has(s, props.FACING) { s } else { default_state(b) }, props.HALF, props.HALF_UPPER)
-        let wet = fluid(state(w, l, above)) != 0
-        _ = set_block(mut w, l, above, if has(top, props.WATERLOGGED) { with_flag(top, props.WATERLOGGED, wet) } else { top })
-    } else if b == vanilla_blocks.REPEATER or b == vanilla_blocks.COMPARATOR {
-        let input = get(s, props.FACING)
-        if signal_from(w, l, p.to(input), input) > 0 { schedule(w, l, p, 1) }
-    }
-}
 
 /// `addFreshEntity` of one that's saved like this.
 pub fn place_entity(w: mut World, l: usize, n: Nbt) {

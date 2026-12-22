@@ -1,0 +1,33 @@
+# What the server's blocks do once they're placed, they do from a schematic too: a finished wither comes alive, a comparator looks behind it.
+forceload add -16 -16 47 47
+tick 20
+gamerule minecraft:mob_griefing false
+setblock 21 80 0 soul_sand strict
+fill 20 81 0 22 81 0 soul_sand strict
+fill 20 82 0 22 82 0 wither_skeleton_skull strict
+setblock 23 80 1 redstone_block strict
+setblock 24 80 1 comparator[facing=west] strict
+setblock 26 80 2 stone strict
+tick 5
+execute if block 24 80 1 comparator[powered=false]
+expect passed
+execute if entity @e[type=wither]
+expect failed
+join Ann
+gamemode creative Ann
+tp Ann 8 100 8
+give Ann create:schematic_and_quill
+tick 5
+payload create:instant_schematic 086d696c6c2e6e62740000050000000050000001c000003003
+tick 40
+payload create:place_schematic 01c012070098010703039401086d696c6c2e6e62749701009501000000000000a050930103416e6e920101960100
+tick 10
+execute if entity @e[type=wither]
+expect passed
+execute if block 1 82 10 wither_skeleton_skull
+expect failed
+execute if block 4 80 11 comparator[powered=true]
+expect passed
+# Where the pattern was, nothing came of it, as nobody placed that.
+execute if block 21 82 0 wither_skeleton_skull
+expect passed

@@ -113,7 +113,7 @@ expect count: 2
 item replace entity Ada weapon.offhand with minecraft:air
 # It keeps its material as it's saved, and drops it when it goes.
 kill @e[type=item]
-setblock -4 80 2 minecraft:air
+setblock -4 80 2 minecraft:air destroy
 tick 1
 execute as @e[type=item] run data get entity @s Item
 expect minecraft:iron_block

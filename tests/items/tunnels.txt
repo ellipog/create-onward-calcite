@@ -76,9 +76,9 @@ expect dirt
 # It drops what it holds, and goes with its belt.
 data merge block 3 81 0 {StackToDistribute:{id:"minecraft:apple",count:3},DistributionProgress:-1.0f}
 tick 1
-setblock 3 81 0 minecraft:air
+setblock 3 81 0 minecraft:air destroy
 tick 1
-execute positioned 3 81 0 run data get entity @e[type=item,distance=..3,limit=1,sort=nearest] Item
+execute positioned 3 81 0 run data get entity @e[type=item,distance=..3,limit=1,nbt={Item:{id:"minecraft:apple"}}] Item
 expect apple
 setblock 3 81 0 create:brass_tunnel[axis=x]
 tick 2

@@ -108,7 +108,7 @@ use 1 -60 3 up
 tick 150
 data get block 1 -60 2
 expect HeldItem: {count: 7, id: "minecraft:gravel"}
-setblock 1 -60 2 minecraft:air
+setblock 1 -60 2 minecraft:air destroy
 tick 2
 execute if entity @e[type=item,nbt={Item:{id:"minecraft:gravel",count:7}}]
 expect passed

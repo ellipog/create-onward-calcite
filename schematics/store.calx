@@ -122,7 +122,7 @@ pub fn parse(w: mut World, path: String, bytes: List<u8>) -> Template? {
     let n = Nbt.of(file.root)
     let version = n.i32("DataVersion", DATA_VERSION)
     if version == DATA_VERSION { return some(read_template(n)) }
-    let now = update(n, version)
+    let now = update(w, n, version)
     back_up(mut w, path, bytes)
     save(mut w, path, now)
     return some(read_template(now))

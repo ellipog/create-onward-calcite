@@ -14,6 +14,7 @@ import core.placing.{place_sound}
 import core.player.{creative, feet_of, give, held, hint, use_up, uuid}
 import core.pos.{Pos, UP, Vec3, nearest_direction}
 import core.sounds.{CONFIRM}
+import core.stack.{component_int}
 import core.state.{block_of, default_state, hardness, on, with_flag}
 import core.text.{translate}
 import core.types.{BEHAVIOUR_DEPOT, Be, EMPTY, Stack}
@@ -30,6 +31,7 @@ import items.depot.{create_depot, depot_input, depot_items, depot_transported, l
 import kinetics.blocks.{rotate_sound}
 import trains.assembling.{Built, build_train, may_take_apart, take_apart}
 import trains.bogey.{bogey_data, is_bogey, next_size, set_bogey_data}
+import trains.maps.{toggle}
 import trains.navigation.{path_to, set_out}
 import trains.orders.{give_schedule, next_order, take_schedule}
 import trains.schedule.{schedule_in}
@@ -129,7 +131,10 @@ fn analog(w: mut World, l: usize, p: Pos, _: u32) -> i32 {
 fn use_station(w: mut World, u: Use) -> i32 {
     if u.player == 0 or u.sneaking or u.stack.is(items.WRENCH) { return TRY_EMPTY }
     let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_TRACK_STATION) else return SUCCESS
-    if u.stack.is(vanilla_items.FILLED_MAP) { return FAIL }
+    if u.stack.is(vanilla_items.FILLED_MAP) {
+        let map = component_int(w, u.stack, "minecraft:map_id") else return FAIL
+        return if toggle(w, be, map) { SUCCESS } else { FAIL }
+    }
     let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return SUCCESS
     let schedule = lying(w, at)
     if schedule.is_empty() { return SUCCESS }

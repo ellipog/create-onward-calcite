@@ -63,12 +63,12 @@ expect Length: 3
 data merge block -8 80 0 {Inventory:[{id:"minecraft:coal",count:5}]}
 data merge block -7 80 0 {Inventory:[{id:"minecraft:apple",count:5}]}
 tick 1
-setblock -7 80 0 minecraft:air
+setblock -7 80 0 minecraft:air destroy
 tick 3
 data get block -8 80 0
 expect Length: 1
 expect coal
 data get block -6 80 0
 expect Length: 1
-execute positioned -7 80 0 run data get entity @e[type=item,distance=..3,limit=1,sort=nearest] Item
+execute positioned -7 80 0 run data get entity @e[type=item,distance=..3,limit=1,nbt={Item:{id:"minecraft:apple"}}] Item
 expect apple

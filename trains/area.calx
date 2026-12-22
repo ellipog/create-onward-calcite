@@ -9,6 +9,7 @@ import trains.cab
 import trains.conductor
 import trains.controls
 import trains.displays
+import trains.maps
 import trains.observer
 import trains.placing
 import trains.railway
@@ -29,6 +30,7 @@ pub fn register(w: mut World) {
     signal.register(mut w)
     schedule.register(mut w)
     station.register(mut w)
+    maps.register(mut w)
     observer.register(mut w)
     bogey.register(mut w)
     board.register(mut w)

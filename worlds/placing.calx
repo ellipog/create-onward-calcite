@@ -1,0 +1,139 @@
+/// `create:layered_ore` as the server has the plugin place it: on the thread that decorates the
+/// chunk, several at once, with nothing of the plugin's `World`. What's around the feature is read
+/// at once, and what it puts down is written once it's done.
+module worlds.placing
+
+import calcite.{AbiError, REGISTRY_BLOCK, WorldgenCtx}
+import calcite.abi
+import core.state.{block_name}
+import std.bytes.{i32_le, put_i32_le, put_u32_le, u32_le}
+import worlds.layered_ore.{Site, place, read}
+import worlds.random.{Bits}
+
+/// `Heightmap.Types.OCEAN_FLOOR_WG`.
+const OCEAN_FLOOR_WG: u32 = 2
+// What the server gives where a feature may not write.
+const NOT_THERE: u32 = u32.MAX
+// How wide a box the server reads at once.
+const WIDEST: i32 = 32
+
+struct Around {
+    ctx: WorldgenCtx
+    low: i32
+    height: i32
+    // The box that was read: its lowest corner, and how wide it is.
+    from: (i32, i32, i32)
+    side: i32
+    states: List<u32>
+    rows: List<u8> = List<u8>()
+    // What the server has said of blocks and tags.
+    tagged: Map<(u32, String), bool> = Map<(u32, String), bool>()
+}
+
+impl Around {
+    fn index(self, x: i32, y: i32, z: i32) -> usize? {
+        let (dx, dy, dz) = (x - self.from.0, y - self.from.1, z - self.from.2)
+        if dx < 0 or dy < 0 or dz < 0 or dx >= self.side or dy >= self.side or dz >= self.side { return none }
+        return some(usize.wrap((dy * self.side + dz) * self.side + dx))
+    }
+
+    fn there(self, x: i32, y: i32, z: i32) -> u32 {
+        let i = self.index(x, y, z) else return NOT_THERE
+        return self.states[i]
+    }
+
+    fn fill(mut self) ! AbiError {
+        var y = 0
+        while y < self.side {
+            var z = 0
+            while z < self.side {
+                var x = 0
+                while x < self.side {
+                    let (tx, ty, tz) = ((x + WIDEST).min(self.side), (y + WIDEST).min(self.side), (z + WIDEST).min(self.side))
+                    let bytes = try self.ctx.worldgen_blocks_read(self.from.0 + x, self.from.1 + y, self.from.2 + z, self.from.0 + tx - 1, self.from.1 + ty - 1, self.from.2 + tz - 1)
+                    var at = 0usize
+                    for by in y..ty {
+                        for bz in z..tz {
+                            for bx in x..tx {
+                                self.states[usize.wrap((by * self.side + bz) * self.side + bx)] = u32_le(bytes, at)
+                                at += 4
+                            }
+                        }
+                    }
+                    x += WIDEST
+                }
+                z += WIDEST
+            }
+            y += WIDEST
+        }
+    }
+}
+
+impl Bits for Around {
+    fn next(mut self, bits: i32) -> i32 {
+        return match self.ctx.worldgen_random_next(u32.wrap(bits)) {
+            ok(n) => n,
+            err(_) => 0,
+        }
+    }
+}
+
+impl Site for Around {
+    fn ocean_floor(self, x: i32, z: i32) -> i32 {
+        return match self.ctx.worldgen_height(OCEAN_FLOOR_WG, x, z) {
+            ok(y) => y,
+            err(_) => self.low,
+        }
+    }
+
+    fn inside(self, y: i32) -> bool { return y >= self.low and y < self.low + self.height }
+
+    fn may_write(self, x: i32, y: i32, z: i32) -> bool { return self.there(x, y, z) != NOT_THERE }
+
+    fn state(self, x: i32, y: i32, z: i32) -> u32 {
+        let s = self.there(x, y, z)
+        return if s == NOT_THERE { 0 } else { s }
+    }
+
+    fn put(mut self, x: i32, y: i32, z: i32, state: u32) {
+        if let i = self.index(x, y, z) { self.states[i] = state }
+        for n in [x, y, z] { put_i32_le(mut self.rows, n) }
+        put_u32_le(mut self.rows, state)
+    }
+
+    fn in_tag(mut self, block: u32, tag: String) -> bool {
+        let key = (block, tag.copy())
+        if let known = self.tagged.get(key) { return known }
+        let ok(entry) = self.ctx.id_resolve(REGISTRY_BLOCK, block_name(block)) else return false
+        let ok(held) = self.ctx.id_in_tag(entry, tag) else return false
+        self.tagged.insert(key, held)
+        return held
+    }
+}
+
+/// The server's call of the feature: its status.
+pub fn feature(token: u64, input_len: u32) -> i32 {
+    var input = List<u8>()
+    input.reserve(usize(input_len))
+    let got = abi.invocation_input(token, mut input)
+    if got < 0 { return got }
+    return match put_down(WorldgenCtx { token: token }, input) {
+        ok(put) => abi.invocation_output(token, [if put { 1u8 } else { 0u8 }]),
+        err(e) => e.code,
+    }
+}
+
+fn put_down(ctx: WorldgenCtx, input: List<u8>) -> bool ! AbiError {
+    let ok(ore) = read(String.from_utf8(input[24..].copy())!) else return false
+    let (x, y, z) = (i32_le(input, 4), i32_le(input, 8), i32_le(input, 12))
+    // One more than it reaches, for the blocks beside it.
+    let reach = ore.size / 2 + 2
+    let side = reach * 2 + 1
+    var states = List<u32>()
+    for _ in 0..side * side * side { states.push(NOT_THERE) }
+    var around = Around { ctx: ctx, low: i32_le(input, 16), height: i32_le(input, 20), from: (x - reach, y - reach, z - reach), side: side, states: states }
+    try around.fill()
+    let placed = place(mut around, ore, x, y, z)
+    if not around.rows.is_empty() { try ctx.worldgen_blocks_write(around.rows) }
+    return placed
+}

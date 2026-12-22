@@ -28,7 +28,7 @@ pub interface Site {
     fn state(self, x: i32, y: i32, z: i32) -> u32
     /// Puts a state in its section, and nothing else: no heightmaps, no updates.
     fn put(mut self, x: i32, y: i32, z: i32, state: u32)
-    fn in_tag(self, block: u32, tag: String) -> bool
+    fn in_tag(mut self, block: u32, tag: String) -> bool
 }
 
 /// A `RuleTest`.

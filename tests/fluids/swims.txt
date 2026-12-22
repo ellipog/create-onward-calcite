@@ -1,0 +1,9 @@
+# Honey keeps an item up and slows a fall, as water does.
+forceload add -16 -16 31 31
+tick 20
+fill 0 78 0 4 82 4 minecraft:stone
+fill 1 79 1 3 82 3 create:honey
+summon item 2.5 80 2.5 {Item:{id:"minecraft:stick",count:1},Motion:[0.0d,0.0d,0.0d]}
+tick 40
+execute if entity @e[type=item,x=1,y=80,z=1,dx=2,dy=4,dz=2]
+expect passed

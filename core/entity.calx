@@ -106,7 +106,7 @@ pub fn level_in(w: mut World, e: LiveEntity) -> usize { return level_of(mut w, e
 
 /// Adds an entity of a type and gives its handle, or 0. `data` is what `/summon` would take, `nbt.bytes()`.
 pub fn spawn(w: World, l: usize, type_number: u32, at: Vec3, yaw: f32 = 0.0, pitch: f32 = 0.0, data: List<u8> = []) -> u64 {
-    if l >= VIRTUAL { return 0 }
+    if l >= VIRTUAL or w.nothing_drops { return 0 }
 
     return match w.ctx.live_entity_spawn(host(w, l), entry(w, REGISTRY_ENTITY_TYPE, type_number), Location { x: at.x, y: at.y, z: at.z, yaw: yaw, pitch: pitch }, data) {
         ok(e) => e.raw,
@@ -236,7 +236,7 @@ pub fn set_item(w: World, e: u64, s: Stack) { if s.is_empty() { remove(w, e) } e
 
 /// Drops a stack as an item entity, or a package as itself, and gives its handle, or 0.
 pub fn spawn_item(w: World, l: usize, at: Vec3, s: Stack, going: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }, delay: i32 = 10) -> u64 {
-    if s.is_empty() or l >= VIRTUAL { return 0 }
+    if s.is_empty() or l >= VIRTUAL or w.nothing_drops { return 0 }
     if s.item >= items.CARDBOARD_PACKAGE_12X12 and s.item <= items.RARE_VECTOR_PACKAGE {
         if let f = w.links.drop_package { return f(w, l, at, s, going) }
     }

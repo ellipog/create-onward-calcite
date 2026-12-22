@@ -1,0 +1,76 @@
+# Stairs, slabs, walls, panes and bars go down as the server's own do, and one is used up.
+forceload add -16 -16 16 16
+tick 20
+fill -8 79 -8 8 79 8 minecraft:stone
+join Ada
+gamemode survival Ada
+tp Ada 0.5 80 -1.5
+tick 5
+give Ada create:cut_andesite_stairs 3
+give Ada create:cut_andesite_slab 3
+give Ada create:cut_andesite_wall 3
+give Ada create:oak_window_pane 3
+give Ada create:andesite_bars 3
+give Ada create:layered_andesite 3
+tick 2
+look 0 60
+# Looking south, stairs go up that way.
+slot 0
+use 0 79 0 up
+tick 1
+execute if block 0 80 0 create:cut_andesite_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]
+expect passed
+data get entity Ada SelectedItem
+expect count: 2
+# The second slab makes the first whole.
+slot 1
+use 2 79 0 up
+tick 1
+execute if block 2 80 0 create:cut_andesite_slab[type=bottom]
+expect passed
+use 2 80 0 up
+tick 1
+execute if block 2 80 0 create:cut_andesite_slab[type=double]
+expect passed
+execute if block 2 81 0 minecraft:air
+expect passed
+data get entity Ada SelectedItem
+expect count: 1
+# Walls join, with each other and with a whole block.
+setblock -3 80 0 minecraft:stone
+slot 2
+use -2 79 0 up
+use -1 79 0 up
+tick 1
+execute if block -2 80 0 create:cut_andesite_wall[west=low,east=low]
+expect passed
+execute if block -1 80 0 create:cut_andesite_wall[west=low,up=true]
+expect passed
+# So do panes and bars.
+setblock -3 80 1 minecraft:stone
+slot 3
+use -2 79 1 up
+tick 1
+execute if block -2 80 1 create:oak_window_pane[west=true,east=false]
+expect passed
+slot 4
+use -1 79 1 up
+tick 1
+execute if block -2 80 1 create:oak_window_pane[west=true,east=true]
+expect passed
+execute if block -1 80 1 create:andesite_bars[west=true]
+expect passed
+# In water they hold it.
+setblock 4 80 0 minecraft:water
+slot 0
+use 4 79 0 up
+tick 1
+execute if block 4 80 0 create:cut_andesite_stairs[waterlogged=true]
+expect passed
+# There's no room where someone stands.
+use 0 79 -2 up
+tick 1
+execute if block 0 80 -2 minecraft:air
+expect passed
+data get entity Ada SelectedItem
+expect count: 1

@@ -1,0 +1,41 @@
+# The mod's solid blocks stop rain and hurt who's in them, and water washes the ones that aren't solid away.
+forceload add -16 -16 16 16
+tick 20
+gamerule minecraft:spawn_mobs false
+fill -8 79 -8 8 79 8 minecraft:stone
+# What the top of a column is, for rain and for mobs.
+setblock 5 84 5 create:andesite_casing
+execute positioned 5 0 5 positioned over motion_blocking run setblock ~ ~ ~ minecraft:gold_block
+execute if block 5 85 5 minecraft:gold_block
+expect passed
+setblock 5 84 7 create:andesite_table_cloth
+execute positioned 5 0 7 positioned over motion_blocking run setblock ~ ~ ~ minecraft:gold_block
+execute if block 5 80 7 minecraft:gold_block
+expect passed
+# In a casing no one breathes.
+fill -6 80 -6 -4 82 -4 create:andesite_casing
+summon cow -4.5 80.2 -4.5 {NoAI:1b,NoGravity:1b,Silent:1b}
+tick 30
+data get entity @e[type=cow,limit=1] Health
+expect-not 10.0f
+# A repeater, a lever and a table cloth go with the water, as items.
+fill -1 80 -1 3 80 1 minecraft:glass
+fill 0 80 0 2 80 0 minecraft:air
+setblock 0 80 0 create:pulse_repeater
+setblock 1 80 0 create:andesite_table_cloth
+setblock 2 80 0 minecraft:water
+tick 40
+execute if block 1 80 0 minecraft:water
+expect passed
+execute if block 0 80 0 minecraft:water
+expect passed
+execute if entity @e[type=item,nbt={Item:{id:"create:pulse_repeater"}}]
+expect passed
+execute if entity @e[type=item,nbt={Item:{id:"create:andesite_table_cloth"}}]
+expect passed
+# A shaft isn't solid either, but holds the water.
+kill @e[type=item]
+setblock 1 80 0 create:shaft[axis=x]
+tick 40
+execute if block 1 80 0 create:shaft[waterlogged=false]
+expect passed

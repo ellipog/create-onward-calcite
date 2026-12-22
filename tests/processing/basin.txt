@@ -45,7 +45,7 @@ expect passed
 kill @e[type=item]
 summon item 4.5 79.8 0.5 {Item:{id:"minecraft:diamond",count:3}}
 tick 20
-setblock 4 79 0 minecraft:air
+setblock 4 79 0 minecraft:air destroy
 tick 2
 execute if entity @e[type=item,nbt={Item:{id:"minecraft:diamond",count:3}}]
 expect passed

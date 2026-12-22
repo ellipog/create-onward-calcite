@@ -3,7 +3,7 @@
 /// block has among those around it, and what a crafting grid makes.
 module core.serve
 
-import calcite.{LIVE_CALL_BLOCK_ENTITY_DATA, LIVE_CALL_BLOCK_ENTITY_READ, LIVE_CALL_BLOCK_FIT, LIVE_CALL_CHUNK_WATCH, LIVE_CALL_CONTAINER_FITS, LIVE_CALL_CONTAINER_MAY, LIVE_CALL_CONTAINER_READ, LIVE_CALL_CONTAINER_SET, LIVE_CALL_CRAFT, LIVE_CALL_PAYLOAD, LIVE_CALL_PROJECTILE_HIT}
+import calcite.{LIVE_CALL_BLOCK_ENTITY_DATA, LIVE_CALL_BLOCK_ENTITY_READ, LIVE_CALL_BLOCK_FIT, LIVE_CALL_CHUNK_WATCH, LIVE_CALL_CONTAINER_FITS, LIVE_CALL_CONTAINER_MAY, LIVE_CALL_CONTAINER_READ, LIVE_CALL_CONTAINER_SET, LIVE_CALL_CRAFT, LIVE_CALL_MAP_MARK_CHECK, LIVE_CALL_PAYLOAD, LIVE_CALL_PROJECTILE_HIT}
 import core.inventory.{container_at, is_nothing, mark, may_put, may_take, set, stacks}
 import core.level.{be_at, level_of, load, load_into, save, shaped, show}
 import core.nbt.{Nbt}
@@ -38,6 +38,13 @@ pub fn serve(w: mut World, what: u32, input: List<u8>) -> bool {
             stack: unpack(mut w, input[end..].copy()),
         }
         for f in w.hooks.projectile_hit.copy() { f(mut w, t.copy()) }
+        return false
+    }
+    if what == LIVE_CALL_MAP_MARK_CHECK {
+        let end = 16 + usize(u32_le(input, 12))
+        let key = String.from_utf8(input[16..end].copy()) else return false
+        let l = level_of(mut w, u64_le(input, 0))
+        if let f = w.links.map_drawn { f(mut w, l, i32.wrap(u32_le(input, 8)), key, Nbt.read(input[end..].copy())) }
         return false
     }
     if what == LIVE_CALL_CHUNK_WATCH {

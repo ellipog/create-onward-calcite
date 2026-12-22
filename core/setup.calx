@@ -1,7 +1,7 @@
 /// Registers what `gen/definitions.bin` holds, in the order the client numbers it.
 module core.setup
 
-import calcite.{AbiError, GlobalCtx, LOG_LEVEL_ERROR, LOG_LEVEL_INFO, PERMISSION_DEFAULT_OP_LEVEL_2, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_DATA_COMPONENT_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_PARTICLE_TYPE, REGISTRY_RECIPE_SERIALIZER, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT}
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_ERROR, LOG_LEVEL_INFO, PERMISSION_DEFAULT_OP_LEVEL_2, PROVIDER_FEATURE, PROVIDER_MODE_REPLACE, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_DATA_COMPONENT_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_MAP_DECORATION_TYPE, REGISTRY_PARTICLE_TYPE, REGISTRY_RECIPE_SERIALIZER, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT}
 import core.channels
 import core.player.{GAME_MASTER}
 import core.settings
@@ -28,6 +28,7 @@ pub fn register(ctx: GlobalCtx) ! AbiError {
             "data_component_type" => REGISTRY_DATA_COMPONENT_TYPE,
             "entity_type" => REGISTRY_ENTITY_TYPE,
             "fluid" => REGISTRY_FLUID,
+            "map_decoration_type" => REGISTRY_MAP_DECORATION_TYPE,
             "particle_type" => REGISTRY_PARTICLE_TYPE,
             "recipe_serializer" => REGISTRY_RECIPE_SERIALIZER,
             _ => fail AbiError { code: STATUS_BAD_ARGUMENT },
@@ -40,6 +41,7 @@ pub fn register(ctx: GlobalCtx) ! AbiError {
     }
     try channels.register(ctx)
     try settings.register(ctx)
+    _ = try ctx.provider_claim(PROVIDER_FEATURE, "create:layered_ore", PROVIDER_MODE_REPLACE, 0)
     try ctx.permission_register(GAME_MASTER, PERMISSION_DEFAULT_OP_LEVEL_2)
     try ctx.log(LOG_LEVEL_INFO, "registered {count} entries")
 }

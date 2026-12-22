@@ -73,11 +73,11 @@ expect passed
 # An end of the curve goes, and the curve with it.
 tp Ann 6.5 -60 5.5
 tick 2
-setblock 0 -60 0 minecraft:air
+setblock 0 -60 0 minecraft:air destroy
 tick 5
 data get block 8 -60 8
 expect-not Connections
 execute if block 7 -60 8 minecraft:air
 expect passed
-execute if entity @e[type=item]
-expect passed
+execute as @e[type=item] run data get entity @s Item
+expect create:track

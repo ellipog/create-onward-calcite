@@ -43,7 +43,7 @@ expect iron_ingot
 setblock 0 81 0 minecraft:air
 kill @e[type=item]
 # Broken, it drops what's on it.
-setblock 0 80 0 minecraft:air
+setblock 0 80 0 minecraft:air destroy
 tick 2
 execute as @e[type=item] run data get entity @s Item
 expect gold_ingot

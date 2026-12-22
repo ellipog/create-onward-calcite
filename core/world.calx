@@ -1144,6 +1144,8 @@ pub struct Links {
     pub block_act: (fn(mut World, u32, List<u8>, bool) -> bool)? = none
     /// Someone the mod's own call had get off one of its entities, with `entity_dismount`'s input.
     pub got_down: fn(mut World, List<u8>)? = none
+    /// A map in a level was drawn anew where it has a mark of the mod's, with the mark's key and data.
+    pub map_drawn: fn(mut World, usize, i32, String, Nbt)? = none
     /// What a recipe of the mod's for crafting grids makes of a grid's slots, by the recipe's ID.
     pub crafted: (fn(mut World, String, List<Stack>) -> Stack)? = none
     /// `core.values.passes` and `passes_fluid`: whether what's set on a block lets a stack through.
@@ -1402,6 +1404,8 @@ pub struct World {
     pub ticks: i64
     /// `/tick freeze`: nothing turns, also in the ticks `/tick step` lets go by.
     pub frozen: bool = false
+    /// While a command or the like takes a block entity away, which parts from others but drops nothing.
+    pub nothing_drops: bool = false
     /// What dealt the blow the server asks an entity of the mod's about, `getDirectEntity`, or 0.
     pub hit_by: u64 = 0
     pub seed: u64

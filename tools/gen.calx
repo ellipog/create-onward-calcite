@@ -481,7 +481,7 @@ fn others(root: Json, out: Out) ! Error {
 fn shared_numbers(root: Json) -> List<String> {
     let Json.Object(registries) = root.get("registries")! else panic("no registries")
     var lines = List<String>()
-    for name in ["block", "item", "entity_type", "block_entity_type", "fluid", "sound_event", "particle_type", "data_component_type"] {
+    for name in ["block", "item", "entity_type", "block_entity_type", "fluid", "sound_event", "particle_type", "data_component_type", "map_decoration_type"] {
         var first = 0i64
         var count = 0i64
         for (id, n) in entries_of(registries["minecraft:{name}"].copy()) {
@@ -578,6 +578,12 @@ fn definitions(root: Json, out: mut Out) ! Error {
         define(mut bytes, "recipe_serializer", id, Tag.Compound(m))
         count += 1
     }
+    // `AllMapDecorationTypes`.
+    var mark = LinkedMap<String, Tag>()
+    mark.insert("show_on_item_frame", Tag.Byte(1))
+    mark.insert("track_count", Tag.Byte(1))
+    define(mut bytes, "map_decoration_type", String("create:station"), Tag.Compound(mark))
+    count += 1
     for f in array(root, "fluids") {
         let id = text(f, "id")
         if not id.starts_with("create:") { continue }
@@ -588,7 +594,15 @@ fn definitions(root: Json, out: mut Out) ! Error {
         // `FlowableFluid`: a level is lost by two a block, so it goes three blocks out.
         m.insert("tick_rate", Tag.Int(25))
         m.insert("spread", Tag.Int(3))
+        m.insert("slope_distance", Tag.Int(3))
         m.insert("source_conversion", Tag.Byte(0))
+        for (name, rock) in [("create:honey", "create:limestone"), ("create:chocolate", "create:scoria")] {
+            if id != name { continue }
+            // The tag `create:water_physics`, and what `FluidInteractionRegistry` has lava turn to.
+            m.insert("physics", Tag.String("water"))
+            m.insert("fall_distance", Tag.Float(0.5))
+            m.insert("turns_lava", Tag.List([Tag.String("minecraft:obsidian"), Tag.String(String(rock))]))
+        }
         define(mut bytes, "fluid", id, Tag.Compound(m))
         count += 1
     }
@@ -888,6 +902,8 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
         }
         // `ScaffoldingBlock.getCollisionShape`: the lower half is there for everyone.
         if class.ends_with(".MetalScaffoldingBlock") { s.insert("scaffold", Tag.Byte(if value_of(given, values_at(given, i), "bottom") == "true" { 0 } else { 1 })) }
+        // `LiquidBlock`: how much of its fluid it has.
+        if class == "infrastructure.fluids.FluidBlock" { s.insert("fluid_level", Tag.Int(i32.parse(value_of(given, values_at(given, i), "level"))!.min(8))) }
         // `getBlockSupportShape`, where it isn't what a mob meets.
         if holds { s.insert("support", boxes(shapes, int(states[i], "support"))) }
         if let (weak, strong) = signals_of(id, given, values_at(given, i)) {
@@ -954,6 +970,13 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
         properties.insert(name.copy(), Tag.List(list))
     }
     m.insert("properties", Tag.Compound(properties))
+    // `rotate` and `mirror`: which of its states each one becomes, where that's another one.
+    for key in ["turned", "left_right", "front_back"] {
+        let to = array(b, key).map(|n| i32.wrap(n.as_i64()!))
+        var same = true
+        for i in 0..to.len() { same = same and usize.wrap(to[i]) == i }
+        if not same { m.insert(String(key), Tag.IntArray(to)) }
+    }
     let chosen = values_at(given, usize.wrap(int(b, "default")))
     var defaults = LinkedMap<String, Tag>()
     for i in 0..given.len() { defaults.insert(given[i].0.copy(), Tag.String(chosen[i].copy())) }

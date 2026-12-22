@@ -1,0 +1,88 @@
+/// Stations on maps: `StationMarker` and `MapItemSavedDataMixin`.
+module trains.maps
+
+import calcite.{REGISTRY_MAP_DECORATION_TYPE}
+import core.entity.{entry}
+import core.level.{be_of, loaded}
+import core.nbt.{Nbt}
+import core.pos.{Pos}
+import core.types.{Be}
+import core.world.{World}
+import gen.ids
+import std.nbt.{Tag, encode_any}
+import trains.target.{marker_of, point_of}
+
+// How far from a map's middle a mark is still shown, in its pixels.
+const FARTHEST: f64 = 63.0
+// `isTrackedCountOverLimit`.
+const MOST: i32 = 256
+
+pub fn register(w: mut World) { w.links.map_drawn = some(drawn) }
+
+struct Marker {
+    source: Pos
+    target: Pos
+    name: String
+}
+
+impl Marker {
+    fn key(self) -> String { return "create:station-{self.target.x},{self.target.y},{self.target.z}" }
+
+    // `equals`, which leaves out the station's own place.
+    fn same_as(self, n: Nbt) -> bool { return n.find_pos("target") == some(self.target) and n.text("name") == self.name }
+}
+
+// `StationMarker.fromWorld`.
+fn marker(w: World, be: Be) -> Marker? {
+    let p = point_of(w, be) else return none
+    return some(Marker { source: w.bes[be].pos, target: marker_of(w, be), name: w.trains.points[p].name.copy() })
+}
+
+fn put_on(w: World, map: i32, m: Marker) {
+    var label = List<u8>()
+    encode_any(Tag.String(m.name.copy()), mut label)
+    var n = Nbt.new()
+    n.put_pos("source", m.source)
+    n.put_pos("target", m.target)
+    n.put_text("name", m.name.copy())
+    let look = entry(w, REGISTRY_MAP_DECORATION_TYPE, ids.MAP_DECORATION_STATION)
+    if let err(e) = w.ctx.live_map_mark(map, m.key(), look, f64(m.target.x), f64(m.target.z), label, n.bytes()) { w.failed("live_map_mark", e) }
+}
+
+fn take_off(w: World, map: i32, key: String) {
+    if let err(e) = w.ctx.live_map_unmark(map, key) { w.failed("live_map_unmark", e) }
+}
+
+/// `toggleStation`: puts a station on a map, or takes it off. False where it's not on that map.
+pub fn toggle(w: World, be: Be, map: i32) -> bool {
+    let ok(m) = w.ctx.live_map(map) else return false
+    let p = w.bes[be].pos
+    let across = f64(1i32 << m.scale)
+    let (x, z) = ((f64(p.x) + 0.5 - f64(m.center_x)) / across, (f64(p.z) + 0.5 - f64(m.center_z)) / across)
+    if x.abs() > FARTHEST or z.abs() > FARTHEST { return false }
+    let now = marker(w, be) else return false
+    if let ok(there) = w.ctx.live_map_mark_data(map, now.key()) {
+        if now.same_as(Nbt.read(there)) {
+            take_off(w, map, now.key())
+            return true
+        }
+    }
+    if m.counted > MOST { return false }
+    put_on(w, map, now)
+    return true
+}
+
+// `checkStations`: a mark goes once its station is gone or has another name, which is put on anew.
+fn drawn(w: mut World, l: usize, map: i32, key: String, n: Nbt) {
+    let source = n.find_pos("source") else return
+    if not loaded(w, l, source) { return }
+    let be = be_of(w, l, source, ids.BLOCK_ENTITY_TRACK_STATION)
+    let now = if let b = be { marker(w, b) } else { none }
+    if let m = now {
+        if m.same_as(n) { return }
+    }
+    take_off(w, map, key)
+    w.same()
+    let m = now else return
+    if n.find_pos("target") == some(m.target) { put_on(w, map, m) }
+}

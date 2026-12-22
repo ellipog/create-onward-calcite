@@ -1,0 +1,17 @@
+# The plugin places its layered ores: striated ores in stone, and nothing in glass.
+forceload add -32 -32 32 32
+tick 20
+fill -30 0 -30 30 7 30 minecraft:stone
+fill -30 8 -30 30 15 30 minecraft:stone
+fill -30 16 -30 30 23 30 minecraft:stone
+fill -30 24 -30 30 31 30 minecraft:stone
+fill -30 32 -30 30 39 30 minecraft:stone
+fill -30 40 -30 30 47 30 minecraft:stone
+place feature create:striated_ores_overworld 0 24 0
+expect Placed "create:striated_ores_overworld" at 0, 24, 0
+fill -30 16 -30 30 23 30 minecraft:glass replace minecraft:stone
+expect Successfully filled
+execute if blocks -8 24 -8 8 27 8 -8 24 -8 all
+expect passed
+place feature create:striated_ores_overworld 0 200 0
+expect Failed

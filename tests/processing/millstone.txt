@@ -25,7 +25,7 @@ summon item 3.5 82.2 0.5 {Item:{id:"minecraft:wheat",count:1}}
 tick 40
 data get block 3 80 0
 expect []
-setblock 0 81 0 minecraft:air
+setblock 0 81 0 minecraft:air destroy
 tick 2
 execute if entity @e[type=item,nbt={Item:{id:"create:wheat_flour"}}]
 expect passed

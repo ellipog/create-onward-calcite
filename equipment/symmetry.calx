@@ -6,9 +6,9 @@ import core.breaking.{after_break, mine_with}
 import core.bytes.{Reader, Writer}
 import core.effects.{break_effects, drops, game_event}
 import core.entity.{entity, pop, watchers}
-import core.level.{loaded, set_block, shaped, state, update_one}
+import core.level.{loaded, set_block, shaped, state}
 import core.nbt.{Nbt}
-import core.placing.{can_stay, place_sound, placed_by, unobstructed}
+import core.placing.{can_stay, place_sound, set_placed, unobstructed}
 import core.player.{body, cooldown, count_stat, creative, hand_slot, held, hold, is_stand_in, may_change, send_payload, set_stack_in, sneaking, stack_in}
 import core.pos.{NORTH, Pos, SOUTH, Vec3, from_y_rot}
 import core.stack.{component_int, component_nbt, has_component, item_name, item_of_block, with_component}
@@ -277,11 +277,7 @@ fn place_image(w: mut World, u: Use, slot: u32, image: Image) -> bool {
     v.face = image.side
     v.hit = p.center()
     let now = state(w, l, p)
-    if block_of(now) == block_of(new) {
-
-        placed_by(mut w, v)
-        if block_of(now) == vanilla_blocks.REPEATER or block_of(now) == vanilla_blocks.COMPARATOR { update_one(mut w, l, p, now) }
-    }
+    if block_of(now) == block_of(new) { set_placed(mut w, v) }
     place_sound(mut w, l, p, block_of(new), u.player)
     game_event(w, l, p.center(), "minecraft:block_place", body(w, u.player))
     count_stat(w, u.player, "minecraft:used", item_name(item), if single { 1 } else { count })

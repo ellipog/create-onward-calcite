@@ -2,7 +2,7 @@
 /// what's on a channel it was told of, to clients that said they know it.
 module core.channels
 
-import calcite.{AbiError, Connection, GlobalCtx, NetCtx, PROTOCOL_STATE_PLAY, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_DATA_COMPONENT_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_PARTICLE_TYPE, REGISTRY_SOUND_EVENT}
+import calcite.{AbiError, Connection, GlobalCtx, NetCtx, PROTOCOL_STATE_PLAY, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_DATA_COMPONENT_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_MAP_DECORATION_TYPE, REGISTRY_PARTICLE_TYPE, REGISTRY_SOUND_EVENT}
 import gen.numbers
 import std.bytes.{put_u32_le}
 
@@ -16,10 +16,11 @@ const TO_CLIENTS: [str; 50] = [
     "sync_rail_graph", "add_train", "open_screen", "blueprint_preview", "super_glue_spawn", "nbt_spawn", "ejector_item_spawn", "package_spawn"
 ]
 
-const SHARED: [(u32, (u32, u32)); 8] = [
+const SHARED: [(u32, (u32, u32)); 9] = [
     (REGISTRY_BLOCK, numbers.BLOCK), (REGISTRY_ITEM, numbers.ITEM), (REGISTRY_ENTITY_TYPE, numbers.ENTITY_TYPE),
     (REGISTRY_BLOCK_ENTITY_TYPE, numbers.BLOCK_ENTITY_TYPE), (REGISTRY_FLUID, numbers.FLUID), (REGISTRY_SOUND_EVENT, numbers.SOUND_EVENT),
-    (REGISTRY_PARTICLE_TYPE, numbers.PARTICLE_TYPE), (REGISTRY_DATA_COMPONENT_TYPE, numbers.DATA_COMPONENT_TYPE)
+    (REGISTRY_PARTICLE_TYPE, numbers.PARTICLE_TYPE), (REGISTRY_DATA_COMPONENT_TYPE, numbers.DATA_COMPONENT_TYPE),
+    (REGISTRY_MAP_DECORATION_TYPE, numbers.MAP_DECORATION_TYPE)
 ]
 
 pub fn register(ctx: GlobalCtx) ! AbiError { for name in TO_CLIENTS { try ctx.channel_register("create:{name}", 1u32 << PROTOCOL_STATE_PLAY) } }

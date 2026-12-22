@@ -1,0 +1,42 @@
+# A click with a map puts a station on it with its name, and takes it off again. A station with another name is put on anew, and one that's gone comes off.
+gamerule spawn_mobs false
+forceload add -16 -16 32 32
+tick 20
+join Ann
+gamemode survival Ann
+tp Ann 6.5 -60 8.5
+fill 0 -60 3 14 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+tick 5
+item replace entity Ann weapon.mainhand with minecraft:map
+tick 2
+use-item
+tick 5
+data get entity Ann SelectedItem
+expect minecraft:filled_map
+tick 60
+got map_item_data
+use 4 -60 5 up
+tick 20
+got map_item_data
+# create:station, "Start".
+expect 28080600
+expect 5374617274
+use 4 -60 5 up
+tick 20
+got map_item_data
+expect-not 5374617274
+use 4 -60 5 up
+tick 20
+got map_item_data
+expect 5374617274
+payload create:configure_station 0000010000005fc4000000000103456e64
+tick 200
+got map_item_data
+expect 456e64
+setblock 4 -60 5 minecraft:air
+tick 200
+got map_item_data
+expect-not 456e64

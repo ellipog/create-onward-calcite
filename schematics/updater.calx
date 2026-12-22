@@ -4,7 +4,8 @@ module schematics.updater
 
 import core.nbt.{Nbt, pos_tag}
 import core.pos.{DIRECTION_NAMES, Pos}
-import std.nbt.{Tag}
+import core.world.{World}
+import std.nbt.{Tag, decode_any, encode_any}
 
 /// The newest version Create for NeoForge runs on, 1.21.1.
 const LAST_NEOFORGE: i32 = 3955
@@ -32,12 +33,12 @@ const PANEL_SLOTS: [str; 4] = ["top_left", "top_right", "bottom_left", "bottom_r
 const TURNS: [str; 4] = ["south", "west", "north", "east"]
 
 /// `StructureUpdater.update`: `version` saved it.
-pub fn update(structure: own Nbt, version: i32) -> Nbt {
-    let was = Nbt.of(fix("structure", structure.tag(), version))
+pub fn update(w: World, structure: own Nbt, version: i32) -> Nbt {
+    let was = Nbt.of(fix(w, "structure", structure.tag(), version))
     var n = was.copy()
     if version <= LAST_NEOFORGE {
         var blocks: List<Nbt> = []
-        for b in was.list("blocks") { blocks.push(with_data(Nbt.of(updated_components(b)), version)) }
+        for b in was.list("blocks") { blocks.push(with_data(w, Nbt.of(updated_components(b)), version)) }
         if was.has("blocks") { n.put_compounds("blocks", blocks) }
         if was.has("entities") { n.put_list("entities", was.list("entities").map(|e| updated_components(e))) }
         change_all(mut n, "entities", |e| with_entity(e))
@@ -46,36 +47,22 @@ pub fn update(structure: own Nbt, version: i32) -> Nbt {
     return n
 }
 
-// The server's data fixers for a type of data. They can't be asked yet, so what they'd change stays,
-// all but how block states are written.
-fn fix(kind: str, t: own Tag, _version: i32) -> Tag {
-    if kind == "block_state" { return new_state(t) }
-    if kind != "structure" { return t }
-    var n = Nbt.of(t)
-    let palette = n.list("palette").map(|s| new_state(s))
-    if n.has("palette") { n.put_list("palette", palette) }
-    if n.has("palettes") {
-        let palettes = n.list("palettes").map(|all| {
-            match all {
-                List(states) => Tag.List(states.map(|s| new_state(s))),
-                _ => all.copy(),
-            }
-        })
-        n.put_list("palettes", palettes)
+// The server's data fixers for a type of data. What they can't read stays as it was.
+fn fix(w: World, kind: str, t: own Tag, version: i32) -> Tag {
+    var bytes: List<u8> = []
+    encode_any(t, mut bytes)
+    let now = match w.ctx.live_data_fix(String(kind), bytes, version) {
+        ok(fixed) => fixed,
+        err(e) => {
+            w.failed("live_data_fix", e)
+            return t
+        },
     }
-    return n.tag()
-}
-
-// A block state saved with `Name` and `Properties` as it's saved now: its ID alone, or with its properties.
-fn new_state(t: Tag) -> Tag {
-    let old = Nbt.of(t.copy())
-    let id = old.find_text("Name") else return t.copy()
-    if not id.contains(":") { return t.copy() }
-    let given = old.get("Properties") else return Tag.String(id)
-    var n = Nbt.new()
-    n.put_text("id", id)
-    n.put("properties", given.copy())
-    return n.tag()
+    var at = 0usize
+    return match decode_any(now, mut at) {
+        ok(tag) => tag,
+        err(_) => t,
+    }
 }
 
 // Changes each compound of a list.
@@ -85,9 +72,9 @@ fn change_all(n: mut Nbt, key: str, how: fn(Nbt) -> Nbt) {
     n.put_compounds(key, all.map(|c| how(c)))
 }
 
-fn with_data(block: Nbt, version: i32) -> Nbt {
+fn with_data(w: World, block: Nbt, version: i32) -> Nbt {
     var out = block.copy()
-    if let data = block.find_compound("nbt") { out.put_compound("nbt", block_entity(data, version)) }
+    if let data = block.find_compound("nbt") { out.put_compound("nbt", block_entity(w, data, version)) }
     return out
 }
 
@@ -112,10 +99,10 @@ fn lower(n: Nbt, key: str) -> Nbt {
 }
 
 // `updateBlockEntity`.
-fn block_entity(data: Nbt, version: i32) -> Nbt {
+fn block_entity(w: World, data: Nbt, version: i32) -> Nbt {
     let id = data.text("id")
     if not id.starts_with("create:") { return data.copy() }
-    let was = values(data, version)
+    let was = values(w, data, version)
     var n = was.copy()
     match id {
         "create:fluid_tank" | "create:creative_fluid_tank" => replace(mut n, "TankContent", "Fluid", fluid(was.compound("TankContent")).tag()),
@@ -316,32 +303,36 @@ fn numbers(t: Tag) -> List<i32> {
 fn side_name(i: i64) -> String { return String(DIRECTION_NAMES[usize.wrap((i % 6).abs())]) }
 
 // `updateValues`.
-fn values(given: Nbt, version: i32) -> Nbt {
+fn values(w: World, given: Nbt, version: i32) -> Nbt {
     var n = Nbt.new()
     for (key, value) in given.tags {
         if DROPPED.any(|k| key == k) { continue }
-        let now = changed(key, value, version) else continue
+        let now = changed(w, key, value, version) else continue
         n.tags.insert(key.copy(), now)
     }
     return n
 }
 
 // What a value becomes. None for nothing.
-fn changed(key: String, value: Tag, version: i32) -> Tag? {
+fn changed(w: World, key: String, value: Tag, version: i32) -> Tag? {
     if let Compound(m) = value {
         if ITEMS.any(|k| key == k) and not m.contains("Item") {
             let stack = Nbt.of(value.copy())
             if stack.is_empty() or stack.text("id") == "minecraft:air" { return none }
-            return some(item(stack, version))
+            return some(item(w, stack, version))
         }
     }
     if let List(all) = value {
-        if key == "Inventory" or (ITEM_LISTS.any(|k| key == k) and is_item_list(all)) { return some(Tag.List(all.map(|t| item(Nbt.of(t.copy()), version)))) }
+        if key == "Inventory" or (ITEM_LISTS.any(|k| key == k) and is_item_list(all)) {
+            var now: List<Tag> = []
+            for t in all { now.push(item(w, Nbt.of(t.copy()), version)) }
+            return some(Tag.List(now))
+        }
         if GAUGES.any(|k| key == k) { return some(Tag.List(all.map(|t| gauge_place(Nbt.of(t.copy())).tag()))) }
         if GAUGE_CONNECTIONS.any(|k| key == k) { return some(Tag.List(all.map(|t| gauge_connection(Nbt.of(t.copy())).tag()))) }
     }
     if let String(name) = value {
-        if TEXTS.any(|k| key == k) { return some(fix("text_component", value.copy(), version)) }
+        if TEXTS.any(|k| key == k) { return some(fix(w, "text_component", value.copy(), version)) }
         if ENUMS.any(|k| key == k) or DIRECTIONS.any(|k| key == k) { return some(Tag.String(name.to_lower_root())) }
     }
     if DIRECTIONS.any(|k| key == k) {
@@ -354,18 +345,22 @@ fn changed(key: String, value: Tag, version: i32) -> Tag? {
         }
         if listed { return some(Tag.List(numbers(value).map(|i| Tag.String(side_name(i64(i)))))) }
     }
-    return some(nested(value, version))
+    return some(nested(w, value, version))
 }
 
 // `updateNested`.
-fn nested(value: Tag, version: i32) -> Tag {
+fn nested(w: World, value: Tag, version: i32) -> Tag {
     match value {
         Compound(m) => {
             if m.len() == 3 and m.contains("X") and m.contains("Y") and m.contains("Z") { return pos_tag(old_pos(Nbt.of(value.copy()))) }
-            if m.contains("Name") and (m.len() == 1 or (m.len() == 2 and m.contains("Properties"))) { return fix("block_state", value.copy(), version) }
-            return values(Nbt.of(value.copy()), version).tag()
+            if m.contains("Name") and (m.len() == 1 or (m.len() == 2 and m.contains("Properties"))) { return fix(w, "block_state", value.copy(), version) }
+            return values(w, Nbt.of(value.copy()), version).tag()
         },
-        List(all) => return Tag.List(all.map(|t| nested(t, version))),
+        List(all) => {
+            var now: List<Tag> = []
+            for t in all { now.push(nested(w, t, version)) }
+            return Tag.List(now)
+        },
         _ => return value.copy(),
     }
 }
@@ -394,7 +389,7 @@ fn is_item_list(all: List<Tag>) -> bool {
     return all.all(|t| if let Compound(m) = t { m.is_empty() or m.contains("id") } else { false })
 }
 
-fn item(stack: own Nbt, version: i32) -> Tag {
+fn item(w: World, stack: own Nbt, version: i32) -> Tag {
     if stack.text("id") == "minecraft:air" { return Nbt.new().tag() }
     if stack.is_empty() { return stack.tag() }
     var n = stack
@@ -404,7 +399,7 @@ fn item(stack: own Nbt, version: i32) -> Tag {
         n.remove("Count")
         n.remove("tag")
     }
-    return fix("item_stack", n.tag(), version)
+    return fix(w, "item_stack", n.tag(), version)
 }
 
 // `updateComponents`: the mod's own of every item in a tag, those in the server's containers and in

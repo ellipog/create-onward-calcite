@@ -42,7 +42,7 @@ tick 40
 data get block 8 82 0
 expect diamond
 expect ItemPosition: 0.5f
-setblock 8 82 0 minecraft:air
+setblock 8 82 0 minecraft:air destroy
 tick 2
 execute as @e[type=item,x=8,y=82,z=0,distance=..4] run data get entity @s Item
 expect diamond

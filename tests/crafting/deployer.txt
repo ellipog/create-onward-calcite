@@ -51,7 +51,7 @@ data get block 0 -60 3
 expect Powered: 1b
 setblock 0 -59 3 minecraft:air
 setblock 1 -60 3 minecraft:air
-setblock 0 -60 3 minecraft:air
+setblock 0 -60 3 minecraft:air destroy
 tick 5
 execute if entity @e[type=item,nbt={Item:{id:"minecraft:diamond_pickaxe"}}]
 expect passed
