@@ -1,0 +1,30 @@
+# A wrench takes up a cart with what's on it as an item, which is put down on a rail again.
+forceload add -16 -16 47 31
+tick 5
+fill -4 79 0 24 79 6 minecraft:stone
+fill -4 80 0 24 80 0 minecraft:rail[shape=east_west]
+setblock 4 80 0 create:cart_assembler[shape=east_west,rail_type=regular]
+setblock 4 79 0 minecraft:redstone_block
+setblock 4 81 0 minecraft:oak_planks
+setblock 5 81 0 minecraft:slime_block
+setblock 5 82 0 minecraft:gold_block
+setworldspawn 6 80 2
+join Ann
+gamemode creative Ann
+give Ann create:wrench
+tick 5
+summon minecraft:minecart 2.5 80.0625 0.5 {Motion:[0.3d,0.0d,0.0d],CustomName:"Bob"}
+tick 40
+execute if entity @e[type=create:contraption]
+expect passed
+data get entity @e[type=minecraft:minecart,limit=1] Pos
+interact 2
+tick 2
+execute if entity @e[type=minecraft:minecart]
+expect Test failed
+execute if entity @e[type=create:contraption]
+expect Test failed
+data get entity Ann Inventory
+expect create:minecart_contraption
+expect minecraft:gold_block
+expect Bob

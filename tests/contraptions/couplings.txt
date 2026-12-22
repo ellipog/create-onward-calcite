@@ -1,0 +1,35 @@
+# Two carts coupled by hand pull each other along, and a wrench takes the coupling off again.
+forceload add -16 -16 47 31
+tick 5
+fill -8 79 0 24 79 6 minecraft:stone
+fill -8 80 0 24 80 0 minecraft:rail[shape=east_west]
+setworldspawn 2 80 2
+join Ann
+tick 5
+give Ann create:minecart_coupling 2
+summon minecraft:minecart 0.5 80.0625 0.5 {Tags:["a"]}
+summon minecraft:minecart 4.5 80.0625 0.5 {Tags:["b"]}
+tick 3
+payload create:minecart_coupling_creation 0203
+tick 2
+data get entity @e[tag=a,limit=1]
+expect first: {
+expect length: 4.0f
+data get entity @e[tag=b,limit=1]
+expect second: {
+data get entity Ann Inventory
+expect count: 1
+execute as @e[tag=a] run data merge entity @s {Motion:[0.0d,0.0d,0.0d]}
+execute as @e[tag=b] run data merge entity @s {Motion:[0.4d,0.0d,0.0d]}
+tick 60
+data get entity @e[tag=b,limit=1] Pos
+data get entity @e[tag=a,limit=1] Pos
+execute if entity @e[tag=a,x=3,y=79,z=0,dx=30,dy=3,dz=1]
+expect passed
+execute as @e[tag=a] at @s if entity @e[tag=b,distance=3..5]
+expect passed
+# A third cart can't be coupled into a ring, nor one too far away.
+payload create:minecart_coupling_creation 0302
+tick 2
+data get entity Ann Inventory
+expect count: 1

@@ -13,7 +13,7 @@ import std.nbt.{Tag, encode_any, parse_snbt}
 const DIRECTIONS: [str; 6] = ["down", "up", "north", "south", "west", "east"]
 
 // The vanilla block each class of the mod's behaves as in the server's own code.
-const TEMPLATES: [(str, str); 15] = [
+const TEMPLATES: [(str, str); 16] = [
     ("mc.world.level.block.StairBlock", "minecraft:stone_stairs"),
     ("mc.world.level.block.WeatheringCopperStairBlock", "minecraft:stone_stairs"),
     ("mc.world.level.block.SlabBlock", "minecraft:stone_slab"),
@@ -26,7 +26,8 @@ const TEMPLATES: [(str, str); 15] = [
     ("content.decoration.palettes.ConnectedGlassBlock", "minecraft:glass"),
     ("mc.world.level.block.TransparentBlock", "minecraft:glass"),
     ("mc.world.level.block.RotatedPillarBlock", "minecraft:basalt"),
-    ("content.redstone.rail.ControllerRailBlock", "minecraft:detector_rail"),
+    ("content.redstone.rail.ControllerRailBlock", "minecraft:rail"),
+    ("content.contraptions.mounted.CartAssemblerBlock", "minecraft:rail"),
     ("content.redstone.link.controller.LecternControllerBlock", "minecraft:lectern"),
     ("infrastructure.fluids.FluidBlock", "minecraft:water"),
 ]
@@ -803,6 +804,8 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     var settings = List<LinkedMap<String, Tag>>()
     for i in 0..states.len() {
         var s = state_settings(states[i], shapes)
+        // `CartAssemblerBlock.getCollisionShape` has none for minecarts. Players have one, which their client goes by.
+        if class.ends_with(".CartAssemblerBlock") { s.insert("collision", Tag.List([])) }
         if let (weak, strong) = signals_of(id, given, values_at(given, i)) {
             s.insert("weak", weak)
             s.insert("strong", strong)
@@ -817,7 +820,7 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
         if id == "create:blaze_burner" { settings[i].insert("absorbs", Tag.List(if bool_of(states[i], "bare") { [] } else { [Tag.String("minecraft:egg")] })) }
         if let way = no_flow_of(id, given, values_at(given, i)) { settings[i].insert("no_flow", way) }
     }
-    if class.ends_with(".ControllerRailBlock") { m.insert("plain_rail", Tag.Byte(1)) }
+    if class.ends_with(".ControllerRailBlock") or class.ends_with(".CartAssemblerBlock") { m.insert("plain_rail", Tag.Byte(1)) }
     let picked = mine.position(|t| "{t}".contains("pick")) == none and states.position(|s| text(s, "picked") != text(b, "item") and not text(s, "picked").is_empty()) != none
     if picked {
         for i in 0..states.len() { settings[i].insert("picked", Tag.String(text(states[i], "picked"))) }
