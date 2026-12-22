@@ -12,12 +12,13 @@ import core.nbt.{Nbt}
 import core.player.{creative, feet_of, find_in, give, held, hold, may_build, reaches, spectator, stacks_of, level_with, hint, take_from}
 import core.pos.{Pos, Vec3}
 import core.sounds
-import core.stack.{item_name, load_tag, max_count, save_tag}
+import core.stack.{item_name, load_tag, max_count, patch_nbt, patch_of, save_tag}
 import core.tanks.{picks_fluid}
 import core.text.{colored, translate}
 import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_SCROLL, Be, EMPTY, Fluid, Stack}
 import core.world.{BehaviourClass, Filter, Pick, PickFluid, Scroll, World}
 import gen.items
+import std.nbt.{Tag}
 
 /// How a value's laid out in its panel: as it is; `ServerKineticScrollValueBehaviour`, with the way
 /// it turns as the row; the same on a valve handle; `ServerBrassDiodeScrollValueBehaviour`, with
@@ -339,14 +340,20 @@ fn paste_filter(w: mut World, be: Be, at: usize, n: Nbt, player: u64, side: i32)
         done = true
     }
     let t = n.compound("Filtering").get("Filter") else return done
-    var copied = load_tag(mut w, t)
+    let sent = load_tag(mut w, t)
+    let copied = if is_filter_item(sent.item) { plain_filter(mut w, sent) } else { sent }
+    // Java takes the player's filter for these and has nowhere to put it.
+    if filter_place(w, be, side) == none { return done }
+    if not copied.is_empty() {
+        if let f = w.filters.at[at].accepts {
+            if not f(mut w, be, copied) { return false }
+        }
+    }
     let before = filter_item(w, be, side)
     let refund = if is_filter_item(before.item) and not creative(w, player) { before } else { EMPTY }
-    // Only one is taken from them, whatever count the clipboard has, which the client writes.
-    if is_filter_item(copied.item) { copied = copied.of_count(1) }
     if is_filter_item(copied.item) and not creative(w, player) {
         if refund.item == copied.item { return set_filter(mut w, be, copied, side) }
-        let slot = find_in(mut w, player, copied.item) else {
+        let slot = spare_filter(mut w, player, copied.item) else {
             let (l, p) = (level_with(mut w, player), w.bes[be].pos)
             hint(w, player, colored(translate("create.logistics.filter.requires_item_in_inventory", [translate("item.{item_name(copied.item).replace(":", ".")}")]), "red"))
             sound_at(w, l, p, sounds.DENY)
@@ -356,6 +363,23 @@ fn paste_filter(w: mut World, be: Be, at: usize, n: Nbt, player: u64, side: i32)
     }
     if not refund.is_empty() { give(mut w, player, refund) }
     return set_filter(mut w, be, copied, side)
+}
+
+// One filter, with what the mod keeps in it and its name. The clipboard says what it was, and a client
+// writes that itself: sixty-four of them, or one that turns into something else as it's eaten.
+fn plain_filter(w: mut World, s: Stack) -> Stack {
+    var tags = LinkedMap<String, Tag>()
+    for (id, t) in patch_nbt(w, s).tags {
+        if id.starts_with("create:") or id == "minecraft:custom_name" { tags.insert(id.copy(), t.copy()) }
+    }
+    return Stack { item: s.item, count: 1, patch: patch_of(mut w, tags) }
+}
+
+// A filter with nothing in it before one that's written.
+fn spare_filter(w: mut World, player: u64, item: u32) -> u32? {
+    let theirs = stacks_of(mut w, player)
+    for i in 0..theirs.len().min(41) { if theirs[i].is(item) and theirs[i].patch == 0 { return some(u32.wrap(i)) } }
+    return find_in(mut w, player, item)
 }
 
 /// `onShortInteract`: sets what they hold as the filter.

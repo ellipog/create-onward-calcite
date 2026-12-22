@@ -7,13 +7,12 @@
 /// among their underground ores, as `AllPlacedFeatures.register` adds them. With `--layered` they have
 /// the striated ores too, for a server that lets the plugin place `create:layered_ore`.
 ///
-/// The recipes of the mod's own types go to `machine_recipe/`, which the server passes over and the
-/// plugin reads through it, so another data pack can replace them. In `recipe/` they'd stop the
-/// server's loading, as long as it doesn't know a plugin's recipe serializers. Left out are the
-/// advancements that would unlock those, the placement modifier `create:config_filter`, which lets
-/// everything through while `disableWorldGen` is off, and what names other types a server
-/// without the mod doesn't have. The mod's own advancements wait for `minecraft:impossible`: the
-/// plugin grants them, but for the one for a trim on cardboard armor, which the server can see itself.
+/// The server passes over the recipes of the mod's own types, whose serializers the plugin registers,
+/// and the plugin reads them through it. Left out are the advancements that would unlock those, the
+/// placement modifier `create:config_filter`, which lets everything through while `disableWorldGen` is
+/// off, and what names other types a server without the mod doesn't have. The mod's own advancements
+/// wait for `minecraft:impossible`: the plugin grants them, but for the one for a trim on cardboard
+/// armor, which the server can see itself.
 module pack
 
 import std.env
@@ -298,16 +297,7 @@ fn main() ! Error {
     try p.add(String("c/tags"), String("c/tags"))
     try p.add(String("create/recipe"), String("create/recipe"))
     var recipes = 0
-    var machines = List<String>()
-    for (name, file) in p.files {
-        if not name.starts_with("create/recipe/") { continue }
-        recipes += 1
-        if not (file.get("type")!.as_str()!).starts_with("minecraft:") { machines.push(name.copy()) }
-    }
-    for name in machines {
-        let file = p.files.remove(name)!
-        p.files.insert("create/machine_recipe/{name["create/recipe/".len()..]}", file)
-    }
+    for (name, _) in p.files { if name.starts_with("create/recipe/") { recipes += 1 } }
     try p.add(String("create/advancement"), String("create/advancement"))
     var unlocks = 0
     var shown = 0
@@ -318,8 +308,8 @@ fn main() ! Error {
         if name.starts_with("create/advancement/recipes/") {
             let Json.Array(rewards) = file.get("rewards")!.get("recipes")! else panic("{name} unlocks nothing")
             let recipe = rewards[0].as_str()!
-            let path = "create/recipe/{recipe[recipe.find(":")! + 1..]}.json"
-            if p.files.contains(path) { unlocks += 1 } else { gone.push(name.copy()) }
+            let file_of = p.files.find("create/recipe/{recipe[recipe.find(":")! + 1..]}.json") else panic("{name} unlocks {recipe}, which isn't there")
+            if (file_of.get("type")!.as_str()!).starts_with("minecraft:") { unlocks += 1 } else { gone.push(name.copy()) }
             continue
         }
         shown += 1

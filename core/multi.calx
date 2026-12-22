@@ -12,6 +12,8 @@ import gen.props
 
 /// `getMaxWidth`: the same for all of them.
 pub const WIDEST: i32 = 3
+/// Nothing's longer than a level is high.
+const LONGEST: i32 = 4096
 
 pub fn register(w: mut World) {
     w.behaviours[usize(BEHAVIOUR_MULTI)] = BehaviourClass { tick: some(tick), free: some(free), write: some(write), read: some(read) }
@@ -414,8 +416,9 @@ fn read(w: mut World, be: Be, at: usize, n: Nbt, _client: bool) {
     w.multis.at[at].known = n.find_pos("LastKnownPos")
     w.multis.at[at].controller = n.find_pos("Controller")
     if is_controller(w, be) {
-        w.multis.at[at].width = n.i32("Size")
-        w.multis.at[at].length = n.i32(class.length_key)
+        // It goes through all of its blocks at times, so it can't have more than there can be.
+        w.multis.at[at].width = n.i32("Size").max(0).min(WIDEST)
+        w.multis.at[at].length = n.i32(class.length_key).max(0).min(LONGEST)
         if class.window { w.multis.at[at].window = n.bool("Window") }
     }
 }

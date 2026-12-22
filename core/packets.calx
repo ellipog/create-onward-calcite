@@ -1,0 +1,40 @@
+/// The mod's packets from clients, and how much one player may make the mod remember with them.
+/// `World.patches` keeps every set of components it's ever seen, so a client that sends new ones
+/// without end (a clipboard's pages, a wand's settings) would fill the mod's memory and end it.
+module core.packets
+
+import core.player.{name, uuid}
+import core.world.{Owed, World}
+
+/// How many bytes of components one player's packets may add at once.
+const MOST: i64 = 1048576
+/// How many of them are forgiven each tick.
+const FORGIVEN: i64 = 50
+
+/// Hands `data` to what answers `channel`, unless its player has filled too much already.
+pub fn receive(w: mut World, p: u64, channel: String, data: List<u8>) {
+    let f = w.packets.get(channel) else return
+    if not w.patches.owed.is_empty() and owes(mut w, p) > MOST { return }
+    let before = w.patches.size
+    f(mut w, p, data)
+    let more = i64.wrap(w.patches.size - before)
+    if more == 0 { return }
+    let who = uuid(w, p)
+    let sum = owes(mut w, p) + more
+    let told = match w.patches.owed.get(who) {
+        some(o) => o.told,
+        none => false,
+    }
+    if sum > MOST and not told { w.say("Packets of {name(w, p)} are ignored for a while: they've sent too many different item components") }
+    w.patches.owed.insert(who, Owed { bytes: sum, tick: w.ticks, told: told or sum > MOST })
+}
+
+/// What a player's packets have added that isn't forgiven yet.
+fn owes(w: mut World, p: u64) -> i64 {
+    let who = uuid(w, p)
+    let o = w.patches.owed.get(who) else return 0
+    let left = o.bytes - (w.ticks - o.tick) * FORGIVEN
+    if left > 0 { return left }
+    _ = w.patches.owed.remove(who)
+    return 0
+}

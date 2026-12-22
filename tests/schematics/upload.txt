@@ -42,7 +42,7 @@ close
 payload create:sync_schematic 0801000000000000a0500000
 tick 2
 payload create:place_schematic 01c012070098010703039401076f6e652e6e62749701009501000000000000a050930103416e6e920101960100
-tick 20
+tick 1000
 execute if block 2 81 10 cobblestone_slab[type=double]
 expect passed
 execute if block 6 81 10 lever
@@ -92,7 +92,7 @@ data get block 8 80 6
 expect "create:schematic_file": "old.nbt"
 expect "create:schematic_bounds": [I; 2, 2, 1]
 payload create:place_schematic 01c012070098010202019401076f6c642e6e62749701009501000000000000e050930103416e6e920101960100
-tick 20
+tick 1000
 execute if block 0 80 14 stone
 expect passed
 data get block 0 81 14

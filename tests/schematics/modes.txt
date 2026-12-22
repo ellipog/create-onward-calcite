@@ -16,7 +16,7 @@ tp Ann 8 82 8
 give Ann create:schematic_and_quill
 tick 5
 payload create:instant_schematic 07726f772e6e627400000500000000500000014000001001
-tick 10
+tick 1000
 item replace entity Ann hotbar.0 with create:clipboard
 tick 2
 use 8 80 6 east

@@ -1,0 +1,67 @@
+# A roller on a piston clears what's in front of it and paves the ground below with what its filter says, out of the
+# chest it carries. Rollers in a row take over each other's settings.
+forceload add -16 -16 32 32
+tick 20
+fill -5 82 0 -1 82 0 create:piston_extension_pole[facing=east]
+setblock 0 82 0 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 82 0 minecraft:slime_block
+setblock 1 83 0 minecraft:chest{Items:[{Slot:0b,id:"minecraft:stone_bricks",count:20}]}
+setblock 2 82 0 create:mechanical_roller[facing=east]{Filter:{id:"minecraft:stone_bricks",count:1},ScrollValue:0}
+fill 3 80 0 8 80 0 minecraft:dirt
+setblock 5 81 0 minecraft:gravel
+setblock 0 82 1 create:creative_motor[facing=north]
+
+# One that fills down to the ground.
+fill -5 82 8 -1 82 8 create:piston_extension_pole[facing=east]
+setblock 0 82 8 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 82 8 minecraft:slime_block
+setblock 1 83 8 minecraft:chest{Items:[{Slot:0b,id:"minecraft:cobblestone",count:64}]}
+setblock 2 82 8 create:mechanical_roller[facing=east]{Filter:{id:"minecraft:cobblestone",count:1},ScrollValue:1}
+fill 3 77 8 8 77 8 minecraft:dirt
+setblock 0 82 9 create:creative_motor[facing=north]
+tick 700
+data get block 0 82 0
+expect Offset: 5.0f
+execute if block 4 80 0 minecraft:stone_bricks
+expect passed
+execute if block 7 80 0 minecraft:stone_bricks
+expect passed
+execute if block 5 81 0 minecraft:air
+expect passed
+data get block 6 83 0
+expect minecraft:stone_bricks
+data get block 0 82 8
+expect Offset: 5.0f
+execute if block 5 80 8 minecraft:cobblestone
+expect passed
+execute if block 5 78 8 minecraft:cobblestone
+expect passed
+execute if block 5 77 8 minecraft:dirt
+expect passed
+
+# Those in a row have the same mode and filter, also one put beside them later. On the ground they stand a block higher.
+fill 18 79 -4 24 79 8 minecraft:stone
+setblock 20 80 0 create:mechanical_roller[facing=east]
+setblock 20 80 1 create:mechanical_roller[facing=east]
+setblock 20 80 2 create:mechanical_roller[facing=east]
+setworldspawn 22 80 1
+join Ann
+item replace entity Ann weapon.mainhand with minecraft:stone 1
+payload create:value_settings 00000500000000500000010100030001
+payload create:value_settings 000005000000005000010000030000
+data get block 20 80 2
+expect minecraft:stone
+expect ScrollValue: 1
+data get block 20 80 1
+expect minecraft:stone
+expect ScrollValue: 1
+item replace entity Ann weapon.mainhand with create:mechanical_roller
+use 23 79 5 up
+execute if block 23 81 5 create:mechanical_roller
+expect passed
+use 20 80 2 east 0.99 0.5 0.9
+execute if block 20 80 3 create:mechanical_roller[facing=east]
+expect passed
+data get block 20 80 3
+expect minecraft:stone
+expect ScrollValue: 1

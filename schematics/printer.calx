@@ -4,7 +4,7 @@ module schematics.printer
 
 import calcite.{World as HostWorld}
 import contraptions.checks.{is_brittle}
-import core.level.{be_at, free_loose, host, loaded, loose_entity, saved, state, update_one}
+import core.level.{be_at, free_loose, host, loaded, loose_entity, saved, schedule_fluid, state}
 import core.nbt.{Nbt, pos_of}
 import core.pos.{Pos}
 import core.stack.{component, component_text}
@@ -21,6 +21,9 @@ import schematics.placing.{safe_part, zero_age}
 import schematics.requirement.{needs_of, needs_of_entity}
 import schematics.store.{fetch}
 import schematics.template.{free_level, put_down, turned_pos}
+
+/// `WaterFluid.getTickDelay`.
+const WATER_DELAY: i32 = 5
 
 /// `PlacementPredicate`: whose cannon, where, the state, the state there now, that of the second block
 /// it takes the place of, whether it's a full cube, and the block entity and its data.
@@ -62,7 +65,7 @@ pub fn write_printer(w: World, i: usize) -> Nbt {
     if let at = p.anchor { n.put_pos("Anchor", at) }
     n.put_i32("EntityProgress", p.entity)
     n.put_text("PrintStage", String(STAGES[usize(p.stage)]))
-    n.put_positions("DeferredBlocks", p.deferred)
+    n.put_positions("DeferredBlocks", p.deferred[p.next..].copy())
     return n
 }
 
@@ -259,10 +262,12 @@ pub fn advance(w: mut World, i: usize) -> bool {
             }
         }
         if w.schematics.printers.at[i].stage == STAGE_DEFERRED {
-            if w.schematics.printers.at[i].deferred.is_empty() {
+            let next = w.schematics.printers.at[i].next
+            if next >= w.schematics.printers.at[i].deferred.len() {
                 w.schematics.printers.at[i].stage = STAGE_ENTITIES
             } else {
-                w.schematics.printers.at[i].current = some(w.schematics.printers.at[i].deferred.remove(0))
+                w.schematics.printers.at[i].current = some(w.schematics.printers.at[i].deferred[next])
+                w.schematics.printers.at[i].next += 1
             }
         }
         if w.schematics.printers.at[i].stage == STAGE_ENTITIES {
@@ -276,6 +281,29 @@ pub fn advance(w: mut World, i: usize) -> bool {
             if inside(w.schematics.printers.at[i], now) { return true }
         }
     }
+}
+
+/// The places in the world where the schematic has a block, in the order `advance` gets to them, which
+/// goes on to its entities after. All the air between isn't gone over, however much there is.
+pub fn skip_to_entities(w: mut World, i: usize) -> List<Pos> {
+    w.schematics.printers.at[i].stage = STAGE_ENTITIES
+    let l = w.schematics.printers.at[i].level else return []
+    var places: List<Pos> = []
+    for (p, _) in w.virtuals.at[l - VIRTUAL].blocks { places.push(p) }
+    places.sort_by_key(|p| (p.y, p.z, p.x))
+    var (out, last) = (List<Pos>(), List<Pos>())
+    for p in places {
+        let plan = planned(w, i, p)
+        if should_wait(mut w, plan) { last.push(p) } else { out.push(p) }
+    }
+    out.extend(last)
+    return out
+}
+
+/// How many places there are within its bounds.
+pub fn volume(w: World, i: usize) -> f64 {
+    let (min, max) = (w.schematics.printers.at[i].min.corner(), w.schematics.printers.at[i].max.corner())
+    return (max.x - min.x + 1.0) * (max.y - min.y + 1.0) * (max.z - min.z + 1.0)
 }
 
 // `tryAdvanceCurrentPos`: true where the block it's at now has to wait till the others are there.
@@ -300,18 +328,20 @@ fn try_advance(w: mut World, i: usize) -> bool {
 fn should_wait(w: mut World, s: u32) -> bool { return block_of(s) == blocks.GANTRY_CARRIAGE or block_of(s) == blocks.MECHANICAL_ARM or is_brittle(mut w, s) }
 
 /// `sendBlockUpdates`: the water around what was printed flows in.
-pub fn wake_water(w: mut World, i: usize, l: usize) {
+pub fn wake_water(w: World, i: usize, l: usize) {
     let p = w.schematics.printers.at[i].copy()
     let anchor = p.anchor else return
     for z in p.min.z - 1..p.max.z + 2 {
         for y in p.min.y - 1..p.max.y + 2 {
-            for x in p.min.x - 1..p.max.x + 2 {
-                let at = Pos { x: x, y: y, z: z }
-                if inside(p, at) { continue }
-                let there = anchor.plus(at)
+            let beside = z < p.min.z or z > p.max.z or y < p.min.y or y > p.max.y
+            var x = p.min.x - 1
+            while x <= p.max.x + 1 {
+                let there = anchor.plus(Pos { x: x, y: y, z: z })
+                // Only what's around it: from one side to the other.
+                x = if beside or x > p.max.x { x + 1 } else { p.max.x + 1 }
                 if not loaded(w, l, there) { continue }
                 let s = state(w, l, there)
-                if fluid(s) == fluids.WATER and (block_of(s) != vanilla_blocks.WATER or get(s, props.LEVEL) == 0) { update_one(mut w, l, there, vanilla_blocks.AIR) }
+                if fluid(s) == fluids.WATER and (block_of(s) != vanilla_blocks.WATER or get(s, props.LEVEL) == 0) { schedule_fluid(w, l, there, WATER_DELAY) }
             }
         }
     }

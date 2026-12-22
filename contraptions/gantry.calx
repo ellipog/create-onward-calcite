@@ -193,10 +193,10 @@ fn assemble(w: mut World, be: Be) {
     let m = new_mover(mut w, ON_GANTRY, l, c, p.corner())
     w.contraptions.movers[m].gantry_axis = faces
     sound_at(w, l, p, CONTRAPTION_ASSEMBLE)
-    if not add_to_level(mut w, m) { return }
     if let s = sequence {
         if s.instruction == TURN_DISTANCE { w.contraptions.movers[m].gantry_limit = sequence_value(s, turning) }
     }
+    _ = add_to_level(mut w, m)
 }
 
 fn write(w: World, be: Be, n: mut Nbt, _client: bool) {

@@ -495,7 +495,9 @@ fn preview_wanted(w: mut World, who: u64, bytes: List<u8>) {
     if r.short { return }
     let l = level_with(mut w, who)
     let e = numbered(w, l, id)
-    if not w.equipment.prints.contains(e) {
+    // A client may ask for sections there aren't, which mustn't be remembered.
+    let there_is = if let p = w.equipment.prints.find(e) { i >= 0 and i < p.at.size * p.at.size } else { false }
+    if not there_is {
         send_preview(w, who, preview_bytes(w, [], [], EMPTY))
         return
     }

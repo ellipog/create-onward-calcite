@@ -64,7 +64,7 @@ fn write_tank(w: World, m: Mounted, n: mut Nbt) {
 
 fn read_tank(w: mut World, n: Nbt) -> Mounted? {
     let f = load_fluid(mut w, n.get("fluid"))
-    return some(carried(mut w, MOUNT_FLUID_TANK, n.i32("capacity"), f))
+    return some(carried(mut w, MOUNT_FLUID_TANK, n.i32("capacity").max(0), f))
 }
 
 fn write_creative(w: World, m: Mounted, n: mut Nbt) {

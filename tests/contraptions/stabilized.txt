@@ -1,0 +1,35 @@
+# What a stabilized bearing on a contraption holds stays level while the rest turns, and is put down where it stops.
+forceload add -16 -16 48 48
+tick 20
+setblock 0 90 0 create:mechanical_bearing[facing=south]
+fill 0 90 1 3 90 1 minecraft:slime_block
+setblock 4 90 1 create:mechanical_bearing[facing=south]
+setblock 4 90 2 minecraft:slime_block
+setblock 4 91 2 minecraft:gold_block
+setblock 0 90 -1 create:creative_motor[facing=south]
+tick 10
+execute if entity @e[type=create:stationary_contraption]
+expect Count: 1
+execute as @e[type=create:contraption] run data get entity @s
+expect create:stabilized
+execute as @e[type=create:stationary_contraption] run data get entity @s Passengers[0].id
+expect create:contraption
+execute as @e[type=create:contraption] at @s if entity @s[x=2,y=91,z=2,dx=3,dy=3,dz=1]
+expect passed
+tick 28
+execute as @e[type=create:contraption] at @s if entity @s[x=-4,y=90,z=2,dx=1,dy=1,dz=1]
+expect passed
+setblock 0 90 -1 minecraft:air
+tick 5
+execute if entity @e[type=create:contraption]
+expect Test failed
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+execute if block -3 90 1 minecraft:slime_block
+expect passed
+execute if block -4 90 1 create:mechanical_bearing[facing=south]
+expect passed
+execute if block -4 90 2 minecraft:slime_block
+expect passed
+execute if block -4 91 2 minecraft:gold_block
+expect passed

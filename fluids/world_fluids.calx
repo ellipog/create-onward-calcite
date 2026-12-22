@@ -569,7 +569,11 @@ pub fn try_deposit(w: mut World, be: Be, id: u32, root: Pos, simulate: bool) -> 
         }
         let s = state(w, l, p)
         let space = space_in(mut w, s, id)
-        if space == SPACE_BLOCKING { continue }
+        if space == SPACE_BLOCKING {
+            // Only asked, it'd look at the same place again each time.
+            if simulate { break }
+            continue
+        }
         if space == SPACE_FILLABLE {
             if simulate { return true }
             success = true
@@ -629,10 +633,20 @@ fn write(w: World, _be: Be, i: usize, n: mut Nbt, _client: bool) {
     }
 }
 
+// A saved area, no further from the root than its hose reaches: all of it is looked at in the end.
+fn area_near(w: World, root: Pos?, from: Pos, to: Pos) -> (Pos, Pos)? {
+    let p = root else return none
+    let most = w.config.hose_pulley_range.min(1024)
+    let (low, high) = (Pos.new(p.x - most, p.y - most, p.z - most), Pos.new(p.x + most, p.y + most, p.z + most))
+    let a = Pos.new(from.x.max(low.x).min(high.x), from.y.max(low.y).min(high.y), from.z.max(low.z).min(high.z))
+    let b = Pos.new(to.x.max(low.x).min(high.x), to.y.max(low.y).min(high.y), to.z.max(low.z).min(high.z))
+    return some((Pos.new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z)), Pos.new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z))))
+}
+
 fn read(w: mut World, _be: Be, i: usize, n: Nbt, client: bool) {
     w.fluids.reaches.at[i].infinite = n.bool("Infinite")
     w.fluids.reaches.at[i].root = n.find_pos("LastPos")
-    if let from = n.find_pos("AffectedAreaFrom") { if let to = n.find_pos("AffectedAreaTo") { w.fluids.reaches.at[i].area = some((from, to)) } }
+    if let from = n.find_pos("AffectedAreaFrom") { if let to = n.find_pos("AffectedAreaTo") { w.fluids.reaches.at[i].area = area_near(w, w.fluids.reaches.at[i].root, from, to) } }
     if client or w.fluids.reaches.at[i].fills or w.fluids.reaches.at[i].area == none { return }
     if let root = w.fluids.reaches.at[i].root { w.fluids.reaches.at[i].frontier.push_last(start(root)) }
 }

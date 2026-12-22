@@ -1,0 +1,50 @@
+# The wand of symmetry and the worldshaper change nothing where the player couldn't by hand.
+forceload add -16 -16 16 16
+tick 20
+fill -8 79 -8 8 79 8 minecraft:stone
+fill -8 80 -4 8 80 -4 minecraft:dirt
+setworldspawn 0 80 5
+join Ada
+gamemode survival Ada
+tick 1
+tp Ada 0.5 80 3.5
+look 180 0
+item replace entity Ada hotbar.0 with create:wand_of_symmetry
+tick 1
+use 0 79 0 up
+tick 1
+worldborder center 0.0 8.0
+worldborder set 16
+tick 2
+item replace entity Ada hotbar.1 with minecraft:dirt 5
+slot 1
+use 2 79 2 up
+tick 2
+execute if block 2 80 2 minecraft:dirt
+expect Test passed
+execute if block 2 80 -2 minecraft:air
+expect Test passed
+data get entity Ada SelectedItem.count
+expect 4
+# Nor as it breaks what's across.
+setblock 2 80 -2 minecraft:dirt
+gamemode creative Ada
+hit 2 80 2 up
+tick 2
+execute if block 2 80 2 minecraft:air
+expect Test passed
+execute if block 2 80 -2 minecraft:dirt
+expect Test passed
+# A cuboid of 9 by 1 by 9 around 0 79 0: half of it's out.
+item replace entity Ada hotbar.2 with create:handheld_worldshaper[create:shaper_block_used={id:"minecraft:oak_log"}]
+slot 2
+tick 2
+payload create:configure_worldshaper 0100000901090100
+use-item 180 28.4
+tick 4
+execute if block 0 79 4 minecraft:oak_log
+expect Test passed
+execute if block 0 79 -4 minecraft:stone
+expect Test passed
+fill -8 79 -8 8 79 8 minecraft:stone replace minecraft:oak_log
+expect Successfully filled 45 block(s)

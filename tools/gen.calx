@@ -37,6 +37,16 @@ const TEMPLATES: [(str, str); 16] = [
 // plugin tells the server.
 const DIODES: [str; 5] = ["create:pulse_repeater", "create:pulse_extender", "create:pulse_timer", "create:powered_latch", "create:powered_toggle_latch"]
 
+// `AllSynchedDatas`: what the mod adds to vanilla's entities and the server sends. A name, an entity
+// type, its place after vanilla's own and those of the classes above it, and its serializer's number.
+const SYNCED: [(str, str, i64, i64); 5] = [
+    ("PLAYER_FIRE_IMMUNE", "minecraft:player", 5, 8),
+    ("PLAYER_HEAVY_BOOTS", "minecraft:player", 6, 8),
+    ("PLAYER_TOOLBOX", "minecraft:player", 9, 49),
+    ("CART_CONTROLLER", "minecraft:minecart", 3, 44),
+    ("ITEM_BYPASS", "minecraft:item", 5, 11),
+]
+
 struct Property {
     name: String
     id: usize
@@ -452,6 +462,8 @@ fn others(root: Json, out: Out) ! Error {
         }
     }
     try write_module(out.dir, "ids", "The mod's entries of the other registries, by their numbers.", lines)
+    try write_module(out.dir, "synced", "The synched values the mod adds to vanilla's entities: each one's place after vanilla's own, and its serializer.", synced(root))
+    try write_module(out.dir, "numbers", "The number of the mod's first entry in each registry the server and clients share, and how many there are.", shared_numbers(root))
     for (title, file, about) in [("FLUIDS", "fluids", "Every fluid, by its number."), ("ENTITY_TYPES", "entity_types", "Every entity type, by its number.")] {
         var all = List<String>()
         for e in array(root, file) { all.push(text(e, "id")) }
@@ -463,6 +475,39 @@ fn others(root: Json, out: Out) ! Error {
         text_lines.extend(consts)
         try write_module(out.dir, file, about, text_lines)
     }
+}
+
+// The registries whose numbers go to clients, and where the mod's entries begin in each and how many there are.
+fn shared_numbers(root: Json) -> List<String> {
+    let Json.Object(registries) = root.get("registries")! else panic("no registries")
+    var lines = List<String>()
+    for name in ["block", "item", "entity_type", "block_entity_type", "fluid", "sound_event", "particle_type", "data_component_type"] {
+        var first = 0i64
+        var count = 0i64
+        for (id, n) in entries_of(registries["minecraft:{name}"].copy()) {
+            if not id.starts_with("create:") { continue }
+            if count == 0 { first = n.as_i64()! }
+            if n.as_i64()! != first + count { panic("{name}: {id} doesn't come right after the one before") }
+            count += 1
+        }
+        lines.push("pub const {constant(String(name))}: (u32, u32) = ({first}, {count})")
+    }
+    return lines
+}
+
+// The constants for `SYNCED`, once the client is seen to have a value of that kind in that place.
+fn synced(root: Json) -> List<String> {
+    let types = array(root, "entity_types")
+    var lines = List<String>()
+    for (name, kind, place, serializer) in SYNCED {
+        let slots = array(types[types.position(|t| text(t, "id") == kind)!], "data")
+        // The dump has names for vanilla's alone.
+        let own_ones = slots.position(|s| text(s, "name").is_empty()) ?? panic("{kind} has nothing of the mod's")
+        let i = own_ones + usize.wrap(place)
+        if i >= slots.len() or int(slots[i], "serializer") != serializer { panic("{kind} has no value of kind {serializer} in place {place}") }
+        lines.push("pub const {name}: (u32, u32) = ({place}, {serializer})")
+    }
+    return lines
 }
 
 // What the plugin registers as it loads, in the client's order: a registry's number in the
@@ -521,6 +566,12 @@ fn definitions(root: Json, out: mut Out) ! Error {
             define(mut bytes, registry, id, Tag.Compound(m))
             count += 1
         }
+    }
+    // The server passes over the recipes of these types, and leaves them to the plugin.
+    for (id, _) in entries_of(registries["minecraft:recipe_serializer"].copy()) {
+        if not id.starts_with("create:") { continue }
+        define(mut bytes, "recipe_serializer", id, Tag.Compound(LinkedMap<String, Tag>()))
+        count += 1
     }
     for f in array(root, "fluids") {
         let id = text(f, "id")

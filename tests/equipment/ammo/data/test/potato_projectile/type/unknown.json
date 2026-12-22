@@ -1,0 +1,1 @@
+{"items":"minecraft:gunpowder","on_entity_hit":{"type":"create:chorus_teleport","teleport_diameter":1e300},"on_block_hit":{"type":"create:place_block_on_ground","block":"test:nothing"},"pre_entity_hit":{"type":"create:potion_effect","effect":"test:none","ticks":-1,"level":-2147483648},"drop_stack":{"id":"test:none"}}

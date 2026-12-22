@@ -163,6 +163,21 @@ pub fn hurt(w: World, e: u64, damage: String, amount: f32, source: u64 = 0, dire
     }
 }
 
+/// `causeFallDamage` in a block's `fall_on`. Only for players: the server hurts everything else by
+/// itself, as the block's `fall_damage` says, before it calls. False where it didn't hurt.
+pub fn fall_damage(w: World, e: u64, far: f64, factor: f32) -> bool {
+    let it = entity(w, e) else return false
+    if not is(it, IS_PLAYER) { return false }
+    var (safe, times) = (3.0, 1.0)
+    for a in read(w, e).compounds("attributes") {
+        let id = a.text("id")
+        if id == "minecraft:safe_fall_distance" { safe = a.f64("base") }
+        if id == "minecraft:fall_damage_multiplier" { times = a.f64("base") }
+    }
+    let harm = ((far + 0.000001 - safe) * f64(factor) * times).floor()
+    return harm > 0.0 and hurt(w, e, "minecraft:fall", f32.nearest(harm))
+}
+
 /// Everything it saves: `saveWithoutId`.
 pub fn read(w: World, e: u64) -> Nbt {
     return match w.ctx.live_entity_read(Entity { raw: e }) {
@@ -260,8 +275,8 @@ pub fn pop(w: mut World, l: usize, p: Pos, s: Stack) {
     _ = spawn_item(w, l, at, s, going)
 }
 
-// The game rule `block_drops`.
-fn drops_on(w: World, l: usize) -> bool {
+/// The game rule `block_drops`.
+pub fn drops_on(w: World, l: usize) -> bool {
     if l >= VIRTUAL { return true }
     return if let ok(now) = w.ctx.live_world(host(w, l)) { now.flags & 128 != 0 } else { true }
 }
@@ -318,24 +333,12 @@ pub const BOX_HEIGHT: u32 = LIVE_FIELD_BOX_HEIGHT
 /// `damageCooldownTime` of a living entity, for `set_field`.
 pub const DAMAGE_COOLDOWN: u32 = LIVE_FIELD_DAMAGE_COOLDOWN
 
-/// The network IDs of `EntityDataSerializers`: one of vanilla's, and `NBT_COMPOUND_HANDLER` after those.
-pub const SYNCED_BOOL: u32 = 8
-pub const SYNCED_CONTROLLER: u32 = 44
-pub const SYNCED_NBT: u32 = 49
-
-/// `AllSynchedDatas` of a player, by their place after vanilla's own.
-pub const PLAYER_FIRE_IMMUNE: u32 = 1
-pub const PLAYER_HEAVY_BOOTS: u32 = 2
-pub const PLAYER_TOOLBOX: u32 = 5
-
-/// Sets a synched value the mod adds to one of vanilla's entities: its place, its serializer, and the
-/// value as that writes it.
-pub fn set_extra(w: World, e: u64, place_in: u32, serializer: u32, value: List<u8>) {
-    if let err(x) = w.ctx.live_entity_extra(Entity { raw: e }, place_in, serializer, value) { w.failed("live_entity_extra", x) }
+/// Sets a synched value the mod adds to one of vanilla's entities, `AllSynchedDatas`: which of those in
+/// `gen.synced`, and the value as its serializer writes it.
+pub fn set_extra(w: World, e: u64, which: (u32, u32), value: List<u8>) {
+    let (at, serializer) = which
+    if let err(x) = w.ctx.live_entity_extra(Entity { raw: e }, at, serializer, value) { w.failed("live_entity_extra", x) }
 }
-
-/// `MINECART_CONTROLLER` of a minecart, by its place after vanilla's own.
-pub const CART_CONTROLLER: u32 = 3
 
 /// Has the server tell of a vanilla type of entity, `LIVE_WATCH_COME` as it comes and goes with
 /// `EntityClass.loaded` and `unloaded`, `LIVE_WATCH_TICK` before each of its ticks with `tick`. To

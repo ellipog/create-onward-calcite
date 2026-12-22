@@ -9,6 +9,8 @@ import std.nbt.{Tag}
 pub struct Need {
     pub items: List<u32>
     pub components: LinkedMap<String, Tag>
+    /// Which of the components, by their name there, which of the items have by themselves.
+    pub native: List<(String, u32)>
     pub count: i32 = 1
 }
 

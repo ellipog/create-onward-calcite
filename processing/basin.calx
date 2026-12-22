@@ -24,7 +24,7 @@ import gen.ids
 import gen.vanilla_items
 import gen.props
 import kinetics.network.{speed}
-import processing.common.{drop_all, holds_nothing, is_item, landed, owner, take_landed}
+import processing.common.{drop_all, holds_nothing, is_item, owner, take_landed}
 import processing.craft.{Given}
 import processing.heat.{heat_of}
 import std.nbt.{Tag}
@@ -143,7 +143,6 @@ fn soak(w: mut World, be: Be) -> bool {
 }
 
 fn land(w: mut World, l: usize, _p: Pos, _s: u32, e: u64) {
-    w.processing.hears_landing = true
     if is_item(w, e) { drop_in(mut w, l, e) }
 }
 
@@ -386,7 +385,6 @@ fn turn_spout(w: mut World, be: Be) {
 fn tick(w: mut World, be: Be) {
     let (l, p) = place_of(w, be)
     let at = w.bes[be].data
-    for e in landed(w, be) { drop_in(mut w, l, e) }
     if not ready_for_more(w, be) { spill(mut w, be) }
     if not w.processing.basins.at[at].changed { return }
     w.processing.basins.at[at].changed = false
@@ -563,8 +561,9 @@ fn read(w: mut World, be: Be, n: Nbt, _: bool) {
     var disabled = List<i32>()
     for t in n.list("DisabledSpoutput") { if let Tag.String(name) = t { if let d = direction_named(name) { disabled.push(d) } } }
     w.processing.basins.at[at].disabled = disabled
-    w.processing.basins.at[at].spill = load_all(mut w, n.get("Overflow"))
+    // What can't be read any more is gone: it would keep the basin from taking anything for good.
+    w.processing.basins.at[at].spill = load_all(mut w, n.get("Overflow")).filter(|s| not s.is_empty())
     var fluids = List<Fluid>()
     for t in n.list("FluidOverflow") { fluids.push(load_fluid(mut w, some(t.copy()))) }
-    w.processing.basins.at[at].spill_fluids = fluids
+    w.processing.basins.at[at].spill_fluids = fluids.filter(|f| not f.is_empty())
 }

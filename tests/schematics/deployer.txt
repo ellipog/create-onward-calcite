@@ -10,7 +10,7 @@ join Ann
 give Ann create:schematic_and_quill
 tick 5
 payload create:instant_schematic 07726f772e6e627400000500000000510000010000001001
-tick 10
+tick 1000
 setblock 0 80 3 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
 setblock -1 80 3 create:piston_extension_pole[facing=east]
 setblock -2 80 3 create:piston_extension_pole[facing=east]

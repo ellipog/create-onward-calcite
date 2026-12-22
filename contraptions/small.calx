@@ -1,0 +1,67 @@
+/// What basins, campfires, blaze burners and levers do on contraptions: `BasinMovementBehaviour`,
+/// `CampfireMovementBehaviour`, `BlazeBurnerMovementBehaviour` and `LeverMovingInteraction`.
+module contraptions.small
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import contraptions.actors.{data_at, set_data}
+import contraptions.breakers.{turned_with}
+import contraptions.contraption.{block_in}
+import contraptions.mover.{change_block, con_of}
+import core.effects.{sound_named}
+import core.entity.{spawn_item}
+import core.player.{feet_of, level_with}
+import core.pos.{DOWN, Pos, Vec3, nearest_direction}
+import core.stack.{load_tag}
+import core.state.{cycled, on}
+import core.types.{Stack}
+import core.world.{InteractionClass, MovementClass, World}
+import data.contraptions.{Con, Extra, Mover}
+import gen.blocks
+import gen.props
+import gen.vanilla_blocks
+
+pub fn register(w: mut World) {
+    w.movements[usize(blocks.BASIN)] = MovementClass { known: true, tick: some(tip_over) }
+    // Their smoke and the blaze's look are up to clients.
+    for b in [vanilla_blocks.CAMPFIRE, vanilla_blocks.SOUL_CAMPFIRE] { w.movements[usize(b)] = MovementClass { known: true } }
+    w.movements[usize(blocks.BLAZE_BURNER)] = MovementClass { known: true, disabled_by: some(never) }
+    w.interactions[usize(vanilla_blocks.LEVER)] = InteractionClass { known: true, used: some(pull) }
+}
+
+fn never(w: mut World, _c: Con, _i: usize) -> Stack? {
+    w.same()
+    return none
+}
+
+// A basin that's upside down loses what's in it, once.
+fn tip_over(w: mut World, c: Con, i: usize) {
+    if let Extra.Done = w.contraptions.all[c].actors[i].extra { return }
+    let up = turned_with(w, c, Vec3 { x: 0.0, y: 1.0, z: 0.0 })
+    if nearest_direction(up) != DOWN { return }
+    let p = w.contraptions.all[c].actors[i].pos
+    var n = data_at(w, c, p) else return
+    let inside = n.compound("Inventory")
+    let at = w.contraptions.all[c].actors[i].position else return
+    var all = List<Stack>()
+    for key in ["Input", "Output"] {
+        for t in inside.list(key) {
+            let s = load_tag(mut w, t)
+            if not s.is_empty() { all.push(s) }
+        }
+    }
+    if all.is_empty() { return }
+    for s in all { _ = spawn_item(w, w.contraptions.all[c].world, at, s, up * 0.05, 0) }
+    n.remove("Inventory")
+    set_data(mut w, c, p, n)
+    w.contraptions.all[c].actors[i].extra = Extra.Done
+}
+
+// The player's own client plays the sound for them.
+fn pull(w: mut World, player: u64, _hand: i32, p: Pos, m: Mover) -> bool {
+    let c = con_of(w, m) else return false
+    let s = block_in(w, c, p) else return false
+    let l = level_with(mut w, player)
+    sound_named(w, l, feet_of(w, player).block().center(), "minecraft:block.lever.click", SOUND_SOURCE_BLOCKS, 0.3, if on(s, props.POWERED) { 0.5 } else { 0.6 }, player)
+    change_block(mut w, m, p, cycled(s, props.POWERED))
+    return true
+}

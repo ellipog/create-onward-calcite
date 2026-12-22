@@ -9,7 +9,7 @@ import core.entity.{entity, pop, watchers}
 import core.level.{loaded, set_block, shaped, state, update_one}
 import core.nbt.{Nbt}
 import core.placing.{can_stay, place_sound, placed_by, unobstructed}
-import core.player.{body, cooldown, count_stat, creative, hand_slot, held, hold, is_stand_in, send_payload, set_stack_in, sneaking, stack_in, wear}
+import core.player.{body, cooldown, count_stat, creative, hand_slot, held, hold, is_stand_in, may_change, send_payload, set_stack_in, sneaking, stack_in, wear}
 import core.pos.{NORTH, Pos, SOUTH, Vec3, from_y_rot}
 import core.stack.{component_int, component_nbt, full_component, has_component, item_name, item_of_block, with_component}
 import core.state.{block_of, default_state, fluid, get, hardness, has, is_air, on, replaceable, with, with_flag}
@@ -226,7 +226,8 @@ fn apply(w: mut World, u: Use, slot: u32, s: u32) {
     var targets: List<Pos> = [u.pos]
     let free = creative(w, u.player)
     for image in process(w, m, u.pos, u.face, s) {
-        if not loaded(w, u.level, image.at) or not unobstructed(w, u.level, image.at, s) { continue }
+        // Java places images where they couldn't build by hand: in the spawn's protection and beyond the border.
+        if not loaded(w, u.level, image.at) or not may_change(w, u.player, image.at) or not unobstructed(w, u.level, image.at, s) { continue }
         var new = image.state
         // Doors, beds and tall plants come to air here, without their other half: they have no image.
         for side in 0..6 { new = shaped(mut w, u.level, image.at, new, side) }
@@ -400,7 +401,7 @@ fn remove(w: mut World, player: u64, slot: u32, l: usize, p: Pos, s: u32) {
     var targets: List<Pos> = [p]
     let free = creative(w, player)
     for image in process(w, m, p, 0, s) {
-        if not loaded(w, l, image.at) { continue }
+        if not loaded(w, l, image.at) or not may_change(w, player, image.at) { continue }
         let there = state(w, l, image.at)
         if is_air(there) or (not free and block_of(there) != block_of(s)) { continue }
         targets.push(image.at)

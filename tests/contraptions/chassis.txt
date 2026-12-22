@@ -1,0 +1,105 @@
+# Chassis and stickers: what they take along, glue on them, and who walks and falls on a sticker.
+forceload add -16 -16 48 48
+tick 20
+gamerule spawn_mobs false
+fill -3 79 -6 -3 79 -5 minecraft:stone
+setworldspawn -3 80 -6
+join Ann
+
+# A linear chassis takes what's on its sticky side as far as it's set to.
+fill -5 80 0 -1 80 0 create:piston_extension_pole[facing=east]
+setblock 0 80 0 create:mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 0 create:linear_chassis[axis=y,sticky_top=true]{ScrollValue:2}
+fill 1 81 0 1 83 0 minecraft:stone
+setblock 1 79 0 minecraft:stone
+# A radial one takes a disc: 1 along the sides and the corners, not 2.
+fill -5 80 8 -1 80 8 create:piston_extension_pole[facing=east]
+setblock 0 80 8 create:mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 8 create:radial_chassis[axis=x,sticky_north=true]{ScrollValue:1}
+fill 1 81 8 1 82 9 minecraft:stone
+# A sticker takes what's in front of it while it's out.
+fill -5 80 16 -1 80 16 create:piston_extension_pole[facing=east]
+setblock 0 80 16 create:mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 16 create:sticker[facing=up,extended=true]
+setblock 1 81 16 minecraft:stone
+fill -5 80 24 -1 80 24 create:piston_extension_pole[facing=east]
+setblock 0 80 24 create:mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 24 create:sticker[facing=up]
+setblock 1 81 24 minecraft:stone
+setblock 0 80 1 create:creative_motor[facing=north]
+setblock 0 80 9 create:creative_motor[facing=north]
+setblock 0 80 17 create:creative_motor[facing=north]
+setblock 0 80 25 create:creative_motor[facing=north]
+tick 200
+execute if block 6 80 0 create:linear_chassis[sticky_top=true]
+expect passed
+execute if block 6 82 0 minecraft:stone
+expect passed
+execute if block 1 83 0 minecraft:stone
+expect passed
+execute if block 1 79 0 minecraft:stone
+expect passed
+execute if block 6 80 8 create:radial_chassis
+expect passed
+execute if block 6 81 8 minecraft:stone
+expect passed
+execute if block 6 81 9 minecraft:stone
+expect passed
+execute if block 1 82 8 minecraft:stone
+expect passed
+execute if block 6 81 16 minecraft:stone
+expect passed
+execute if block 6 80 24 create:sticker
+expect passed
+execute if block 1 81 24 minecraft:stone
+expect passed
+
+# A slime ball on a side makes it sticky, on a sticky one all others, but not where the chassis goes on.
+setblock -3 80 -3 create:linear_chassis[axis=y]
+setblock -2 80 -3 create:linear_chassis[axis=x]
+setblock -1 80 -3 create:linear_chassis[axis=x]
+as Ann
+give Ann minecraft:slime_ball 4
+use -3 80 -3 up
+execute if block -3 80 -3 create:linear_chassis[sticky_top=true,sticky_bottom=false]
+expect passed
+use -3 80 -3 up
+execute if block -3 80 -3 create:linear_chassis[sticky_top=true,sticky_bottom=true]
+expect passed
+use -3 80 -3 north
+execute if block -3 80 -3 create:linear_chassis[sticky_top=true,sticky_bottom=true]
+expect passed
+use -2 80 -3 west
+use -2 80 -3 west
+execute if block -2 80 -3 create:linear_chassis[sticky_top=false,sticky_bottom=true]
+expect passed
+
+# A signal puts a sticker out, the next one takes it in.
+setblock 8 80 -6 create:sticker[facing=up]
+setblock 9 80 -6 minecraft:redstone_block
+execute if block 8 80 -6 create:sticker[powered=true,extended=true]
+expect passed
+setblock 9 80 -6 minecraft:air
+execute if block 8 80 -6 create:sticker[powered=false,extended=true]
+expect passed
+setblock 9 80 -6 minecraft:redstone_block
+execute if block 8 80 -6 create:sticker[powered=true,extended=false]
+expect passed
+
+# One that faces up is slow to walk on and bounces.
+fill 0 79 32 12 79 32 create:sticker[facing=up]
+fill 0 79 36 12 79 36 create:sticker[facing=down]
+summon minecraft:pig 0.5 80 32.5 {Motion:[1.0d,0.0d,0.0d]}
+summon minecraft:pig 0.5 80 36.5 {Motion:[1.0d,0.0d,0.0d]}
+tick 5
+execute if entity @e[type=pig,x=3.2,y=80,z=36,dx=2,dy=1,dz=1]
+expect passed
+execute if entity @e[type=pig,x=2.4,y=80,z=32,dx=0,dy=1,dz=1]
+expect passed
+summon minecraft:cow 8.5 84 32.5
+summon minecraft:cow 8.5 84 36.5
+tick 14
+execute if entity @e[type=cow,x=8,y=81.5,z=32,dx=1,dy=1,dz=1]
+expect passed
+execute if entity @e[type=cow,x=8,y=81.5,z=36,dx=1,dy=1,dz=1]
+expect Test failed

@@ -29,6 +29,7 @@ pub fn patch_of(w: mut World, tags: LinkedMap<String, Tag>) -> u32 {
     encode_any(Tag.Compound(sorted.copy()), mut bytes)
     if let n = w.patches.by_bytes.get(bytes) { return n }
     let n = u32.wrap(w.patches.rows.len())
+    w.patches.size += bytes.len() + 200
     w.patches.by_bytes.insert(bytes.copy(), n)
     w.patches.rows.push(Patch { tags: sorted, bytes: bytes })
     return n
@@ -246,6 +247,21 @@ pub fn stream(w: World, s: Stack) -> List<u8> {
             w.failed("live_stack_encode", e)
             [0]
         },
+    }
+}
+
+/// Whether the server takes an `item` with this as its component `id`. For what a client wrote: a
+/// stack with a component the server can't read is lost as soon as it's given to someone.
+pub fn sendable(w: World, item: u32, id: str, value: Tag) -> bool {
+    var tags = LinkedMap<String, Tag>()
+    tags.insert(String(id), value.copy())
+    var out = List<u8>()
+    put_u32_le(mut out, item)
+    put_i32_le(mut out, 1)
+    encode_any(Tag.Compound(tags), mut out)
+    return match w.ctx.live_stack_encode(out) {
+        ok(_) => true,
+        err(_) => false,
     }
 }
 

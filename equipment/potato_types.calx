@@ -8,7 +8,7 @@ import core.entity.{IS_LIVING, IS_PLAYER, add_effect, bounds, entity, entity_eve
 import core.level.{host, loaded, set_block, state}
 import core.nbt.{Nbt}
 import core.pos.{Pos, UP, Vec3}
-import core.recipes.{json_tag, read_need, read_output}
+import core.recipes.{json_tag, read_need, read_template}
 import core.stack.{block_in_tag, component, pack}
 import core.state.{block_named, block_of, default_state, fluid, is_air, replaceable, state_tag}
 import core.types.{EMPTY, Stack}
@@ -35,8 +35,8 @@ pub fn read_types(w: mut World) {
             continue
         }
         let n = Nbt.of(json_tag(w, j))
-        let items = if let list = j.get("items") { read_need(mut w, list).items } else { [] }
-        let drop = if let s = j.get("drop_stack") { read_output(mut w, s).stack } else { EMPTY }
+        let items = if let list = j.get("items") { if let ok(need) = read_need(mut w, list) { need.items } else { [] } } else { [] }
+        let drop = if let s = j.get("drop_stack") { if let ok(one) = read_template(mut w, s) { one } else { EMPTY } } else { EMPTY }
         w.equipment.potato_types.push(PotatoType {
             id: file.copy(),
             items: items,

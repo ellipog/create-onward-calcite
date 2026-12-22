@@ -1,0 +1,1 @@
+{"type":"create:milling","processing_time":10,"ingredient":{"fabric:type":"fabric:components","base":"apple","components":{"minecraft:max_stack_size":64}},"results":[{"id":"minecraft:gold_nugget"}]}

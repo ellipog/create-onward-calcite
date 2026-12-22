@@ -51,6 +51,8 @@ pub struct Printer {
     pub entity: i32 = -1
     pub stage: u8 = 0
     pub deferred: List<Pos>
+    /// Which of them is next.
+    pub next: usize = 0
 }
 
 impl Printer {

@@ -20,9 +20,14 @@ pub const UPDATE_CLIENTS: u32 = 2
 pub const UPDATE_KNOWN: u32 = 19
 /// The bit that keeps the blocks around it from fitting themselves to it.
 pub const UPDATE_KNOWN_SHAPE: u32 = 16
+/// A contraption takes it away or puts it back: `isMoving`.
+pub const UPDATE_MOVE_BY_PISTON: u32 = 64
 
 // `minecraft:dirt`.
 const DIRT: u32 = 10
+
+/// What the server puts into the data of one that came with a structure, until it's saved.
+const PLACED: str = "calcite:placed"
 
 
 /// The server's handle of a level, none of its own for one in memory.
@@ -551,6 +556,10 @@ pub fn write_safe(w: World, be: Be) -> Nbt {
 
 /// Reads it from what was saved: `loadAdditional`.
 pub fn read(w: mut World, be: Be, n: Nbt) {
+    if n.bool(PLACED) {
+        w.bes[be].changed = true
+        each(mut w, be, |c| c.put_down)
+    }
     w.bes[be].owner = n.find_uuid("Owner") ?? NIL
     var i = 0usize
     while i < w.bes[be].behaviours.len() {

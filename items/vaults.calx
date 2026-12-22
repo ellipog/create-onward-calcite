@@ -3,7 +3,7 @@ module items.vaults
 
 import core.entity.{scatter_all}
 import core.inventory.{fullness, new_inv, load_slots, save_filled}
-import core.level.{be_at, be_of, changed, refresh_signals, set_block, state}
+import core.level.{UPDATE_MOVE_BY_PISTON, be_at, be_of, changed, refresh_signals, set_block, state}
 import core.multi.{add_multi, cells, controller, form, is_controller, leave, main_axis, multi, split}
 import core.nbt.{Nbt}
 import core.placing.{place_at, place_item}
@@ -71,8 +71,9 @@ fn place(w: mut World, u: Use) -> u32 {
     return with(s, props.AXIS, axis)
 }
 
+// A contraption puts it back with its data after it.
 fn placed(w: mut World, l: usize, p: Pos, s: u32, before: u32) {
-    if block_of(before) == block_of(s) { return }
+    if block_of(before) == block_of(s) or w.flags & UPDATE_MOVE_BY_PISTON != 0 { return }
     let be = vault_at(w, l, p) else return
     if is_controller(w, be) { form(mut w, be) }
 }

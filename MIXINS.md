@@ -16,7 +16,7 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `ServerPlayerGameMode.handleBlockBreakAction` | `ServerClicks.leftClickBlock`: zappers pick a block, clipboards paste, cardboard swords make a noise | equipment | live call `attack_block`: hooks in `equipment/worldshaper`, `clipboard`, `sword`, in that order |
 | `ServerPlayerGameMode.destroyBlock` `onDestroyedByPlayer` | A factory gauge is taken from its block, which stays | packages | hook before a player's break takes the block away |
 | `ServerPlayerGameMode.destroyBlock` after | `SymmetryHandler.onBlockDestroyed`; `ExtendoGripItem.postMine` | equipment | live call `block_mined`: `w.hooks.broken` and `mined` |
-| `ServerPlayerGameMode.destroyBlock` `hasCorrectToolForDrops` | A copycat drops by what its material needs | decoration | waits for the server: what a block entity counts as (wishlist, Hooks), with `getDestroyProgress` |
+| `ServerPlayerGameMode.destroyBlock` `hasCorrectToolForDrops` | A copycat drops by what its material needs | decoration | the definition's `counts_as`, with `getDestroyProgress` |
 | `ItemStack.useOn` | A placed block: glue in the off hand (`glueListensForBlockPlacement`), the symmetry wand; `ExtendoGripItem.postPlace` | contraptions, equipment | hook after an item placed a block: where, the state |
 | `BlockItem.useOn`, `.place`, `BlockPlaceContext` | Placement in a mirrored place, and the sound of tracks and packages as they're placed | equipment, trains | the plugin places those itself, nothing needed |
 | `BlockTransformer.transformBlock` | Sandpaper's own sound as it takes wax and rust off copper; no other item has one | equipment | the plugin does it all, `equipment/sand_paper` |
@@ -25,13 +25,13 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `Player.attack` sounds, damage | The cardboard sword knocks back and hurts nobody but arthropods, with its own sounds | equipment | live call `attack_entity`: `equipment/sword` does the whole attack |
 | `Player.itemAttackInteraction` | `ExtendoGripItem.postDamageEntity` | equipment | live call `entity_hit`: `w.hooks.player_hit` |
 | `Player` save and load | `CreateToolboxData` | equipment | kept data of players |
-| `LivingEntity.swing` | Potato cannons and worldshapers don't swing | equipment | waits for the server: definition `swings: false` (wishlist, Hooks) |
+| `LivingEntity.swing` | Potato cannons and worldshapers don't swing | equipment | the definition's `swings` |
 | `LivingEntity.collectEquipmentChanges` | Cardboard armor and netherite diving gear put on or taken off | equipment | `equipment/worn` looks at the end of each tick |
 | `LivingEntity.baseTick` air | Diving helmets breathe under water and in lava; chocolate and honey take air as water does | equipment, fluids | field `air` for the helmets; honey and chocolate wait for the server: `physics` of a fluid (wishlist, Hooks) |
-| `LivingEntity.travelInLava`, `Entity.isUnderWater` | Diving boots walk in lava and sink | equipment | players move on their own client, which waits for `live_entity_extra` on players to know of the boots; `isUnderWater` waits for the field `heavy` (wishlist) |
-| `Entity.fireImmune` | A player in netherite diving gear | equipment | written, `equipment/worn`; waits for the server: field `fire_immune` on players |
-| `Entity.refreshDimensions` | A player who hides in cardboard armor is a box | equipment | written, `equipment/worn`; waits for the server: fields `box_width` and `box_height` |
-| `LivingEntity.getVisibilityPercent`, `ServerLevel.tickNonPassenger` | Mobs don't see who hides in cardboard armor | equipment | written, `equipment/worn`; waits for the server: field `unseen` |
+| `LivingEntity.travelInLava`, `Entity.isUnderWater` | Diving boots walk in lava and sink | equipment | players move on their own client, which `equipment/worn` tells of the boots; `isUnderWater` waits for the field `heavy` (wishlist) |
+| `Entity.fireImmune` | A player in netherite diving gear | equipment | `equipment/worn`, field `fire_immune` |
+| `Entity.refreshDimensions` | A player who hides in cardboard armor is a box | equipment | `equipment/worn`, fields `box_width` and `box_height` |
+| `LivingEntity.getVisibilityPercent`, `ServerLevel.tickNonPassenger` | Mobs don't see who hides in cardboard armor | equipment | `equipment/worn`, field `unseen` |
 | `ServerGamePacketListenerImpl.handleInteract` | Entities on contraptions are in reach | contraptions | live call `use_entity` before the reach check |
 | `ServerGamePacketListenerImpl.handleMoveVehicle` | A player on a contraption who sends a vehicle's move isn't told off | contraptions | field on the entity type: the client doesn't steer it |
 | `PlayerList.placeNewPlayer`, `ServerPlayer.tick` | `RAILWAYS.playerLogin`, tick of players | trains | live calls `player_join` and `tick_end`, there |
@@ -56,8 +56,8 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `Entity.move` seat, bounce | Seats and sails bounce who falls on them, not who sneaks, and packages | contraptions | callback `fall_on`, definition `bounce` |
 | `Entity.move` `onEntityMovement` | Belts, seats, saws, depots and more move or take who stands on them | many | block callback `land` |
 | `EntityType.trackDeltas` | Contraptions never send their velocity | contraptions | definition `sync_velocity` |
-| `WitherBoss`, `WitherSkull`, `EnderDragon` | They break a copycat by its material | decoration | waits for the server: what a block entity counts as |
-| `Leashable`, `ExperienceOrb`, `AbstractBoat`, `ItemEntity`, `LivingEntity` friction | A copycat is as slippery as its material | decoration | waits for the server: what a block entity counts as |
+| `WitherBoss`, `WitherSkull`, `EnderDragon` | They break a copycat by its material | decoration | the definition's `counts_as` |
+| `Leashable`, `ExperienceOrb`, `AbstractBoat`, `ItemEntity`, `LivingEntity` friction | A copycat is as slippery as its material | decoration | the definition's `counts_as` |
 
 ## Blocks and fluids
 
@@ -67,8 +67,8 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `MultiNeighborUpdate`, `DiodeBlock`, `DetectorRailBlock`, `ObserverBlock`, `ExperimentalRedstoneWireEvaluator`, `PistonHeadBlock`, `ServerLevel` | `neighborUpdate` with the place it came from | redstone, contraptions | where the change was, in `neighbor` |
 | `SignalGetter.getSignal` | `shouldCheckWeakPower` | kinetics | definition `weak_power: false` |
 | `RailState` | Controller rails make no slopes | contraptions | definition of the rail |
-| `EnchantingTableBlock` | A copycat of bookshelves counts as them | decoration | waits for the server: what a block entity counts as |
-| `ExplosionDamageCalculator` | A copycat resists as its material | decoration | waits for the server: what a block entity counts as |
+| `EnchantingTableBlock` | A copycat of bookshelves counts as them | decoration | the definition's `counts_as` |
+| `ExplosionDamageCalculator` | A copycat resists as its material | decoration | the definition's `counts_as` |
 | `BeehiveBlock` | Bees aren't angry at deployers | crafting | the plugin takes the honey itself |
 | `Lectern` and `SignBlockEntity` | Keep a display link's target data | redstone | kept data of block entities that aren't the plugin's |
 | `FlowingFluid.canMaybePassThrough` | Water on a water wheel only flows along its turning | kinetics | hook |
@@ -76,7 +76,7 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `WalkNodeEvaluator`, `LivingEntity.travelInFluid`, `ItemEntity.tick` | Things swim and mobs walk in honey and chocolate as in water (`#create:water_physics`) | fluids | waits for the server: `physics` in the fluid's definition (wishlist, Hooks) |
 | `LevelChunk` | Block entities load and go | core | live calls, there |
 | `ChunkMap.lambda$scheduleUnload` | The same as a chunk goes | core | live call `chunk_unload`, there |
-| `StructureTemplate` | Blocks from a structure start without their old network; entities on contraptions are turned | kinetics, schematics | schematics do both themselves (`schematics/placing.calx`, `schematics/template.calx`); vanilla's own structures wait for the server: a flag as NBT is put in (wishlist, Live functions) |
+| `StructureTemplate` | Blocks from a structure start without their old network; entities on contraptions are turned | kinetics, schematics | schematics do both themselves (`schematics/placing.calx`, `schematics/template.calx`); in vanilla's own structures `core/level` `read` sees `calcite:placed` |
 | `MapItemSavedData` | Stations on maps | trains | map markers |
 
 ## Data, nothing to do for an area

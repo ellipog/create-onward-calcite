@@ -23,7 +23,7 @@ import gen.props
 import gen.vanilla_blocks
 import kinetics.blocks.{axis_faced, facing_state, mirror, turn}
 import processing.breaking.{break_away, break_on, new_breaker_id, read_breaker, stop_breaking, write_breaker}
-import processing.common.{belt_input_at, cut, cut_inside}
+import processing.common.{belt_input_at, cut}
 
 pub fn register(w: mut World) {
     w.blocks[usize(blocks.MECHANICAL_DRILL)] = BlockClass {
@@ -82,7 +82,7 @@ fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _source: u32, _from: Pos) {
 }
 
 fn inside(w: mut World, l: usize, p: Pos, _s: u32, e: u64) {
-    w.processing.hears_inside = true
+    w.same()
     if let be = be_of(w, l, p, ids.BLOCK_ENTITY_DRILL) { cut(w, be, e, "create:mechanical_drill") }
 }
 
@@ -105,7 +105,6 @@ fn lazy_tick(w: mut World, be: Be) {
 
 fn tick(w: mut World, be: Be) {
     let at = w.bes[be].data
-    cut_inside(w, be, "create:mechanical_drill")
     let was = w.processing.drills.at[at].breaker
     let front = w.bes[be].pos.to(get(w.bes[be].state, props.FACING))
     let now = break_on(mut w, be, was, front, is_breakable, broken)

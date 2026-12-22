@@ -497,6 +497,8 @@ pub struct BehaviourClass {
     pub settled: fn(mut World, Be, usize, u32)? = none
     /// Someone placed its block, before the block's own `placed_by`.
     pub placed_by: fn(mut World, Be, usize, Use)? = none
+    /// A structure put it there, before it reads what that has: `StructureTemplateMixin`.
+    pub put_down: fn(mut World, Be, usize)? = none
     pub removed: fn(mut World, Be, usize)? = none
     pub destroyed: fn(mut World, Be, usize)? = none
     pub closed: fn(mut World, Be, usize)? = none
@@ -933,6 +935,18 @@ pub struct TankKind {
 pub struct Patches {
     pub rows: List<Patch>
     pub by_bytes: Map<List<u8>, u32>
+    /// The bytes of all of them, with what each takes besides.
+    pub size: usize = 0
+    /// What each player's packets added lately: `core/packets.calx`.
+    pub owed: Map<Uuid, Owed>
+}
+
+pub struct Owed {
+    pub bytes: i64
+    /// When it was that much.
+    pub tick: i64
+    /// Whether the log says their packets are ignored.
+    pub told: bool
 }
 
 pub struct Patch {
@@ -1449,7 +1463,7 @@ impl World {
             linears: Map<u32, LinearClass>(),
             mounted_items: [],
             mounted_fluids: [],
-            patches: Patches { rows: [Patch { tags: LinkedMap<String, Tag>(), bytes: [] }], by_bytes: Map<List<u8>, u32>() },
+            patches: Patches { rows: [Patch { tags: LinkedMap<String, Tag>(), bytes: [] }], by_bytes: Map<List<u8>, u32>(), owed: Map<Uuid, Owed>() },
             invs: Slab.new(),
             inv_kinds: [],
             joined: Slab.new(),

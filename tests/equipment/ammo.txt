@@ -1,0 +1,74 @@
+# Ammunition from a data pack whose values make no sense.
+forceload add -80 -80 80 80
+tick 20
+fill -4 79 -4 4 79 4 minecraft:stone
+setworldspawn 0 80 0
+join Ada
+gamemode survival Ada
+tp Ada 0 80 0
+item replace entity Ada weapon.mainhand with create:potato_cannon
+# One that's faster than an entity is as it's loaded: 12 blocks a tick.
+item replace entity Ada inventory.0 with minecraft:stick 8
+tick 2
+use-item 0 0
+data get entity @e[type=create:potato_projectile,limit=1] Motion
+expect 12.0
+tick 3
+execute positioned 2 81 48 if entity @e[type=create:potato_projectile,distance=..20]
+expect Test passed
+kill @e[type=create:potato_projectile]
+# One that crosses the loaded world in a tick, askew.
+item replace entity Ada inventory.0 with minecraft:brick 8
+tick 30
+use-item 35 -35
+tick 5
+execute if entity @e[type=create:potato_projectile]
+expect Test failed
+# And one no world is large enough for.
+item replace entity Ada inventory.0 with minecraft:bone 8
+tick 30
+use-item 35 -35
+tick 5
+execute if entity @e[type=create:potato_projectile]
+expect Test failed
+item replace entity Ada inventory.0 with minecraft:clay_ball 8
+tick 30
+use-item 35 -35
+tick 5
+execute if entity @e[type=create:potato_projectile]
+expect Test failed
+# None at all, and more than there's room for.
+item replace entity Ada inventory.0 with minecraft:flint 8
+tick 30
+use-item 0 0
+execute if entity @e[type=create:potato_projectile]
+expect Test failed
+item replace entity Ada inventory.0 with minecraft:coal 8
+tick 30
+use-item 0 0
+execute if entity @e[type=create:potato_projectile]
+expect Test passed
+tick 60
+# Effects, blocks and items there aren't.
+summon minecraft:cow -0.1 80.3 5 {Tags:["mark"],NoAI:1b}
+item replace entity Ada inventory.0 with minecraft:gunpowder 8
+tick 30
+use-item 0 0
+tick 10
+use-item 90 60
+tick 10
+data get entity Ada Inventory
+expect minecraft:gunpowder
+item replace entity Ada inventory.0 with minecraft:bone 8
+tick 60
+use-item 0 0
+tick 10
+execute if entity @e[tag=mark,nbt={DeathTime:0s}]
+expect Test failed
+kill @e[tag=mark]
+summon minecraft:cow -0.1 80.3 5 {Tags:["mark"],NoAI:1b,Invulnerable:1b}
+tick 60
+use-item 0 0
+tick 10
+data get entity @e[tag=mark,limit=1] Pos
+expect 80.3d, 5.5d

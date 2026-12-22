@@ -34,7 +34,9 @@ block pick: white_toolbox orange_toolbox magenta_toolbox light_blue_toolbox yell
     brass_encased_large_cogwheel water_wheel_structure white_nixie_tube nixie_tube magenta_nixie_tube
     light_blue_nixie_tube yellow_nixie_tube lime_nixie_tube pink_nixie_tube gray_nixie_tube light_gray_nixie_tube
     cyan_nixie_tube purple_nixie_tube blue_nixie_tube brown_nixie_tube green_nixie_tube red_nixie_tube black_nixie_tube
-    lectern_controller rope pulley_magnet elevator_contact schematicannon
+    lectern_controller rope pulley_magnet elevator_contact schematicannon mechanical_piston_head orange_sail
+    magenta_sail light_blue_sail yellow_sail lime_sail pink_sail gray_sail light_gray_sail cyan_sail purple_sail
+    blue_sail brown_sail green_sail red_sail black_sail
 
 item use_tick: sand_paper red_sand_paper
 item finish: sand_paper red_sand_paper builders_tea

@@ -1,0 +1,16 @@
+# A pump into a dense block of pipes, where 252252 ways lead to its end, shares the pressure between them,
+# and goes along each pipe only once for it.
+forceload add -16 -16 32 32
+tick 20
+fill 3 78 -3 8 82 2 create:fluid_pipe[north=true,south=true,east=true,west=true,up=true,down=true]
+setblock 9 82 2 create:fluid_tank
+setblock 0 78 -3 create:creative_fluid_tank
+setblock 1 78 -3 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 2 78 -3 create:mechanical_pump[facing=east]
+setblock 2 79 -3 create:cogwheel[axis=x]
+setblock 1 79 -3 create:creative_motor[facing=east]
+tick 20
+data get block 3 78 -3
+expect south: {Pressure: [0.0f, 5.3333335f]}
+data get block 8 82 2
+expect east: {Pressure: [0.0f, 5.3333335f]}

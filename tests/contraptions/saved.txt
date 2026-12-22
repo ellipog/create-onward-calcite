@@ -1,0 +1,36 @@
+# What a contraption was at as its chunk went is what it's at as the chunk comes back, and its bearing has it again.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+setblock 0 81 0 minecraft:slime_block
+setblock 1 81 0 minecraft:gold_block
+tick 20
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 40
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+# As it came.
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect Initialized: 0b
+expect Angle: 0.0f
+forceload remove -16 -16 16 16
+tick 200
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+forceload add -16 -16 16 16
+tick 60
+execute if entity @e[type=create:stationary_contraption]
+expect Count: 1
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect Initialized: 1b
+expect-not Angle: 0.0f
+expect minecraft:gold_block
+data get block 0 80 0
+expect Running: 1b
+# It still goes back into place.
+setblock 0 79 0 air
+tick 60
+data get block 0 80 0
+expect Running: 0b
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed

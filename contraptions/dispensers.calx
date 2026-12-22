@@ -1,0 +1,313 @@
+/// Dispensers and droppers on contraptions, which give out an item at each block they come to:
+/// `DropperMovementBehaviour`, `DispenserMovementBehaviour`, `MountedDispenseBehavior` and its kinds,
+/// `AllMountedDispenseItemBehaviors` and `DispenserBehaviorConverter`.
+module contraptions.dispensers
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import contraptions.breakers.{turned_with}
+import contraptions.storage.{all_items, found_items, store_of}
+import core.effects.{dispense, level_event, sound_named}
+import core.entity.{EVERY, entities_in, kind, set_motion, spawn, spawn_item}
+import core.inventory.{container_at, extract, insert, is_nothing, mark, set, stacks}
+import core.level.{state}
+import core.nbt.{Nbt, vec_tag}
+import core.pos.{Aabb, Pos, Vec3, Y, axis_of, nearest_direction, opposite}
+import core.stack.{full_component, in_tag, item_name, max_count, save, with_component}
+import core.state.{block_of, fluid, get, has, with}
+import core.types.{EMPTY, Stack}
+import core.world.{Inv, MovementClass, Pick, World}
+import crafting.buckets.{pick_up_fluid}
+import crafting.handler.{use_by_nobody}
+import data.contraptions.{Con}
+import data.curve.{atan2}
+import gen.entity_types
+import gen.fluids
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+import std.math.{cos, sin}
+import std.nbt.{Tag}
+
+/// The level events `SOUND_DISPENSER_DISPENSE`, `SOUND_DISPENSER_FAIL`, `SOUND_BLAZE_FIREBALL` and
+/// `PARTICLES_SHOOT_SMOKE`.
+const SOUND_OUT: i32 = 1000
+const SOUND_FAIL: i32 = 1001
+const SOUND_FIREBALL: i32 = 1018
+const SMOKE: i32 = 2000
+
+pub fn register(w: mut World) {
+    w.movements[usize(vanilla_blocks.DROPPER)] = MovementClass { known: true, visit: some(visit_dropper) }
+    w.movements[usize(vanilla_blocks.DISPENSER)] = MovementClass { known: true, visit: some(visit_dispenser) }
+}
+
+fn visit_dropper(w: mut World, c: Con, i: usize, p: Pos) { give_out(mut w, c, i, p, false) }
+
+fn visit_dispenser(w: mut World, c: Con, i: usize, p: Pos) { give_out(mut w, c, i, p, true) }
+
+// `visitNewPosition`.
+fn give_out(w: mut World, c: Con, i: usize, p: Pos, dispenses: bool) {
+    let mine = found_items(w, store_of(w, c), w.contraptions.all[c].actors[i].pos) else return
+    let inv = Inv.Own(mine.at)
+    let slot = pick_slot(mut w, c, inv) else {
+        level_event(w, w.contraptions.all[c].world, p, SOUND_FAIL)
+        return
+    }
+    let s = stacks(mut w, inv)[slot]
+    let left = if dispenses { act_on(mut w, c, i, p, s) } else { out_or_in(mut w, c, i, p, s, drop_one) }
+    set(mut w, inv, slot, left)
+    mark(mut w, inv)
+}
+
+// `getSlot`: a random one of those with something in it. The last of a stack stays where it is, unless
+// there's more of it elsewhere on the contraption.
+fn pick_slot(w: mut World, c: Con, inv: Inv) -> usize? {
+    let store = store_of(w, c)
+    var filled = List<usize>()
+    let all = stacks(mut w, inv)
+    for (slot, s) in all.enumerate() {
+        if s.is_empty() { continue }
+        let most = max_count(w, s)
+        if s.count == 1 and most != 1 {
+            set(mut w, inv, slot, EMPTY)
+            let from = all_items(mut w, store)
+            let more = extract(mut w, from, most - 1, Pick.Like(s))
+            set(mut w, inv, slot, s.more(more.count))
+            if more.is_empty() { continue }
+        }
+        filled.push(slot)
+    }
+    if filled.is_empty() { return none }
+    return some(filled[if filled.len() == 1 { 0 } else { usize.wrap(w.random(i32.wrap(filled.len()))) }])
+}
+
+/// What an item does when it's given out: the contraption, the actor, where, the way it faces, the
+/// stack. Gives what's left, and how it sounds.
+type Act = fn(mut World, Con, usize, Pos, Vec3, Stack) -> (Stack, Noise)
+
+enum Noise {
+    /// `playSound` as `DefaultMountedDispenseBehavior` has it.
+    Out
+    Fail
+    Event(i32)
+    /// A sound, its volume and pitch.
+    Named(str, f32, f32)
+}
+
+// `getDispenserNormal`.
+fn facing_of(w: World, c: Con, i: usize) -> Vec3 { return turned_with(w, c, Vec3.unit(get(w.contraptions.all[c].actors[i].state, props.FACING))).normalized() }
+
+// `DefaultMountedDispenseBehavior.dispense`: into the container ahead, or out as `how` does it.
+fn out_or_in(w: mut World, c: Con, i: usize, p: Pos, s: Stack, how: Act) -> Stack {
+    let l = w.contraptions.all[c].world
+    let ahead = facing_of(w, c, i)
+    let d = nearest_direction(ahead)
+    let into = container_ahead(mut w, l, p.to(d), opposite(d))
+    if not is_nothing(into) { return s.less(insert(mut w, into, s.of_count(1))) }
+    let (left, noise) = how(mut w, c, i, p, ahead, s)
+    match noise {
+        Noise.Out => level_event(w, l, p, SOUND_OUT),
+        Noise.Fail => level_event(w, l, p, SOUND_FAIL),
+        Noise.Event(event) => level_event(w, l, p, event),
+        Noise.Named(id, volume, pitch) => sound_named(w, l, p.center(), String(id), SOUND_SOURCE_BLOCKS, volume, pitch),
+    }
+    level_event(w, l, p, SMOKE, d)
+    return left
+}
+
+// `HopperBlockEntity.getContainerAt`: a block's, or a cart's.
+fn container_ahead(w: mut World, l: usize, p: Pos, side: i32) -> Inv {
+    let there = container_at(mut w, l, p, side)
+    if not is_nothing(there) { return there }
+    var carts = List<u64>()
+    for e in entities_in(w, l, Aabb.block(p), EVERY) { if kind(e) == entity_types.CHEST_MINECART or kind(e) == entity_types.HOPPER_MINECART { carts.push(e.entity) } }
+    return if carts.is_empty() { Inv.Nothing } else { Inv.Entity(carts[usize.wrap(w.random(i32.wrap(carts.len())))]) }
+}
+
+// `execute` of the default: it's thrown out.
+fn drop_one(w: mut World, c: Con, i: usize, p: Pos, ahead: Vec3, s: Stack) -> (Stack, Noise) {
+    let lower = if axis_of(nearest_direction(ahead)) == Y { 0.125 } else { 0.15625 }
+    let speed = w.random_f64() * 0.1 + 0.2
+    let spread = Vec3 { x: gaussian(mut w), y: gaussian(mut w), z: gaussian(mut w) } * (0.0075 * 6.0)
+    let going = spread + ahead * speed + w.contraptions.all[c].actors[i].motion
+    _ = spawn_item(w, w.contraptions.all[c].world, p.center() + ahead - Vec3 { x: 0.0, y: lower, z: 0.0 }, s.of_count(1), going, 0)
+    return (s.less(1), Noise.Out)
+}
+
+// `nextGaussian`, by the sum of twelve.
+fn gaussian(w: mut World) -> f64 {
+    var sum = -6.0
+    for _ in 0..12 { sum += w.random_f64() }
+    return sum
+}
+
+// `RandomSource.triangle`.
+fn triangle(w: mut World, spread: f64) -> f64 {
+    let first = w.random_f64()
+    return spread * (first - w.random_f64())
+}
+
+// `DispenserMovementBehaviour.getDispenseBehavior`.
+fn act_on(w: mut World, c: Con, i: usize, p: Pos, s: Stack) -> Stack {
+    let how = behavior_of(mut w, s)
+    return out_or_in(mut w, c, i, p, s, how)
+}
+
+fn behavior_of(w: mut World, s: Stack) -> Act {
+    if item_name(s.item).ends_with("_spawn_egg") { return hatch }
+    if s.item == vanilla_items.TNT { return light_tnt }
+    if s.item == vanilla_items.FIREWORK_ROCKET { return launch }
+    if s.item == vanilla_items.FIRE_CHARGE { return shoot_fire }
+    if s.item == vanilla_items.BUCKET { return fill_bucket }
+    if s.item == vanilla_items.GLASS_BOTTLE { return fill_bottle }
+    if s.item == vanilla_items.SPLASH_POTION or s.item == vanilla_items.LINGERING_POTION { return shoot }
+    let id = if let Tag.String(t) = full_component(mut w, s, "minecraft:dispense_behavior") ?? Tag.Int(0) { t.copy() } else { String() }
+    if id == "minecraft:default" or id.is_empty() or in_tag(mut w, s.item, "create:dispense_behavior_wrap_blacklist") { return drop_one }
+    if projectile_of(s.item) != none { return shoot }
+    return as_vanilla
+}
+
+// `FallbackBehavior`.
+fn as_vanilla(w: mut World, c: Con, i: usize, p: Pos, ahead: Vec3, s: Stack) -> (Stack, Noise) {
+    let l = w.contraptions.all[c].world
+    let turned = with(w.contraptions.all[c].actors[i].state, props.FACING, nearest_direction(ahead))
+    return (dispense(mut w, l, p, turned, s), Noise.Out)
+}
+
+// The entity an item is shot as: `ProjectileItem.asProjectile`.
+fn projectile_of(item: u32) -> u32? {
+    for (one, what) in [
+        (vanilla_items.ARROW, entity_types.ARROW), (vanilla_items.TIPPED_ARROW, entity_types.ARROW), (vanilla_items.SPECTRAL_ARROW, entity_types.SPECTRAL_ARROW),
+        (vanilla_items.SNOWBALL, entity_types.SNOWBALL), (vanilla_items.ICE_BALL, entity_types.ICE_BALL), (vanilla_items.EGG, entity_types.EGG),
+        (vanilla_items.BLUE_EGG, entity_types.EGG), (vanilla_items.BROWN_EGG, entity_types.EGG), (vanilla_items.EXPERIENCE_BOTTLE, entity_types.EXPERIENCE_BOTTLE),
+        (vanilla_items.SPLASH_POTION, entity_types.SPLASH_POTION), (vanilla_items.LINGERING_POTION, entity_types.LINGERING_POTION), (vanilla_items.WIND_CHARGE, entity_types.WIND_CHARGE),
+    ] { if one == item { return some(what) } }
+    return none
+}
+
+// Where it comes out.
+fn mouth(p: Pos, ahead: Vec3) -> Vec3 { return p.center() + ahead * 0.7 }
+
+// Adds an entity that flies off: `Projectile.shoot`.
+fn send_off(w: mut World, l: usize, what: u32, at: Vec3, way: Vec3, power: f64, spread: f64, given: Nbt) {
+    let aim = way.normalized() + Vec3 { x: triangle(mut w, 0.0172275 * spread), y: triangle(mut w, 0.0172275 * spread), z: triangle(mut w, 0.0172275 * spread) }
+    let going = aim * power
+    let level = Vec3 { x: going.x, y: 0.0, z: going.z }.length()
+    let half = 180.0 / 3.141592653589793
+    var n = Nbt.new()
+    n.merge(given)
+    n.put("Motion", vec_tag(going))
+    _ = spawn(w, l, what, at, f32.nearest(atan2(going.x, going.z) * half), f32.nearest(atan2(going.y, level) * half), n.bytes())
+}
+
+// `MountedProjectileDispenseBehavior`.
+fn shoot(w: mut World, c: Con, i: usize, p: Pos, ahead: Vec3, s: Stack) -> (Stack, Noise) {
+    let what = projectile_of(s.item) else return (s, Noise.Out)
+    let potion = s.item == vanilla_items.SPLASH_POTION or s.item == vanilla_items.LINGERING_POTION
+    let wind = s.item == vanilla_items.WIND_CHARGE
+    let power = if potion { f64(1.1f32 * 1.25f32) } else if wind { 1.0 } else { f64(1.1f32) }
+    let spread = if potion { 3.0 } else if wind { f64(6.6666665f32) } else { 6.0 }
+    var n = Nbt.new()
+    if what == entity_types.ARROW or what == entity_types.SPECTRAL_ARROW {
+        n.put_compound("item", save(w, s.of_count(1)))
+        n.put("pickup", Tag.Byte(1))
+    } else if not wind {
+        n.put_compound("Item", save(w, s.of_count(1)))
+    }
+    let l = w.contraptions.all[c].world
+    let way = ahead * power + w.contraptions.all[c].actors[i].motion
+    send_off(mut w, l, what, mouth(p, ahead), way, way.length(), spread, n)
+    if wind { return (s.less(1), Noise.Named("minecraft:entity.wind_charge.throw", 0.5, 0.33333334f32 + w.random_f32() * 0.16666666f32)) }
+    return (s.less(1), Noise.Named("minecraft:block.dispenser.launch", 1.0, 1.2))
+}
+
+fn light_tnt(w: mut World, c: Con, i: usize, p: Pos, ahead: Vec3, s: Stack) -> (Stack, Noise) {
+    let l = w.contraptions.all[c].world
+    let about = w.random_f64() * 6.283185307179586
+    var n = Nbt.new()
+    n.put("Motion", vec_tag(Vec3 { x: -sin(about) * 0.02, y: f64(0.2f32), z: -cos(about) * 0.02 } + w.contraptions.all[c].actors[i].motion))
+    n.put("fuse", Tag.Short(80))
+    let at = mouth(p, ahead)
+    _ = spawn(w, l, entity_types.TNT, at, 0.0, 0.0, n.bytes())
+    sound_named(w, l, at, "minecraft:entity.tnt.primed", SOUND_SOURCE_BLOCKS, 1.0, 1.0)
+    return (s.less(1), Noise.Out)
+}
+
+fn launch(w: mut World, c: Con, _i: usize, p: Pos, ahead: Vec3, s: Stack) -> (Stack, Noise) {
+    let flight = if let Tag.Compound(m) = full_component(mut w, s, "minecraft:fireworks") ?? Tag.Int(0) { 1 + Nbt.of(Tag.Compound(m.copy())).i32("flight_duration") } else { 1 }
+    let l = w.contraptions.all[c].world
+    var n = Nbt.new()
+    n.put_compound("FireworksItem", save(w, s))
+    n.put_i32("LifeTime", 10 * flight + w.random(6) + w.random(7))
+    n.put_bool("ShotAtAngle", true)
+    send_off(mut w, l, entity_types.FIREWORK_ROCKET, mouth(p, ahead), ahead, 0.5, 1.0, n)
+    return (s.less(1), Noise.Named("minecraft:entity.firework_rocket.shoot", 1.0, 1.2))
+}
+
+fn shoot_fire(w: mut World, c: Con, i: usize, p: Pos, ahead: Vec3, s: Stack) -> (Stack, Noise) {
+    let spread = Vec3 { x: gaussian(mut w), y: gaussian(mut w), z: gaussian(mut w) } * 0.05
+    let way = (spread + ahead + w.contraptions.all[c].actors[i].motion).normalized()
+    var n = Nbt.new()
+    n.put_compound("Item", save(w, s.of_count(1)))
+    n.put_f64("acceleration_power", 0.1)
+    n.put("Motion", vec_tag(way * 0.1))
+    _ = spawn(w, w.contraptions.all[c].world, entity_types.SMALL_FIREBALL, mouth(p, ahead), 0.0, 0.0, n.bytes())
+    return (s.less(1), Noise.Event(SOUND_FIREBALL))
+}
+
+fn hatch(w: mut World, c: Con, i: usize, p: Pos, ahead: Vec3, s: Stack) -> (Stack, Noise) {
+    let l = w.contraptions.all[c].world
+    let at = p.plus((ahead + Vec3 { x: 0.7, y: 0.7, z: 0.7 }).block())
+    let there = Aabb.block(at).grown(1.0)
+    var before = Set<u64>()
+    for e in entities_in(w, l, there, EVERY) { before.insert(e.entity) }
+    // An egg in a spawner would only change what that spawns.
+    if block_of(state(w, l, at)) != vanilla_blocks.SPAWNER { _ = use_by_nobody(mut w, l, at, s.of_count(1)) }
+    for e in entities_in(w, l, there, EVERY) { if not before.contains(e.entity) { set_motion(w, e.entity, w.contraptions.all[c].actors[i].motion * 2.0) } }
+    return (s.less(1), Noise.Out)
+}
+
+// Where there's nothing to take, the bucket stays: the original loses it to a block that could hold water.
+fn fill_bucket(w: mut World, c: Con, i: usize, p: Pos, ahead: Vec3, s: Stack) -> (Stack, Noise) {
+    let l = w.contraptions.all[c].world
+    let at = p.to(nearest_direction(ahead))
+    let there = state(w, l, at)
+    if let (full, _) = pick_up_fluid(mut w, l, at) {
+        if block_of(there) == vanilla_blocks.POWDER_SNOW { level_event(w, l, at, 2001, i32.wrap(there)) }
+        put_away(mut w, c, i, p, Stack.new(full))
+        return (s.less(1), Noise.Out)
+    }
+    if has(there, props.WATERLOGGED) or fluid(there) != 0 { return (s, Noise.Out) }
+    return drop_one(mut w, c, i, p, ahead, s)
+}
+
+fn fill_bottle(w: mut World, c: Con, i: usize, p: Pos, ahead: Vec3, s: Stack) -> (Stack, Noise) {
+    let l = w.contraptions.all[c].world
+    let at = p.to(nearest_direction(ahead))
+    let there = state(w, l, at)
+    if has(there, props.HONEY_LEVEL) and get(there, props.HONEY_LEVEL) >= 5 {
+        let turned = with(w.contraptions.all[c].actors[i].state, props.FACING, nearest_direction(ahead))
+        let got = dispense(mut w, l, p, turned, s.of_count(1))
+        if got.item != s.item {
+            put_away(mut w, c, i, p, got)
+            return (s.less(1), Noise.Out)
+        }
+        return (s, Noise.Fail)
+    }
+    if fluid(there) != fluids.WATER { return (s, Noise.Fail) }
+    var water = Nbt.new()
+    water.put_text("potion", String("minecraft:water"))
+    let bottle = with_component(mut w, Stack.new(vanilla_items.POTION), "minecraft:potion_contents", water.tag())
+    put_away(mut w, c, i, p, bottle)
+    return (s.less(1), Noise.Out)
+}
+
+// `placeItemInInventory`: into the dispenser, the contraption's other storage, or out.
+fn put_away(w: mut World, c: Con, i: usize, p: Pos, s: Stack) {
+    var left = s
+    let store = store_of(w, c)
+    if let mine = found_items(w, store, w.contraptions.all[c].actors[i].pos) { left = left.less(insert(mut w, Inv.Own(mine.at), left)) }
+    if left.is_empty() { return }
+    let all = all_items(mut w, store)
+    left = left.less(insert(mut w, all, left))
+    if not left.is_empty() { _ = out_or_in(mut w, c, i, p, left, drop_one) }
+}

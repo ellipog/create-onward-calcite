@@ -1,0 +1,41 @@
+# A tank three blocks high and one of two by two by two keep all of what's in them as a piston moves them.
+forceload add -16 -16 16 16
+gamerule spawn_mobs false
+tick 20
+setblock 0 80 3 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock -1 80 3 create:piston_extension_pole[facing=east]
+setblock -2 80 3 create:piston_extension_pole[facing=east]
+setblock -3 80 3 create:piston_extension_pole[facing=east]
+setblock 1 80 3 minecraft:slime_block
+fill 1 81 3 1 83 3 create:fluid_tank
+setblock 0 80 -5 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock -1 80 -5 create:piston_extension_pole[facing=east]
+setblock -2 80 -5 create:piston_extension_pole[facing=east]
+setblock -3 80 -5 create:piston_extension_pole[facing=east]
+setblock 1 80 -5 minecraft:slime_block
+fill 1 81 -5 2 82 -4 create:fluid_tank
+tick 20
+data merge block 1 81 3 {Fluid:{id:"minecraft:lava",amount:1900000}}
+data merge block 1 81 -5 {Fluid:{id:"minecraft:water",amount:5000000}}
+tick 5
+data get block 1 81 3
+expect Height: 3
+expect 1900000
+data get block 1 81 -5
+expect Size: 2
+expect 5000000
+setblock 0 80 4 create:creative_motor[facing=north]
+setblock 0 80 -4 create:creative_motor[facing=north]
+tick 20
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+tick 130
+data get block 4 81 3
+expect Height: 3
+expect amount: 1900000, id: "minecraft:lava"
+data get block 4 81 -5
+expect Size: 2
+expect Height: 2
+expect amount: 5000000, id: "minecraft:water"
+data get block 5 82 -4
+expect Controller: [I; 4, 81, -5]
