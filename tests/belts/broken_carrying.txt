@@ -1,0 +1,261 @@
+# A funnel puts an ingot on a belt and another takes it off. In each row the belt breaks a tick later than in the one before, and there's one ingot left in all of them.
+forceload add -16 -16 16 16
+tick 20
+fill -2 78 -16 4 78 31 minecraft:stone
+setblock 0 80 -15 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 -15 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 -15 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 -14 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 -16 minecraft:chest[facing=north]
+setblock 2 81 -16 minecraft:chest[facing=north]
+setblock 0 80 -12 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 -12 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 -12 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 -11 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 -13 minecraft:chest[facing=north]
+setblock 2 81 -13 minecraft:chest[facing=north]
+setblock 0 80 -9 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 -9 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 -9 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 -8 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 -10 minecraft:chest[facing=north]
+setblock 2 81 -10 minecraft:chest[facing=north]
+setblock 0 80 -6 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 -6 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 -6 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 -5 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 -7 minecraft:chest[facing=north]
+setblock 2 81 -7 minecraft:chest[facing=north]
+setblock 0 80 -3 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 -3 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 -3 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 -2 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 -4 minecraft:chest[facing=north]
+setblock 2 81 -4 minecraft:chest[facing=north]
+setblock 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 0 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 -1 minecraft:chest[facing=north]
+setblock 2 81 -1 minecraft:chest[facing=north]
+setblock 0 80 3 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 3 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 3 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 4 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 2 minecraft:chest[facing=north]
+setblock 2 81 2 minecraft:chest[facing=north]
+setblock 0 80 6 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 6 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 6 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 7 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 5 minecraft:chest[facing=north]
+setblock 2 81 5 minecraft:chest[facing=north]
+setblock 0 80 9 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 9 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 9 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 10 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 8 minecraft:chest[facing=north]
+setblock 2 81 8 minecraft:chest[facing=north]
+setblock 0 80 12 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 12 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 12 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 13 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 11 minecraft:chest[facing=north]
+setblock 2 81 11 minecraft:chest[facing=north]
+setblock 0 80 15 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 15 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 15 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 16 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 14 minecraft:chest[facing=north]
+setblock 2 81 14 minecraft:chest[facing=north]
+setblock 0 80 18 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 18 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 18 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 19 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 17 minecraft:chest[facing=north]
+setblock 2 81 17 minecraft:chest[facing=north]
+setblock 0 80 21 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 21 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 21 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 22 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 20 minecraft:chest[facing=north]
+setblock 2 81 20 minecraft:chest[facing=north]
+setblock 0 80 24 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 24 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 24 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 25 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 23 minecraft:chest[facing=north]
+setblock 2 81 23 minecraft:chest[facing=north]
+setblock 0 80 27 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 27 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 27 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 28 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 26 minecraft:chest[facing=north]
+setblock 2 81 26 minecraft:chest[facing=north]
+setblock 0 80 30 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 30 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 30 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 31 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 0 81 29 minecraft:chest[facing=north]
+setblock 2 81 29 minecraft:chest[facing=north]
+tick 5
+setblock 0 81 -15 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 -15 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 -16 container.0 with minecraft:iron_ingot
+setblock 0 81 -12 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 -12 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 -13 container.0 with minecraft:iron_ingot
+setblock 0 81 -9 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 -9 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 -10 container.0 with minecraft:iron_ingot
+setblock 0 81 -6 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 -6 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 -7 container.0 with minecraft:iron_ingot
+setblock 0 81 -3 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 -3 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 -4 container.0 with minecraft:iron_ingot
+setblock 0 81 0 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 0 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 -1 container.0 with minecraft:iron_ingot
+setblock 0 81 3 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 3 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 2 container.0 with minecraft:iron_ingot
+setblock 0 81 6 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 6 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 5 container.0 with minecraft:iron_ingot
+setblock 0 81 9 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 9 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 8 container.0 with minecraft:iron_ingot
+setblock 0 81 12 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 12 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 11 container.0 with minecraft:iron_ingot
+setblock 0 81 15 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 15 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 14 container.0 with minecraft:iron_ingot
+setblock 0 81 18 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 18 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 17 container.0 with minecraft:iron_ingot
+setblock 0 81 21 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 21 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 20 container.0 with minecraft:iron_ingot
+setblock 0 81 24 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 24 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 23 container.0 with minecraft:iron_ingot
+setblock 0 81 27 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 27 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 26 container.0 with minecraft:iron_ingot
+setblock 0 81 30 create:andesite_belt_funnel[facing=south,shape=pushing]
+setblock 2 81 30 create:andesite_belt_funnel[facing=south,shape=pulling]
+item replace block 0 81 29 container.0 with minecraft:iron_ingot
+tick 1
+setblock 1 80 -15 minecraft:air
+setblock 0 81 -16 minecraft:air destroy
+setblock 2 81 -16 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 -12 minecraft:air
+setblock 0 81 -13 minecraft:air destroy
+setblock 2 81 -13 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 -9 minecraft:air
+setblock 0 81 -10 minecraft:air destroy
+setblock 2 81 -10 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 -6 minecraft:air
+setblock 0 81 -7 minecraft:air destroy
+setblock 2 81 -7 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 -3 minecraft:air
+setblock 0 81 -4 minecraft:air destroy
+setblock 2 81 -4 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 0 minecraft:air
+setblock 0 81 -1 minecraft:air destroy
+setblock 2 81 -1 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 3 minecraft:air
+setblock 0 81 2 minecraft:air destroy
+setblock 2 81 2 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 6 minecraft:air
+setblock 0 81 5 minecraft:air destroy
+setblock 2 81 5 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 9 minecraft:air
+setblock 0 81 8 minecraft:air destroy
+setblock 2 81 8 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 12 minecraft:air
+setblock 0 81 11 minecraft:air destroy
+setblock 2 81 11 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 15 minecraft:air
+setblock 0 81 14 minecraft:air destroy
+setblock 2 81 14 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 18 minecraft:air
+setblock 0 81 17 minecraft:air destroy
+setblock 2 81 17 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 21 minecraft:air
+setblock 0 81 20 minecraft:air destroy
+setblock 2 81 20 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 24 minecraft:air
+setblock 0 81 23 minecraft:air destroy
+setblock 2 81 23 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 27 minecraft:air
+setblock 0 81 26 minecraft:air destroy
+setblock 2 81 26 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]
+tick 1
+setblock 1 80 30 minecraft:air
+setblock 0 81 29 minecraft:air destroy
+setblock 2 81 29 minecraft:air destroy
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+expect Count: 1
+kill @e[type=item]

@@ -179,6 +179,8 @@ pub fn list_layout(w: World, link: Be, columns: i32, value_first: bool, short: b
 
 /// `NumberFormat.getNumberInstance(Locale.ROOT)`: at most three decimals, thousands apart.
 pub fn decimal(v: f64) -> String {
+    if v.is_nan() { return "NaN" }
+    if v.is_infinite() { return if v < 0.0 { "-∞" } else { "∞" } }
     let scaled = v.abs() * 1000.0
     var n = i64.saturate(scaled.floor())
     let rest = scaled - scaled.floor()

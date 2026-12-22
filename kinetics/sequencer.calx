@@ -217,6 +217,7 @@ pub fn run(w: mut World, be: Be, n: i32) {
     let next = instruction(w, i, n) ?? Instruction { kind: END }
     if next.kind == END {
         if modifier(w, i) != 0 { detach(mut w, be) }
+        if not alive(w, be) { return }
         w.kinetics.sequencers.at[i].at = -1
         w.kinetics.sequencers.at[i].duration = -1
         w.kinetics.sequencers.at[i].progress = 0.0
@@ -226,6 +227,7 @@ pub fn run(w: mut World, be: Be, n: i32) {
         return
     }
     detach(mut w, be)
+    if not alive(w, be) { return }
     let turning = full_speed(w, be)
     w.kinetics.sequencers.at[i].duration = duration(next, 0.0, turning)
     w.kinetics.sequencers.at[i].at = n
