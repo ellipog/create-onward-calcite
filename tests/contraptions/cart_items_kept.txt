@@ -1,0 +1,80 @@
+# What a wrench may not take up with a cart, and that nothing's lost where it does.
+forceload add -16 -16 47 31
+tick 5
+fill -4 79 0 24 79 6 minecraft:stone
+fill -4 80 0 24 80 0 minecraft:rail[shape=east_west]
+setblock 4 80 0 create:cart_assembler[shape=east_west,rail_type=regular]
+setblock 4 79 0 minecraft:redstone_block
+setblock 4 81 0 minecraft:slime_block
+setblock 5 81 0 minecraft:spawner
+setworldspawn 6 80 2
+join Ann
+gamemode creative Ann
+give Ann create:wrench
+tick 5
+# A contraption with a spawner stays where it is.
+summon minecraft:minecart 2.5 80.0625 0.5 {Motion:[0.3d,0.0d,0.0d]}
+tick 40
+data get entity @e[type=create:contraption,limit=1]
+expect minecraft:spawner
+interact 3
+tick 2
+execute if entity @e[type=minecraft:minecart]
+expect passed
+execute if entity @e[type=create:contraption]
+expect passed
+data get entity Ann Inventory
+expect-not create:minecart_contraption
+gamerule entity_drops false
+kill @e[type=minecraft:minecart]
+kill @e[type=create:contraption]
+tick 5
+
+# A chest cart's own things fall out.
+setblock 4 81 0 minecraft:oak_planks
+summon minecraft:chest_minecart 2.5 80.0625 0.5 {Motion:[0.3d,0.0d,0.0d],Tags:["chest"],Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+tick 40
+execute as @e[tag=chest] on passengers if entity @s[type=create:contraption]
+expect passed
+data get entity @e[tag=chest,limit=1] Items
+expect minecraft:diamond
+gamerule entity_drops true
+interact 5
+tick 2
+execute if entity @e[tag=chest]
+expect Test failed
+data get entity Ann Inventory
+expect create:chest_minecart_contraption
+execute if entity @e[type=minecraft:item,nbt={Item:{id:"minecraft:diamond",count:3}}]
+expect passed
+
+# One that no client could be told of stays too: 1,200 chests, which is less than 2 MB as it's saved.
+gamerule entity_drops false
+kill @e[type=minecraft:item]
+fill 0 82 -5 9 93 4 minecraft:chest{Items:[{Slot:0b,id:"minecraft:stone",count:1},{Slot:1b,id:"minecraft:stone",count:1},{Slot:2b,id:"minecraft:stone",count:1}]}
+setblock 4 81 0 minecraft:slime_block
+summon create:super_glue 5 82 0 {Box:[-5.0d,0.0d,-5.0d,5.0d,12.0d,5.0d]}
+summon minecraft:minecart 2.5 80.0625 0.5 {Motion:[0.3d,0.0d,0.0d],Tags:["large"]}
+tick 40
+execute if block 4 90 0 minecraft:chest
+expect Test failed
+interact 6
+interact 7
+interact 8
+interact 9
+interact 10
+interact 11
+interact 12
+interact 13
+interact 14
+interact 15
+interact 16
+interact 17
+interact 18
+interact 19
+interact 20
+interact 21
+interact 22
+tick 2
+execute if entity @e[tag=large]
+expect passed
