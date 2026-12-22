@@ -79,6 +79,7 @@ pub fn register(w: mut World) {
         value_changed: some(filter_changed),
         belt_input: some(BeltInputClass { insert: some(from_belt), from: some(takes_belt) }),
     }
+    w.hooks.item_first.push(places_first)
     w.links.is_funnel = some(is_funnel)
     w.links.belt_funnel = some(export_to_belt_funnel)
     w.links.funnel = some(FunnelClass { asks: asks, flap: flap, moved: moved })
@@ -433,6 +434,12 @@ fn from_belt(w: mut World, be: Be, t: Transported, _side: i32, simulate: bool) -
     if not passes(mut w, be, t.stack) or mode(w, be) == PAUSED { return t.stack }
     if not simulate { moved(mut w, be, t.stack) }
     return target_insert(mut w, be, BEHAVIOUR_OBSERVE, t.stack, simulate)
+}
+
+// `funnelItemAlwaysPlacesWhenUsed`: on a chest too, which doesn't open.
+fn places_first(w: mut World, u: Use) -> bool {
+    w.same()
+    return u.stack.is(items.ANDESITE_FUNNEL) or u.stack.is(items.BRASS_FUNNEL)
 }
 
 /// `flap`.
