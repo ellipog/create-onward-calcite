@@ -1,0 +1,84 @@
+# A stock ticker knows what's in the chests on its network, and has it sent as packages.
+forceload add -16 -16 16 16
+join Bob
+tick 20
+payload minecraft:register 6372656174653a6c6f676973746963735f73746f636b5f726573706f6e7365006372656174653a6f70656e5f73637265656e006372656174653a72656473746f6e655f7265717565737465725f656666656374
+setblock -8 -60 0 minecraft:chest
+item replace block -8 -60 0 container.0 with minecraft:iron_ingot 40
+item replace block -8 -60 0 container.1 with minecraft:gold_ingot 9
+setblock -8 -59 0 create:packager[facing=up]
+setblock -8 -58 0 create:stock_link[face=floor,facing=south]{Freq:[I;1,2,3,4]}
+setblock 0 -60 3 create:stock_ticker[facing=north]{Freq:[I;1,2,3,4]}
+tick 25
+data get block -8 -58 0
+expect Freq: [I; 1, 2, 3, 4]
+data get block 0 -60 3
+expect Freq: [I; 1, 2, 3, 4]
+payload create:logistics_stock_request 0000000000003FC4
+tick 2
+got create:logistics_stock_response
+expect 010000000000003fc402
+expect 910800
+expect 28
+data get block 0 -60 3
+payload create:logistics_package_request 0000000000003FC401059108000005000004686f6d6500
+tick 2
+data get block -8 -59 0
+expect count: 5
+expect "create:package_address": "home"
+expect order_id
+data get block 0 -60 3
+expect PreviousAddress: "home"
+# Nobody keeps it, so its categories don't open.
+use 0 -60 3 north
+tick 2
+got create:open_screen
+expect-not 06
+setblock 1 -60 3 create:blaze_burner[blaze=kindled]
+tick 25
+use 0 -60 3 north
+tick 2
+got create:open_screen
+expect 0000000000003fc4
+click 28 0 0
+close
+# Its keeper takes orders.
+use 1 -60 3 north
+tick 2
+got create:open_screen
+expect 0000000000003fc4
+got create:logistics_stock_response
+expect 0000000000003fc4
+close
+# A redstone requester sends its order once it's powered.
+setblock 4 -60 0 create:redstone_requester[axis=x]{Freq:[I;1,2,3,4],EncodedAddress:"shed",EncodedRequest:{ordered_stacks:{entries:[{item_stack:{id:"minecraft:gold_ingot",count:1},count:4}]},ordered_crafts:[]}}
+tick 45
+data remove block -8 -59 0 HeldBox
+data get block 4 -60 0
+expect "shed"
+setblock 4 -60 1 minecraft:redstone_block
+tick 3
+data get block 4 -60 0
+expect Success: 1b
+data get block -8 -59 0
+expect minecraft:gold_ingot
+expect "create:package_address": "shed"
+got create:redstone_requester_effect
+expect 01
+# Its menu.
+use 4 -60 0 north
+tick 2
+got create:open_screen
+expect 05
+click 37 1 0
+close
+tick 2
+data get block 4 -60 0
+expect count: 4
+payload create:configure_redstone_requester 0000010000000fc403666172010100000007
+tick 2
+data get block 4 -60 0
+expect AllowPartial: 1b
+expect EncodedAddress: "far"
+expect count: 7
+stop

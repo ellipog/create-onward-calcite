@@ -18,7 +18,8 @@ import gen.items
 import packages.promises.{age_promises, load_promises, new_promises, save_promises}
 
 const NAME: str = "create_logistics"
-const BLOCK_DATA: str = "minecraft:block_entity_data"
+/// The component with what a stack's block entity gets.
+pub const BLOCK_DATA: str = "minecraft:block_entity_data"
 
 /// How long a network and a link are known after they were last heard of, `LINKS`.
 const NETWORK_TICKS: i64 = 20
@@ -331,6 +332,9 @@ pub fn tuned(w: mut World, player: u64, s: Stack, freq: Uuid) -> Stack {
     hint(w, player, lang("logistically_linked.tuned"))
     return with_component(mut w, s, BLOCK_DATA, n.tag())
 }
+
+/// Whether an item is a `LogisticallyLinkedBlockItem`.
+pub fn is_linked(item: u32) -> bool { return item == items.STOCK_LINK or item == items.STOCK_TICKER or item == items.REDSTONE_REQUESTER or item == items.FACTORY_GAUGE }
 
 /// An item that's tuned to a network, `LogisticallyLinkedBlockItem`.
 pub fn linked_item() -> ItemClass { return ItemClass { use_on: some(use_on), use: some(clear_network) } }

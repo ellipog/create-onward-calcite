@@ -1,7 +1,7 @@
 /// Placing the mod's blocks from their items: `BlockItem.place`.
 module core.placing
 
-import calcite.{SOUND_SOURCE_BLOCKS}
+import calcite.{REGISTRY_BLOCK_ENTITY_TYPE, SOUND_SOURCE_BLOCKS}
 import core.effects.{game_event, sound_named, survives}
 import core.entity.{COLLIDES, IS_LIVING, LIVING, OTHERS, PLAYERS, PUSHABLE, SPECTATOR, entities_in, is}
 import core.level.{be_at, changed, load_into, set_block, state, write}
@@ -10,7 +10,7 @@ import core.player.{count_stat, creative, hold, is_stand_in, uuid}
 import core.pos.{Aabb, Pos}
 import core.stack.{block_of_item, component, component_nbt, item_name}
 import core.state.{block_of, collision, default_state, is_air, named_values, replaceable, state_named}
-import core.types.{Stack}
+import core.types.{Be, Stack}
 import core.world.{FAIL, SUCCESS, SoundSet, Use, World}
 import gen.block_names.{SOUND_SETS}
 import gen.tables.{BLOCK_SOUND}
@@ -109,6 +109,15 @@ pub fn place_at(w: mut World, v: Use, block: u32, sound: (str, f32, f32)? = none
     return SUCCESS
 }
 
+// Whether data of a type of block entity is for this one. Data that doesn't say is.
+fn is_for(w: World, be: Be, id: String) -> bool {
+    if id.is_empty() { return true }
+    return match w.ctx.id_resolve(REGISTRY_BLOCK_ENTITY_TYPE, id) {
+        ok(e) => u32.wrap(e.raw) == w.bes[be].kind,
+        err(_) => false,
+    }
+}
+
 /// What comes after the block is there: its stack's data, `setPlacedBy`, sound and using it up.
 pub fn placed(w: mut World, v: Use, block: u32, sound: (str, f32, f32)? = none) {
     let (l, p) = (v.level, v.pos)
@@ -127,7 +136,7 @@ pub fn placed(w: mut World, v: Use, block: u32, sound: (str, f32, f32)? = none) 
         }
         var data = component_nbt(w, v.stack, "minecraft:block_entity_data")
         if let be = be_at(w, l, p) {
-            if not data.is_empty() {
+            if not data.is_empty() and is_for(w, be, data.text("id")) {
                 if let f = w.items[usize(v.stack.item)].data { data = f(mut w, v.stack, data) }
                 // `TypedEntityData.loadInto`: over what it has already.
                 var all = write(w, be, false)

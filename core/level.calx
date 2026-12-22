@@ -10,7 +10,7 @@ import calcite.{BLOCK_CALLBACK_NEIGHBOR, BLOCK_CALLBACK_PLACE, BLOCK_CALLBACK_RA
 import core.nbt.{NIL, Nbt}
 import core.pos.{Pos}
 import core.state.{AIR, block_of, is_air, kind_of}
-import core.types.{BEHAVIOUR_KINETIC, Be, Behaviour, BlockEntity, Kinetic}
+import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_KINETIC, Be, Behaviour, BlockEntity, Kinetic}
 import core.world.{BehaviourClass, KIND_COUNT, Level, VIRTUAL, World}
 import std.bytes.{u32_le}
 
@@ -477,7 +477,7 @@ pub fn write_safe(w: World, be: Be) -> Nbt {
     let e = w.bes.find(be) else return n
     for b in e.behaviours {
         let row = w.behaviours[usize(b.kind)]
-        if row.safe {
+        if row.safe and not (b.kind == BEHAVIOUR_FILTER and w.filters.at[b.at].unsafe_data) {
             if let f = row.write { f(w, be, b.at, mut n, false) }
         }
     }

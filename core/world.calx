@@ -311,6 +311,8 @@ pub struct MenuKind {
     pub closed: fn(mut World, usize)? = none
     /// `clearContents`, where a `GhostItemMenu` does more or less than empty its slots.
     pub cleared: fn(mut World, usize)? = none
+    /// The client chose an item for a slot, `onGhostItemSubmit`, where that isn't one of a `GhostItemMenu`.
+    pub submitted: fn(mut World, usize, i32, Stack)? = none
 }
 
 pub struct MenuSlot {
@@ -949,6 +951,12 @@ pub struct Filter {
     /// `ServerSidedFilteringBehaviour`: the filter of each side, by its place in `World.filters`.
     pub sided: bool = false
     pub sides: List<usize?> = []
+    /// `mayInteract`: whether a player may paste settings on it.
+    pub may: (fn(World, Be, u64) -> bool)? = none
+    /// Whether its count can be anything from 1 up and is never the least it takes, as a price is.
+    pub price: bool = false
+    /// Without `isSafeNBT`: a schematic leaves it out.
+    pub unsafe_data: bool = false
 }
 
 /// `DisplaySource`: what a display link beside a block can read from it. `redstone.lines` has what

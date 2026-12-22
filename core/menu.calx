@@ -4,12 +4,12 @@
 module core.menu
 
 import calcite.{LIVE_MENU_INPUT_CLONE, LIVE_MENU_INPUT_PICKUP, LIVE_MENU_INPUT_PICKUP_ALL, LIVE_MENU_INPUT_QUICK_CRAFT, LIVE_MENU_INPUT_QUICK_MOVE, LIVE_MENU_INPUT_SWAP, LIVE_MENU_INPUT_THROW, Player, REGISTRY_MENU, RegistryEntry}
-import core.bytes.{Writer}
+import core.bytes.{Reader, Writer}
 import core.inventory.{get, limit, may_put, new_inv, set}
 import core.level.{add_behaviour, alive, behaviour, send}
 import core.nbt.{Nbt}
 import core.player.{add, creative, give, player, send_payload, set_stack_in, spectator, stack_in, throw_out}
-import core.stack.{max_count, pack, pack_all}
+import core.stack.{max_count, pack, pack_all, unstream}
 import core.types.{BEHAVIOUR_ANIMATED_CONTAINER, Be, EMPTY, Stack}
 import core.world.{BehaviourClass, Inv, MenuCalls, MenuSlot, OpenCount, OpenMenu, World}
 
@@ -654,9 +654,25 @@ fn write_count(w: World, _be: Be, at: usize, n: mut Nbt, client: bool) {
     if client { n.put_i32("OpenCount", w.open_counts.at[at].count) }
 }
 
+// `onGhostItemSubmit`.
+fn ghost_packet(w: mut World, p: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let s = unstream(mut w, mut r)
+    let slot = r.i32()
+    let m = menu_of(w, p) else return
+    if r.short or slot < 0 { return }
+    if let f = w.menu_kinds[usize(w.menus[m].kind)].submitted {
+        f(mut w, m, slot, s)
+        return
+    }
+    let ghosts = w.menus[m].ghosts else return
+    if usize.wrap(slot) < w.invs.at[ghosts].slots.len() { set_slot(mut w, m, 36 + usize.wrap(slot), s) }
+}
+
 pub fn register(w: mut World) {
     w.menu = MenuCalls { click: some(on_click), button: some(on_button), close: some(on_close) }
     w.behaviours[usize(BEHAVIOUR_ANIMATED_CONTAINER)] = BehaviourClass { tick: some(tick_count), free: some(free_count), write: some(write_count) }
     w.hooks.server_tick.push(tick)
     w.packets.insert("create:clear_container", clear_packet)
+    w.packets.insert("create:submit_ghost_item", ghost_packet)
 }

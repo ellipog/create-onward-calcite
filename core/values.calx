@@ -302,8 +302,12 @@ pub fn read_side_filters(w: mut World, be: Be, n: Nbt) {
 fn set_filter_settings(w: mut World, be: Be, i: usize, row: i32, value: i32) {
     let now = (if w.filters.at[i].up_to { 0 } else { 1 }, if w.filters.at[i].count == 0 { most(w, w.filters.at[i].item) } else { w.filters.at[i].count })
     if now == (row, value) { return }
-    w.filters.at[i].count = value.max(1).min(most(w, w.filters.at[i].item))
-    w.filters.at[i].up_to = row == 0
+    if w.filters.at[i].price {
+        w.filters.at[i].count = value.max(1)
+    } else {
+        w.filters.at[i].count = value.max(1).min(most(w, w.filters.at[i].item))
+        w.filters.at[i].up_to = row == 0
+    }
     changed(mut w, be)
     send(mut w, be)
     click(w, be)
@@ -319,6 +323,9 @@ fn copy_filter(w: mut World, be: Be, at: usize, n: mut Nbt, side: i32) -> bool {
 }
 
 fn paste_filter(w: mut World, be: Be, at: usize, n: Nbt, player: u64, side: i32) -> bool {
+    if let f = w.filters.at[at].may {
+        if not f(w, be, player) { return false }
+    }
     var done = false
     if let (row, value) = settings_in(n, "Filtering") {
         set_filter_settings(mut w, be, at, row, value)

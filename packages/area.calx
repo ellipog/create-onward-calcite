@@ -5,11 +5,19 @@ import core.world.{World}
 import packages.links
 import packages.network
 import packages.packager
+import packages.cloths
 import packages.parcels
+import packages.requester
+import packages.shopping
+import packages.ticker
 
 pub fn register(w: mut World) {
     parcels.register(mut w)
     network.register(mut w)
     packager.register(mut w)
     links.register(mut w)
+    ticker.register(mut w)
+    requester.register(mut w)
+    shopping.register(mut w)
+    cloths.register(mut w)
 }

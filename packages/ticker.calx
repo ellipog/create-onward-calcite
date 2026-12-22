@@ -1,0 +1,519 @@
+/// `content/logistics/stockTicker`: stock tickers, what a player asks of the keeper beside one, and paying for a shopping list.
+module packages.ticker
+
+import core.awards.{award_player}
+import core.bytes.{Reader, Writer}
+import core.effects.{sound_at, sound_named}
+import core.entity.{IS_LIVING, OWN, block_pos, entities_in, entity, is, kind, riders, scatter, scatter_all}
+import core.inventory.{get, insert_all, load_slots, new_inv, save_filled, stacks}
+import core.level.{be_of, notify, send, state}
+import core.menu.{MENU_STOCK_KEEPER_CATEGORY, MENU_STOCK_KEEPER_REQUEST, add_player_slots, add_slots, close_menu, new_menu, open_menu, quick_between}
+import core.nbt.{Nbt, Uuid}
+import core.player.{feet_of, give, held, hint, hold, is_stand_in, level_with, reaches, send_near, send_payload, set_stack_in, stack_in, uuid}
+import core.pos.{Aabb, HORIZONTALS, Pos, opposite}
+import core.sounds.{CONFIRM, DENY, STOCK_TICKER_REQUEST, STOCK_TICKER_TRADE}
+import core.stack.{load_all, max_count, save_all, unstream}
+import core.state.{block_of, default_state, with}
+import core.text.{colored, lang, literal}
+import core.types.{Be, EMPTY, Stack}
+import core.values.{configured, is_filter_item}
+import core.world.{BlockClass, Inv, InvKind, KindClass, MenuKind, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import calcite.{SOUND_SOURCE_PLAYERS}
+import data.packages.{Big, Summary, Ticker, Wanted}
+import gen.blocks
+import gen.entity_types
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{heading, mirror, turn}
+import packages.manager.{network_summary, request}
+import packages.network.{add_link, is_linked, is_lockable, is_locked, linked_item, may_administrate, may_interact, may_interact_told, network_of, set_locked, write_network}
+import packages.orders.{add, by_count, count_of, read_order, write_bigs}
+import packages.packager.{FOR_PLAYER}
+import packages.requester.{program}
+import packages.shopping.{list_address, list_of, totals}
+import std.nbt.{Tag}
+
+/// The row of `w.inv_kinds` for `StockTickerInventory`.
+const KIND_PAYMENTS: u32 = 151
+const PAYMENT_SLOTS: usize = 27
+
+/// How many kinds of items one packet tells of.
+const PER_PACKET: usize = 100
+
+pub fn register(w: mut World) {
+    w.inv_kinds[usize(KIND_PAYMENTS)] = InvKind { changed: some(payments_changed) }
+    w.blocks[usize(blocks.STOCK_TICKER)] = BlockClass {
+        placement: some(place),
+        use_item: some(use_item),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+    }
+    w.items[usize(items.STOCK_TICKER)] = linked_item()
+    w.kinds[usize(ids.BLOCK_ENTITY_STOCK_TICKER)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        destroyed: some(destroyed),
+        write: some(write),
+        read: some(read),
+        safe: some(write_network),
+        items: some(items_at),
+    }
+    w.menu_kinds[usize(MENU_STOCK_KEEPER_CATEGORY)] = MenuKind {
+        may_put: some(may_put),
+        quick: some(category_quick),
+        valid: some(category_valid),
+        closed: some(category_closed),
+        submitted: some(category_submitted),
+    }
+    w.menu_kinds[usize(MENU_STOCK_KEEPER_REQUEST)] = MenuKind { quick: some(no_quick) }
+    w.hooks.use_entity.push(use_keeper)
+    w.links.open_stock_ticker = some(open_at)
+    w.packets.insert("create:logistics_stock_request", stock_packet)
+    w.packets.insert("create:logistics_package_request", order_packet)
+    w.packets.insert("create:configure_stock_keeper_categories", categories_packet)
+    w.packets.insert("create:refund_stock_keeper_category", refund_packet)
+    w.packets.insert("create:lock_stock_keeper", lock_packet)
+    w.packets.insert("create:stock_keeper_hide_category", hide_packet)
+}
+
+/// The stock ticker at a position.
+pub fn ticker_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_STOCK_TICKER) }
+
+fn payments(w: World, be: Be) -> Inv { return Inv.Own(w.packages.tickers.at[w.bes[be].data].payments) }
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with(default_state(blocks.STOCK_TICKER), props.FACING, if u.sneaking { heading(u) } else { opposite(heading(u)) })
+}
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    if is_linked(u.stack.item) and not u.stack.is_empty() { return TRY_EMPTY }
+    let be = ticker_at(w, u.level, u.pos) else return TRY_EMPTY
+    if not may_interact_told(w, network_of(w, be), u.player) { return SUCCESS }
+    let i = w.packages.tickers.at[w.bes[be].data].payments
+    var any = false
+    for slot in 0..PAYMENT_SLOTS {
+        let s = w.invs.at[i].slots[slot]
+        if s.is_empty() { continue }
+        w.invs.at[i].slots[slot] = EMPTY
+        give(mut w, u.player, s)
+        any = true
+    }
+    if any {
+        notify(mut w, be)
+        let pitch = 1.0 + w.random_f32()
+        sound_named(w, u.level, feet_of(w, u.player).block().center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
+        return SUCCESS
+    }
+    if is_stand_in(u.player) { return SUCCESS }
+    if has_keeper(w, be) { open_categories(mut w, u.player, be) } else { hint(w, u.player, lang("stock_ticker.keeper_missing")) }
+    return SUCCESS
+}
+
+/// `isKeeperPresent`: somebody on a seat beside it or below that, or a blaze burner beside it.
+pub fn has_keeper(w: World, be: Be) -> bool {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    for down in 0i32..2 {
+        for d in HORIZONTALS {
+            let at = p.offset(0, -down, 0).to(d)
+            for e in entities_in(w, l, Aabb.block(at), OWN) {
+                if kind(e) == entity_types.SEAT and not riders(w, e.entity).is_empty() { return true }
+            }
+            if down == 0 and be_of(w, l, at, ids.BLOCK_ENTITY_BLAZE_HEATER) != none { return true }
+        }
+    }
+    return false
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let paid = new_inv(mut w, PAYMENT_SLOTS, KIND_PAYMENTS, some(be))
+    w.bes[be].data = w.packages.tickers.add(Ticker { address: String(), payments: paid, categories: [], hidden: LinkedMap<Uuid, List<i32>>() })
+    w.bes[be].lazy_rate = 10
+    add_link(mut w, be, false)
+}
+
+fn free(w: mut World, at: usize) {
+    w.invs.give_back(w.packages.tickers.at[at].payments)
+    w.packages.tickers.give_back(at)
+}
+
+fn payments_changed(w: mut World, inv: Inv) {
+    let Inv.Own(i) = inv else return
+    let be = w.invs.at[i].owner else return
+    if w.bes.contains(be) { notify(mut w, be) }
+}
+
+fn items_at(w: mut World, be: Be, _side: i32) -> Inv {
+    w.same()
+    return payments(w, be)
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    let at = w.bes[be].data
+    let inv = payments(w, be)
+    let paid = stacks(mut w, inv)
+    w.invs.at[w.packages.tickers.at[at].payments].slots = [EMPTY; PAYMENT_SLOTS]
+    scatter_all(mut w, l, p, paid)
+    for s in w.packages.tickers.at[at].categories.copy() {
+        if not s.is_empty() and is_filter_item(s.item) { scatter(mut w, l, p, s) }
+    }
+}
+
+/// `getRecentSummary`: clients learn how many links it's from.
+pub fn recent(w: mut World, be: Be) -> Summary {
+    let network = network_of(w, be)
+    let all = network_summary(mut w, network, false)
+    let at = w.bes[be].data
+    if w.packages.tickers.at[at].links != all.links {
+        w.packages.tickers.at[at].links = all.links
+        send(mut w, be)
+    }
+    return all
+}
+
+/// `broadcastPackageRequest`.
+pub fn order_from(w: mut World, be: Be, most: usize, order: Wanted, address: String) -> bool {
+    let network = network_of(w, be)
+    let done = request(mut w, network, most, order, none, address)
+    if not w.bes.contains(be) { return done }
+    w.packages.tickers.at[w.bes[be].data].address = address.copy()
+    notify(mut w, be)
+    return done
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let e = w.packages.tickers.at[w.bes[be].data].copy()
+    n.put_text("PreviousAddress", e.address.copy())
+    n.put("Inventory", save_filled(w, e.payments))
+    n.put("Categories", save_all(w, e.categories))
+    var hidden = Nbt.new()
+    for (who, all) in e.hidden { hidden.tags.insert(who.text(), Tag.List(all.map(|i| Tag.Int(i)))) }
+    n.put_compound("HiddenCategories", hidden)
+    if client { n.put_i32("ActiveLinks", e.links) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, client: bool) {
+    let at = w.bes[be].data
+    let paid = w.packages.tickers.at[at].payments
+    load_slots(mut w, paid, n.get("Inventory"))
+    let categories = load_all(mut w, n.get("Categories")).filter(|s| s.is_empty() or is_filter_item(s.item))
+    w.packages.tickers.at[at].address = n.text("PreviousAddress")
+    w.packages.tickers.at[at].categories = categories
+    w.packages.tickers.at[at].hidden.clear()
+    for (key, value) in n.compound("HiddenCategories").tags {
+        let who = Uuid.parse(key.copy()) else continue
+        w.packages.tickers.at[at].hidden.insert(who, numbers(value))
+    }
+    if client { w.packages.tickers.at[at].links = n.i32("ActiveLinks") }
+}
+
+fn numbers(t: Tag) -> List<i32> {
+    var out = List<i32>()
+    if let Tag.List(all) = t {
+        for one in all { if let Tag.Int(v) = one { out.push(v) } }
+    } else if let Tag.IntArray(all) = t {
+        for v in all { out.push(v) }
+    }
+    return out
+}
+
+// The keeper
+
+// `interactWithLogisticsManager`: who sits by one stock ticker keeps it.
+fn use_keeper(w: mut World, player: u64, _hand: i32, e: u64) -> i32 {
+    let p = kept_by(w, e) else return PASS
+    let l = level_with(mut w, player)
+    return if ask(mut w, player, l, p) { SUCCESS } else { PASS }
+}
+
+/// `getStockTickerPosition`: the stock ticker somebody on a seat keeps, none where they're by none or by several.
+pub fn kept_by(w: World, e: u64) -> Pos? {
+    let now = entity(w, e) else return none
+    if now.vehicle == 0 or not is(now, IS_LIVING) or kind(now) == entity_types.PACKAGE { return none }
+    var root = now
+    while root.vehicle != 0 {
+        let next = entity(w, root.vehicle) else break
+        root = next
+    }
+    if kind(root) != entity_types.SEAT { return none }
+    let l = w.levels.position(|v| v.handle == now.world) else return none
+    let p = block_pos(now)
+    var found: Pos? = none
+    for d in HORIZONTALS {
+        for up in 0i32..2 {
+            let at = p.to(d).offset(0, up, 0)
+            if block_of(state(w, l, at)) != blocks.STOCK_TICKER { continue }
+            if found != none { return none }
+            found = some(at)
+        }
+    }
+    return found
+}
+
+fn open_at(w: mut World, player: u64, l: usize, p: Pos) { _ = ask(mut w, player, l, p) }
+
+// `interactWithLogisticsManagerAt`.
+fn ask(w: mut World, player: u64, l: usize, p: Pos) -> bool {
+    let s = held(mut w, player)
+    if not s.is_empty() and s.item == items.SHOPPING_LIST {
+        pay(mut w, player, l, p, s)
+        return true
+    }
+    let be = ticker_at(w, l, p) else return false
+    if not may_interact(w, network_of(w, be), player) {
+        hint(w, player, colored(lang("stock_keeper.locked"), "red"))
+        return true
+    }
+    if is_stand_in(player) { return true }
+    open_requests(mut w, player, be)
+    if not w.bes.contains(be) { return true }
+    var all = recent(mut w, be)
+    send_stock(w, player, p, by_count(mut all))
+    return true
+}
+
+// `divideAndSendTo`.
+fn send_stock(w: World, player: u64, p: Pos, all: List<Big>) {
+    var from = 0usize
+    loop {
+        let to = all.len().min(from + PER_PACKET)
+        var out = Writer.new()
+        out.bool(to == all.len())
+        out.pos(p)
+        write_bigs(w, mut out, all[from..to].copy())
+        send_payload(w, player, "create:logistics_stock_response", out.bytes)
+        if to == all.len() { return }
+        from = to
+    }
+}
+
+// `interactWithShop`: takes what's on a shopping list out of what the player has, and orders it.
+fn pay(w: mut World, player: u64, l: usize, p: Pos, s: Stack) {
+    let be = ticker_at(w, l, p) else return
+    let list = list_of(w, s) else return
+    let here = feet_of(w, player).block()
+    let network = network_of(w, be)
+    if network != list.network {
+        refuse(w, player, l, here, "wrong_network")
+        return
+    }
+    let (goods, price) = totals(w, l, list, none)
+    var (counted, cost) = (goods.copy(), price.copy())
+    let order = Wanted.of(by_count(mut counted))
+    // Counts it again.
+    _ = network_summary(mut w, network, true)
+    let there = recent(mut w, be)
+    if order.stacks.any(|b| count_of(there, b.stack) < b.count) {
+        refuse(w, player, l, here, "stock_level_too_low")
+        return
+    }
+    let register_inv = payments(w, be)
+    var taken = 0
+    for b in by_count(mut cost) { taken += i32.saturate((f64(b.count) / f64(max_count(w, b.stack))).ceil()) }
+    for slot in 0..PAYMENT_SLOTS { if get(mut w, register_inv, slot).is_empty() { taken -= 1 } }
+    if taken > 0 {
+        refuse(w, player, l, here, "cash_register_full")
+        return
+    }
+    var moved = List<Stack>()
+    for simulate in [true, false] {
+        var left = price.copy()
+        for slot in 0u32..36 {
+            let one = stack_in(mut w, player, slot)
+            if one.is_empty() { continue }
+            let wanted = count_of(left, one)
+            if wanted == 0 { continue }
+            let n = one.count.min(wanted)
+            add(w, mut left, one, -n)
+            if simulate { continue }
+            set_stack_in(mut w, player, slot, one.less(n))
+            moved.push(one.of_count(n))
+        }
+        if simulate and left.total != 0 {
+            refuse(w, player, l, here, "too_broke")
+            return
+        }
+    }
+    _ = insert_all(mut w, register_inv, moved)
+    let address = list_address(w, s)
+    _ = order_from(mut w, be, FOR_PLAYER, order, address)
+    hold(mut w, player, 0, EMPTY)
+    if not order.is_empty() { sound_at(w, l, p, STOCK_TICKER_TRADE) }
+}
+
+fn refuse(w: World, player: u64, l: usize, here: Pos, why: str) {
+    sound_at(w, l, here, DENY)
+    hint(w, player, colored(lang("stock_keeper.{why}"), "red"))
+}
+
+// The menus
+
+// `createCategoryMenu`, with the slot a filter goes through on its way.
+fn open_categories(w: mut World, player: u64, be: Be) {
+    var m = new_menu(player, MENU_STOCK_KEEPER_CATEGORY, some(be))
+    let slot = new_inv(mut w, 1)
+    m.number = slot
+    add_slots(mut m, Inv.Own(slot), 0, 1)
+    add_player_slots(mut m)
+    var out = Writer.new()
+    out.pos(w.bes[be].pos)
+    if not open_menu(mut w, m, literal(""), out.bytes) { w.invs.give_back(slot) }
+}
+
+fn may_put(w: mut World, m: usize, slot: usize, s: Stack) -> bool {
+    w.same()
+    return w.menus[m].slots[slot].mine or s.is_empty() or is_filter_item(s.item)
+}
+
+fn category_quick(w: mut World, m: usize, slot: usize) -> Stack { return quick_between(mut w, m, slot, 1) }
+
+fn category_valid(w: mut World, m: usize) -> bool {
+    w.same()
+    let be = w.menus[m].be else return false
+    return w.bes.contains(be) and reaches(w, w.menus[m].player, w.bes[be].pos, 4.0)
+}
+
+fn category_closed(w: mut World, m: usize) { w.invs.give_back(w.menus[m].number) }
+
+fn category_submitted(w: mut World, m: usize, slot: i32, s: Stack) {
+    if slot == 0 and (s.is_empty() or is_filter_item(s.item)) { w.invs.at[w.menus[m].number].slots[0] = s }
+}
+
+// `createRequestMenu`.
+fn open_requests(w: mut World, player: u64, be: Be) {
+    let network = network_of(w, be)
+    var m = new_menu(player, MENU_STOCK_KEEPER_REQUEST, some(be))
+    add_player_slots(mut m)
+    var out = Writer.new()
+    out.pos(w.bes[be].pos)
+    out.bool(may_administrate(w, network, player) and is_lockable(w, network))
+    out.bool(is_locked(w, network))
+    _ = open_menu(mut w, m, literal(""), out.bytes)
+}
+
+fn no_quick(w: mut World, _m: usize, _slot: usize) -> Stack {
+    w.same()
+    return EMPTY
+}
+
+// Packets
+
+fn ticker_for(w: mut World, player: u64, p: Pos) -> Be? {
+    let be = configured(mut w, player, p) else return none
+    return if w.bes[be].kind == ids.BLOCK_ENTITY_STOCK_TICKER { some(be) } else { none }
+}
+
+// `onLogisticalStockRequest`, of a stock ticker or a redstone requester.
+fn stock_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    if r.short { return }
+    let be = configured(mut w, player, p, 4096.0) else return
+    let found = w.bes[be].kind
+    if found == ids.BLOCK_ENTITY_STOCK_TICKER {
+        var all = recent(mut w, be)
+        send_stock(w, player, p, by_count(mut all))
+    } else if found == ids.BLOCK_ENTITY_REDSTONE_REQUESTER {
+        let network = network_of(w, be)
+        var all = network_summary(mut w, network, false)
+        send_stock(w, player, p, by_count(mut all))
+    } else {
+        return
+    }
+    notify(mut w, be)
+}
+
+// `onPackageOrderRequest`.
+fn order_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let order = read_order(mut w, mut r)
+    let address = r.text()
+    let encode = r.bool()
+    if r.short { return }
+    let be = ticker_for(mut w, player, p) else return
+    let l = w.bes[be].level
+    if encode {
+        if not order.is_empty() { sound_at(w, l, p, CONFIRM) }
+        close_menu(mut w, player)
+        if w.bes.contains(be) {
+            program(mut w, player, be, order, address)
+            notify(mut w, be)
+        }
+        return
+    }
+    if not order.is_empty() {
+        sound_at(w, l, p, STOCK_TICKER_REQUEST)
+        award_player(w, player, "stock_ticker")
+        var out = Writer.new()
+        out.pos(p)
+        send_near(w, l, p, 32.0, "create:packager_link_effect", out.bytes)
+    }
+    _ = order_from(mut w, be, FOR_PLAYER, order, address)
+}
+
+// `onStockKeeperCategoryEdit`.
+fn categories_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    var all = List<Stack>()
+    for _ in 0..r.varint() {
+        if r.short { break }
+        all.push(unstream(mut w, mut r))
+    }
+    if r.short { return }
+    let be = ticker_for(mut w, player, p) else return
+    w.packages.tickers.at[w.bes[be].data].categories = all
+    notify(mut w, be)
+}
+
+// `onStockKeeperCategoryRefund`.
+fn refund_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let s = unstream(mut w, mut r)
+    if r.short { return }
+    let be = ticker_for(mut w, player, p) else return
+    if not s.is_empty() and is_filter_item(s.item) { give(mut w, player, s) }
+    notify(mut w, be)
+}
+
+// `onStockKeeperLock`.
+fn lock_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let lock = r.bool()
+    if r.short { return }
+    let be = ticker_for(mut w, player, p) else return
+    let network = network_of(w, be)
+    if may_administrate(w, network, player) { set_locked(mut w, network, lock) }
+    notify(mut w, be)
+}
+
+// `onStockKeeperCategoryHiding`.
+fn hide_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    var all = List<i32>()
+    for _ in 0..r.varint() {
+        if r.short { break }
+        all.push(r.i32())
+    }
+    if r.short { return }
+    let be = ticker_for(mut w, player, p) else return
+    let who = uuid(w, player)
+    if all.is_empty() {
+        _ = w.packages.tickers.at[w.bes[be].data].hidden.remove(who)
+        return
+    }
+    w.packages.tickers.at[w.bes[be].data].hidden.insert(who, all)
+    notify(mut w, be)
+}

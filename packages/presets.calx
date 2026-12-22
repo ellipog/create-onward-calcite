@@ -1,0 +1,64 @@
+/// `AutoRequestData`: an order that's set on a redstone requester or a table cloth, as an item has it and as it's saved.
+module packages.presets
+
+import core.nbt.{Nbt}
+import core.player.{hint}
+import core.pos.{Pos}
+import core.stack.{component, with_component}
+import core.text.{colored, lang}
+import core.types.{Stack}
+import core.world.{World}
+import data.packages.{Preset, Wanted}
+import packages.orders.{load_order, save_order}
+
+/// The component items have it in.
+pub const PRESET: str = "create:auto_request_data"
+
+/// How far a stock ticker may be from what orders by it.
+const REACH: f64 = 128.0
+
+/// The one with nothing set.
+pub fn new_preset() -> Preset { return Preset { order: Wanted.new(), address: String(), target: Pos.zero(), level: "null" } }
+
+/// `CODEC`.
+pub fn save_preset(w: World, a: Preset) -> Nbt {
+    var n = Nbt.new()
+    n.put_compound("encoded_request", save_order(w, a.order))
+    n.put_text("encoded_target_address", a.address.copy())
+    n.put_pos("target_offset", a.target)
+    n.put_text("target_dim", a.level.copy())
+    n.put_bool("is_valid", a.valid)
+    return n
+}
+
+/// And from what was saved, `new_preset` where that's nothing.
+pub fn load_preset(w: mut World, n: Nbt) -> Preset {
+    if not n.has("encoded_request") { return new_preset() }
+    return Preset {
+        order: load_order(mut w, n.compound("encoded_request")),
+        address: n.text("encoded_target_address"),
+        target: n.pos("target_offset"),
+        level: n.text("target_dim"),
+        valid: n.bool("is_valid"),
+    }
+}
+
+/// `writeToItem`: where it's ordered from counts from a position.
+pub fn with_preset(w: mut World, s: Stack, a: Preset, from: Pos) -> Stack {
+    var kept = a.copy()
+    kept.target = from.plus(a.target)
+    let n = save_preset(w, kept)
+    return with_component(mut w, s, PRESET, n.tag())
+}
+
+/// `readFromItem`: what a stack has set, for a block at a position, and tells a player whether that's near enough.
+pub fn preset_at(w: mut World, l: usize, player: u64, p: Pos, s: Stack) -> Preset? {
+    let tag = component(w, s, PRESET) else return none
+    var a = load_preset(mut w, Nbt.of(tag.copy()))
+    a.target = a.target.minus(p)
+    a.valid = a.target.closer_than(Pos.zero(), REACH) and a.level == w.levels[l].name
+    if player != 0 {
+        hint(w, player, if a.valid { colored(lang("redstone_requester.keeper_connected"), "white") } else { colored(lang("redstone_requester.keeper_too_far_away"), "red") })
+    }
+    return some(a)
+}
