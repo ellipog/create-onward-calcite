@@ -13,6 +13,7 @@ import contraptions.entity
 import contraptions.gantry
 import contraptions.glue
 import contraptions.harvester
+import contraptions.interfaces
 import contraptions.mover
 import contraptions.oriented
 import contraptions.passengers
@@ -48,4 +49,5 @@ pub fn register(w: mut World) {
     breakers.register(mut w)
     harvester.register(mut w)
     roller.register(mut w)
+    interfaces.register(mut w)
 }
