@@ -801,6 +801,11 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
         m.insert("burn", Tag.Int(20))
     }
     if not callbacks.is_empty() { m.insert("callbacks", Tag.List(callbacks)) }
+    // Their `BlockSetType`s open by hand and by a wind charge.
+    if class.ends_with(".SlidingDoorBlock") { m.insert("door", Tag.String("wooden")) }
+    if class.ends_with(".TrainTrapdoorBlock") { m.insert("door", Tag.String("trapdoor")) }
+    // `CopycatBlockEntity.write`.
+    if class.ends_with(".CopycatStepBlock") or class.ends_with(".CopycatPanelBlock") { m.insert("counts_as", Tag.String("Material")) }
     // The states' own settings, each with the fewest properties that tell it apart.
     var given = List<(String, List<String>)>()
     for p in array(b, "properties") {
@@ -810,10 +815,20 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
         given.push((p.at(0)!.as_str()!, values))
     }
     var settings = List<LinkedMap<String, Tag>>()
+    // Who meets another shape than a mob does in some state.
+    var apart = List<(str, str)>()
+    for (who, key) in [("player", "collision_player"), ("item", "collision_item"), ("minecart", "collision_minecart")] {
+        if states.position(|s| int(s, key) != int(s, "collision_mob")) != none { apart.push((who, key)) }
+    }
     for i in 0..states.len() {
         var s = state_settings(states[i], shapes)
-        // `CartAssemblerBlock.getCollisionShape` has none for minecarts. Players have one, which their client goes by.
-        if class.ends_with(".CartAssemblerBlock") { s.insert("collision", Tag.List([])) }
+        if not apart.is_empty() {
+            var kinds = LinkedMap<String, Tag>()
+            for (who, key) in apart { kinds.insert(String(who), boxes(shapes, int(states[i], key))) }
+            s.insert("collision_for", Tag.Compound(kinds))
+        }
+        // `ScaffoldingBlock.getCollisionShape`: the lower half is there for everyone.
+        if class.ends_with(".MetalScaffoldingBlock") { s.insert("scaffold", Tag.Byte(if value_of(given, values_at(given, i), "bottom") == "true" { 0 } else { 1 })) }
         // `getBlockSupportShape`: a girder's pole holds what's above and below it.
         if class.ends_with(".GirderBlock") or class.ends_with(".GirderEncasedShaftBlock") {
             let Tag.List(own_boxes) = boxes(shapes, int(states[i], "collision")) else panic("a shape isn't a list")
@@ -998,7 +1013,7 @@ fn state_settings(s: Json, shapes: List<Json>) -> LinkedMap<String, Tag> {
     let flags = text(s, "flags").split(" ")
     m.insert("light", Tag.Int(i32.wrap(int(s, "light"))))
     m.insert("opacity", Tag.Int(i32.wrap(int(s, "dampening"))))
-    m.insert("collision", boxes(shapes, int(s, "collision")))
+    m.insert("collision", boxes(shapes, int(s, "collision_mob")))
     m.insert("outline", boxes(shapes, int(s, "outline")))
     m.insert("occlusion", Tag.Int(covered(shapes, int(s, "occlusion"))))
     m.insert("map_color", Tag.Int(i32.wrap(int(s, "map_color"))))

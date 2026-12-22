@@ -36,6 +36,7 @@ pub fn register(w: mut World) {
         neighbor: some(neighbor),
         use_empty: some(use_door),
         before_break: some(broken),
+        opened: some(swing),
         bare: some(is_upper),
         wrenchable: true,
         turned: some(turn),
@@ -46,6 +47,7 @@ pub fn register(w: mut World) {
         placement: some(place_trapdoor),
         neighbor: some(trapdoor_neighbor),
         use_empty: some(use_trapdoor),
+        opened: some(swing_trapdoor),
         wrenchable: true,
         turned: some(turn),
         mirrored: some(mirror),
@@ -146,6 +148,8 @@ pub fn set_open(w: mut World, l: usize, p: Pos, s: u32, open: bool, who: u64 = 0
     door_sound(mut w, l, p, open, 0)
     game_event(w, l, p.center(), opened(open), who)
 }
+
+fn swing(w: mut World, l: usize, p: Pos, s: u32, open: bool, who: u64) { set_open(mut w, l, p, s, open, who) }
 
 fn opened(open: bool) -> String { return if open { "minecraft:block_open" } else { "minecraft:block_close" } }
 
@@ -260,6 +264,13 @@ fn use_trapdoor(w: mut World, u: Use) -> i32 {
     let who = body(w, u.player)
     trapdoor_sound(mut w, u.level, u.pos, on(s, props.OPEN), u.player, who)
     return SUCCESS
+}
+
+// `TrapDoorBlock.toggle`.
+fn swing_trapdoor(w: mut World, l: usize, p: Pos, s: u32, open: bool, who: u64) {
+    if on(s, props.OPEN) == open { return }
+    _ = set_block(mut w, l, p, with_flag(s, props.OPEN, open), UPDATE_CLIENTS)
+    trapdoor_sound(mut w, l, p, open, 0, who)
 }
 
 fn trapdoor_neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, _from: Pos) {

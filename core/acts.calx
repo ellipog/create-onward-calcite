@@ -5,7 +5,7 @@ module core.acts
 
 import core.effects.{loot}
 import core.entity.{pop}
-import core.level.{be_at, level_of}
+import core.level.{be_at, level_of, state}
 import core.pos.{Pos, Vec3}
 import core.stack.{item_of_block, pack_all, unpack, unpack_all}
 import core.state.{block_name, block_of}
@@ -24,6 +24,7 @@ const NEIGHBOR_ENTITY: u32 = 16384
 const BEFORE_BREAK: u32 = 32768
 const DROPS: u32 = 65536
 const PICK: u32 = 131072
+const OPEN: u32 = 262144
 
 // `ItemCallback`.
 const USE_TICK: u32 = 1
@@ -93,6 +94,13 @@ fn block_act(w: mut World, bit: u32, e: List<u8>, asked: bool) -> bool {
     if bit == PICK {
         let s = if let f = w.blocks[row].picked { f(mut w, a.l, a.p, a.state, a.amount != 0.0) } else { Stack.new(item_of_block(block_of(a.state))) }
         if not s.is_empty() { w.answer = pack_all(w, [s]) }
+        return false
+    }
+    if bit == OPEN {
+        // A blast may have changed it since.
+        let s = state(w, a.l, a.p)
+        if usize(block_of(s)) != row { return false }
+        if let f = w.blocks[row].opened { f(mut w, a.l, a.p, s, a.amount != 0.0, a.entity) }
         return false
     }
     if bit == FALL_ON { return if let f = w.blocks[row].fall_on { f(mut w, a.l, a.p, a.state, a.entity, a.amount) } else { false } }

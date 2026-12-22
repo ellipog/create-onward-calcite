@@ -57,17 +57,17 @@
     ejector_item: {callbacks: ["tick", "physics", "hurt"], data: [
       {name: "item", codec: "item", default: {}}
     ]},
-    contraption: {no_physics: true, held: [0.0d, 0.19d, 0.0d], callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+    contraption: {no_physics: true, solo_rider: false, held: [0.0d, 0.19d, 0.0d], callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "stalled", codec: "bool", default: false},
       {name: "controlled_by", codec: "$optional_uuid", default: {}},
       {name: "coupling", codec: "$optional_uuid", default: {}},
       {name: "initial_orientation", codec: "varint", default: 1}
     ]},
-    stationary_contraption: {no_physics: true, callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+    stationary_contraption: {no_physics: true, solo_rider: false, callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "stalled", codec: "bool", default: false},
       {name: "controlled_by", codec: "$optional_uuid", default: {}}
     ]},
-    carriage_contraption: {no_physics: true, held: [0.0d, 0.19d, 0.0d], callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+    carriage_contraption: {no_physics: true, saved: false, solo_rider: false, held: [0.0d, 0.19d, 0.0d], callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "stalled", codec: "bool", default: false},
       {name: "controlled_by", codec: "$optional_uuid", default: {}},
       {name: "coupling", codec: "$optional_uuid", default: {}},
@@ -77,7 +77,7 @@
       {name: "scheduled", codec: "bool", default: false}
     ]},
     super_glue: {callbacks: ["tick", "physics", "interact", "hurt"]},
-    gantry_contraption: {no_physics: true, callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+    gantry_contraption: {no_physics: true, solo_rider: false, callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "stalled", codec: "bool", default: false},
       {name: "controlled_by", codec: "$optional_uuid", default: {}}
     ]},
