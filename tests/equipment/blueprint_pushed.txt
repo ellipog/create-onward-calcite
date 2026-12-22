@@ -4,7 +4,7 @@ forceload add -16 -16 16 16
 tick 20
 join Ada
 gamemode survival Ada
-tp Ada 0 -60 -5
+tp Ada 6.5 -60 1.5
 look 0 0
 item replace entity Ada hotbar.0 with create:crafting_blueprint 9
 setblock 4 -60 4 minecraft:stone
@@ -12,16 +12,16 @@ setblock 8 -60 4 minecraft:stone
 use 4 -60 4 north
 use 8 -60 4 north
 tick 2
-execute if entity @e[type=create:crafting_blueprint,x=4,y=-60,z=3,distance=..1]
+execute if entity @e[type=create:crafting_blueprint,x=4,y=-60,z=3,dx=0,dy=0,dz=0]
 expect Test passed
-execute if entity @e[type=create:crafting_blueprint,x=8,y=-60,z=3,distance=..1]
+execute if entity @e[type=create:crafting_blueprint,x=8,y=-60,z=3,dx=0,dy=0,dz=0]
 expect Test passed
 # A piston beside the first pushes a block into it.
 setblock 2 -60 3 minecraft:piston[facing=east]
 setblock 3 -60 3 minecraft:stone
 setblock 2 -59 3 minecraft:redstone_block
 tick 5
-execute if entity @e[type=create:crafting_blueprint,x=4,y=-60,z=3,distance=..1]
+execute if entity @e[type=create:crafting_blueprint,x=4,y=-60,z=3,dx=0,dy=0,dz=0]
 expect Test failed
 execute if entity @e[type=item,nbt={Item:{id:"create:crafting_blueprint",count:1}}]
 expect Test passed
@@ -29,10 +29,10 @@ expect Test passed
 gamerule mob_griefing false
 summon minecraft:creeper 8.5 -60 1.5 {Fuse:0,ignited:1b,NoAI:1b}
 tick 5
-execute if entity @e[type=create:crafting_blueprint,x=8,y=-60,z=3,distance=..1]
+execute if entity @e[type=create:crafting_blueprint,x=8,y=-60,z=3,dx=0,dy=0,dz=0]
 expect Test passed
 gamerule mob_griefing true
 summon minecraft:creeper 8.5 -60 1.5 {Fuse:0,ignited:1b,NoAI:1b}
 tick 5
-execute if entity @e[type=create:crafting_blueprint,x=8,y=-60,z=3,distance=..1]
+execute if entity @e[type=create:crafting_blueprint,x=8,y=-60,z=3,dx=0,dy=0,dz=0]
 expect Test failed

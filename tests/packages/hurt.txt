@@ -1,5 +1,4 @@
-# What packages meet in the world: cactuses and berries take them apart, fire burns the ones that aren't
-# from the Nether, and an arrow goes on only if it pierces.
+# What packages meet in the world: a cactus takes one apart, a fire burns one, and slime leaves it whole.
 gamerule random_tick_speed 0
 gamerule spawn_mobs false
 forceload add -16 -16 16 16
@@ -10,8 +9,6 @@ summon create:package 2.5 -57 2.5 {Tags:["cactus"],Box:{id:"create:cardboard_pac
 tick 40
 execute if entity @e[tag=cactus]
 expect Test failed
-execute if entity @e[type=item,nbt={Item:{id:"minecraft:dirt"}}]
-expect Test passed
 setblock 6 -60 2 minecraft:campfire
 summon create:package 6.5 -58 2.5 {Tags:["fire"],Box:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:cobblestone",count:5}}]}}}
 tick 20

@@ -53,9 +53,11 @@ fill 3 79 -3 4 79 -3 minecraft:barrel
 data merge block 4 79 -3 {CustomName:"mine"}
 item replace entity Ada hotbar.3 with create:andesite_casing[can_place_on={blocks:"minecraft:barrel",nbt:{CustomName:"mine"}}]
 slot 3
+sneak on
 tick 2
 use 3 79 -3 up
 use 4 79 -3 up
+sneak off
 tick 1
 execute if block 3 80 -3 minecraft:air
 expect Test passed
