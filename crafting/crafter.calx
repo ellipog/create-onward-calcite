@@ -378,7 +378,8 @@ fn assemble(w: mut World, be: Be) {
         return
     }
     let given = w.crafting.crafters.at[i].grid.copy()
-    let result = craft(mut w, given) else {
+    let l = w.bes[be].level
+    let result = craft(mut w, l, given) else {
         eject_chain(mut w, be)
         return
     }

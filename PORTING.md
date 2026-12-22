@@ -113,8 +113,24 @@ pump, rope pulley, millstone, saw, mixer, hose pulley, both backtanks, deployer,
 
 Blocks, items, sounds, block entity types and their properties, shapes, drops and tags are registered from `gen/definitions.bin` as the
 port has them, so breaking, hardness, light, plain drops and outlines need nothing. The server tells the plugin about its blocks only if
-the block's definition asks for it; the generator sets that from a list in `tools/gen.calx`. If a callback of yours is never called, look
-there first.
+the block's definition asks for it. For `neighbor`, `shape`, `tick`, `place` and `remove` the generator sets that from the port's class; the rest are in
+`tools/callbacks.txt`, one line for each callback with the blocks or items that ask for it. If a callback of yours is never called, look there first.
+
+What else the server does for the plugin, and the function to use:
+
+| For | Use |
+| --- | --- |
+| A stack in a payload, with its components | `core.stack.stream` to write it, `read_stream` to read it |
+| Everything a player carries | `core.player.stacks_of`, one call for all 41 slots |
+| `Level.mayInteract` | `core.player.may_change` |
+| The game's own crafting, special recipes too | `core.recipes.crafted` |
+| `BlockState.updateShape` of any block without setting it | `core.level.shaped` |
+| `scheduleTick` of a fluid, or taking out those that wait | `core.level.schedule_fluid` |
+| The rules `block_drops`, `water_source_conversion`, `lava_source_conversion` | `core.effects.conditions(w, l).flags`, bits 128, 256, 512; `pop` follows the first by itself |
+
+Hoppers, droppers and crafters reach every block whose Java class is an `ItemInventoryProvider` through `items` of its kind, by side.
+`/data`, `/setblock` with NBT and `/clone` go through `read`. Before a client gets a chunk, each of the mod's block entities in it is
+written again with `client: true`, so what goes on by itself on clients needs no regular `send`.
 
 Order in `set_block`: the state is set, the old block entity's `destroyed` and then `removed` run, then the old block's `removed`, then the
 new block's `placed`, then the new block entity is made. What needs the block entity as its block goes belongs in the kind's `destroyed`.

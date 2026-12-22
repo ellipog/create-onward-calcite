@@ -2,12 +2,14 @@
 module core.recipes
 
 import calcite.{REGISTRY_RECIPE_SERIALIZER}
+import core.level.{host}
 import core.nbt.{Nbt}
-import core.stack.{component, component_nbt, defaults, full_id, item_named, load, max_count, patch_of, remainder, sorted_tag, tag_entries, unpack}
+import core.stack.{component, component_nbt, defaults, full_id, item_named, load, max_count, patch_of, remainder, sorted_tag, tag_entries, pack_all, unpack, unpack_all}
 import core.tanks.{fluid_named}
 import core.types.{EMPTY, Fluid, NO_FLUID, Stack}
-import core.world.{World}
+import core.world.{VIRTUAL, World}
 import data.recipes.{FluidNeed, Need, Output, Recipe}
+import std.bytes.{u32_le}
 import std.json.{Json, parse}
 import std.nbt.{Tag}
 
@@ -540,6 +542,28 @@ pub fn crafting_for(w: World, grid: List<Stack>, width: usize, height: usize) ->
         }
     }
     return none
+}
+
+/// What a crafting grid makes by the server's own recipes.
+pub struct Crafted {
+    pub recipe: String
+    pub result: Stack
+    /// `getRemainingItems`: what one craft leaves in each slot in place of the item it took.
+    pub left: List<Stack>
+}
+
+/// The same with every recipe the server has, those whose rules are in its code too: fireworks,
+/// dyes, repairs. The grid is at most 16 by 16. `l` is the world whose maps a map's recipe reads.
+pub fn crafted(w: mut World, l: usize, grid: List<Stack>, width: usize, height: usize) -> Crafted? {
+    if l >= VIRTUAL or width > 16 or height > 16 or grid.all(|s| s.is_empty()) { return none }
+    let bytes = match w.ctx.live_craft(host(w, l), u32.wrap(width), u32.wrap(height), pack_all(w, grid)) {
+        ok(b) => b,
+        err(_) => return none,
+    }
+    let end = 4 + usize(u32_le(bytes, 0))
+    let stacks = unpack_all(mut w, bytes, end)
+    if stacks.is_empty() { return none }
+    return some(Crafted { recipe: String.from_utf8(bytes[4..end].copy()) ?? String(), result: stacks[0], left: stacks[1..].copy() })
 }
 
 /// `getRemainingItems`: what a grid is left with once it's used up.

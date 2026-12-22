@@ -2,12 +2,13 @@
 module crafting.grid
 
 import core.nbt.{Nbt, paired}
-import core.recipes.{RECIPE_MECHANICAL, RECIPE_SHAPED, RECIPE_SHAPELESS, candidates, roll, shape_fits, shapeless_fits}
+import core.recipes.{Crafted, RECIPE_MECHANICAL, RECIPE_SHAPED, RECIPE_SHAPELESS, RECIPE_SPECIAL, candidates, crafted, roll, shape_fits, shapeless_fits}
 import core.stack.{load_tag, save_tag}
 import core.types.{EMPTY, Stack}
 import core.world.{World}
 import data.crafting.{Grid}
 import gen.props
+import gen.vanilla_items
 import std.nbt.{Tag}
 
 /// The cells in the order Java's `HashMap` goes through them.
@@ -74,9 +75,8 @@ pub fn crafting_input(g: Grid) -> (List<Stack>, usize, usize) {
     return (out, width, height)
 }
 
-/// `tryToApplyRecipe`: what a grid makes, or none where nothing comes of it. The server isn't asked
-/// about recipes whose rules are in its code, `RECIPE_SPECIAL`.
-pub fn craft(w: mut World, g: Grid) -> Stack? {
+/// `tryToApplyRecipe`: what a grid makes, or none where nothing comes of it.
+pub fn craft(w: mut World, l: usize, g: Grid) -> Stack? {
     let (input, width, height) = crafting_input(g)
     if input.is_empty() { return none }
     var items = List<u32>()
@@ -87,9 +87,18 @@ pub fn craft(w: mut World, g: Grid) -> Stack? {
             let fits = if w.recipes.all[i].kind == RECIPE_SHAPED { shape_fits(w, i, input, width, height) } else { shapeless_fits(w, i, input) }
             if fits { return some(made(mut w, i)) }
         }
+        if let c = crafted(mut w, l, input, width, height) { if by_rules(w, c, input) { return some(c.result) } }
     }
     for i in candidates(w, [RECIPE_MECHANICAL], items, []) { if shape_fits(w, i, input, width, height) { return some(made(mut w, i)) } }
     return none
+}
+
+// `isRecipeAllowed` for a recipe whose rules are in the server's code.
+fn by_rules(w: World, c: Crafted, input: List<Stack>) -> bool {
+    let i = w.recipes.all.position(|r| r.id == c.recipe) else return false
+    if w.recipes.all[i].kind != RECIPE_SPECIAL or w.recipes.all[i].ignored { return false }
+    let there = input.filter(|s| not s.is_empty()).len()
+    return not c.result.is(vanilla_items.FIREWORK_ROCKET) or there <= usize.wrap(w.config.max_firework_ingredients_in_crafter)
 }
 
 fn made(w: mut World, i: usize) -> Stack {

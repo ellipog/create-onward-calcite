@@ -1,0 +1,35 @@
+# Recipes whose rules are in the server's code: crafters make rockets of paper and gunpowder, and dye a leather cap.
+forceload add -16 -16 16 16
+tick 20
+difficulty peaceful
+setblock 0 -59 3 create:creative_motor[facing=north]
+setblock 0 -59 2 create:cogwheel[axis=z]
+setblock -1 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 0 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 1 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 2 -60 2 minecraft:chest
+join Steve
+gamemode survival Steve
+tick 5
+item replace entity Steve weapon.mainhand with minecraft:gunpowder 2
+use -1 -60 2 north
+use 0 -60 2 north
+item replace entity Steve weapon.mainhand with minecraft:paper 1
+use 1 -60 2 north
+tick 400
+data get block 2 -60 2
+expect minecraft:firework_rocket
+expect flight_duration: 2b
+expect count: 3
+setblock 2 -60 2 minecraft:air
+setblock 2 -60 2 minecraft:chest
+item replace entity Steve weapon.mainhand with minecraft:leather_helmet
+use -1 -60 2 north
+item replace entity Steve weapon.mainhand with minecraft:red_dye 1
+use 0 -60 2 north
+item replace entity Steve weapon.mainhand with create:crafter_slot_cover 1
+use 1 -60 2 north
+tick 400
+data get block 2 -60 2
+expect minecraft:leather_helmet
+expect minecraft:dyed_color
