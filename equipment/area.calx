@@ -12,6 +12,7 @@ import equipment.sand_paper
 import equipment.small
 import equipment.sword
 import equipment.symmetry
+import equipment.toolbox
 import equipment.worldshaper
 import equipment.worn
 import equipment.wrench
@@ -31,4 +32,5 @@ pub fn register(w: mut World) {
     symmetry.register(mut w)
     potato_cannon.register(mut w)
     potato.register(mut w)
+    toolbox.register(mut w)
 }

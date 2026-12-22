@@ -1,0 +1,70 @@
+# What players have in a toolbox's slots: two of them, and one who leaves.
+forceload add -16 -16 16 16
+tick 20
+setblock 3 -60 0 create:white_toolbox{Inventory:{Items:{size:32,items:{"0":{id:"minecraft:iron_ingot",count:64},"1":{id:"minecraft:iron_ingot",count:64},"4":{id:"create:belt_connector",count:20}}},Compartments:[{id:"minecraft:iron_ingot"},{id:"create:belt_connector"}]}}
+join Ada
+gamemode survival Ada
+join Bob
+gamemode survival Bob
+as Ada
+payload create:toolbox_equip 01000000c000000fc40000
+as Bob
+payload create:toolbox_equip 01000000c000000fc40002
+tick 2
+data get entity Ada Inventory
+expect {count: 32, Slot: 0b, id: "minecraft:iron_ingot"}
+data get entity Bob Inventory
+expect {count: 32, Slot: 2b, id: "minecraft:iron_ingot"}
+data get block 3 -60 0 Inventory.Items.items
+expect {0: {count: 64, id: "minecraft:iron_ingot"}, 4:
+# The same compartment in another slot: the first one goes back.
+payload create:toolbox_equip 01000000c000000fc40005
+tick 2
+data get entity Bob Inventory
+expect {count: 32, Slot: 5b, id: "minecraft:iron_ingot"}
+expect-not Slot: 2b
+# With the menu open a slot lets go rather than fill.
+as Ada
+use 3 -60 0 north
+tick 1
+item replace entity Ada hotbar.0 with minecraft:iron_ingot 30
+tick 2
+data get entity Ada Inventory
+expect-not iron_ingot
+close
+payload create:toolbox_equip 01000000c000000fc40000
+tick 2
+# What was in the slot goes in the box where it has a place, else in the inventory.
+item replace entity Ada hotbar.3 with minecraft:stick 9
+payload create:toolbox_equip 01000000c000000fc40103
+tick 2
+data get entity Ada Inventory
+expect {count: 9, Slot: 9b, id: "minecraft:stick"}
+expect Slot: 3b, id: "create:belt_connector"
+data get entity Ada data
+expect CreateToolboxData: {0: {Pos: [I; 3, -60, 0], Slot: 0}, 3: {Pos: [I; 3, -60, 0], Slot: 1}}
+# Nobody who left is filled. The test server keeps no player's data, so they come back without theirs.
+kick Ada
+tick 25
+data get block 3 -60 0 Inventory.Items.items
+expect {0: {count: 62, id: "minecraft:iron_ingot"}}
+join Ada
+gamemode survival Ada
+tick 25
+data get entity Ada Inventory
+expect []
+payload create:toolbox_equip 01000000c000000fc40000
+tick 2
+data get entity Ada Inventory
+expect {count: 32, Slot: 0b, id: "minecraft:iron_ingot"}
+# Taking it up takes back what it filled.
+as Bob
+hit 3 -60 0 north
+tick 2
+data get entity Ada Inventory
+expect-not iron_ingot
+data get entity Bob Inventory
+expect create:white_toolbox
+expect-not Slot: 5b
+data get entity Ada data
+expect-not CreateToolboxData

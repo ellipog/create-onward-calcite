@@ -32,6 +32,12 @@ const ENCHANTMENTS: [(str, str, bool); 6] = [
     ("infinity", "deny_infinity", false), ("aqua_affinity", "deny_aqua_affinity", false),
 ]
 
+/// `DyeColor`.
+const COLORS: [str; 16] = [
+    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+    "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+]
+
 /// `GenerationStep.Decoration.UNDERGROUND_ORES`.
 const UNDERGROUND_ORES: usize = 6
 
@@ -192,6 +198,21 @@ fn enchantments(p: mut Pack) ! Error {
     }
 }
 
+/// `ToolboxDyeingRecipe` as the game's own recipes, which keep the components: one for each dye. They leave out
+/// dyeing a toolbox the color it has, which would only use up the dye.
+fn toolbox_dyeing(p: mut Pack) {
+    for color in COLORS {
+        var m = object("type", Json.Str(String("minecraft:crafting_transmute")))
+        if let Json.Object(o) = mut m {
+            o.insert("category", Json.Str(String("misc")))
+            o.insert("input", Json.Str(String("#create:toolboxes")))
+            o.insert("material", Json.Str("#c:dyes/{color}"))
+            o.insert("result", object("id", Json.Str("create:{color}_toolbox")))
+        }
+        p.files.insert("create/recipe/crafting/curiosities/{color}_toolbox_dyeing.json", m)
+    }
+}
+
 /// The features, and the biomes that have them.
 fn world_generation(p: mut Pack, layered: bool) ! Error {
     try p.add(String("create/worldgen"), String("create/worldgen"))
@@ -308,6 +329,7 @@ fn main() ! Error {
     for (name, file) in changed { p.files.insert(name.copy(), file.copy()) }
 
     try trims(mut p)
+    toolbox_dyeing(mut p)
     try copper(mut p)
     try enchantments(mut p)
     try world_generation(mut p, layered)

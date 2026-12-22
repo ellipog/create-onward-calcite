@@ -8,7 +8,7 @@ import core.entity.{handles}
 import core.files.{arrived}
 import core.level.{callback, flush, hear, level_of, load, save_all, tick, unload}
 import core.placing.{is_block_item, place_item, see_placed, watch}
-import core.player.{cooling, facing, held}
+import core.player.{cooling, creative, facing, held, may_build}
 import core.pos.{Pos, Vec3}
 import core.serve.{serve}
 import core.settings
@@ -68,7 +68,10 @@ pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
         for f in w.hooks.attack_block.copy() {
             if f(mut w, u) { return true }
         }
-        if let f = w.blocks[usize(block_of(u.state))].attack { f(mut w, u.level, u.pos, u.state, u.player) }
+        // In creative the block breaks without `BlockState.attack`, and one who may not build does neither.
+        if let f = w.blocks[usize(block_of(u.state))].attack {
+            if not creative(w, u.player) and may_build(w, u.player) { f(mut w, u.level, u.pos, u.state, u.player) }
+        }
     } else if what == LIVE_CALL_ITEM_USE {
         let c = EntityInteractCall.read(input, 0)
         for f in w.hooks.use_item.copy() {
