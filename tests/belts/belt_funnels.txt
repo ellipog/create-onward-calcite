@@ -1,0 +1,62 @@
+# Funnels put onto a belt and take off it, at its end and from the side, and a full chest holds the belt up.
+forceload add -16 -16 16 16
+tick 20
+# Out of one chest, along the belt and into the one at its end. The funnels turn into belt funnels as the belt comes under them.
+setblock 5 81 0 minecraft:chest[facing=north]
+setblock 4 81 0 create:brass_funnel[facing=west,extracting=false]
+setblock 0 81 -1 minecraft:chest[facing=north]{Items:[{Slot:0b,id:"minecraft:iron_ingot",count:5}]}
+setblock 0 81 0 create:andesite_funnel[facing=south,extracting=true]
+setblock 2 81 -1 minecraft:chest[facing=north]
+setblock 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 3 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 4 80 0 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 1 create:creative_motor[facing=north]
+tick 12
+execute if block 0 81 0 create:andesite_belt_funnel[facing=south,shape=pushing]
+expect Test passed
+execute if block 4 81 0 create:brass_belt_funnel[facing=west]
+expect Test passed
+data get block 0 80 0
+expect iron_ingot
+expect InSegment: 0
+tick 300
+data get block 0 81 -1 Items
+expect-not iron_ingot
+data get block 5 81 0 Items
+expect iron_ingot
+expect count: 5
+data get block 0 80 0
+expect-not Items: [{
+# A funnel at the side takes what comes by.
+setblock 2 81 0 create:brass_belt_funnel[facing=south,shape=pulling]
+data merge block 0 81 -1 {Items:[{Slot:0b,id:"minecraft:gold_ingot",count:3}]}
+tick 200
+data get block 2 81 -1 Items
+expect gold_ingot
+expect count: 3
+data get block 5 81 0 Items
+expect-not gold_ingot
+# One with a filter lets the rest go by.
+data merge block 2 81 0 {Filter:{id:"minecraft:diamond",count:1},FilterAmount:64,UpTo:1b}
+data merge block 0 81 -1 {Items:[{Slot:0b,id:"minecraft:diamond",count:2},{Slot:1b,id:"minecraft:copper_ingot",count:2}]}
+tick 300
+data get block 2 81 -1 Items
+expect diamond
+expect-not copper_ingot
+data get block 5 81 0 Items
+expect copper_ingot
+expect-not diamond
+# Powered, the funnel at the end lets nothing in, and the belt holds what's on it.
+setblock 4 82 0 minecraft:redstone_block
+data merge block 0 81 -1 {Items:[{Slot:0b,id:"minecraft:emerald",count:2}]}
+tick 200
+data get block 5 81 0 Items
+expect-not emerald
+data get block 0 80 0
+expect emerald
+setblock 4 82 0 minecraft:air
+tick 60
+data get block 5 81 0 Items
+expect emerald
