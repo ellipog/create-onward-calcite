@@ -1,10 +1,49 @@
 /// What crafters, deployers and arms keep.
 module data.crafting
 
+import core.pos.{Pos}
+import core.types.{Slab, Stack}
+
+/// `GroupedItems`: stacks by their place in a grid, X and Y.
+pub struct Grid {
+    pub cells: List<((i32, i32), Stack)>
+}
+
+impl Grid {
+    pub fn new() -> Grid { return Grid { cells: [] } }
+
+    pub fn put(mut self, at: (i32, i32), s: Stack) {
+        if let i = self.cells.position(|c| c.0 == at) { self.cells[i] = (at, s) } else { self.cells.push((at, s)) }
+    }
+
+    /// `onlyEmptyItems`.
+    pub fn is_blank(self) -> bool { return self.cells.all(|c| c.1.is_empty()) }
+}
+
+/// `MechanicalCrafterBlockEntity`.
+pub struct Crafter {
+    /// A place in `w.invs`, of one slot.
+    pub inv: usize
+    pub grid: Grid
+    /// `groupedItemsBeforeCraft`, for clients: sent once.
+    pub before: Grid? = none
+    /// A `PHASE_...` of `crafting.crafter`.
+    pub phase: usize = 0
+    pub count_down: i32 = 0
+    pub covered: bool = false
+    pub powered: bool = true
+    /// `ConnectedInput`: whether the others joined to it are at its `parts`, or it's joined to the one
+    /// at its only one.
+    pub controller: bool = true
+    pub parts: List<Pos>
+    /// `reRender`.
+    pub redraw: bool = false
+}
+
 pub struct Crafting {
-    pub any: bool = false
+    pub crafters: Slab<Crafter>
 }
 
 impl Crafting {
-    pub fn new() -> Crafting { return Crafting {} }
+    pub fn new() -> Crafting { return Crafting { crafters: Slab.new() } }
 }

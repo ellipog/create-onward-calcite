@@ -1,0 +1,56 @@
+# Three crafters in a row hand wheat on to the last, which puts the bread in a chest; one with a cover counts as empty.
+forceload add -16 -16 16 16
+tick 20
+difficulty peaceful
+setblock 0 -59 3 create:creative_motor[facing=north]
+setblock 0 -59 2 create:cogwheel[axis=z]
+setblock -1 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 0 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 1 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 2 -60 2 minecraft:chest
+join Steve
+gamemode survival Steve
+tick 5
+data get block 0 -60 2
+expect Speed: 16
+expect Phase: "IDLE"
+give Steve minecraft:wheat 4
+use -1 -60 2 north
+use 0 -60 2 north
+tick 2
+data get entity Steve SelectedItem
+expect count: 2
+data get block 0 -60 2
+expect minecraft:wheat
+# An empty hand takes it back.
+slot 1
+use 0 -60 2 north
+tick 2
+data get block 0 -60 2
+expect-not minecraft:wheat
+slot 0
+use 0 -60 2 north
+use 1 -60 2 north
+tick 2
+data get block 1 -60 2
+expect Phase: "ACCEPTING"
+tick 400
+data get block 2 -60 2
+expect minecraft:bread
+data get block 1 -60 2
+expect Phase: "IDLE"
+expect-not minecraft:bread
+# Two stones and a cover make a pressure plate.
+give Steve minecraft:stone 2
+give Steve create:crafter_slot_cover 1
+item replace entity Steve weapon.mainhand with create:crafter_slot_cover 1
+use 1 -60 2 north
+tick 2
+data get block 1 -60 2
+expect Cover: 1b
+item replace entity Steve weapon.mainhand with minecraft:stone 2
+use -1 -60 2 north
+use 0 -60 2 north
+tick 400
+data get block 2 -60 2
+expect minecraft:stone_pressure_plate

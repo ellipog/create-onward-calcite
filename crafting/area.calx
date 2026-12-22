@@ -2,7 +2,10 @@
 module crafting.area
 
 import core.world.{World}
+import crafting.connected
+import crafting.crafter
 
 pub fn register(w: mut World) {
-    w.same()
+    crafter.register(mut w)
+    connected.register(mut w)
 }

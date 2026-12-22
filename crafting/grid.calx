@@ -1,0 +1,98 @@
+/// What mechanical crafters hand on to each other and what comes of it: `RecipeGridHandler`.
+module crafting.grid
+
+import core.nbt.{Nbt, paired}
+import core.recipes.{RECIPE_MECHANICAL, RECIPE_SHAPED, RECIPE_SHAPELESS, candidates, roll, shape_fits, shapeless_fits}
+import core.stack.{load_tag, save_tag}
+import core.types.{EMPTY, Stack}
+import core.world.{World}
+import data.crafting.{Grid}
+import gen.props
+import std.nbt.{Tag}
+
+/// The cells in the order Java's `HashMap` goes through them.
+pub fn in_order(g: Grid) -> List<((i32, i32), Stack)> {
+    var room = 16u32
+    while g.cells.len() > usize(room) / 4 * 3 { room *= 2 }
+    var out = g.cells.copy()
+    out.sort_by(|a, b| place(a.0, room).cmp(place(b.0, room)))
+    return out
+}
+
+// The bucket of a `Pair` in a table of so many.
+fn place(at: (i32, i32), room: u32) -> u32 {
+    let h = (u32.wrap(at.0) * 31) ^ u32.wrap(at.1)
+    return (h ^ (h >> 16)) & (room - 1)
+}
+
+/// `mergeOnto`: puts one beside the other, as the crafter it's from points to the next.
+pub fn merge(from: Grid, onto: mut Grid, pointing: i32) {
+    let x = if pointing == props.POINTING_LEFT { 1 } else if pointing == props.POINTING_RIGHT { -1 } else { 0 }
+    let y = if pointing == props.POINTING_DOWN { 1 } else if pointing == props.POINTING_UP { -1 } else { 0 }
+    for (at, s) in from.cells { onto.put((at.0 + x, at.1 + y), s) }
+}
+
+/// `GroupedItems.CODEC`.
+pub fn save_grid(w: World, g: Grid) -> Tag {
+    var (keys, values) = (List<Tag>(), List<Tag>())
+    for (at, s) in in_order(g) {
+        var key = Nbt.new()
+        key.put_i32("first", at.0)
+        key.put_i32("second", at.1)
+        keys.push(key.tag())
+        values.push(save_tag(w, s))
+    }
+    var n = Nbt.new()
+    n.put("Grid", paired(keys, values))
+    return n.tag()
+}
+
+pub fn load_grid(w: mut World, n: Nbt) -> Grid {
+    var g = Grid.new()
+    let pairs = n.compound("Grid")
+    let (keys, values) = (pairs.compounds("Keys"), pairs.list("Values"))
+    if keys.len() != values.len() { return g }
+    for i in 0..keys.len() { g.put((keys[i].i32("first"), keys[i].i32("second")), load_tag(mut w, values[i])) }
+    return g
+}
+
+/// `toCraftingInput`: what's in it from the top left, without empty rows and columns around it, and
+/// how wide and high that is.
+pub fn crafting_input(g: Grid) -> (List<Stack>, usize, usize) {
+    let there = g.cells.filter(|c| not c.1.is_empty())
+    if there.is_empty() { return ([], 0, 0) }
+    var (x0, x1, y0, y1) = (i32.MAX, i32.MIN, i32.MAX, i32.MIN)
+    for (at, _) in there {
+        x0 = x0.min(at.0)
+        x1 = x1.max(at.0)
+        y0 = y0.min(at.1)
+        y1 = y1.max(at.1)
+    }
+    let (width, height) = (usize.wrap(x1 - x0 + 1), usize.wrap(y1 - y0 + 1))
+    var out: List<Stack> = [EMPTY; width * height]
+    for (at, s) in there { out[usize.wrap(y1 - at.1) * width + usize.wrap(at.0 - x0)] = s }
+    return (out, width, height)
+}
+
+/// `tryToApplyRecipe`: what a grid makes, or none where nothing comes of it. The server isn't asked
+/// about recipes whose rules are in its code, `RECIPE_SPECIAL`.
+pub fn craft(w: mut World, g: Grid) -> Stack? {
+    let (input, width, height) = crafting_input(g)
+    if input.is_empty() { return none }
+    var items = List<u32>()
+    for s in input { if not s.is_empty() and not items.contains(s.item) { items.push(s.item) } }
+    if w.config.allow_regular_crafting_in_crafter {
+        for i in candidates(w, [RECIPE_SHAPED, RECIPE_SHAPELESS], items, []) {
+            if w.recipes.all[i].ignored { continue }
+            let fits = if w.recipes.all[i].kind == RECIPE_SHAPED { shape_fits(w, i, input, width, height) } else { shapeless_fits(w, i, input) }
+            if fits { return some(made(mut w, i)) }
+        }
+    }
+    for i in candidates(w, [RECIPE_MECHANICAL], items, []) { if shape_fits(w, i, input, width, height) { return some(made(mut w, i)) } }
+    return none
+}
+
+fn made(w: mut World, i: usize) -> Stack {
+    let all = roll(mut w, i)
+    return if all.is_empty() { EMPTY } else { all[0] }
+}

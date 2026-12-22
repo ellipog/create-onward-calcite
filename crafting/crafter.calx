@@ -1,0 +1,618 @@
+/// The mechanical crafter.
+module crafting.crafter
+
+import core.awards.{award}
+import core.effects.{sound_at, sound_named}
+import core.entity.{pop, spawn_item}
+import core.inventory.{insert, new_inv, space}
+import core.level.{be_at, notify, place_of, powered, set_lazy_rate, state}
+import core.nbt.{Nbt}
+import core.player.{creative, give, hold}
+import core.pos.{DOWN, EAST, NORTH, Pos, SOUTH, UP, Vec3, WEST, Y, Z, axis_of, is_positive, nearest_direction, opposite}
+import core.sounds
+import core.stack.{load_tag, remainder, save_tag}
+import core.state.{cycled, default_state, get, is, with}
+import core.targets.{add_target, has_target, target_changed, target_insert}
+import core.transported.{belt_insert_stack, takes_belts, takes_from}
+import core.types.{BEHAVIOUR_OBSERVE, Be, EMPTY, Stack}
+import core.world.{BlockClass, Inv, InvKind, KindClass, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import crafting.connected.{connected, crafter_at, joined_with, toggle}
+import crafting.grid.{craft, in_order, load_grid, merge, save_grid}
+import contraptions.transform.{apply_in_place}
+import data.contraptions.{Transform}
+import data.crafting.{Crafter, Grid}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{axis_faced, heading_state, mirror, turn}
+import kinetics.network.{speed, switch_state}
+
+/// The rows of `w.inv_kinds` for its own slot, and for those of all it's joined to.
+pub const INV_CRAFTER: u32 = 480
+pub const INV_JOINED: u32 = 481
+
+/// `Phase`, by the place in `PHASES`.
+pub const PHASE_IDLE: usize = 0
+const PHASE_ACCEPTING: usize = 1
+const PHASE_ASSEMBLING: usize = 2
+const PHASE_EXPORTING: usize = 3
+const PHASE_WAITING: usize = 4
+const PHASE_CRAFTING: usize = 5
+const PHASE_INSERTING: usize = 6
+const PHASES: [str; 7] = ["IDLE", "ACCEPTING", "ASSEMBLING", "EXPORTING", "WAITING", "CRAFTING", "INSERTING"]
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.MECHANICAL_CRAFTER)] = BlockClass {
+        placement: some(place),
+        placed: some(turned_to),
+        neighbor: some(neighbor),
+        use_item: some(use_item),
+        wrenchable: true,
+        wrench: some(wrench),
+        turned: some(turn),
+        mirrored: some(mirror),
+        axis: some(axis_faced),
+        cog: 1,
+        radius: (0.75, 0.85),
+        impact: 2.0,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_CRAFTER)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        before: some(before),
+        tick: some(tick),
+        lazy_tick: some(lazy_tick),
+        destroyed: some(destroyed),
+        write: some(write),
+        read: some(read),
+        safe: some(write_parts),
+        speed_changed: some(speed_changed),
+        items: some(items_of),
+        transform: some(transform),
+    }
+    w.inv_kinds[usize(INV_CRAFTER)] = InvKind { may_put: some(may_put), may_take: some(never), changed: some(slot_changed) }
+    w.inv_kinds[usize(INV_JOINED)] = InvKind {
+        size: some(joined_size),
+        all: some(joined_all),
+        get: some(joined_get),
+        set: some(joined_set),
+        may_put: some(joined_may_put),
+        may_take: some(never),
+        limit: some(one),
+    }
+    w.links.unpack_crafting = some(unpack)
+}
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = default_state(blocks.MECHANICAL_CRAFTER)
+    let on = state(w, u.level, u.pos.to(opposite(u.face)))
+    if not is(on, blocks.MECHANICAL_CRAFTER) or (u.player != 0 and u.sneaking) {
+        let placed = heading_state(u, s)
+        let d = get(placed, props.FACING)
+        return if d == u.face { placed } else { with(placed, props.POINTING, pointing_from(u.face, d)) }
+    }
+    let d = get(on, props.FACING)
+    return with(with(s, props.FACING, d), props.POINTING, pointing_from(u.face, d))
+}
+
+/// `pointingFromFacing`: how one that faces a way points as it's put against a side.
+pub fn pointing_from(face: i32, facing: i32) -> i32 {
+    let ahead = is_positive(facing)
+    if face == EAST or face == NORTH { return if ahead { props.POINTING_LEFT } else { props.POINTING_RIGHT } }
+    if face == WEST or face == SOUTH { return if ahead { props.POINTING_RIGHT } else { props.POINTING_LEFT } }
+    return if face == DOWN { props.POINTING_UP } else { props.POINTING_DOWN }
+}
+
+/// `getTargetDirection`: the side what's in it goes on to.
+pub fn target_side(s: u32) -> i32 {
+    if not is(s, blocks.MECHANICAL_CRAFTER) { return UP }
+    let d = get(s, props.FACING)
+    let yaw = if d == NORTH { 180.0 } else if d == WEST { -90.0 } else if d == EAST { -270.0 } else { 0.0 }
+    return nearest_direction(Vec3.unit(UP).rotated(-f64(pointing_angle(get(s, props.POINTING))), Z).rotated(yaw, Y))
+}
+
+// `Pointing.getXRotation`.
+fn pointing_angle(pointing: i32) -> i32 { return if pointing == props.POINTING_LEFT { 270 } else if pointing == props.POINTING_DOWN { 180 } else if pointing == props.POINTING_RIGHT { 90 } else { 0 } }
+
+// `onPlace`.
+fn turned_to(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
+    if not is(old, blocks.MECHANICAL_CRAFTER) or target_side(s) == target_side(old) { return }
+    let be = crafter_at(w, l, p) else return
+    for b in w.bes[be].behaviours.copy() {
+        if b.kind != BEHAVIOUR_OBSERVE { continue }
+        w.targets.at[b.at].found = false
+        w.targets.at[b.at].look = true
+    }
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _block: u32, from: Pos) { target_changed(mut w, l, p, from) }
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    if u.face != get(u.state, props.FACING) { return PASS }
+    switch_state(mut w, u.level, u.pos, cycled(u.state, props.POINTING))
+    return SUCCESS
+}
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    let be = crafter_at(w, u.level, u.pos) else return TRY_EMPTY
+    if u.stack.item == items.MECHANICAL_ARM and not u.stack.is_empty() { return TRY_EMPTY }
+    if u.face != get(u.state, props.FACING) { return TRY_EMPTY }
+    let bare = u.stack.is_empty() and u.hand == 0
+    let wrenched = not u.stack.is_empty() and u.stack.item == items.WRENCH
+    let i = w.bes[be].data
+    let idle = w.crafting.crafters.at[i].phase == PHASE_IDLE
+    if not idle and not wrenched {
+        eject_chain(mut w, be)
+        return SUCCESS
+    }
+    let there = slot(w, be)
+    if idle and not bare and not wrenched {
+        if u.stack.item == items.CRAFTER_SLOT_COVER and not u.stack.is_empty() {
+            if w.crafting.crafters.at[i].covered or not there.is_empty() { return TRY_EMPTY }
+            w.crafting.crafters.at[i].covered = true
+            notify(mut w, be)
+            if not creative(w, u.player) { hold(mut w, u.player, u.hand, u.stack.less(1)) }
+            return SUCCESS
+        }
+        let went = insert(mut w, Inv.Made(INV_JOINED, be, 0), u.stack)
+        if went != 0 and not creative(w, u.player) { hold(mut w, u.player, u.hand, u.stack.less(went)) }
+        return SUCCESS
+    }
+    if there.is_empty() {
+        if not w.crafting.crafters.at[i].covered or wrenched { return TRY_EMPTY }
+        w.crafting.crafters.at[i].covered = false
+        notify(mut w, be)
+        if not creative(w, u.player) { give(mut w, u.player, Stack.new(items.CRAFTER_SLOT_COVER)) }
+        return SUCCESS
+    }
+    if not bare and not u.stack.stacks_with(there) { return TRY_EMPTY }
+    give(mut w, u.player, there)
+    set_slot(mut w, be, EMPTY)
+    slot_marked(mut w, be)
+    return SUCCESS
+}
+
+// Its slot
+
+/// What's in its own slot.
+pub fn slot(w: World, be: Be) -> Stack { return w.invs.at[w.crafting.crafters.at[w.bes[be].data].inv].slots[0] }
+
+/// `CrafterItemHandler` of one alone.
+pub fn own_slot(w: World, be: Be) -> Inv { return Inv.Own(w.crafting.crafters.at[w.bes[be].data].inv) }
+
+// `setStack`.
+fn set_slot(w: mut World, be: Be, s: Stack) {
+    let inv = w.crafting.crafters.at[w.bes[be].data].inv
+    w.invs.at[inv].slots[0] = s
+    slot_sound(w, be)
+}
+
+fn slot_sound(w: World, be: Be) {
+    let (l, p) = place_of(w, be)
+    if not slot(w, be).is_empty() { sound_named(w, l, p.center(), "minecraft:entity.item_frame.add_item", volume: 0.25, pitch: 0.5) }
+}
+
+// `setChanged`.
+fn slot_marked(w: mut World, be: Be) {
+    notify(mut w, be)
+    if not slot(w, be).is_empty() and w.crafting.crafters.at[w.bes[be].data].phase == PHASE_IDLE { check_recipe(mut w, be, false) }
+}
+
+// What's put in through `Inv.Own` is there already.
+fn slot_changed(w: mut World, inv: Inv) {
+    let Inv.Own(i) = inv else return
+    let be = w.invs.at[i].owner else return
+    slot_sound(w, be)
+    slot_marked(mut w, be)
+}
+
+/// Whether something may go in: it's idle and has no cover.
+pub fn is_open(w: World, be: Be) -> bool {
+    let i = w.bes[be].data
+    return w.crafting.crafters.at[i].phase == PHASE_IDLE and not w.crafting.crafters.at[i].covered
+}
+
+fn may_put(w: mut World, inv: Inv, _slot: usize, _s: Stack) -> bool {
+    w.same()
+    let Inv.Own(i) = inv else return false
+    let be = w.invs.at[i].owner else return false
+    return is_open(w, be)
+}
+
+fn never(w: mut World, _inv: Inv, _slot: usize, _s: Stack) -> bool {
+    w.same()
+    return false
+}
+
+fn items_of(w: mut World, be: Be, _: i32) -> Inv {
+    w.same()
+    return Inv.Made(INV_JOINED, be, 0)
+}
+
+fn joined_in(w: World, inv: Inv) -> List<Be> { return if let Inv.Made(_, be, _) = inv { joined_with(w, be) } else { [] } }
+
+fn joined_size(w: mut World, inv: Inv) -> usize {
+    w.same()
+    return joined_in(w, inv).len()
+}
+
+fn joined_all(w: mut World, inv: Inv) -> List<Stack> {
+    w.same()
+    return joined_in(w, inv).map(|be| slot(w, be))
+}
+
+fn joined_get(w: mut World, inv: Inv, i: usize) -> Stack {
+    w.same()
+    let all = joined_in(w, inv)
+    return if i < all.len() { slot(w, all[i]) } else { EMPTY }
+}
+
+fn joined_set(w: mut World, inv: Inv, i: usize, s: Stack) {
+    let all = joined_in(w, inv)
+    if i >= all.len() { return }
+    set_slot(mut w, all[i], s)
+    slot_marked(mut w, all[i])
+}
+
+fn joined_may_put(w: mut World, inv: Inv, i: usize, _s: Stack) -> bool {
+    w.same()
+    let all = joined_in(w, inv)
+    return i < all.len() and is_open(w, all[i])
+}
+
+fn one(w: mut World, _inv: Inv, _slot: usize) -> i32 {
+    w.same()
+    return 1
+}
+
+// `CrafterUnpackingHandler`: puts what's in a package where its order says, one for each crafter.
+fn unpack(w: mut World, be: Be, order: List<Stack>, given: List<Stack>, simulate: bool) -> bool {
+    let all = joined_with(w, be)
+    if all.is_empty() { return false }
+    var left = given.copy()
+    for i in 0..all.len().min(order.len()) {
+        if order[i].is_empty() or not slot(w, all[i]).is_empty() { continue }
+        for k in 0..left.len() {
+            if left[k].is_empty() or not left[k].stacks_with(order[i]) { continue }
+            let inv = own_slot(w, all[i])
+            let one_of = left[k].of_count(1)
+            let went = if simulate { space(mut w, inv, one_of) } else { insert(mut w, inv, one_of) }
+            if went != 1 { continue }
+            left[k] = left[k].less(1)
+            break
+        }
+    }
+    if left.any(|s| not s.is_empty()) { return false }
+    if not simulate { check_recipe(mut w, be, true) }
+    return true
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let inv = new_inv(mut w, 1, INV_CRAFTER, some(be), 1)
+    w.bes[be].data = w.crafting.crafters.add(Crafter { inv: inv, grid: Grid.new(), before: some(Grid.new()), parts: [Pos.zero()] })
+    set_lazy_rate(mut w, be, 20)
+    add_target(mut w, be, BEHAVIOUR_OBSERVE, target_side)
+}
+
+fn free(w: mut World, at: usize) {
+    w.invs.give_back(w.crafting.crafters.at[at].inv)
+    w.crafting.crafters.give_back(at)
+}
+
+fn speed_changed(w: mut World, be: Be, _: f32) {
+    let turning = speed(w, be).abs()
+    if turning < 1.0e-5 { return }
+    award(mut w, be, "mechanical_crafter")
+    if turning < 5.0 { award(mut w, be, "crafter_lazy_000") }
+}
+
+// What clients get only once is out by now.
+fn before(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.bes[be].stale or (not w.crafting.crafters.at[i].redraw and w.crafting.crafters.at[i].before == none) { return }
+    w.crafting.crafters.at[i].redraw = false
+    w.crafting.crafters.at[i].before = none
+}
+
+// `getCountDownSpeed`.
+fn pace(w: World, be: Be) -> i32 {
+    let turning = speed(w, be)
+    return if turning == 0.0 { 0 } else { i32.saturate(turning.abs()).max(4).min(250) }
+}
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.crafting.crafters.at[i].phase == PHASE_ACCEPTING { return }
+    let (l, p) = place_of(w, be)
+    let on = powered(w, l, p)
+    if on != w.crafting.crafters.at[i].powered {
+        w.crafting.crafters.at[i].powered = on
+        if on { check_recipe(mut w, be, true) }
+    }
+    if w.crafting.crafters.at[i].phase == PHASE_ASSEMBLING and counted_down(mut w, be) {
+        assemble(mut w, be)
+        return
+    }
+    if w.crafting.crafters.at[i].phase == PHASE_EXPORTING and counted_down(mut w, be) {
+        export(mut w, be)
+        return
+    }
+    if w.crafting.crafters.at[i].phase == PHASE_CRAFTING {
+        let was = w.crafting.crafters.at[i].count_down
+        let done = counted_down(mut w, be)
+        if was >= 1000 and was - pace(w, be) < 1000 {
+            sound_at(w, l, p, sounds.CRAFTER_CLICK, 1.0, 2.0)
+            sound_at(w, l, p, sounds.CRAFTER_CRAFT)
+        }
+        if done {
+            try_insert(mut w, be)
+            return
+        }
+    }
+    if w.crafting.crafters.at[i].phase == PHASE_INSERTING and belt_ahead(w, be) != none { try_insert(mut w, be) }
+}
+
+// Counts on, and tells whether it's done.
+fn counted_down(w: mut World, be: Be) -> bool {
+    let i = w.bes[be].data
+    w.crafting.crafters.at[i].count_down -= pace(w, be)
+    if w.crafting.crafters.at[i].count_down >= 0 { return false }
+    w.crafting.crafters.at[i].count_down = 0
+    return true
+}
+
+fn assemble(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if target_of(w, be) != none {
+        w.crafting.crafters.at[i].phase = PHASE_EXPORTING
+        w.crafting.crafters.at[i].count_down = if w.crafting.crafters.at[i].grid.is_blank() { 0 } else { 1000 }
+        notify(mut w, be)
+        return
+    }
+    let given = w.crafting.crafters.at[i].grid.copy()
+    let result = craft(mut w, given) else {
+        eject_chain(mut w, be)
+        return
+    }
+    var grid = Grid.new()
+    grid.put((0, 0), result)
+    var n = 0
+    for (_, s) in in_order(given) {
+        let left = remainder(s)
+        if left.is_empty() { continue }
+        var one_left = Grid.new()
+        one_left.put((n, 0), left)
+        merge(one_left, mut grid, props.POINTING_LEFT)
+        n += 1
+    }
+    w.crafting.crafters.at[i].before = some(given)
+    w.crafting.crafters.at[i].grid = grid
+    w.crafting.crafters.at[i].phase = PHASE_CRAFTING
+    w.crafting.crafters.at[i].count_down = 2000
+    notify(mut w, be)
+}
+
+fn export(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let to = target_of(w, be) else {
+        eject_chain(mut w, be)
+        return
+    }
+    let t = w.bes[to].data
+    let blank = w.crafting.crafters.at[i].grid.is_blank()
+    let given = w.crafting.crafters.at[i].grid.copy()
+    let pointing = get(w.bes[be].state, props.POINTING)
+    merge(given, mut w.crafting.crafters.at[t].grid, pointing)
+    w.crafting.crafters.at[i].grid = Grid.new()
+    let many = w.crafting.crafters.at[t].grid.cells.len()
+    let (l, p) = place_of(w, be)
+    if not blank { sound_at(w, l, p, sounds.CRAFTER_CLICK, 1.0, f32.nearest(many) / 16.0 + 0.5) }
+    w.crafting.crafters.at[i].phase = PHASE_WAITING
+    w.crafting.crafters.at[i].count_down = 0
+    notify(mut w, be)
+    // `continueIfAllPrecedingFinished`.
+    if preceding(w, to).all(|other| w.crafting.crafters.at[w.bes[other].data].phase == PHASE_WAITING) {
+        w.crafting.crafters.at[t].phase = PHASE_ASSEMBLING
+        w.crafting.crafters.at[t].count_down = 1
+    }
+    notify(mut w, to)
+}
+
+// `getTargetingBelt`.
+fn belt_behind(w: World, be: Be) -> Be? {
+    let (l, p) = place_of(w, be)
+    let there = be_at(w, l, p.to(target_side(w.bes[be].state))) else return none
+    return if takes_belts(w, there) { some(there) } else { none }
+}
+
+// The same where it takes something from this side: `isTargetingBelt`.
+fn belt_ahead(w: World, be: Be) -> Be? {
+    let there = belt_behind(w, be) else return none
+    return if takes_from(w, there, target_side(w.bes[be].state)) { some(there) } else { none }
+}
+
+fn try_insert(w: mut World, be: Be) {
+    if not has_target(w, be, BEHAVIOUR_OBSERVE) and belt_ahead(w, be) == none {
+        eject_chain(mut w, be)
+        return
+    }
+    let i = w.bes[be].data
+    let was = w.crafting.crafters.at[i].phase
+    let belt = belt_behind(w, be)
+    let side = target_side(w.bes[be].state)
+    let all = in_order(w.crafting.crafters.at[i].grid)
+    var left = List<((i32, i32), Stack)>()
+    for (at, s) in all {
+        let rest = if let b = belt { belt_insert_stack(mut w, b, s, side, false) } else { target_insert(mut w, be, BEHAVIOUR_OBSERVE, s) }
+        if not rest.is_empty() { left.push((at, s.of_count(rest.count))) }
+    }
+    let gone = left.len() != all.len()
+    let none_left = left.is_empty()
+    w.crafting.crafters.at[i].grid = Grid { cells: left }
+    if none_left { eject_chain(mut w, be) } else { w.crafting.crafters.at[i].phase = PHASE_INSERTING }
+    if gone or was != PHASE_INSERTING { notify(mut w, be) }
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    if w.crafting.crafters.at[w.bes[be].data].covered { pop(mut w, l, p, Stack.new(items.CRAFTER_SLOT_COVER)) }
+    eject_chain(mut w, be)
+    for d in 0..6 {
+        if axis_of(d) == axis_faced(w.bes[be].state) { continue }
+        let other = crafter_at(w, l, p.to(d)) else continue
+        if connected(w, be, other) { toggle(mut w, l, p, p.to(d)) }
+    }
+}
+
+/// `ejectWholeGrid`: all of a chain drop what they hold and start over.
+pub fn eject_chain(w: mut World, be: Be) {
+    let all = chain(w, be, |_| true, false) else return
+    for one_of in all { eject(mut w, one_of) }
+}
+
+fn eject(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    let at = p.center() + Vec3.unit(get(w.bes[be].state, props.FACING)) * 0.75
+    var all = in_order(w.crafting.crafters.at[i].grid).map(|c| c.1)
+    all.push(slot(w, be))
+    for s in all {
+        // The motion of a new `ItemEntity`.
+        let going = Vec3 { x: w.random_f64() * 0.2 - 0.1, y: 0.2, z: w.random_f64() * 0.2 - 0.1 }
+        _ = spawn_item(w, l, at, s, going)
+    }
+    w.crafting.crafters.at[i].phase = PHASE_IDLE
+    w.crafting.crafters.at[i].grid = Grid.new()
+    set_slot(mut w, be, EMPTY)
+    notify(mut w, be)
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    let phase = w.crafting.crafters.at[w.bes[be].data].phase
+    if phase == PHASE_IDLE and not slot(w, be).is_empty() { check_recipe(mut w, be, false) }
+    if phase == PHASE_INSERTING { try_insert(mut w, be) }
+}
+
+/// `checkCompletedRecipe`: starts once every crafter of the chain has an item or a cover, or with
+/// `by_signal` once any has an item.
+pub fn check_recipe(w: mut World, be: Be, by_signal: bool) {
+    if speed(w, be) == 0.0 { return }
+    let ready = if by_signal {
+        chain(w, be, |c| not slot(w, c).is_empty(), true)
+    } else {
+        chain(w, be, |c| not slot(w, c).is_empty() or w.crafting.crafters.at[w.bes[c].data].covered, false)
+    }
+    let all = ready else return
+    for c in all { begin(mut w, c) }
+}
+
+fn begin(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    var grid = Grid.new()
+    grid.put((0, 0), slot(w, be))
+    w.crafting.crafters.at[i].grid = grid
+    set_slot(mut w, be, EMPTY)
+    let first = preceding(w, be).is_empty()
+    w.crafting.crafters.at[i].phase = if first { PHASE_ASSEMBLING } else { PHASE_ACCEPTING }
+    if first { w.crafting.crafters.at[i].count_down = 1 }
+    notify(mut w, be)
+}
+
+// The chain, `RecipeGridHandler`
+
+/// `getTargetingCrafter`: the one it hands on to.
+pub fn target_of(w: World, be: Be) -> Be? {
+    let s = w.bes[be].state
+    let (l, p) = place_of(w, be)
+    let to = crafter_at(w, l, p.to(target_side(s))) else return none
+    return if get(w.bes[to].state, props.FACING) == get(s, props.FACING) { some(to) } else { none }
+}
+
+/// `getPrecedingCrafters`: those that hand on to it.
+pub fn preceding(w: World, be: Be) -> List<Be> {
+    let s = w.bes[be].state
+    let (l, p) = place_of(w, be)
+    var out = List<Be>()
+    for d in 0..6 {
+        if axis_of(d) == axis_faced(s) or d == target_side(s) { continue }
+        let there = state(w, l, p.to(d))
+        if not is(there, blocks.MECHANICAL_CRAFTER) or target_side(there) != opposite(d) or get(there, props.FACING) != get(s, props.FACING) { continue }
+        if let other = crafter_at(w, l, p.to(d)) { out.push(other) }
+    }
+    return out
+}
+
+// `getAllCraftersOfChainIf`: none where they go around in a ring, none passes the test, or without
+// `some_do` where one doesn't.
+fn chain<F: Fn(Be) -> bool>(w: World, root: Be, test: F, some_do: bool) -> List<Be>? {
+    var out = List<Be>()
+    var frontier: List<(Be, Be?)> = [(root, none)]
+    var visited = Set<Be>()
+    var (missing, any) = (false, false)
+    var at = 0usize
+    while at < frontier.len() {
+        let (now, last) = frontier[at]
+        at += 1
+        if visited.contains(now) { return none }
+        if test(now) { any = true } else { missing = true }
+        out.push(now)
+        visited.insert(now)
+        if let to = target_of(w, now) { if some(to) != last { frontier.push((to, some(now))) } }
+        for from in preceding(w, now) { if some(from) != last { frontier.push((from, some(now))) } }
+    }
+    return if (missing and not some_do) or not any { none } else { some(out) }
+}
+
+// What it saves
+
+fn write_parts(w: World, be: Be, n: mut Nbt) {
+    let c = w.bes[be].data
+    var input = Nbt.new()
+    input.put_bool("Controller", w.crafting.crafters.at[c].controller)
+    input.put_positions("Data", w.crafting.crafters.at[c].parts)
+    n.put_compound("ConnectedInput", input)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let i = w.bes[be].data
+    n.put("Stack", save_tag(w, slot(w, be)))
+    write_parts(w, be, mut n)
+    if let g = w.crafting.crafters.at[i].before { n.put("GroupedItemsBeforeCraft", save_grid(w, g)) }
+    n.put("GroupedItems", save_grid(w, w.crafting.crafters.at[i].grid))
+    n.put_text("Phase", String(PHASES[w.crafting.crafters.at[i].phase]))
+    n.put_i32("CountDown", w.crafting.crafters.at[i].count_down)
+    n.put_bool("Cover", w.crafting.crafters.at[i].covered)
+    if client and w.crafting.crafters.at[i].redraw { n.put_bool("Redraw", true) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    let s = if let t = n.get("Stack") { load_tag(mut w, t) } else { EMPTY }
+    let inv = w.crafting.crafters.at[i].inv
+    w.invs.at[inv].slots[0] = s
+    let input = n.compound("ConnectedInput")
+    let parts = input.positions("Data")
+    w.crafting.crafters.at[i].controller = input.bool("Controller") or parts.is_empty()
+    w.crafting.crafters.at[i].parts = if parts.is_empty() { [Pos.zero()] } else { parts }
+    let grid = load_grid(mut w, n.compound("GroupedItems"))
+    w.crafting.crafters.at[i].grid = grid
+    let name = n.text("Phase")
+    w.crafting.crafters.at[i].phase = PHASE_IDLE
+    for k in 0..PHASES.len() { if name == PHASES[k] { w.crafting.crafters.at[i].phase = k } }
+    w.crafting.crafters.at[i].count_down = n.i32("CountDown")
+    w.crafting.crafters.at[i].covered = n.bool("Cover")
+}
+
+fn transform(w: mut World, be: Be, t: Transform) {
+    let i = w.bes[be].data
+    w.crafting.crafters.at[i].parts = w.crafting.crafters.at[i].parts.map(|p| apply_in_place(t, p.center()).block())
+    notify(mut w, be)
+}

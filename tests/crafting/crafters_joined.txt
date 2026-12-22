@@ -1,0 +1,95 @@
+# Ten crafters whose edges a wrench joined take what's put in one, and make a potato cannon that falls out at the end.
+forceload add -16 -16 16 16
+tick 20
+difficulty peaceful
+setblock 0 -58 3 create:creative_motor[facing=north]
+setblock 0 -58 2 create:cogwheel[axis=z]
+setblock -2 -59 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock -2 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock -1 -59 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock -1 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 0 -59 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 0 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 1 -59 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 1 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 2 -59 2 create:mechanical_crafter[facing=north,pointing=up]
+setblock 2 -60 2 create:mechanical_crafter[facing=north,pointing=up]
+join Steve
+gamemode survival Steve
+item replace entity Steve weapon.mainhand with create:wrench
+# At the front a wrench turns them, on the other sides it joins them to the one beside the edge.
+use -2 -60 2 north
+tick 2
+execute if block -2 -60 2 create:mechanical_crafter[pointing=down]
+expect passed
+use -2 -60 2 north
+use -2 -60 2 north
+use -2 -60 2 north
+tick 2
+execute if block -2 -60 2 create:mechanical_crafter[pointing=left]
+expect passed
+use -2 -59 2 south 0.95 0.5 1.0
+use -1 -59 2 south 0.95 0.5 1.0
+use 0 -59 2 south 0.95 0.5 1.0
+use 1 -59 2 south 0.95 0.5 1.0
+use -2 -60 2 south 0.95 0.5 1.0
+use -1 -60 2 south 0.95 0.5 1.0
+use 0 -60 2 south 0.95 0.5 1.0
+use 1 -60 2 south 0.95 0.5 1.0
+use 2 -60 2 south 0.5 0.95 1.0
+tick 2
+data get block 2 -59 2
+expect Controller: 0b
+# Once more takes the last one off again.
+use -2 -60 2 south 0.95 0.5 1.0
+tick 2
+data get block -2 -60 2
+expect Controller: 1b
+expect Data: [[I; 0, 0, 0]]
+use -2 -60 2 south 0.95 0.5 1.0
+tick 2
+data get block 2 -59 2
+expect Data: [[I; -4, -1, 0]]
+item replace entity Steve weapon.mainhand with create:crafter_slot_cover 3
+use -2 -60 2 north
+use -1 -60 2 north
+use 0 -60 2 north
+tick 2
+data get entity Steve SelectedItem
+expect-not create:crafter_slot_cover
+item replace entity Steve weapon.mainhand with create:andesite_alloy 1
+use -2 -60 2 north
+tick 1
+item replace entity Steve weapon.mainhand with create:precision_mechanism 1
+use -2 -60 2 north
+tick 1
+item replace entity Steve weapon.mainhand with create:fluid_pipe 3
+use -2 -60 2 north
+tick 1
+data get block -2 -59 2
+expect create:fluid_pipe
+data get block 2 -59 2
+expect create:andesite_alloy
+item replace entity Steve weapon.mainhand with minecraft:copper_ingot 5
+use -2 -60 2 north
+tick 1
+data get entity Steve SelectedItem
+expect count: 3
+tick 900
+execute if entity @e[type=item,nbt={Item:{id:"create:potato_cannon"}}]
+expect passed
+# Redstone starts them although not all have something, and what makes nothing falls out.
+kill @e[type=item]
+item replace entity Steve weapon.mainhand with minecraft:dirt 2
+use -2 -60 2 north
+tick 2
+data get block 2 -59 2
+expect Phase: "IDLE"
+expect minecraft:dirt
+setblock 3 -59 2 minecraft:redstone_block
+tick 900
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:dirt"}}]
+expect passed
+data get block 2 -59 2
+expect Phase: "IDLE"
+expect-not minecraft:dirt

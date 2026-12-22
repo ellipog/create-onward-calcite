@@ -1,0 +1,171 @@
+/// Crafters whose inventories a wrench on their edges joined to one: `ConnectedInputHandler`, and
+/// `EdgeInteractionHandler`, which only they use.
+module crafting.connected
+
+import core.assist.{solid_side}
+import core.effects.{sound_named}
+import core.level.{be_of, changed, place_of, send, set_block, state}
+import core.pos.{Aabb, EAST, NORTH, Pos, SOUTH, Vec3, WEST, axis_of}
+import core.stack.{in_tag}
+import core.state.{get, is}
+import core.types.{Be}
+import core.world.{PASS, SUCCESS, Use, World}
+import gen.blocks
+import gen.ids
+import gen.props
+
+pub fn register(w: mut World) { w.hooks.use_block.push(click_edge) }
+
+/// `CrafterHelper.getCrafter`.
+pub fn crafter_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_MECHANICAL_CRAFTER) }
+
+// `shouldConnect`.
+fn may_connect(w: World, l: usize, p: Pos, face: i32, d: i32) -> bool {
+    let facing = get(state(w, l, p), props.FACING)
+    if axis_of(d) == axis_of(facing) or face == facing { return false }
+    let there = state(w, l, p.to(d))
+    return is(there, blocks.MECHANICAL_CRAFTER) and get(there, props.FACING) == facing
+}
+
+// `EdgeInteractionHandler.onBlockActivated`.
+fn click_edge(w: mut World, u: Use) -> i32 {
+    if u.sneaking or not is(u.state, blocks.MECHANICAL_CRAFTER) or u.stack.is_empty() { return PASS }
+    if crafter_at(w, u.level, u.pos) == none or not in_tag(mut w, u.stack.item, "c:tools/wrench") { return PASS }
+    let front = state(w, u.level, u.pos.to(u.face))
+    if solid_side(mut w, front, u.face ^ 1) { return PASS }
+    for d in 0..6 {
+        if axis_of(d) == axis_of(u.face) { continue }
+        let beside = state(w, u.level, u.pos.to(d).to(u.face))
+        if solid_side(mut w, beside, u.face ^ 1) or not may_connect(w, u.level, u.pos, u.face, d) { continue }
+        if not edge(u.pos, d).contains(u.hit) { continue }
+        toggle(mut w, u.level, u.pos, u.pos.to(d))
+        sound_named(w, u.level, u.pos.center(), "minecraft:entity.item_frame.add_item", volume: 0.25, pitch: 0.1)
+        return SUCCESS
+    }
+    return PASS
+}
+
+// `getBB`: where a click is at the edge toward a side.
+fn edge(p: Pos, d: i32) -> Aabb {
+    let toward = Vec3.unit(d)
+    let half = Vec3 { x: 0.5 - toward.x.abs() * 0.3125, y: 0.5 - toward.y.abs() * 0.3125, z: 0.5 - toward.z.abs() * 0.3125 }
+    let middle = p.center() + toward * 0.5
+    return Aabb { min: middle - half, max: middle + half }.grown(1.0 / 256.0)
+}
+
+/// Where the crafter is that holds the parts of the one a block entity is in.
+fn controller_of(w: World, be: Be) -> Pos { return w.bes[be].pos.plus(w.crafting.crafters.at[w.bes[be].data].parts[0]) }
+
+/// Whether two are joined to the same: `data.getFirst()` of both leads to one place.
+pub fn connected(w: World, a: Be, b: Be) -> bool { return controller_of(w, a) == controller_of(w, b) }
+
+/// `toggleConnection`.
+pub fn toggle(w: mut World, l: usize, a: Pos, b: Pos) {
+    let one = crafter_at(w, l, a) else return
+    let two = crafter_at(w, l, b) else return
+    let (at_one, at_two) = (controller_of(w, one), controller_of(w, two))
+    if at_one == at_two {
+        let hub = crafter_at(w, l, at_one) else return
+        var there = List<Pos>()
+        for off in w.crafting.crafters.at[w.bes[hub].data].parts {
+            let p = at_one.plus(off)
+            if p != a and p != b and not there.contains(p) { there.push(p) }
+        }
+        var frontier: List<Pos> = [b]
+        var split = List<Pos>()
+        while not frontier.is_empty() {
+            let p = frontier.remove(0)
+            for d in 0..6 {
+                let next = p.to(d)
+                let i = there.position(|q| q == next) else continue
+                _ = there.remove(i)
+                split.push(next)
+                frontier.push(next)
+            }
+        }
+        lead(mut w, one, there)
+        lead(mut w, two, split)
+        for be in [one, two] { touched(mut w, be) }
+        return
+    }
+    let (hub_one, hub_two) = (crafter_at(w, l, at_one), crafter_at(w, l, at_two))
+    var (first, second) = (one, two)
+    if not w.crafting.crafters.at[w.bes[one].data].controller {
+        let hub = hub_one else return
+        first = hub
+    }
+    if not w.crafting.crafters.at[w.bes[two].data].controller {
+        let hub = hub_two else return
+        second = hub
+    }
+    join(mut w, first, second)
+    let (_, p) = place_of(w, first)
+    let s = w.bes[first].state
+    _ = set_block(mut w, l, p, s)
+    for be in [first, second] { touched(mut w, be) }
+}
+
+// `initAndAddAll`: a crafter that the ones at some places are joined to.
+fn lead(w: mut World, be: Be, places: List<Pos>) {
+    let (l, hub) = place_of(w, be)
+    let i = w.bes[be].data
+    w.crafting.crafters.at[i].controller = true
+    w.crafting.crafters.at[i].parts = [Pos.zero()]
+    for p in places {
+        let other = crafter_at(w, l, p) else continue
+        attach(mut w, other, hub)
+        w.crafting.crafters.at[i].parts.push(p.minus(hub))
+        touched(mut w, other)
+    }
+}
+
+// `attachTo`.
+fn attach(w: mut World, be: Be, hub: Pos) {
+    let i = w.bes[be].data
+    w.crafting.crafters.at[i].controller = false
+    w.crafting.crafters.at[i].parts = [hub.minus(w.bes[be].pos)]
+}
+
+// `connectControllers`.
+fn join(w: mut World, one: Be, two: Be) {
+    let (l, hub) = place_of(w, one)
+    let old = w.bes[two].pos
+    let i = w.bes[one].data
+    for off in w.crafting.crafters.at[i].parts.copy() { if let be = crafter_at(w, l, hub.plus(off)) { touched(mut w, be) } }
+    for off in w.crafting.crafters.at[w.bes[two].data].parts.copy() {
+        if off.is_zero() { continue }
+        let be = crafter_at(w, l, old.plus(off)) else continue
+        attach(mut w, be, hub)
+        w.crafting.crafters.at[i].parts.push(w.bes[be].pos.minus(hub))
+        touched(mut w, be)
+    }
+    attach(mut w, two, hub)
+    w.crafting.crafters.at[i].parts.push(old.minus(hub))
+}
+
+// `setChanged` and `connectivityChanged`.
+fn touched(w: mut World, be: Be) {
+    changed(mut w, be)
+    w.crafting.crafters.at[w.bes[be].data].redraw = true
+    send(mut w, be)
+}
+
+/// `getInventories`: those that share an inventory with one, as its slots go.
+pub fn joined_with(w: World, be: Be) -> List<Be> {
+    let (l, p) = place_of(w, be)
+    let c = w.bes[be].data
+    if not w.crafting.crafters.at[c].controller {
+        let hub = crafter_at(w, l, p.plus(w.crafting.crafters.at[c].parts[0])) else return []
+        return if hub == be or not w.crafting.crafters.at[w.bes[hub].data].controller { [] } else { joined_with(w, hub) }
+    }
+    let there = state(w, l, p)
+    let facing = if is(there, blocks.MECHANICAL_CRAFTER) { get(there, props.FACING) } else { SOUTH }
+    var parts = w.crafting.crafters.at[c].parts.copy()
+    parts.sort_by(|a, b| if a.y != b.y { b.y.cmp(a.y) } else { across(a, facing).cmp(across(b, facing)) })
+    var out = List<Be>()
+    for off in parts { if let other = crafter_at(w, l, p.plus(off)) { out.push(other) } }
+    return out
+}
+
+// Where it is from left to right, as seen from the front.
+fn across(p: Pos, facing: i32) -> i32 { return if facing == NORTH { -p.x } else if facing == EAST { -p.z } else if facing == WEST { p.z } else { p.x } }

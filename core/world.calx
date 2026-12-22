@@ -1064,6 +1064,9 @@ pub struct Links {
     /// `PackageEntity.centerPackage`: draws a package to a place, and tells whether it's been there
     /// long enough to go in. True for an entity that isn't a package.
     pub center_package: (fn(mut World, u64, Vec3) -> bool)? = none
+    /// `CrafterUnpackingHandler.unpack` for an order with crafting information: a crafter, the stacks
+    /// each slot is to get, what's in the package, whether it's only tried. True where all of it went in.
+    pub unpack_crafting: (fn(mut World, Be, List<Stack>, List<Stack>, bool) -> bool)? = none
 }
 
 /// What links and displays ask of a factory gauge, a `ServerFactoryPanelBehaviour`: each is given the
