@@ -1,0 +1,178 @@
+/// The listeners of `Train`: what it does as its ends go past stations, signals and observers, and the
+/// signals and observers it's at.
+module trains.passing
+
+import core.awards.{award_player}
+import core.entity.{riders}
+import core.nbt.{Uuid}
+import core.player.{player_of, players, uuid}
+import core.world.{World}
+import data.trains.{GraphH, NodeH, OBSERVER, PointH, SIGNAL, STATION, TrainH}
+import trains.bogey.{WHEEL_SPACING}
+import trains.engine.{arrive}
+import trains.graph.{group_id, group_named, has_signals, next_point, place_on, signal_group}
+import trains.groups.{taken_unless_train}
+import trains.stops.{may_stop}
+import trains.travel.{Trip, after, travel}
+
+// `occupy`: it's in a group, come to by a signal.
+fn occupy(w: mut World, t: TrainH, id: Uuid, by: Uuid?) {
+    w.trains.trains[t].reserved.remove(id)
+    w.trains.trains[t].occupied.insert(id, by)
+}
+
+/// The players that steer a train.
+pub fn pilots(w: World, t: TrainH) -> List<u64> {
+    var out = List<u64>()
+    for c in w.trains.trains[t].carriages {
+        for place in c.places.values() {
+            let mover = place.mover else continue
+            let m = w.contraptions.movers.find(mover) else continue
+            let who = m.pilot else continue
+            if let p = players(w).find(|p| uuid(w, p) == who) { out.push(p) }
+        }
+    }
+    return out
+}
+
+/// The players on a train.
+pub fn passengers(w: World, t: TrainH) -> List<u64> {
+    var out = List<u64>()
+    for c in w.trains.trains[t].carriages {
+        for place in c.places.values() {
+            let mover = place.mover else continue
+            if let m = w.contraptions.movers.find(mover) { on_board(w, m.entity, mut out) }
+        }
+    }
+    return out
+}
+
+// `getIndirectPassengers`.
+fn on_board(w: World, e: u64, out: mut List<u64>) {
+    for r in riders(w, e) {
+        let p = player_of(w, r)
+        if p != 0 { out.push(p) }
+        on_board(w, r, mut out)
+    }
+}
+
+/// `frontSignalListener`: at its first wheel, the way it goes.
+pub fn front_past(w: mut World, trip: mut Trip, _distance: f64, p: PointH, _from: NodeH, to: NodeH) -> bool {
+    trip.same()
+    let t = trip.train else return false
+    let (kind, id) = (w.trains.points[p].kind, w.trains.points[p].id)
+    if kind == STATION {
+        if not may_stop(w, p, to) or w.trains.trains[t].nav.destination != some(p) { return false }
+        w.trains.trains[t].speed = 0.0
+        w.trains.trains[t].nav.distance = 0.0
+        w.trains.trains[t].nav.path.clear()
+        arrive(mut w, t, p)
+        w.trains.trains[t].nav.destination = none
+        return true
+    }
+    if kind == OBSERVER { w.trains.trains[t].observers.insert(id) }
+    if kind != SIGNAL { return false }
+    if let (waits, _) = w.trains.trains[t].nav.signal {
+        if waits == some(id) {
+            w.trains.trains[t].speed = 0.0
+            w.trains.trains[t].nav.signal_distance = 0.0
+            return true
+        }
+    }
+    let group_name = signal_group(w, p, to) else return false
+    let group = group_named(w, some(group_name)) else return false
+    let by_hand = w.trains.trains[t].run.schedule == none or w.trains.trains[t].run.paused
+    if by_hand and taken_unless_train(mut w, group, t) {
+        for player in pilots(w, t) { award_player(w, player, "red_signal") }
+    }
+    w.trains.groups[group].reserved = some(p)
+    occupy(mut w, t, group_name, some(id))
+    return false
+}
+
+/// `backSignalListener`: at its last.
+pub fn back_past(w: mut World, trip: mut Trip, _distance: f64, p: PointH, from: NodeH, _to: NodeH) -> bool {
+    trip.same()
+    let t = trip.train else return false
+    let id = w.trains.points[p].id
+    if w.trains.points[p].kind == OBSERVER {
+        w.trains.trains[t].observers.remove(id)
+        _ = w.trains.trains[t].filtering.remove(id)
+    }
+    if w.trains.points[p].kind == SIGNAL {
+        if let group = signal_group(w, p, from) { _ = w.trains.trains[t].occupied.remove(group) }
+    }
+    return false
+}
+
+// What it does at each point under a train.
+fn under_it(w: mut World, trip: mut Trip, _: f64, p: PointH, from: NodeH, to: NodeH) -> bool {
+    let t = trip.train else return false
+    if w.trains.points[p].kind == OBSERVER {
+        let id = w.trains.points[p].id
+        w.trains.trains[t].observers.insert(id)
+    }
+    if w.trains.points[p].kind != SIGNAL { return false }
+    for n in [from, to] {
+        let id = signal_group(w, p, n) else continue
+        if not w.trains.signal_groups.contains(id) or trip.group == some(id) { continue }
+        occupy(mut w, t, id, none)
+        trip.group = some(id)
+    }
+    return false
+}
+
+/// `collectInitiallyOccupiedSignalBlocks`: finds the groups of signals and the observers it's at, from
+/// its last wheel on.
+pub fn find_blocks(w: mut World, t: TrainH, g: GraphH) {
+    let count = w.trains.trains[t].points.len()
+    var scout = w.trains.trains[t].points[count - 1]
+    let e = scout.edge else return
+    let a = scout.a else return
+    let b = scout.b else return
+    w.trains.trains[t].occupied.clear()
+    w.trains.trains[t].reserved.clear()
+    w.trains.trains[t].observers.clear()
+    w.trains.trains[t].filtering.clear()
+    var id = group_id(w, g, e)
+    if has_signals(w.trains.edges[e]) {
+        if let next = next_point(w, e, scout.position, some(SIGNAL)) { id = signal_group(w, next, a) } else {
+            var last: PointH? = none
+            while let p = next_point(w, e, if let o = last { place_on(w, o, e) } else { 0.0 }, some(SIGNAL)) { last = some(p) }
+            id = if let p = last { signal_group(w, p, b) } else { none }
+        }
+    }
+    var trip = Trip.new(after(scout))
+    trip.train = some(t)
+    trip.hears = some(under_it)
+    if let at = id {
+        if w.trains.signal_groups.contains(at) {
+            occupy(mut w, t, at, none)
+            trip.group = some(at)
+        }
+    }
+    for (point, distance) in wheels_back(w, t) {
+        trip.select = after(w.trains.trains[t].points[point])
+        _ = travel(mut w, g, mut scout, distance, mut trip)
+    }
+}
+
+/// `forEachTravellingPointBackwards`: each wheel, and how far it's from the one behind it. In place of
+/// the first of a front bogey it gives the first of the back one, as the port does.
+pub fn wheels_back(w: World, t: TrainH) -> List<(usize, f64)> {
+    var out = List<(usize, f64)>()
+    let train = w.trains.trains.find(t) else return out
+    var offset = 0.0
+    for i in 0..train.carriages.len() {
+        let index = train.carriages.len() - i - 1
+        let bogeys = train.carriages[index].bogeys.map(|b| b.at)
+        let back = bogeys[bogeys.len() - 1]
+        out.push((back + 1, if i == 0 { 0.0 } else { f64(train.spacing[index]) - offset - WHEEL_SPACING / 2.0 }))
+        out.push((back, WHEEL_SPACING))
+        offset = WHEEL_SPACING / 2.0
+        if bogeys.len() < 2 { continue }
+        out.push((bogeys[0] + 1, f64(train.carriages[index].length) - offset - WHEEL_SPACING / 2.0))
+        out.push((back, WHEEL_SPACING))
+    }
+    return out
+}

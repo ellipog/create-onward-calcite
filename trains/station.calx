@@ -5,19 +5,22 @@ import calcite.{SOUND_SOURCE_PLAYERS}
 import core.assist.{with_water}
 import core.bytes.{Reader}
 import core.doors.{add_doors, set_doors}
-import core.effects.{sound_named}
+import core.awards.{award}
+import core.effects.{particle, particles, sound_at, sound_named}
+import core.entity.{spawn_item}
 import core.level.{alive, be_of, behaviour, break_block, changed, notify, place_of, send, set_block, set_lazy_rate, state}
 import core.nbt.{Nbt}
 import core.placing.{place_sound}
-import core.player.{creative, feet_of, give, hint, use_up}
-import core.pos.{Pos, nearest_direction}
+import core.player.{creative, feet_of, give, held, hint, use_up, uuid}
+import core.pos.{Pos, UP, Vec3, nearest_direction}
+import core.sounds.{CONFIRM}
 import core.state.{block_of, default_state, hardness, on, with_flag}
 import core.text.{translate}
 import core.types.{BEHAVIOUR_DEPOT, Be, EMPTY, Stack}
 import core.values.{configured}
 import core.world.{BlockClass, DepotClass, FAIL, KindClass, SUCCESS, TRY_EMPTY, Use, World}
 import data.contraptions.{Refusal}
-import data.trains.{FoundBogey, GraphH, PointH, STATION, Station}
+import data.trains.{FoundBogey, GraphH, PointH, STATION, Station, TrainH}
 import gen.blocks
 import gen.ids
 import gen.items
@@ -25,8 +28,13 @@ import gen.props
 import gen.vanilla_items
 import items.depot.{create_depot, depot_input, depot_items, depot_transported, landed, lying, set_lying}
 import kinetics.blocks.{rotate_sound}
+import trains.assembling.{Built, build_train, may_take_apart, take_apart}
 import trains.bogey.{bogey_data, is_bogey, next_size, set_bogey_data}
+import trains.navigation.{path_to, set_out}
+import trains.orders.{give_schedule, next_order, take_schedule}
+import trains.schedule.{schedule_in}
 import trains.shapes.{axes_of, normal_of, shape_of}
+import trains.stops.{imminent_train, present_train}
 import trains.sync.{point_added}
 import trains.target.{add_aim, faces_on, has_track, point_of, spot_of, track_of, track_state, transform}
 import trains.track_block.{bogey_for}
@@ -45,13 +53,14 @@ pub fn register(w: mut World) {
         create: some(create),
         free: some(free),
         lazy_tick: some(lazy_tick),
+        tick: some(tick),
         removed: some(removed),
         write: some(write),
         read: some(read),
         items: some(depot_items),
         belt_input: some(depot_input()),
         transported: some(depot_transported()),
-        depot: some(DepotClass { accepts: some(takes) }),
+        depot: some(DepotClass { accepts: some(takes), took: some(schedule_put) }),
         transform: some(transform),
     }
     w.blocks[usize(blocks.TRACK)].use_item = some(track_used)
@@ -158,6 +167,59 @@ fn lazy_tick(w: mut World, be: Be) {
 
 fn removed(w: mut World, be: Be) { _ = w.trains.areas.remove(place_of(w, be)) }
 
+// `tick`: looks what train is there or comes.
+fn tick(w: mut World, be: Be) {
+    let p = station_of(w, be) else return
+    let (l, here) = place_of(w, be)
+    let at = w.bes[be].data
+    let coming = imminent_train(w, p)
+    let there = present_train(w, p)
+    let present = coming != none and there == coming
+    let now = w.trains.stations.at[at].copy()
+    var changed_now = now.present != present
+    if let t = there {
+        if present and w.trains.trains[t].run.display {
+            if let f = w.links.displays_changed { f(mut w, l, here) }
+            if not alive(w, be) { return }
+            w.trains.trains[t].run.display = false
+        }
+    }
+    if changed_now { apply_schedule(mut w, be) }
+    let id = if let t = coming { some(w.trains.trains[t].id) } else { none }
+    let straight = if let t = there { present and may_take_apart(w, t) } else { false }
+    let scheduled = if let t = there { present and w.trains.trains[t].run.schedule != none } else { false }
+    let auto = if let t = there { scheduled and w.trains.trains[t].run.auto } else { false }
+    changed_now = changed_now or now.can_disassemble != straight or now.imminent != id or now.scheduled != scheduled or now.auto_scheduled != auto
+    if not changed_now { return }
+    w.trains.stations.at[at].imminent = id
+    w.trains.stations.at[at].present = present
+    w.trains.stations.at[at].can_disassemble = straight
+    w.trains.stations.at[at].backwards = if let t = coming { w.trains.trains[t].backwards } else { false }
+    w.trains.stations.at[at].scheduled = scheduled
+    w.trains.stations.at[at].auto_scheduled = auto
+    notify(mut w, be)
+}
+
+fn schedule_put(w: mut World, be: Be, _: Stack) { apply_schedule(mut w, be) }
+
+// `applyAutoSchedule`: gives the train that's there the schedule that lies on the station.
+fn apply_schedule(w: mut World, be: Be) {
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return
+    let s = lying(w, at)
+    if not s.is(items.SCHEDULE) { return }
+    let schedule = schedule_in(mut w, s) else return
+    if schedule.entries.is_empty() { return }
+    let p = station_of(w, be) else return
+    let t = present_train(w, p) else return
+    award(mut w, be, "conductor")
+    give_schedule(mut w, t, schedule.copy(), true)
+    let (l, here) = place_of(w, be)
+    sound_at(w, l, here, CONFIRM)
+    let v = here.to(UP).corner() + Vec3 { x: 0.5, y: 0.0, z: 0.5 }
+    particles(w, l, particle("minecraft:happy_villager"), v, 8, Vec3 { x: 0.35, y: 0.05, z: 0.35 }, 1.0)
+    particles(w, l, particle("minecraft:end_rod"), v + Vec3 { x: 0.0, y: 0.25, z: 0.0 }, 10, Vec3 { x: 0.05, y: 1.0, z: 0.05 }, 0.005)
+}
+
 /// `getAssemblyDirection`: the side trains leave to, none where it has no track.
 pub fn direction_of(w: mut World, be: Be) -> i32? {
     let at = w.bes[be].data
@@ -169,11 +231,11 @@ pub fn direction_of(w: mut World, be: Be) -> i32? {
     return some(d)
 }
 
-
 // `refreshAssemblyInfo`: the tracks a train can stand on, and the bogeys there.
 fn refresh(w: mut World, be: Be) {
     if not has_track(w, be) { return }
-    if station_of(w, be) == none { return }
+    let p = station_of(w, be) else return
+    if present_train(w, p) != none { return }
     let (l, here) = place_of(w, be)
     let at = w.bes[be].data
     let before = w.trains.stations.at[at].length
@@ -183,22 +245,22 @@ fn refresh(w: mut World, be: Be) {
     let up = normal_of(shape_of(rail)).block()
     let most = w.config.max_assembly_length
     var found = List<FoundBogey>()
-    var p = target.to(d)
+    var on_it = target.to(d)
     for i in 0..most {
         if i == most - 1 {
             w.trains.stations.at[at].length = i
             break
         }
-        let there = state(w, l, p)
+        let there = state(w, l, on_it)
         if not is_track(there) or with_flag(there, props.TURN, false) != rail {
             w.trains.stations.at[at].length = (i - 1).max(0)
             break
         }
         if i32.wrap(found.len()) < w.config.max_bogey_count {
-            let bogey = state(w, l, p.plus(up))
+            let bogey = state(w, l, on_it.plus(up))
             if is_bogey(bogey) { found.push(FoundBogey { at: i, kind: block_of(bogey) }) }
         }
-        p = p.to(d)
+        on_it = on_it.to(d)
     }
     w.trains.stations.at[at].bogeys = some(found)
     let length = w.trains.stations.at[at].length
@@ -209,7 +271,6 @@ fn refresh(w: mut World, be: Be) {
     let high = Pos.new(start.x.max(end.x), start.y.max(end.y), start.z.max(end.z))
     w.trains.areas.insert((l, here), (low, high))
 }
-
 
 // `isValidBogeyOffset`.
 fn bogey_fits(w: World, be: Be, i: i32) -> bool {
@@ -300,13 +361,67 @@ fn may_assemble(w: World, be: Be) -> bool {
     return [axis.x, axis.y, axis.z].filter(|v| v != 0.0).len() <= 1
 }
 
-// `enterAssemblyMode`.
-fn start_assembly(w: mut World, be: Be) {
-    if is_assembling(w, be) or not may_assemble(w, be) { return }
+// `enterAssemblyMode`: the trains on their way there look for another way.
+fn start_assembly(w: mut World, be: Be, player: u64) {
+    if is_assembling(w, be) { return }
+    _ = apart(mut w, be, player)
+    if not may_assemble(w, be) { return }
     show_assembling(mut w, be, true)
     if not alive(w, be) { return }
     refresh(mut w, be)
     set_assembling(mut w, be, true)
+    let p = station_of(w, be) else return
+    var coming = List<TrainH>()
+    for t in w.trains.by_id.values() {
+        if w.trains.trains[t].nav.destination == some(p) { coming.push(t) }
+    }
+    for t in coming {
+        var route = next_order(mut w, t)
+        if route == none { route = path_to(mut w, t, [p], f64.MAX) }
+        _ = set_out(mut w, t, route)
+    }
+}
+
+// `tryDisassembleTrain`: takes the train that's there apart, and gives its schedule to who did it.
+fn apart(w: mut World, be: Be, player: u64) -> bool {
+    let p = station_of(w, be) else return false
+    let t = present_train(w, p) else return false
+    let side = direction_of(mut w, be) else return false
+    if not may_take_apart(w, t) { return false }
+    let schedule = take_schedule(mut w, t)
+    let track = track_of(w, be)
+    if not take_apart(mut w, t, side, track.to(UP)) { return false }
+    hand_over(mut w, be, player, schedule)
+    return true
+}
+
+// `dropSchedule`.
+fn hand_over(w: mut World, be: Be, player: u64, schedule: Stack) {
+    if schedule.is_empty() { return }
+    if player != 0 and held(mut w, player, 0).is_empty() {
+        give(mut w, player, schedule)
+        return
+    }
+    let (l, p) = place_of(w, be)
+    _ = spawn_item(w, l, p.center(), schedule, Vec3.zero(), 0)
+}
+
+// `assemble`.
+fn build(w: mut World, be: Be, player: u64) {
+    refresh(mut w, be)
+    if w.trains.stations.at[w.bes[be].data].bogeys == none { return }
+    let side = direction_of(mut w, be) else return
+    let who = uuid(w, player)
+    match build_train(mut w, be, side, who) {
+        Built.No => {},
+        Built.Wrong(why, carriage) => refuse(mut w, be, some(why.copy()), carriage),
+        Built.Yes(count, breaks) => {
+            if breaks { award(mut w, be, "contraption_actors") }
+            refuse(mut w, be, none, -1)
+            award(mut w, be, "train")
+            if count >= 6 { award(mut w, be, "long_train") }
+        },
+    }
 }
 
 // `exitAssemblyMode`.
@@ -340,9 +455,26 @@ fn edit_packet(w: mut World, player: u64, bytes: List<u8>) {
     if w.bes[be].kind != ids.BLOCK_ENTITY_TRACK_STATION { return }
     changed(mut w, be)
     send(mut w, be)
-    if drops { return }
+    if drops {
+        let station = station_of(w, be) else return
+        let t = present_train(w, station) else return
+        let schedule = take_schedule(mut w, t)
+        hand_over(mut w, be, player, schedule)
+        return
+    }
     if let mode = doors { set_doors(mut w, be, u8.wrap(mode)) }
     if name.trim() != "" { rename(mut w, be, name) }
-    if tries != none { return }
-    if assembles { start_assembly(mut w, be) } else { end_assembly(mut w, be) }
+    if block_of(w.bes[be].state) != blocks.TRACK_STATION { return }
+    if let put_together = tries {
+        if not is_assembling(w, be) { return }
+        if not put_together {
+            if apart(mut w, be, player) and alive(w, be) and may_assemble(w, be) { refresh(mut w, be) }
+            return
+        }
+        let station = station_of(w, be)
+        build(mut w, be, player)
+        let there = station else return
+        if not alive(w, be) or not w.trains.points.contains(there) or present_train(w, there) == none { return }
+    }
+    if assembles { start_assembly(mut w, be, player) } else { end_assembly(mut w, be) }
 }

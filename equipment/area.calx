@@ -4,6 +4,7 @@ module equipment.area
 import core.world.{World}
 import equipment.backtank
 import equipment.bells
+import equipment.blueprint
 import equipment.clipboard
 import equipment.extendo_grip
 import equipment.potato
@@ -12,6 +13,7 @@ import equipment.sand_paper
 import equipment.small
 import equipment.sword
 import equipment.symmetry
+import equipment.toolbox
 import equipment.worldshaper
 import equipment.worn
 import equipment.wrench
@@ -31,4 +33,6 @@ pub fn register(w: mut World) {
     symmetry.register(mut w)
     potato_cannon.register(mut w)
     potato.register(mut w)
+    toolbox.register(mut w)
+    blueprint.register(mut w)
 }

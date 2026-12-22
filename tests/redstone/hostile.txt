@@ -1,0 +1,46 @@
+# Numbers a client may send and a world may hold that no screen gives.
+forceload add -16 -16 16 16
+tick 20
+fill 0 78 0 15 79 15 minecraft:stone
+# The lowest line of a book there is.
+setblock 13 80 4 minecraft:lectern[has_book=true]{Book:{id:"minecraft:writable_book",count:1}}
+setblock 13 79 0 minecraft:redstone_torch
+setblock 13 80 0 minecraft:target
+setblock 13 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"create:redstone_power"}}
+join Ada
+tp Ada 13 81 2
+tick 2
+payload create:configure_data_gatherer 00000340000000510a080002496400156372656174653a72656473746f6e655f706f776572008080808008
+tick 101
+data get block 13 81 0
+expect TargetLine: -2147483648
+# A rate in an interval no clock has.
+setblock 2 80 0 create:andesite_tunnel
+setblock 2 80 4 minecraft:oak_sign
+setblock 2 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"create:item_throughput",Rate:3.0f,Interval:-1,LastReceivedAmount:1000000}}
+setblock 5 80 0 create:andesite_tunnel
+setblock 5 80 4 minecraft:oak_sign
+setblock 5 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"create:item_throughput",Rate:3.0f,Interval:2147483647,LastReceivedAmount:1000000}}
+tick 205
+data get block 2 80 4 front_text
+expect "1"
+data get block 5 80 4 front_text
+expect 0
+# A lever that waits less than no time.
+setblock 8 80 0 create:analog_lever[face=floor]{State:3,ChangeTimer:-5}
+tick 10
+save-all
+tick 1
+data get block 8 80 0
+expect ChangeTimer: -5
+# A line above the first of a display board.
+fill 0 80 -8 3 81 -8 create:display_board[facing=south]
+setblock -1 81 -9 create:creative_motor[facing=south]{ScrollValue:64}
+setblock -1 81 -8 create:cogwheel[axis=z]
+setblock 0 78 -4 minecraft:redstone_torch
+setblock 0 79 -4 minecraft:target
+setblock 0 80 -4 create:display_link[facing=up]{TargetOffset:[I;0,1,-4],TargetLine:-1,Source:{Id:"create:redstone_power"}}
+tick 125
+data get block 0 80 -4
+expect TargetLine: -1
+expect TargetType: "create:display_board"

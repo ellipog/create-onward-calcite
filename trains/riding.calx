@@ -1,0 +1,368 @@
+/// `CarriageContraptionEntity`: what a carriage's entity does each tick, how it's driven, and whom it
+/// runs over.
+module trains.riding
+
+import calcite.{LiveEntity, SOUND_SOURCE_NEUTRAL}
+import contraptions.actors.{is_active}
+import contraptions.contraption.{block_in}
+import contraptions.entity.{discard, tick_actors}
+import contraptions.mover.{angle_between, block_now, contact_motion, moving}
+import contraptions.oriented.{read_oriented, write_oriented}
+import contraptions.seats.{is_monster}
+import core.awards.{award_player}
+import core.bytes.{Writer}
+import core.effects.{game_event, sound_named}
+import core.entity.{IS_ITEM, IS_LIVING, IS_PLAYER, ON_GROUND, block_pos, entity, eyes, feet, hurt, is, kind, motion, place}
+import core.nbt.{Nbt, Uuid}
+import core.player.{creative, feet_of, hint, player_of, players, reaches, send_payload, spectator, uuid}
+import core.pos.{Pos, Vec3, counter_clockwise}
+import core.state.{get, is as is_block}
+import core.text.{colored, joined, literal, translate}
+import core.world.{World}
+import data.contraptions.{Con, Mover, ON_TRACK}
+import data.trains.{TrainH}
+import gen.blocks
+import gen.entity_types
+import gen.props
+import std.math.{atan2}
+import trains.cab.{play_at, sound_span, whole}
+import trains.carriage.{back_of, front_of}
+import trains.cars.{cab_of, end_stall, keep_entity, mover_in, movers_of, show_data, show_graph, show_scheduled}
+import trains.engine.{approach_speed, burn_fuel, max_speed, max_turn_speed}
+import trains.graph.{dim_of, is_turn}
+import trains.navigation.{nearest_stop, path_to, set_out}
+import trains.status.{manual_controls}
+import trains.stops.{cancel, station_at}
+
+/// The keys the controls send.
+const FORWARD: i32 = 0
+const BACK: i32 = 1
+const LEFT: i32 = 2
+const RIGHT: i32 = 3
+const JUMP: i32 = 4
+const LEAVE: i32 = 5
+
+const NAME_COLOR: str = "#704630"
+
+pub fn register(w: mut World) {
+    let row = usize(ON_TRACK)
+    w.moving_kinds[row].tick = some(tick)
+    w.moving_kinds[row].actor_active = some(actor_active)
+    w.moving_kinds[row].actor_motion = some(actor_motion)
+    w.moving_kinds[row].take_controls = some(take_controls)
+    w.moving_kinds[row].control = some(control)
+    w.moving_kinds[row].write = some(write)
+    w.moving_kinds[row].read = some(read_oriented)
+    w.moving_kinds[row].went = some(went)
+    w.moving_kinds[row].parts = some(parts)
+    w.moving_kinds[row].keeps_place = true
+    w.moving_kinds[row].passenger = some(passenger)
+    w.moving_kinds[row].run_over = some(run_over)
+    w.hooks.left.push(left)
+}
+
+/// The train and the carriage it's the entity of, none once that's gone.
+pub fn carriage_of(w: World, m: Mover) -> (TrainH, usize)? {
+    let at = cab_of(w, m) else return none
+    let t = w.trains.cabs.at[at].train else return none
+    if not w.trains.trains.contains(t) or w.trains.by_id.get(w.trains.cabs.at[at].id) != some(t) { return none }
+    return some((t, w.trains.cabs.at[at].index))
+}
+
+// `tickContraption`.
+fn tick(w: mut World, m: Mover) {
+    if w.contraptions.movers[m].harmless > 0 { w.contraptions.movers[m].harmless -= 1 }
+    let c = w.contraptions.movers[m].con else return
+    let at = cab_of(w, m) else return
+    let (t, i) = carriage_of(w, m) else {
+        discard(mut w, m)
+        return
+    }
+    tick_actors(mut w, m)
+    if not moving(w, m) { return }
+    let l = w.contraptions.movers[m].level
+    w.trains.trains[t].carriages[i].stalled = w.contraptions.movers[m].stalled
+    let scheduled = w.trains.trains[t].run.schedule != none
+    show_scheduled(mut w, m, at, scheduled)
+    if (w.levels[l].time + i64(w.trains.trains[t].tick_offset)) % 3 == 0 and w.trains.cabs.at[at].dirty { show_data(mut w, m) }
+    let back = w.trains.trains[t].speed < 0.0
+    if w.trains.trains[t].nav.announce and w.trains.trains[t].nav.distance.abs() < 60.0 and i == (if back { w.trains.trains[t].carriages.len() - 1 } else { 0 }) {
+        w.trains.trains[t].nav.announce = false
+        w.trains.cabs.at[at].arriving = true
+        w.trains.cabs.at[at].arriving_back = back
+        w.trains.cabs.at[at].arriving_at = none
+    }
+    if w.trains.cabs.at[at].arriving { arrival_sound(mut w, m, at, t, l) }
+    var id: Uuid? = none
+    if let g = w.trains.trains[t].graph { id = some(w.trains.graphs[g].id) }
+    show_graph(mut w, m, at, id)
+    let e = w.contraptions.movers[m].entity
+    game_event(w, l, w.contraptions.movers[m].at, "minecraft:resonate_8", e)
+    turn_conductors(w, m, c, at)
+}
+
+// `alignPassenger`, of those who drive it: they look where it goes.
+fn turn_conductors(w: World, m: Mover, c: Con, at: usize) {
+    for (rider, (who, _)) in w.contraptions.movers[m].riders {
+        let i = w.contraptions.all[c].seated.get(who) else continue
+        let p = w.contraptions.all[c].seats[usize.wrap(i)]
+        if not w.trains.cabs.at[at].seats.contains(p) { continue }
+        let now = entity(w, rider) else continue
+        if is(now, IS_PLAYER) or not is(now, IS_LIVING) or kind(now) == entity_types.ARMOR_STAND { continue }
+        let by = contact_motion(w, m, eyes(now))
+        if by.length() < f64(1.0e-5f32) { continue }
+        let angle = f32.nearest(0.0 - atan2(by.x, by.z) * 180.0 / 3.141592653589793)
+        place(w, rider, feet(now), angle_between(0.4, now.yaw, angle), now.pitch)
+    }
+}
+
+// `tickArrivalSound`: what's on the train that makes a sound is heard one after the other.
+fn arrival_sound(w: mut World, m: Mover, at: usize, t: TrainH, l: usize) {
+    let dim = dim_of(mut w, l)
+    let back = w.trains.cabs.at[at].arriving_back
+    let count = w.trains.trains[t].carriages.len()
+    if w.trains.cabs.at[at].arriving_at == none {
+        for index in 0..count {
+            let one = mover_in(w, t, if back { count - 1 - index } else { index }, dim) else break
+            let cab = cab_of(w, one) else break
+            if let (first, last) = sound_span(w.trains.cabs.at[cab]) {
+                w.trains.cabs.at[at].arriving_at = some(if back { last } else { first })
+                break
+            }
+        }
+    }
+    let tick_now = w.trains.cabs.at[at].arriving_at else {
+        w.trains.cabs.at[at].arriving = false
+        return
+    }
+    if w.contraptions.movers[m].age % 2 == 0 { return }
+    var more = false
+    for i in 0..count {
+        let one = mover_in(w, t, i, dim) else continue
+        let c = w.contraptions.movers[one].con else continue
+        if play_at(w, one, c, tick_now, back) { more = true }
+    }
+    if more { w.trains.cabs.at[at].arriving_at = some(if back { tick_now - 1 } else { tick_now + 1 }) } else { w.trains.cabs.at[at].arriving = false }
+}
+
+// `isActorActive`.
+fn actor_active(w: mut World, m: Mover, i: usize) -> bool {
+    let c = w.contraptions.movers[m].con else return false
+    return is_active(mut w, c, i) and whole(w, c)
+}
+
+// `shouldActorTrigger`: what's on a train goes as fast as the train does.
+fn actor_motion(w: World, m: Mover, by: Vec3) -> Vec3 {
+    let (t, _) = carriage_of(w, m) else return by
+    return by.normalized() * (w.trains.trains[t].before_stall ?? w.trains.trains[t].speed).abs()
+}
+
+fn parts(w: World, m: Mover) -> List<Mover> {
+    let (t, i) = carriage_of(w, m) else return []
+    return movers_of(w, t, i)
+}
+
+// Something else than its train took it away, so the next one is made of it.
+fn went(w: mut World, m: Mover) {
+    let (t, i) = carriage_of(w, m) else return
+    var dims = List<u32>()
+    for (dim, now) in w.trains.trains[t].carriages[i].places {
+        if now.mover == some(m) { dims.push(dim) }
+    }
+    if dims.is_empty() { return }
+    keep_entity(mut w, t, i, m)
+    if let now = mut w.trains.trains[t].carriages[i].places.find(dims[0]) { now.mover = none }
+}
+
+fn write(w: World, m: Mover, n: mut Nbt, client: bool) {
+    write_oriented(w, m, mut n, client)
+    let at = cab_of(w, m) else return
+    n.put_uuid("TrainId", w.trains.cabs.at[at].id)
+    n.put_i32("CarriageIndex", i32.wrap(w.trains.cabs.at[at].index))
+}
+
+// `addPassenger` and `getDismountLocationForPassenger`: where a player got on, and how far that is from
+// where they get off.
+fn passenger(w: mut World, _m: Mover, rider: u64, on: bool) {
+    let player = player_of(w, rider)
+    if player == 0 { return }
+    let here = feet_of(w, player)
+    if on {
+        w.trains.got_on.insert(player, here)
+        return
+    }
+    let there = w.trains.got_on.remove(player) else return
+    if there.distance(here) >= 5000.0 { award_player(w, player, "long_travel") }
+}
+
+fn left(w: mut World, player: u64) { _ = w.trains.got_on.remove(player) }
+
+// `ContraptionCollider.handleDamageFromTrain`.
+fn run_over(w: mut World, m: Mover, hit: LiveEntity, going: Vec3, speed: Vec3) -> Vec3 {
+    w.same()
+    if not is(hit, ON_GROUND) or w.contraptions.movers[m].touching.contains(hit.entity) or is(hit, IS_ITEM) { return speed }
+    if w.contraptions.movers[m].harmless != 0 or not w.config.trains_cause_damage { return speed }
+    let by = going - motion(hit)
+    let least = f64(0.35f32)
+    if by.length() <= least or going.length() <= least { return speed }
+    let damage = by.length() * (if is_monster(kind(hit)) { 2.0 } else { 1.0 })
+    let player = player_of(w, hit.entity)
+    if player != 0 and (creative(w, player) or spectator(w, player)) { return speed }
+    let e = w.contraptions.movers[m].entity
+    _ = hurt(w, hit.entity, "create:run_over", f32.nearest(i32.saturate(damage * 16.0)), e, e)
+    sound_named(w, w.contraptions.movers[m].level, block_pos(hit).center(), "minecraft:entity.player.attack.crit", SOUND_SOURCE_NEUTRAL, 1.0, 0.75)
+    let after = entity(w, hit.entity)
+    if after == none or (if let now = after { now.health <= 0.0 } else { false }) { award_player(w, pilot(w, m), "train_roadkill") }
+    let flat = Vec3 { x: going.x, y: 0.0, z: going.z }.normalized() + Vec3 { x: 0.0, y: 0.25, z: 0.0 }
+    let added = speed + flat * (damage * 4.0) + by
+    return if added.length() > 3.0 { added.normalized() * 3.0 } else { added }
+}
+
+fn pilot(w: World, m: Mover) -> u64 {
+    let who = w.contraptions.movers[m].pilot else return 0
+    return players(w).find(|p| uuid(w, p) == who) ?? 0
+}
+
+// Driving
+
+// `startControlling`.
+fn take_controls(w: mut World, m: Mover, _p: Pos, player: u64) -> bool {
+    if player == 0 or spectator(w, player) { return false }
+    let (t, _) = carriage_of(w, m) else return false
+    if w.trains.trains[t].derailed { return false }
+    if w.trains.trains[t].run.schedule != none and not w.trains.trains[t].run.paused { manual_controls(mut w.trains.trains[t].status) }
+    cancel(mut w, t)
+    w.trains.trains[t].run.paused = true
+    w.trains.trains[t].nav.signal = none
+    return true
+}
+
+fn sign(v: f64) -> f64 { return if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 } }
+
+// `control`: gives false once the player is to let go of the controls.
+fn control(w: mut World, m: Mover, p: Pos, keys: List<i32>, player: u64) -> bool {
+    let (t, i) = carriage_of(w, m) else return false
+    let at = cab_of(w, m) else return false
+    let c = w.contraptions.movers[m].con else return false
+    if w.trains.trains[t].derailed or spectator(w, player) or not reaches(w, player, block_now(w, m, p), 8.0) or keys.contains(LEAVE) { return false }
+    var inverted = false
+    if let s = block_in(w, c, p) {
+        if is_block(s, blocks.CONTROLS) { inverted = get(s, props.FACING) != counter_clockwise(w.contraptions.movers[m].facing) }
+    }
+    if w.trains.cabs.at[at].hud_in <= 0 {
+        send_hud(w, t, player)
+        w.trains.cabs.at[at].hud_in = 5
+    } else { w.trains.cabs.at[at].hud_in -= 1 }
+    var way = (if keys.contains(FORWARD) { 1 } else { 0 }) - (if keys.contains(BACK) { 1 } else { 0 })
+    var steer = (if keys.contains(LEFT) { 1 } else { 0 }) - (if keys.contains(RIGHT) { 1 } else { 0 })
+    if inverted {
+        way = 0 - way
+        steer = 0 - steer
+    }
+    if way != 0 { burn_fuel(mut w, t) }
+    let slow = inverted != (way < 0)
+    let jump = keys.contains(JUMP)
+    let here = station_at(w, w.trains.trains[t])
+    if let station = here {
+        if jump {
+            prompt(w, player, translate("create.train.arrived_at", [colored(literal(w.trains.points[station].name), NAME_COLOR)]), false)
+            return true
+        }
+    }
+    if let before = w.trains.trains[t].before_stall {
+        if way != 0 and sign(before) != f64(way) { end_stall(mut w, t) }
+    }
+    if let station = here {
+        if way != 0 {
+            w.trains.cabs.at[at].prompted = false
+            prompt(w, player, translate("create.train.departing_from", [colored(literal(w.trains.points[station].name), NAME_COLOR)]), false)
+        }
+    } else if approach(mut w, t, at, player, jump, f64(way), inverted) { return true }
+    w.trains.trains[t].steer = 0 - steer
+    var top = f64(max_speed(w, t) * w.config.manual_train_speed_modifier)
+    let capped = top * w.trains.trains[t].throttle
+    for point in [front_of(w, t, i), back_of(w, t, i)] {
+        if let edge = point.edge {
+            if is_turn(w, edge) { top = f64(max_turn_speed(w, t)) }
+        }
+    }
+    if slow { top /= 4.0 }
+    w.trains.trains[t].target_speed = top.min(capped) * f64(way)
+    let against = (f64(way) - sign(w.trains.trains[t].speed)).abs() > 1.5
+    if slow and not against { w.trains.trains[t].backwards_driver = player }
+    w.trains.trains[t].manual = true
+    approach_speed(mut w, t, if against { 2.0 } else { 1.0 })
+    return true
+}
+
+// The part of `control` away from stations: with the jump key held it goes to the next one by itself.
+// Gives whether it does.
+fn approach(w: mut World, t: TrainH, at: usize, player: u64, jump: bool, way: f64, inverted: bool) -> bool {
+    if w.trains.trains[t].nav.destination != none {
+        if jump {
+            show_progress(w, t, w.trains.trains[t].nav.distance / w.trains.cabs.at[at].nav_total, player)
+            w.trains.trains[t].manual = true
+            return true
+        }
+        cancel(mut w, t)
+    }
+    let speed = if way != 0.0 { way } else { w.trains.trains[t].speed }
+    let forward = not w.trains.trains[t].double_ended or (if speed != 0.0 { speed > 0.0 } else { not inverted })
+    let next = nearest_stop(mut w, t, forward) else {
+        if w.trains.cabs.at[at].prompted { hint(w, player, literal("")) }
+        w.trains.cabs.at[at].prompted = false
+        return false
+    }
+    if jump {
+        w.trains.trains[t].manual = true
+        let route = path_to(mut w, t, [next], -1.0)
+        _ = set_out(mut w, t, route)
+        w.trains.trains[t].manual = false
+        w.trains.cabs.at[at].nav_total = w.trains.trains[t].nav.distance
+        return true
+    }
+    var key = Nbt.new()
+    key.put_text("keybind", String("key.jump"))
+    prompt(w, player, translate("create.contraption.controls.approach_station", [key, literal(w.trains.points[next].name)]), false)
+    w.trains.cabs.at[at].prompted = true
+    return false
+}
+
+// How far it still is to the station, as a bar.
+fn show_progress(w: World, _t: TrainH, part: f64, player: u64) {
+    let left_of = i32.saturate((1.0 - (1.0 - part) * (1.0 - part)).max(0.0).min(1.0) * 30.0)
+    let mixed = mix(0x529915, 0xFFC244, f32.nearest(left_of) / 30.0)
+    var done = literal("|".repeat(usize.wrap(30 - left_of)))
+    done.put_text("color", "#{mixed:06X}")
+    let rest = colored(literal("|".repeat(usize.wrap(left_of))), if left_of == 0 { "#529915" } else { "#544D45" })
+    prompt(w, player, joined(done, rest), true)
+}
+
+/// `Color.mixColors`.
+fn mix(a: i32, b: i32, part: f32) -> i32 {
+    var out = 0
+    for shift in [16, 8, 0] {
+        let (from, to) = (a >> shift & 0xFF, b >> shift & 0xFF)
+        out += i32.saturate(f32.nearest(from) + f32.nearest(to - from) * part) << shift
+    }
+    return out
+}
+
+// `TrainPromptPacket`.
+fn prompt(w: World, player: u64, text: Nbt, shadow: bool) {
+    var out = Writer.new()
+    out.nbt(text)
+    out.bool(shadow)
+    send_payload(w, player, String("create:s_train_prompt"), out.bytes)
+}
+
+// `TrainHUDControlUpdatePacket`.
+fn send_hud(w: World, t: TrainH, player: u64) {
+    var out = Writer.new()
+    out.uuid(w.trains.trains[t].id)
+    out.bool(true)
+    out.f64(w.trains.trains[t].throttle)
+    out.f64(w.trains.trains[t].before_stall ?? w.trains.trains[t].speed)
+    out.varint(w.trains.trains[t].fuel)
+    send_payload(w, player, String("create:s_train_hud"), out.bytes)
+}

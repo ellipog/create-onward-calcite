@@ -245,13 +245,13 @@ fn extend(w: mut World, be: Be) {
     let (powered, n) = (on(w.bes[be].state, props.POWERED), count(w, be))
     if n <= 0 and not powered { return }
     if n <= 0 or powered {
-        set_powering(mut w, be, true)
         let most = scroll(w, be)
         set_count(mut w, be, most)
+        set_powering(mut w, be, true)
         return
     }
-    if n == 1 { set_powering(mut w, be, false) }
     set_count(mut w, be, n - 1)
+    if n == 1 { set_powering(mut w, be, false) }
 }
 
 fn time(w: mut World, be: Be) {

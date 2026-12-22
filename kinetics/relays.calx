@@ -5,7 +5,7 @@ module kinetics.relays
 import core.assist.{by_distance, default_of, place_offer, pole_offer, sides_off, sides_on, with_water}
 import core.awards.{award, award_player}
 import core.effects.{survives_blast}
-import core.level.{UPDATE_ALL, UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE, be_of, best_signal, powered, schedule, set_block, set_lazy_rate, state}
+import core.level.{UPDATE_ALL, UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE, alive, be_of, best_signal, powered, schedule, set_block, set_lazy_rate, state}
 import core.nbt.{Nbt}
 import core.placing.{place_sound}
 import core.player.{creative, hold, may_build}
@@ -561,6 +561,7 @@ fn chain_tick(w: mut World, be: Be) {
     w.bes[be].data &= 15
     detach(mut w, be)
     remove_source(mut w, be)
+    if not alive(w, be) { return }
     w.bes[be].data = usize.wrap(best_signal(w, w.bes[be].level, w.bes[be].pos))
     attach(mut w, be)
 }
@@ -604,6 +605,7 @@ fn target_changed(w: mut World, be: Be, _: u32) {
     detach(mut w, be)
     remove_source(mut w, be)
     attach(mut w, be)
+    if not alive(w, be) { return }
     if on(w.bes[be].state, props.BRACKET) and speed(w, be) != 0.0 { award(mut w, be, "speed_controller") }
 }
 

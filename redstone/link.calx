@@ -2,7 +2,7 @@
 module redstone.link
 
 import core.bytes.{Reader}
-import core.level.{UPDATE_CLIENTS, add_behaviour, be_at, be_of, behaviour, best_signal, break_block, changed, notify, place_of, powered, schedule, send, set_block, state, update_neighbors}
+import core.level.{UPDATE_CLIENTS, add_behaviour, alive, be_at, be_of, behaviour, best_signal, break_block, changed, notify, place_of, powered, schedule, send, set_block, state, update_neighbors}
 import core.nbt.{Nbt}
 import core.player.{held}
 import core.pos.{Pos, opposite}
@@ -162,6 +162,7 @@ fn tick(w: mut World, be: Be) {
         w.redstone.links.at[i].received_changed = true
         let (l, p) = place_of(w, be)
         _ = set_block(mut w, l, p, cycled(s, props.POWERED))
+        if not alive(w, be) { return }
     }
     if w.redstone.links.at[i].received_changed { tell(mut w, be) }
 }
@@ -171,6 +172,7 @@ fn tell(w: mut World, be: Be) {
     let (l, p) = place_of(w, be)
     let (i, s) = (w.bes[be].data, w.bes[be].state)
     tell_both(mut w, l, p, s)
+    if not w.bes.contains(be) { return }
     w.redstone.links.at[i].received_changed = false
     notify_panels(mut w, be)
 }

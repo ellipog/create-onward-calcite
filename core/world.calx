@@ -748,6 +748,8 @@ pub struct ContraptionClass {
     pub hidden: (fn(World, Con, Pos) -> bool)? = none
     /// `AllContraptionTypeTags.OPENS_CONTROLS`.
     pub opens_controls: bool = false
+    /// It's about to go, with all its places.
+    pub freed: fn(mut World, Con)? = none
 }
 
 /// A class of entity that moves contraptions, by `Moving.class`.
@@ -779,6 +781,12 @@ pub struct MovingClass {
     /// `disassemble` and `remove`, before `AbstractContraptionEntity`'s own.
     pub disassembling: (fn(mut World, Mover) -> bool)? = none
     pub removed: fn(mut World, Mover)? = none
+    /// It went, also where only its chunk did.
+    pub went: fn(mut World, Mover)? = none
+    /// `setBlock`, where others move the same blocks: all of them, itself too.
+    pub parts: (fn(World, Mover) -> List<Mover>)? = none
+    /// `getPrevPositionVec` is where it was before it was last put somewhere, not a tick ago.
+    pub keeps_place: bool = false
     /// `addPassenger` and `removePassenger`, after its own: the passenger, whether it got on.
     pub passenger: fn(mut World, Mover, u64, bool)? = none
     /// `handleDamageFromTrain`: an entity it hit, how it moves itself, the entity's motion. Gives the motion it leaves it with.
@@ -1055,6 +1063,18 @@ pub struct DisplayTarget {
     pub plain: bool = false
 }
 
+/// What the blocks on a carriage ask of its train. The trains area fills it in.
+pub struct TrainClass {
+    /// `CarriageContraption.notInPortal`. True for contraptions that aren't carriages.
+    pub whole: fn(World, Con) -> bool
+    /// `anyAvailableEntity` of each carriage of the train it's part of: contraption controls switch the
+    /// doors on all of them.
+    pub carriages: fn(World, Mover) -> List<Mover>
+    /// `createHeightProfileForTracks` of a roller, by its place among the contraption's actors: how high
+    /// the tracks under it are at each X and Z. None where it isn't on a train that's on tracks.
+    pub tracks_under: fn(mut World, Con, usize) -> LinkedMap<(i32, i32), f32>?
+}
+
 /// Functions of one area that others call where importing it would go round in a circle.
 pub struct Links {
     /// `core.acts.block_act`: the callback's bit, its input, whether the server waits for an answer.
@@ -1156,12 +1176,13 @@ pub struct Links {
     pub unpack_crafting: (fn(mut World, Be, List<Stack>, List<Stack>, bool) -> bool)? = none
     /// What trains do with the postboxes of a station.
     pub postbox: PostboxClass? = none
+    /// What the blocks on a carriage ask of its train.
+    pub train: TrainClass? = none
     /// What postboxes do with the station they're at. The area of trains fills it in.
     pub mail: MailClass? = none
 }
 
-/// What trains ask of a `PostboxBlockEntity`. `trains.mail` has `attachPackagePort` and
-/// `removePackagePort`, and `saveOfflineBuffer` for it to call.
+/// What trains ask of a `PostboxBlockEntity`.
 pub struct PostboxClass {
     /// Its `inventory`: level, position. None where there's no postbox.
     pub inventory: fn(mut World, usize, Pos) -> Inv?

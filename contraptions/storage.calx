@@ -78,10 +78,15 @@ fn drop_items(w: mut World, i: usize) {
 
 // What's joined of it is worked out again when it's next asked for.
 fn unjoin(w: mut World, s: usize) {
-    if let i = w.contraptions.stores.at[s].exposed { w.joined.give_back(i) }
-    if let i = w.contraptions.stores.at[s].all { w.joined.give_back(i) }
-    if let i = w.contraptions.stores.at[s].fuel { w.joined.give_back(i) }
-    if let i = w.contraptions.stores.at[s].tanks { w.joined_tanks.give_back(i) }
+    for each in [w.contraptions.stores.at[s].exposed, w.contraptions.stores.at[s].all, w.contraptions.stores.at[s].fuel] {
+        let i = each else continue
+        _ = w.contraptions.cargo.remove(i)
+        w.joined.give_back(i)
+    }
+    if let i = w.contraptions.stores.at[s].tanks {
+        _ = w.contraptions.cargo_tanks.remove(i)
+        w.joined_tanks.give_back(i)
+    }
     w.contraptions.stores.at[s].exposed = none
     w.contraptions.stores.at[s].all = none
     w.contraptions.stores.at[s].fuel = none
@@ -96,6 +101,7 @@ pub fn mounted_items(w: mut World, s: usize) -> Inv {
         if not w.mounted_items[usize(m.kind)].internal { all.push(Inv.Own(m.at)) }
     }
     let i = w.joined.add(all)
+    if w.contraptions.stores.at[s].cargo { w.contraptions.cargo.insert(i, s) }
     w.contraptions.stores.at[s].exposed = some(i)
     return Inv.Joined(i)
 }
@@ -122,6 +128,7 @@ pub fn fuel_items(w: mut World, s: usize) -> Inv? {
     }
     if all.is_empty() { return none }
     let i = w.joined.add(all)
+    if w.contraptions.stores.at[s].cargo { w.contraptions.cargo.insert(i, s) }
     w.contraptions.stores.at[s].fuel = some(i)
     return some(Inv.Joined(i))
 }
@@ -132,6 +139,7 @@ pub fn mounted_fluids(w: mut World, s: usize) -> Tanks {
     var all = List<Tanks>()
     for (_, m) in w.contraptions.stores.at[s].fluids { all.push(Tanks.Own(m.at)) }
     let i = w.joined_tanks.add(all)
+    if w.contraptions.stores.at[s].cargo { w.contraptions.cargo_tanks.insert(i, s) }
     w.contraptions.stores.at[s].tanks = some(i)
     return Tanks.Joined(i)
 }
@@ -232,6 +240,13 @@ pub fn write_store(w: World, s: usize, n: mut Nbt, client: bool) {
     n.put_compounds("items", items)
     n.put_compounds("fluids", fluids)
     if client { n.put_positions("interactable_positions", places) }
+    if w.contraptions.stores.at[s].cargo { n.put_i32("TicksSinceLastExchange", w.contraptions.stores.at[s].idle) }
+}
+
+/// Makes a storage a train's cargo, `TrainCargoManager`, or a plain one again.
+pub fn set_cargo(w: mut World, s: usize, cargo: bool) {
+    unjoin(mut w, s)
+    w.contraptions.stores.at[s].cargo = cargo
 }
 
 // Which of `names` a storage's type is.
@@ -255,6 +270,7 @@ pub fn read_store(w: mut World, s: usize, n: Nbt) {
         let f = w.mounted_fluids[kind].read else continue
         if let m = f(mut w, storage) { w.contraptions.stores.at[s].fluids.insert(each.pos("pos"), m) }
     }
+    w.contraptions.stores.at[s].idle = n.i32("TicksSinceLastExchange")
 }
 
 /// `tick`: sends what changed of what's synced to those who see the entity, at most every nine ticks.

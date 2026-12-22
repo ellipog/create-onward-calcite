@@ -1,0 +1,51 @@
+# Observers with a filter see only trains that carry it, and displays name who passes.
+gamerule spawn_mobs false
+forceload add -16 -16 80 32
+tick 20
+join Ann
+tp Ann 16.5 -60 8.5
+fill 0 -60 3 59 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 40 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+tp Ann 30.5 -60 8.5
+tick 2
+payload create:configure_station 00000a0000005fc4000000000103456e64
+tp Ann 10.5 -60 8.5
+tick 2
+setblock 24 -60 5 create:track_observer{TargetTrack:[I;0,0,-2],TargetDirection:0b,Filter:{id:"minecraft:apple",count:1}}
+setblock 28 -60 5 create:track_observer{TargetTrack:[I;0,0,-2],TargetDirection:0b,Filter:{id:"minecraft:stone",count:1}}
+setblock 24 -60 9 minecraft:oak_sign
+setblock 24 -59 5 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"create:observed_train_name"}}
+tick 5
+data get block 24 -60 5
+expect minecraft:apple
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 2 -59 3 minecraft:chest
+item replace block 2 -59 3 container.0 with minecraft:apple 5
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"End"}}}],Cyclic:0b}}},InDirection:"up"}}
+payload create:configure_station 0000010000005fc4000001010000
+tick 118
+execute if block 24 -60 5 create:track_observer[powered=true]
+expect passed
+data get block 24 -60 9 front_text
+expect create.train.unnamed
+tick 9
+execute if block 24 -60 5 create:track_observer[powered=false]
+expect passed
+data get block 24 -60 9 front_text
+expect-not create.train.unnamed
+execute if block 28 -60 5 create:track_observer[powered=false]
+expect passed
+tick 4
+execute if block 28 -60 5 create:track_observer[powered=false]
+expect passed

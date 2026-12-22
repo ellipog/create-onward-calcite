@@ -1,0 +1,786 @@
+/// `content/equipment/toolbox`: toolboxes, which keep the hotbars of players near them filled.
+module equipment.toolbox
+
+import calcite.{LIVE_MENU_INPUT_PICKUP}
+import core.assist.{default_of, with_water}
+import core.bytes.{Reader, Writer}
+import core.effects.{survives_blast}
+import core.entity.{PLAYER_TOOLBOX, SYNCED_NBT, keep, kept, set_extra}
+import core.inventory.{fullness, insert_merging, mark, new_inv}
+import core.level.{be_of, break_block, loaded, notify, send, set_block, state, write}
+import core.menu.{MENU_TOOLBOX, add_open_count, add_player_slots, add_slots, click, menu_of_kind, move_to, new_menu, open_menu, set_slot, slot_stack}
+import core.nbt.{Nbt, Uuid}
+import core.player.{DEAD, body, feet_of, flag, give, is_stand_in, level_with, player, players, set_stack_in, stack_in}
+import core.pos.{Pos, Vec3}
+import core.stack.{component, component_nbt, dye_color, fits_in_boxes, has_component, load, load_all, max_count, max_damage, patch_nbt, save, save_all, with_component, with_patch, without_component}
+import core.state.{block_name, block_of, copied}
+import core.text.{translate}
+import core.types.{Be, EMPTY, Stack}
+import core.world.{BlockClass, Broken, Inv, InvKind, KindClass, MenuKind, MountedItemsClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.contraptions.{MOUNT_TOOLBOX, Mounted, Mover}
+import data.equipment.{Toolbox, ToolSlots}
+import gen.blocks
+import gen.ids
+import gen.items
+import kinetics.blocks.{heading_state}
+import std.nbt.{Tag}
+import trains.graph.{new_uuid}
+
+const COMPARTMENTS: usize = 8
+/// `STACKS_PER_COMPARTMENT` and `SIZE`.
+const STACKS: usize = 4
+const SIZE: usize = 32
+/// A row of `w.inv_kinds`: `ToolboxInventory`.
+const KIND: u32 = 483
+const INVENTORY: str = "create:toolbox_inventory"
+const UUID: str = "create:toolbox_uuid"
+/// What a player saves it under.
+const SAVED: str = "CreateToolboxData"
+
+pub fn register(w: mut World) {
+    w.inv_kinds[usize(KIND)] = InvKind { may_put: some(may_put), changed: some(changed) }
+    for b in blocks.WHITE_TOOLBOX..=blocks.BLACK_TOOLBOX {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(place),
+            placed_by: some(placed_by),
+            use_item: some(use_box),
+            attack: some(take_up),
+            keeps_entity: true,
+            analog: some(signal_of),
+            drops: some(drops),
+            picked: some(picked),
+        }
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_TOOLBOX)] = KindClass {
+        known: true, create: some(create), free: some(free), tick: some(tick), write: some(write_box), read: some(read_box), items: some(items_of),
+    }
+    w.menu_kinds[usize(MENU_TOOLBOX)] = MenuKind { quick: some(quick), click: some(clicked), drags: some(may_drag), changed: some(slot_changed) }
+    w.mounted_items[usize(MOUNT_TOOLBOX)] = MountedItemsClass { mount: some(mount), unmount: some(unmount), write: some(write_mounted), read: some(read_mounted), used: some(use_mounted) }
+    w.packets.insert("create:toolbox_equip", equip)
+    w.packets.insert("create:toolbox_dispose_all", dispose_all)
+    w.hooks.server_tick.push(tick_players)
+    w.hooks.left.push(gone)
+}
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, heading_state(u, default_of(u)))
+}
+
+fn box_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_TOOLBOX) }
+
+fn placed_by(w: mut World, u: Use) {
+    let be = box_at(w, u.level, u.pos) else return
+    let i = w.bes[be].data
+    if has_component(w, u.stack, INVENTORY) {
+        let given = component_nbt(w, u.stack, INVENTORY)
+        let inv = w.equipment.toolboxes.at[i].inv
+        fill_from(mut w, inv, given)
+    }
+    if let t = component(w, u.stack, UUID) {
+        if let id = Uuid.of(t) { w.equipment.toolboxes.at[i].uuid = id }
+    }
+    if let name = component(w, u.stack, "minecraft:custom_name") { w.equipment.toolboxes.at[i].name = some(name) }
+    // `applyComponentsFromItemStack`: what it has no place of its own for.
+    var rest = Nbt.new()
+    for (id, t) in patch_nbt(w, u.stack).tags {
+        if not id.starts_with("!") and not [INVENTORY, UUID, "minecraft:block_entity_data", "minecraft:block_state"].any(|known| id == known) { rest.tags.insert(id.copy(), t.copy()) }
+    }
+    w.equipment.toolboxes.at[i].rest = rest
+    notify(mut w, be)
+}
+
+fn use_box(w: mut World, u: Use) -> i32 {
+    if u.player == 0 or u.sneaking { return TRY_EMPTY }
+    let color = dye_color(mut w, u.stack)
+    if color >= 0 and u32.wrap(color) != block_of(u.state) - blocks.WHITE_TOOLBOX {
+        _ = set_block(mut w, u.level, u.pos, copied(u.state, blocks.WHITE_TOOLBOX + u32.wrap(color)))
+        return SUCCESS
+    }
+    if is_stand_in(u.player) { return TRY_EMPTY }
+    if let be = box_at(w, u.level, u.pos) { open(mut w, u.player, be) }
+    return SUCCESS
+}
+
+// `attack`: a toolbox is taken up at the first hit.
+fn take_up(w: mut World, l: usize, p: Pos, s: u32, who: u64) {
+    if is_stand_in(who) { return }
+    let be = box_at(w, l, p)
+    if let there = be { unequip_all(mut w, there) }
+    var stack = picked(mut w, l, p, s, true)
+    if let there = be {
+        let rest = w.equipment.toolboxes.at[w.bes[there].data].rest.copy()
+        stack = with_patch(mut w, stack, rest)
+    }
+    _ = break_block(mut w, l, p, false)
+    if state(w, l, p) != s { give(mut w, who, stack) }
+}
+
+fn picked(w: mut World, l: usize, p: Pos, s: u32, _: bool) -> Stack {
+    let be = box_at(w, l, p) else return Stack.new(item_for(s))
+    let i = w.bes[be].data
+    return packed(mut w, i, s)
+}
+
+fn item_for(s: u32) -> u32 { return items.WHITE_TOOLBOX + block_of(s) - blocks.WHITE_TOOLBOX }
+
+// The item with what a toolbox has.
+fn packed(w: mut World, i: usize, s: u32) -> Stack {
+    let t = w.equipment.toolboxes.at[i].copy()
+    let contents = contents_nbt(w, t.inv).tag()
+    let filled = with_component(mut w, Stack.new(item_for(s)), INVENTORY, contents)
+    let named = with_component(mut w, filled, UUID, t.uuid.tag())
+    return if let name = t.name { with_component(mut w, named, "minecraft:custom_name", name.copy()) } else { named }
+}
+
+fn drops(w: mut World, b: Broken) -> List<Stack> {
+    if not survives_blast(mut w, b.blast) { return [] }
+    let be = b.be else return [Stack.new(item_for(b.state))]
+    let i = w.bes[be].data
+    return [packed(mut w, i, b.state)]
+}
+
+fn signal_of(w: mut World, l: usize, p: Pos, _: u32) -> i32 {
+    let be = box_at(w, l, p) else return 0
+    let inv = inv_of(w, be)
+    return fullness(mut w, Inv.Own(inv))
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let inv = new_inv(mut w, SIZE, KIND, some(be))
+    w.equipment.filters.insert(inv, [EMPTY; COMPARTMENTS])
+    let id = new_uuid(mut w)
+    let i = w.equipment.toolboxes.add(Toolbox { inv: inv, uuid: id, rest: Nbt.new(), connected: Map<usize, LinkedMap<u64, u32>>() })
+    w.bes[be].data = i
+    add_open_count(mut w, be)
+}
+
+fn free(w: mut World, i: usize) {
+    let inv = w.equipment.toolboxes.at[i].inv
+    _ = w.equipment.filters.remove(inv)
+    w.equipment.toolboxes.at[i].connected.clear()
+    w.invs.give_back(inv)
+    w.equipment.toolboxes.give_back(i)
+}
+
+fn inv_of(w: World, be: Be) -> usize { return w.equipment.toolboxes.at[w.bes[be].data].inv }
+
+fn items_of(w: mut World, be: Be, _: i32) -> Inv {
+    w.same()
+    return Inv.Own(inv_of(w, be))
+}
+
+fn write_box(w: World, be: Be, n: mut Nbt, client: bool) {
+    let t = w.equipment.toolboxes.at[w.bes[be].data].copy()
+    var inside = Nbt.new()
+    inside.put_compound("Items", slots_nbt(w, t.inv))
+    inside.put("Compartments", save_all(w, filters_of(w, t.inv)))
+    n.put_compound("Inventory", inside)
+    n.put_uuid("UniqueId", t.uuid)
+    if let name = t.name { n.put("CustomName", name.copy()) }
+    if not client and not t.rest.is_empty() { n.put_compound("components", t.rest) }
+}
+
+fn read_box(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    let inv = w.equipment.toolboxes.at[i].inv
+    let inside = n.compound("Inventory")
+    read_slots(mut w, inv, inside.compound("Items"))
+    read_filters(mut w, inv, inside.get("Compartments"))
+    if let id = n.find_uuid("UniqueId") { w.equipment.toolboxes.at[i].uuid = id }
+    if let name = n.get("CustomName") { w.equipment.toolboxes.at[i].name = some(name) }
+    w.equipment.toolboxes.at[i].rest = n.compound("components")
+}
+
+// `tickPlayers`: brings what each player has in a slot that's connected to half a stack.
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.equipment.toolboxes.at[i].connected.is_empty() { return }
+    let inv = w.equipment.toolboxes.at[i].inv
+    var update = false
+    for slot in 0..COMPARTMENTS {
+        if not w.equipment.toolboxes.at[i].connected.contains(slot) { continue }
+        let like = w.equipment.filters[inv][slot]
+        for (p, hot) in users(w, i, slot) {
+            if not like.is_empty() and not within_range(mut w, p, be) { continue }
+            let stack = stack_in(mut w, p, hot)
+            if like.is_empty() or (not stack.is_empty() and not shares(mut w, stack, like)) {
+                forget(mut w, p, hot)
+                if w.equipment.toolboxes.at[i].connected.contains(slot) { _ = w.equipment.toolboxes.at[i].connected[slot].remove(p) }
+                sync(w, p)
+                continue
+            }
+            let count = if stack.is_empty() { 0 } else { stack.count }
+            let target = (max_count(w, like) + 1) / 2
+            if count < target {
+                if has_open(w, p, be) and not take(mut w, inv, target - count, slot, true).is_empty() {
+                    unequip(mut w, p, hot, false)
+                    sync(w, p)
+                    continue
+                }
+                let got = take(mut w, inv, target - count, slot, false)
+                if not got.is_empty() {
+                    update = true
+                    set_stack_in(mut w, p, hot, (if stack.is_empty() { got } else { stack }).of_count(count + got.count))
+                }
+            }
+            if count > target {
+                let over = stack.of_count(count - target)
+                if has_open(w, p, be) and distribute(mut w, inv, over, slot, true) > 0 {
+                    unequip(mut w, p, hot, true)
+                    sync(w, p)
+                    continue
+                }
+                let put = distribute(mut w, inv, over, slot, false)
+                if put > 0 {
+                    update = true
+                    set_stack_in(mut w, p, hot, stack.of_count(count - put))
+                }
+            }
+        }
+        if like.is_empty() { _ = w.equipment.toolboxes.at[i].connected.remove(slot) }
+    }
+    if update { send(mut w, be) }
+}
+
+fn users(w: World, i: usize, slot: usize) -> List<(u64, u32)> {
+    var out: List<(u64, u32)> = []
+    if let there = w.equipment.toolboxes.at[i].connected.find(slot) { for (p, hot) in there { out.push((p, hot)) } }
+    return out
+}
+
+// `isOpenInContainer`.
+fn has_open(w: World, p: u64, be: Be) -> bool { return if let m = menu_of_kind(w, p, MENU_TOOLBOX) { w.menus[m].be == some(be) } else { false } }
+
+// `unequipTracked`: lets go of every player's slots, and takes back what's in them.
+fn unequip_all(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    var affected = LinkedSet<u64>()
+    for slot in 0..COMPARTMENTS {
+        for (p, hot) in users(w, i, slot) {
+            unequip(mut w, p, hot, false)
+            affected.insert(p)
+        }
+    }
+    for p in affected { sync(w, p) }
+    w.equipment.toolboxes.at[i].connected.clear()
+}
+
+// `ToolboxBlockEntity.unequip`.
+fn let_go(w: mut World, be: Be, slot: usize, p: u64, hot: u32, keep_items: bool) {
+    let i = w.bes[be].data
+    if not w.equipment.toolboxes.at[i].connected.contains(slot) { return }
+    _ = w.equipment.toolboxes.at[i].connected[slot].remove(p)
+    if keep_items { return }
+    let stack = stack_in(mut w, p, hot)
+    let cleaned = clean(mut w, stack)
+    let inv = w.equipment.toolboxes.at[i].inv
+    let put = distribute(mut w, inv, cleaned, slot, false)
+    if put != 0 { set_stack_in(mut w, p, hot, stack.less(put)) }
+}
+
+// `connectPlayer`.
+fn connect(w: mut World, be: Be, slot: usize, p: u64, hot: u32) {
+    let i = w.bes[be].data
+    if not w.equipment.toolboxes.at[i].connected.contains(slot) { w.equipment.toolboxes.at[i].connected.insert(slot, LinkedMap<u64, u32>()) }
+    if let before = w.equipment.toolboxes.at[i].connected[slot].get(p) {
+        if before == hot { return }
+        unequip(mut w, p, before, false)
+    }
+    w.equipment.toolboxes.at[i].connected[slot].insert(p, hot)
+}
+
+// `ToolboxInventory`
+
+/// Each compartment's filter. `setItem` sets one without to what's put in it, which here is made
+/// up for when they're next asked for.
+fn filters_of(w: World, inv: usize) -> List<Stack> {
+    var all: List<Stack> = [EMPTY; COMPARTMENTS]
+    if let there = w.equipment.filters.find(inv) { all = there.copy() }
+    for i in 0..SIZE {
+        let s = w.invs.at[inv].slots[i]
+        if all[i / STACKS].is_empty() and not s.is_empty() { all[i / STACKS] = s.of_count(1) }
+    }
+    return all
+}
+
+fn settle_filters(w: mut World, inv: usize) { w.equipment.filters.insert(inv, filters_of(w, inv)) }
+
+fn may_put(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
+    let Inv.Own(i) = inv else return false
+    if not fits_in_boxes(s.item) or slot >= SIZE { return false }
+    settle_filters(mut w, i)
+    let like = w.equipment.filters[i][slot / STACKS]
+    // `limitedMode`: only onto what there's a place for.
+    if like.is_empty() { return w.equipment.limited != some(i) }
+    return shares(mut w, like, s)
+}
+
+fn changed(w: mut World, inv: Inv) {
+    let Inv.Own(i) = inv else return
+    settle_filters(mut w, i)
+    if let be = w.invs.at[i].owner { notify(mut w, be) }
+}
+
+// `canItemsShareCompartment`.
+fn shares(w: mut World, a: Stack, b: Stack) -> bool {
+    if max_count(w, a) == 1 and max_count(w, b) == 1 and wears(mut w, a) and wears(mut w, b) { return a.item == b.item }
+    if a.is(items.BELT_CONNECTOR) and b.is(items.BELT_CONNECTOR) { return true }
+    return a.stacks_with(b)
+}
+
+// `isDamageableItem`.
+fn wears(w: mut World, s: Stack) -> bool { return not s.is_empty() and max_damage(mut w, s) > 0 and not has_component(w, s, "minecraft:unbreakable") }
+
+// `cleanItemNBT`.
+fn clean(w: mut World, s: Stack) -> Stack { return if s.is(items.BELT_CONNECTOR) { without_component(mut w, s, "create:belt_first_shaft") } else { s } }
+
+/// `distributeToCompartment`: gives how much of the stack goes into a compartment.
+fn distribute(w: mut World, inv: usize, s: Stack, slot: usize, simulate: bool) -> i32 {
+    if s.is_empty() or not fits_in_boxes(s.item) { return 0 }
+    let like = w.equipment.filters[inv][slot]
+    if like.is_empty() or not shares(mut w, like, s) { return 0 }
+    let most = max_count(w, s)
+    var left = s.count
+    for i in slot * STACKS..(slot + 1) * STACKS {
+        let there = w.invs.at[inv].slots[i]
+        if there.is_empty() {
+            if not simulate {
+                w.invs.at[inv].slots[i] = s.of_count(left)
+                mark(mut w, Inv.Own(inv))
+            }
+            return s.count
+        }
+        let n = left.min(most - there.count)
+        if not simulate { w.invs.at[inv].slots[i] = there.more(n) }
+        left -= n
+        if left <= 0 { break }
+    }
+    if left == s.count { return 0 }
+    if not simulate { mark(mut w, Inv.Own(inv)) }
+    return s.count - left
+}
+
+/// `takeFromCompartment`: gives up to so many of what a compartment holds.
+fn take(w: mut World, inv: usize, most: i32, slot: usize, simulate: bool) -> Stack {
+    if most == 0 { return EMPTY }
+    let (first, last) = (slot * STACKS, slot * STACKS + STACKS - 1)
+    if simulate {
+        var at = last + 1
+        while at > first {
+            at -= 1
+            let found = w.invs.at[inv].slots[at]
+            if found.is_empty() { continue }
+            var count = found.count
+            for i in first..at { count += w.invs.at[inv].slots[i].count }
+            return found.of_count(count.min(most))
+        }
+        return EMPTY
+    }
+    let got = take_between(mut w, inv, most, first, last)
+    if not got.is_empty() { mark(mut w, Inv.Own(inv)) }
+    return got
+}
+
+// The slots from `from` to `to`, the last first.
+fn take_between(w: mut World, inv: usize, most: i32, from: usize, to: usize) -> Stack {
+    var i = to + 1
+    while i > from {
+        i -= 1
+        let found = w.invs.at[inv].slots[i]
+        if found.is_empty() { continue }
+        if found.count > most {
+            w.invs.at[inv].slots[i] = found.less(most)
+            return found.of_count(most)
+        }
+        w.invs.at[inv].slots[i] = EMPTY
+        var left = most - found.count
+        var j = i
+        while left > 0 and j > from {
+            j -= 1
+            let there = w.invs.at[inv].slots[j]
+            if there.is_empty() { continue }
+            w.invs.at[inv].slots[j] = if there.count > left { there.less(left) } else { EMPTY }
+            left -= there.count.min(left)
+        }
+        return found.of_count(most - left)
+    }
+    return EMPTY
+}
+
+// `ItemSlots.CODEC`.
+fn slots_nbt(w: World, inv: usize) -> Nbt {
+    var all = Nbt.new()
+    for i in 0..SIZE {
+        let s = w.invs.at[inv].slots[i]
+        if not s.is_empty() { all.tags.insert("{i}", save(w, s).tag()) }
+    }
+    var n = Nbt.new()
+    n.put_compound("items", all)
+    n.put_i32("size", i32.wrap(SIZE))
+    return n
+}
+
+fn read_slots(w: mut World, inv: usize, n: Nbt) {
+    for i in 0..SIZE { w.invs.at[inv].slots[i] = EMPTY }
+    for (key, t) in n.compound("items").tags {
+        let i = i32.parse(key) ?? -1
+        if i >= 0 and usize.wrap(i) < SIZE { w.invs.at[inv].slots[usize.wrap(i)] = load(mut w, Nbt.of(t.copy())) }
+    }
+}
+
+fn read_filters(w: mut World, inv: usize, t: Tag?) {
+    let given = load_all(mut w, t)
+    var all: List<Stack> = [EMPTY; COMPARTMENTS]
+    for i in 0..given.len().min(COMPARTMENTS) { all[i] = given[i] }
+    w.equipment.filters.insert(inv, all)
+}
+
+// `ToolboxInventory.CODEC`.
+fn contents_nbt(w: World, inv: usize) -> Nbt {
+    var n = Nbt.new()
+    n.put_compound("items", slots_nbt(w, inv))
+    n.put("filters", save_all(w, filters_of(w, inv)))
+    return n
+}
+
+// `readInventory`.
+fn fill_from(w: mut World, inv: usize, n: Nbt) {
+    read_slots(mut w, inv, n.compound("items"))
+    read_filters(mut w, inv, n.get("filters"))
+    settle_filters(mut w, inv)
+}
+
+// The menu, `ToolboxMenu`
+
+fn open(w: mut World, p: u64, be: Be) {
+    let i = w.bes[be].data
+    var m = new_menu(p, MENU_TOOLBOX, some(be))
+    add_slots(mut m, Inv.Own(w.equipment.toolboxes.at[i].inv), 0, SIZE)
+    add_player_slots(mut m)
+    var out = Writer.new()
+    out.pos(w.bes[be].pos)
+    out.nbt(write(w, be, true))
+    let title = if let name = w.equipment.toolboxes.at[i].name { titled(name) } else { translate("block.{block_name(block_of(w.bes[be].state)).replace(":", ".")}") }
+    _ = open_menu(mut w, m, title, out.bytes)
+}
+
+// A text component, which may be only its words.
+fn titled(name: Tag) -> Nbt {
+    if let Tag.Compound(_) = name { return Nbt.of(name.copy()) }
+    var n = Nbt.new()
+    if let Tag.List(_) = name {
+        n.put_text("text", String())
+        n.put("extra", name.copy())
+    } else { n.put("text", name.copy()) }
+    return n
+}
+
+fn menu_inv(w: World, m: usize) -> usize? { return if let be = w.menus[m].be { some(inv_of(w, be)) } else { none } }
+
+fn slot_changed(w: mut World, m: usize, slot: usize) {
+    if slot >= SIZE { return }
+    if let inv = menu_inv(w, m) { mark(mut w, Inv.Own(inv)) }
+}
+
+fn quick(w: mut World, m: usize, slot: usize) -> Stack {
+    let inv = menu_inv(w, m) else return EMPTY
+    if slot >= SIZE {
+        let stack = slot_stack(mut w, m, slot)
+        if stack.is_empty() { return EMPTY }
+        let left = move_to(mut w, m, stack, 0, SIZE, false)
+        if left.count == stack.count { return EMPTY }
+        set_slot(mut w, m, slot, left)
+        return left
+    }
+    let stack = settle(mut w, inv, slot)
+    if stack.is_empty() { return EMPTY }
+    let end = w.menus[m].slots.len()
+    let left = move_to(mut w, m, stack, SIZE, end, true)
+    w.invs.at[inv].slots[slot] = left
+    mark(mut w, Inv.Own(inv))
+    return if left.count == stack.count { EMPTY } else { left }
+}
+
+/// `settle`: fills a compartment's first slot, the one that's seen, from those behind it.
+fn settle(w: mut World, inv: usize, slot: usize) -> Stack {
+    let stack = w.invs.at[inv].slots[slot]
+    let space = if stack.is_empty() {
+        let like = w.equipment.filters[inv][slot / STACKS]
+        if like.is_empty() { return EMPTY }
+        max_count(w, like)
+    } else { max_count(w, stack) - stack.count }
+    if space <= 0 { return stack }
+    let got = take_between(mut w, inv, space, slot + 1, slot / STACKS * STACKS + STACKS - 1)
+    if got.is_empty() { return stack }
+    let now = if stack.is_empty() { got } else { stack.more(got.count) }
+    w.invs.at[inv].slots[slot] = now
+    return now
+}
+
+fn clicked(w: mut World, m: usize, slot: i32, button: i32, input: u32) -> bool {
+    if slot < 0 or usize.wrap(slot) >= SIZE or input != LIVE_MENU_INPUT_PICKUP { return false }
+    let inv = menu_inv(w, m) else return false
+    let i = usize.wrap(slot)
+    let (there, carried) = (w.invs.at[inv].slots[i], w.menus[m].carried)
+    if not carried.is_empty() {
+        if there.is_empty() or not shares(mut w, there, carried) or i % STACKS == STACKS - 1 { return false }
+        click(mut w, m, i32.wrap(i / STACKS * STACKS + STACKS - 1), button, input)
+        return true
+    }
+    if settle(mut w, inv, i).is_empty() {
+        w.equipment.filters[inv][i / STACKS] = EMPTY
+        if let be = w.menus[m].be {
+            w.bes[be].changed = true
+            send(mut w, be)
+        }
+    }
+    return false
+}
+
+// `canDragTo`.
+fn may_drag(w: mut World, _: usize, slot: usize) -> bool {
+    w.same()
+    return slot > SIZE
+}
+
+// `ToolboxMountedStorage`
+
+fn new_mounted(w: mut World) -> Mounted {
+    let inv = new_inv(mut w, SIZE, KIND)
+    w.equipment.filters.insert(inv, [EMPTY; COMPARTMENTS])
+    return Mounted { kind: MOUNT_TOOLBOX, at: inv, data: Nbt.new() }
+}
+
+fn mount(w: mut World, _: usize, _p: Pos, _s: u32, be: Be?) -> Mounted? {
+    let there = be else return none
+    if w.bes[there].kind != ids.BLOCK_ENTITY_TOOLBOX { return none }
+    let m = new_mounted(mut w)
+    let from = inv_of(w, there)
+    w.invs.at[m.at].slots = w.invs.at[from].slots.copy()
+    w.equipment.filters.insert(m.at, filters_of(w, from))
+    return some(m)
+}
+
+fn unmount(w: mut World, m: Mounted, l: usize, p: Pos, _: u32) {
+    let be = box_at(w, l, p) else return
+    let inv = inv_of(w, be)
+    w.invs.at[inv].slots = w.invs.at[m.at].slots.copy()
+    changed(mut w, Inv.Own(inv))
+}
+
+fn write_mounted(w: World, m: Mounted, n: mut Nbt) { n.put_compound("value", contents_nbt(w, m.at)) }
+
+fn read_mounted(w: mut World, n: Nbt) -> Mounted? {
+    let m = new_mounted(mut w)
+    fill_from(mut w, m.at, n.compound("value"))
+    return some(m)
+}
+
+// It has no menu for it.
+fn use_mounted(w: mut World, _: u64, _p: Pos, _m: Mover) -> bool {
+    w.same()
+    return false
+}
+
+// `ToolboxHandler`
+
+fn within_range(w: mut World, p: u64, be: Be) -> bool {
+    if level_with(mut w, p) != w.bes[be].level { return false }
+    let far = f64(w.config.toolbox_range)
+    return distance(feet_of(w, p), w.bes[be].pos) < far * far
+}
+
+fn distance(at: Vec3, p: Pos) -> f64 { return at.distance_squared(Vec3 { x: f64(p.x) + 0.5, y: f64(p.y), z: f64(p.z) + 0.5 }) }
+
+// `unequip`: a player's slot isn't filled anymore, and what's in it goes back unless it's kept.
+fn unequip(w: mut World, p: u64, hot: u32, keep_items: bool) {
+    let (at, slot) = connection(w, p, hot) else return
+    let l = level_with(mut w, p)
+    if let be = box_at(w, l, at) {
+        let near = within_range(mut w, p, be)
+        let_go(mut w, be, slot, p, hot, keep_items or not near)
+    }
+    forget(mut w, p, hot)
+}
+
+fn connection(w: World, p: u64, hot: u32) -> (Pos, usize)? {
+    let mine = w.equipment.tool_slots.find(p) else return none
+    return mine.slots.get(hot)
+}
+
+fn forget(w: mut World, p: u64, hot: u32) {
+    if connection(w, p, hot) == none { return }
+    _ = w.equipment.tool_slots[p].slots.remove(hot)
+    keep_slots(w, p)
+}
+
+// `AllSynchedDatas.TOOLBOX` as a player saves it and as clients get it.
+fn slots_tag(w: World, p: u64) -> Nbt {
+    var n = Nbt.new()
+    let mine = w.equipment.tool_slots.find(p) else return n
+    for (hot, (at, slot)) in mine.slots {
+        var one = Nbt.new()
+        one.put_i32("Slot", i32.wrap(slot))
+        one.put_pos("Pos", at)
+        n.tags.insert("{hot}", one.tag())
+    }
+    return n
+}
+
+fn keep_slots(w: World, p: u64) {
+    let e = body(w, p)
+    if e == 0 { return }
+    var n = kept(w, e)
+    let mine = slots_tag(w, p)
+    if mine.is_empty() { n.remove(SAVED) } else { n.put_compound(SAVED, mine) }
+    keep(w, e, n)
+}
+
+// `syncData`.
+fn sync(w: World, p: u64) {
+    let e = body(w, p)
+    if e != 0 { set_extra(w, e, PLAYER_TOOLBOX, SYNCED_NBT, slots_tag(w, p).bytes()) }
+}
+
+// Reads what a player who came saved.
+fn arrive(w: mut World, p: u64) {
+    var slots = LinkedMap<u32, (Pos, usize)>()
+    for (key, t) in kept(w, body(w, p)).compound(SAVED).tags {
+        let (hot, one) = (i32.parse(key) ?? -1, Nbt.of(t.copy()))
+        let slot = one.i32("Slot")
+        if hot >= 0 and hot <= 40 and slot >= 0 and slot < i32.wrap(COMPARTMENTS) { slots.insert(u32.wrap(hot), (one.pos("Pos"), usize.wrap(slot))) }
+    }
+    let any = not slots.is_empty()
+    w.equipment.tool_slots.insert(p, ToolSlots { slots: slots, since: w.ticks })
+    if any { sync(w, p) }
+}
+
+// No toolbox is connected to one who left or lives again.
+fn cut_off(w: mut World, p: u64) {
+    for i in 0..w.equipment.toolboxes.at.len() {
+        for slot in 0..COMPARTMENTS {
+            if w.equipment.toolboxes.at[i].connected.contains(slot) { _ = w.equipment.toolboxes.at[i].connected[slot].remove(p) }
+        }
+    }
+}
+
+fn gone(w: mut World, p: u64) {
+    cut_off(mut w, p)
+    _ = w.equipment.tool_slots.remove(p)
+}
+
+// `entityTick`, once a second for each player.
+fn tick_players(w: mut World) {
+    for p in players(w) {
+        if not w.equipment.tool_slots.contains(p) {
+            if player(w, p) != none { arrive(mut w, p) }
+            continue
+        }
+        if w.equipment.tool_slots[p].slots.is_empty() { continue }
+        // Who lives again is another `ServerPlayer`, without the data of the one who died.
+        if flag(w, p, DEAD) {
+            w.equipment.tool_slots[p].died = true
+        } else if w.equipment.tool_slots[p].died {
+            cut_off(mut w, p)
+            w.equipment.tool_slots.insert(p, ToolSlots { slots: LinkedMap<u32, (Pos, usize)>(), since: w.ticks })
+            keep_slots(w, p)
+            sync(w, p)
+            continue
+        }
+        if (w.ticks - w.equipment.tool_slots[p].since) % 20 != 0 { continue }
+        let l = level_with(mut w, p)
+        var lost = false
+        for hot in 0..9u32 {
+            let (at, slot) = connection(w, p, hot) else continue
+            if not loaded(w, l, at) { continue }
+            let b = block_of(state(w, l, at))
+            if b < blocks.WHITE_TOOLBOX or b > blocks.BLACK_TOOLBOX {
+                forget(mut w, p, hot)
+                lost = true
+                continue
+            }
+            if let be = box_at(w, l, at) { connect(mut w, be, slot, p, hot) }
+        }
+        if lost { sync(w, p) }
+    }
+}
+
+// `ToolboxEquipPacket`: which toolbox, its compartment, the player's slot.
+fn equip(w: mut World, p: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let at = if r.bool() { some(r.pos()) } else { none }
+    let (slot, hotbar) = (r.varint(), r.varint())
+    if r.short or hotbar < 0 or hotbar > 40 { return }
+    let hot = u32.wrap(hotbar)
+    if not w.equipment.tool_slots.contains(p) { arrive(mut w, p) }
+    let there = at else {
+        unequip(mut w, p, hot, false)
+        sync(w, p)
+        return
+    }
+    let far = f64(w.config.toolbox_range)
+    if distance(feet_of(w, p), there) > far * far { return }
+    let l = level_with(mut w, p)
+    let be = box_at(w, l, there) else return
+    unequip(mut w, p, hot, false)
+    if slot < 0 or slot >= i32.wrap(COMPARTMENTS) {
+        sync(w, p)
+        return
+    }
+    let compartment = usize.wrap(slot)
+    let inv = inv_of(w, be)
+    let (stack, like) = (stack_in(mut w, p, hot), w.equipment.filters[inv][compartment])
+    if not stack.is_empty() and not shares(mut w, stack, like) {
+        w.equipment.limited = some(inv)
+        var remaining = stack.count - insert_merging(mut w, Inv.Own(inv), stack)
+        w.equipment.limited = none
+        for i in 9..36u32 {
+            if remaining <= 0 { break }
+            let old = stack_in(mut w, p, i)
+            if not old.is_empty() and not old.stacks_with(stack) { continue }
+            let had = if old.is_empty() { 0 } else { old.count }
+            let n = remaining.min(max_count(w, stack) - had)
+            if n <= 0 { continue }
+            set_stack_in(mut w, p, i, stack.of_count(had + n))
+            remaining -= n
+        }
+        set_stack_in(mut w, p, hot, stack.of_count(remaining))
+    }
+    w.equipment.tool_slots[p].slots.insert(hot, (there, compartment))
+    keep_slots(w, p)
+    connect(mut w, be, compartment, p, hot)
+    sync(w, p)
+}
+
+// `ToolboxDisposeAllPacket`: all that fits what a toolbox has goes in it.
+fn dispose_all(w: mut World, p: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let at = r.pos()
+    if r.short { return }
+    let far = f64(w.config.toolbox_range)
+    if distance(feet_of(w, p), at) > far * far { return }
+    let l = level_with(mut w, p)
+    let be = box_at(w, l, at) else return
+    let inv = inv_of(w, be)
+    var let_some_go = false
+    w.equipment.limited = some(inv)
+    for i in 0..36u32 {
+        if let (where_to, _) = connection(w, p, i) {
+            if where_to == at {
+                unequip(mut w, p, i, true)
+                let_some_go = true
+            }
+        }
+        let stack = stack_in(mut w, p, i)
+        if stack.is_empty() { continue }
+        let put = insert_merging(mut w, Inv.Own(inv), stack)
+        if put > 0 { set_stack_in(mut w, p, i, stack.less(put)) }
+    }
+    w.equipment.limited = none
+    if let_some_go { sync(w, p) }
+}

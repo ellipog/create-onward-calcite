@@ -157,22 +157,28 @@ fn join(w: mut World, n: usize, be: Be) {
 
 /// Takes a block entity out of its network: `KineticNetwork.remove`.
 pub fn leave(w: mut World, be: Be) {
+    if not w.bes.contains(be) { return }
     let n = network(mut w, be) else return
     if not w.kinetics.networks.at[n].members.contains(be) { return }
-    let l = w.bes[be].level
+    let (l, id) = (w.bes[be].level, w.kinetics.networks.at[n].id)
     _ = w.kinetics.networks.at[n].sources.remove(be)
     _ = w.kinetics.networks.at[n].members.remove(be)
     network_told(mut w, be, 0.0, 0.0, 0)
+    // The last others may have left meanwhile, and the network with them.
+    if not is_there(w, l, id, n) { return }
     if w.kinetics.networks.at[n].members.is_empty() {
-        _ = w.kinetics.ids[l].remove(w.kinetics.networks.at[n].id)
+        _ = w.kinetics.ids[l].remove(id)
         w.kinetics.networks.give_back(n)
         return
     }
     for (other, _) in w.kinetics.networks.at[n].members {
-        if w.bes.contains(other) { w.bes[other].kin.dirty = true }
+        if not alive(w, other) { continue }
+        w.bes[other].kin.dirty = true
         break
     }
 }
+
+fn is_there(w: World, l: usize, id: u64, n: usize) -> bool { return w.kinetics.ids[l].get(id) == some(n) }
 
 fn members(w: World, n: usize) -> List<Be> {
     var out = List<Be>()
@@ -180,9 +186,11 @@ fn members(w: World, n: usize) -> List<Be> {
     return out
 }
 
+// Those that left while the others were told are told by the network they're in now, if any.
 fn sync(w: mut World, n: usize) {
+    let id = w.kinetics.networks.at[n].id
     for be in members(w, n) {
-        if alive(w, be) { tell(mut w, n, be) }
+        if alive(w, be) and w.bes[be].kin.network == some(id) and is_there(w, w.bes[be].level, id, n) { tell(mut w, n, be) }
     }
 }
 
@@ -256,6 +264,7 @@ pub fn network_told(w: mut World, be: Be, most: f32, now: f32, size: i32) {
     w.bes[be].kin.stress = now
     w.bes[be].kin.size = size
     changed(mut w, be)
+    if not w.bes.contains(be) { return }
     let over = most < now and not w.config.disable_stress
     if over != w.bes[be].kin.overstressed {
         let was = speed(w, be)
@@ -272,6 +281,7 @@ pub fn speed_changed(w: mut World, be: Be, was: f32) {
     let now = speed(w, be)
     if (was == 0.0) != (now == 0.0) or sign(was) * sign(now) < 0 { w.bes[be].kin.flicker += 5 }
     changed(mut w, be)
+    if not w.bes.contains(be) { return }
     if let f = w.kinds[usize(w.bes[be].kind)].speed_changed { f(mut w, be, was) }
 }
 
@@ -295,6 +305,7 @@ pub fn set_source(w: mut World, be: Be, at: Pos) {
 
 /// `removeSource`.
 pub fn remove_source(w: mut World, be: Be) {
+    if not w.bes.contains(be) { return }
     if w.kinds[usize(w.bes[be].kind)].generator and has_source(w, be) and is_source(w, be) { w.bes[be].kin.reactivate = true }
     let was = speed(w, be)
     w.bes[be].kin.speed = 0.0
@@ -307,6 +318,7 @@ pub fn remove_source(w: mut World, be: Be) {
 
 /// `setNetwork`.
 pub fn set_network(w: mut World, be: Be, id: u64?) {
+    if not w.bes.contains(be) { return }
     if w.bes[be].kin.network == id { return }
     if has_network(w, be) { leave(mut w, be) }
     if not alive(w, be) { return }
@@ -319,6 +331,7 @@ pub fn set_network(w: mut World, be: Be, id: u64?) {
 
 /// `attachKinetics`.
 pub fn attach(w: mut World, be: Be) {
+    if not alive(w, be) { return }
     w.bes[be].kin.update_speed = false
     spread(mut w, be)
 }
@@ -557,6 +570,7 @@ fn apply_speed(w: mut World, be: Be, was: f32, now: f32) {
             return
         }
         detach(mut w, be)
+        if not alive(w, be) { return }
         set_speed(mut w, be, 0.0)
         set_network(mut w, be, none)
         return
@@ -576,6 +590,7 @@ fn apply_speed(w: mut World, be: Be, was: f32, now: f32) {
             return
         }
         detach(mut w, be)
+        if not alive(w, be) { return }
         set_speed(mut w, be, now)
         w.bes[be].kin.source = none
         let id = own_network(w, be)
@@ -584,6 +599,7 @@ fn apply_speed(w: mut World, be: Be, was: f32, now: f32) {
         return
     }
     detach(mut w, be)
+    if not alive(w, be) { return }
     set_speed(mut w, be, now)
     attach(mut w, be)
 }
@@ -792,6 +808,7 @@ fn drive(w: mut World, be: Be, from: Be, turning: f32?) {
 
 /// `detachKinetics`, `handleRemoved`: those it drives look for another source.
 pub fn detach(w: mut World, be: Be) {
+    if not w.bes.contains(be) { return }
     if w.bes[be].kin.speed == 0.0 { return }
     let (l, p) = (w.bes[be].level, w.bes[be].pos)
     for at in reach(w, be) {

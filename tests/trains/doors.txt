@@ -1,0 +1,67 @@
+# A train's sliding doors are shut on the way and open at a station, with the door in the wall beside it.
+# At the second station only doors to the north would open, so they stay shut.
+gamerule spawn_mobs false
+forceload add -16 -16 80 32
+tick 20
+join Ann
+tp Ann 16.5 -60 8.5
+fill 0 -60 3 59 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 24 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 44 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+tp Ann 24.5 -60 8.5
+tick 2
+payload create:configure_station 0000060000005fc40000000001034d6964
+tp Ann 44.5 -60 8.5
+tick 2
+payload create:configure_station 00000b0000005fc4000000000103456e64
+tp Ann 10.5 -60 8.5
+tick 2
+setblock 22 -59 5 minecraft:stone
+setblock 22 -58 5 create:train_door[facing=south,half=lower]
+setblock 22 -57 5 create:train_door[facing=south,half=upper]
+data merge block 24 -60 5 {DoorControl:"south"}
+setblock 42 -59 5 minecraft:stone
+setblock 42 -58 5 create:train_door[facing=south,half=lower]
+setblock 42 -57 5 create:train_door[facing=south,half=upper]
+data merge block 44 -60 5 {DoorControl:"north"}
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 2 -58 4 create:train_door[facing=south,half=lower]
+setblock 2 -57 4 create:train_door[facing=south,half=upper]
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,1.5d]}
+tick 5
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"Mid"}},Conditions:[{Column:[{Id:"create:delay",Data:{Value:3,TimeUnit:1}}]}]},{Instruction:{Id:"create:destination",Data:{Text:"End"}}}],Cyclic:0b}}},InDirection:"up"}}
+payload create:configure_station 0000010000005fc4000001010000
+tick 100
+execute if block 22 -58 5 create:train_door[open=false]
+expect passed
+tick 60
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [23.5d, -59.0d, 3.5d]
+execute if block 22 -58 5 create:train_door[open=true]
+expect passed
+execute if block 22 -57 5 create:train_door[open=true]
+expect passed
+tick 70
+execute if block 22 -58 5 create:train_door[open=false]
+expect passed
+tick 130
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [43.5d, -59.0d, 3.5d]
+execute if block 42 -58 5 create:train_door[open=false]
+expect passed
+# The door the train has is put down shut.
+tp Ann 44.5 -60 8.5
+tick 2
+payload create:configure_station 00000b0000005fc40001000000
+tick 2
+execute if block 42 -58 4 create:train_door[half=lower,open=false]
+expect passed

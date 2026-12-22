@@ -1,0 +1,59 @@
+# Trains take packages from the postboxes of one station to those of another, by their addresses.
+gamerule spawn_mobs false
+forceload add -16 -16 80 32
+tick 20
+join Ann
+tp Ann 16.5 -60 8.5
+fill 0 -60 3 59 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 30 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 50 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+payload create:configure_station 0000078000005fc400000000010453686564
+tp Ann 30.5 -60 8.5
+tick 2
+payload create:configure_station 00000c8000005fc4000000000103466172
+tp Ann 10.5 -60 8.5
+tick 2
+setblock 4 -60 7 create:white_postbox{AddressFilter:"home",AcceptsPackages:1b,Target:{type:"create:train_station",relative_pos:[I;0,0,-2]},Inventory:[{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"shed","create:package_contents":[{slot:0,item:{id:"minecraft:apple",count:3}}]}},{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"home","create:package_contents":[{slot:0,item:{id:"minecraft:stick",count:3}}]}},{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"nowhere","create:package_contents":[{slot:0,item:{id:"minecraft:coal",count:3}}]}}]}
+setblock 30 -60 7 create:red_postbox{AddressFilter:"shed",AcceptsPackages:1b,Target:{type:"create:train_station",relative_pos:[I;0,0,-2]},Inventory:[{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"far away","create:package_contents":[{slot:0,item:{id:"minecraft:flint",count:3}}]}}]}
+setblock 50 -60 7 create:blue_postbox{AddressFilter:"far*",AcceptsPackages:1b,Target:{type:"create:train_station",relative_pos:[I;0,0,-2]}}
+# The stations learn of their postboxes within a second and a half.
+tick 30
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 2 -59 3 minecraft:chest
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:package_retrieval",Data:{Text:"far*"}},Conditions:[{Column:[{Id:"create:delay",Data:{Value:2,TimeUnit:0}}]}]},{Instruction:{Id:"create:package_delivery",Data:{}},Conditions:[{Column:[{Id:"create:delay",Data:{Value:2,TimeUnit:0}}]}]}],Cyclic:0b}}},InDirection:"up"}}
+payload create:configure_station 0000010000005fc4000001010000
+tick 45
+data get block 4 -60 7
+expect "home"
+expect-not "shed"
+expect-not "nowhere"
+tick 200
+data get block 30 -60 7
+expect "shed"
+expect-not "far away"
+expect-not "nowhere"
+tick 200
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [49.
+data get block 50 -60 7
+expect "far away"
+expect-not "nowhere"
+# What nobody takes is still in the train's chest.
+tp Ann 48.5 -60 8.5
+tick 2
+payload create:configure_station 00000c8000005fc40001000000
+tick 2
+data get block 48 -59 3
+expect "nowhere"
+expect-not "shed"

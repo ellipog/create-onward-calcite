@@ -1,0 +1,58 @@
+# What keeps a train from being put together is said at the station, and what's there stays.
+gamerule spawn_mobs false
+forceload add -16 -16 80 32
+tick 20
+join Ann
+tp Ann 16.5 -60 8.5
+fill 0 -60 3 59 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+payload create:configure_station 0000010000005fc4000001010000
+tick 1
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+payload create:configure_station 0000010000005fc4000001010000
+tick 1
+data get block 4 -60 5
+expect create.train_assembly.frontmost_bogey_at_station
+setblock 3 -59 3 create:small_bogey[axis=x]
+payload create:configure_station 0000010000005fc4000001010000
+tick 1
+data get block 4 -60 5
+expect create.train_assembly.nothing_attached
+setblock 3 -58 3 create:railway_casing
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 2
+payload create:configure_station 0000010000005fc4000001010000
+tick 1
+data get block 4 -60 5
+expect create.train_assembly.no_controls
+setblock 3 -57 3 create:controls[facing=north]
+payload create:configure_station 0000010000005fc4000001010000
+tick 1
+data get block 4 -60 5
+expect create.train_assembly.sideways_controls
+setblock 3 -57 3 create:controls[facing=west]
+setblock 1 -59 3 create:small_bogey[axis=x]
+payload create:configure_station 0000010000005fc4000001010000
+tick 1
+data get block 4 -60 5
+expect create.train_assembly.bogeys_too_close
+setblock 1 -59 3 air
+setblock -3 -59 3 create:small_bogey[axis=x]
+payload create:configure_station 0000010000005fc4000001010000
+tick 1
+data get block 4 -60 5
+expect TrainPresent: 1b
+expect-not LastException
+setblock -3 -59 3 air
+payload create:configure_station 0000010000005fc4000001010000
+tick 1
+data get block 4 -60 5
+payload create:configure_station 0000010000005fc40001000000
+tick 1
+data get block 4 -60 5
+expect-not TrainPresent
+execute if block 3 -57 3 create:controls[facing=west]
+expect passed

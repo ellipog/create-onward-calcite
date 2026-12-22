@@ -1,0 +1,46 @@
+# A train on its way as the server stops. saved.txt goes on from here, in the same folder with --keep.
+forceload add -16 -16 48 32
+tick 20
+gamerule spawn_mobs false
+join Ann
+tp Ann 10.5 -60 8.5
+fill 0 -60 3 39 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 30 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+payload create:configure_station 0000078000005fc4000000000103456e64
+tick 2
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 1 -58 3 create:railway_casing
+setblock 1 -57 3 create:controls[facing=east]
+summon create:super_glue 3.0 -59 3.5 {Box:[-2.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+tick 5
+payload create:configure_station 0000010000005fc4000001010000
+tick 2
+# A station for trains that come from the east.
+setblock 10 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:1b}
+setblock 17 -60 5 create:track_signal{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 17 -60 1 create:track_signal{TargetTrack:[I;0,0,2],TargetDirection:1b}
+tick 5
+payload create:configure_station 0000028000005fc40000000001044261636b
+tp Ann 3.5 -60 5.5
+item replace entity Ann weapon.mainhand with create:schedule[create:train_schedule={Entries:[{Instruction:{Id:"create:destination",Data:{Text:"E*"}},Conditions:[{Column:[{Id:"create:delay",Data:{Value:2,TimeUnit:1}}]}]},{Instruction:{Id:"create:destination",Data:{Text:"Back"}},Conditions:[{Column:[{Id:"create:delay",Data:{Value:3,TimeUnit:1}}]}]}],Cyclic:1b}]
+tick 5
+# The entity has number 3, and the blaze burner is at -1 2 0.
+payload create:contraption_interact 010000000003ffffffc000000002
+tick 1
+data get entity Ann SelectedItem
+expect no elements
+tick 40
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [10.2
+save-all flush
+tick 5

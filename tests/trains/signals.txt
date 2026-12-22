@@ -1,0 +1,62 @@
+# A train waits at a red signal, and an observer sees it pass.
+# Both signals get power, so both ways are red.
+forceload add -16 -16 48 32
+tick 20
+join Ann
+tp Ann 10.5 -60 8.5
+fill 0 -60 3 39 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 30 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+payload create:configure_station 0000078000005fc4000000000103456e64
+setblock 17 -60 5 create:track_signal{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 17 -60 1 create:track_signal{TargetTrack:[I;0,0,2],TargetDirection:1b}
+setblock 24 -60 5 create:track_observer{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 17 -60 6 redstone_block
+setblock 17 -60 0 redstone_block
+tick 20
+data get block 17 -60 5
+expect State: "red"
+data get block 17 -60 1
+expect State: "red"
+tick 2
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+tick 5
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"End"}}}],Cyclic:0b}}},InDirection:"up"}}
+payload create:configure_station 0000010000005fc4000001010000
+tick 140
+# Its front wheel is at the signal, a block and a half from the middle of its bogey.
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [16.5d, -59.0d, 3.5d]
+execute if block 24 -60 5 create:track_observer[powered=false]
+expect passed
+setblock 17 -60 6 air
+setblock 17 -60 0 air
+tick 5
+data get block 17 -60 5
+expect State: "green"
+# Behind it's still taken.
+data get block 17 -60 1
+expect State: "red"
+tick 52
+execute if block 24 -60 5 create:track_observer[powered=true]
+expect passed
+tick 120
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [29.5d, -59.0d, 3.5d]
+execute if block 24 -60 5 create:track_observer[powered=false]
+expect passed
+# It stands in the section after the signal now.
+data get block 17 -60 5
+expect State: "red"
+data get block 17 -60 1
+expect State: "green"

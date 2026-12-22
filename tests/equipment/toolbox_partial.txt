@@ -1,0 +1,25 @@
+# Stacks spread over a compartment are taken once each, and none is left behind or doubled.
+forceload add -16 -16 16 16
+tick 20
+join Ada
+gamemode survival Ada
+setblock 3 -60 0 create:brown_toolbox
+item replace entity Ada hotbar.1 with minecraft:cobblestone 1
+slot 8
+use 3 -60 0 north
+tick 2
+click 60 0 1
+close
+tick 1
+data merge block 3 -60 0 {Inventory:{Items:{items:{0:{id:"minecraft:cobblestone",count:5},1:{id:"minecraft:cobblestone",count:2},3:{id:"minecraft:cobblestone",count:1}}}}}
+data get block 3 -60 0 Inventory
+expect 0: {count: 5, id: "minecraft:cobblestone"}
+expect 1: {count: 2, id: "minecraft:cobblestone"}
+expect 3: {count: 1, id: "minecraft:cobblestone"}
+payload create:toolbox_equip 01000000c000000fc40004
+tick 2
+data get entity Ada Inventory
+expect count: 8, Slot: 4b, id: "minecraft:cobblestone"
+data get block 3 -60 0 Inventory
+expect-not count: 5
+expect-not count: 2

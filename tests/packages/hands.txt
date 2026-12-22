@@ -1,0 +1,94 @@
+# Wrenches on factory gauges and chain conveyors, gauges taken one by one, and redstone links that gauges are joined to.
+forceload add -16 -16 16 16
+tick 20
+join Bob
+gamemode survival Bob
+tp Bob 0 -60 2
+setblock 0 -60 0 create:factory_gauge[face=floor,facing=south]{top_left:{Freq:[I;1,2,3,4]},top_right:{Freq:[I;1,2,3,4]},bottom_left:{Freq:[I;1,2,3,4]},bottom_right:{Freq:[I;1,2,3,4]}}
+tick 3
+item replace entity Bob weapon.mainhand with create:wrench
+sneak on
+tick 1
+use 0 -60 0 up 0.2 0.1 0.2
+tick 1
+data get entity Bob Inventory
+expect create:factory_gauge
+execute if data block 0 -60 0 bottom_right
+expect passed
+data get block 0 -60 0
+expect _left: {
+expect _right: {
+sneak off
+# Broken in creative, one that's looked at goes and the block stays.
+gamemode creative Bob
+clear Bob
+tp Bob 0.9 -60 0.9
+look 135 80
+tick 2
+hit 0 -60 0 up
+tick 1
+execute if block 0 -60 0 create:factory_gauge
+expect passed
+# A gauge that has what it wants turns on the link it's joined to, and that another one.
+setblock 6 -60 0 minecraft:chest
+item replace block 6 -60 0 container.0 with minecraft:iron_ingot 40
+setblock 6 -59 0 create:packager[facing=up]
+setblock 6 -58 0 create:stock_link[face=floor,facing=south]{Freq:[I;1,2,3,4]}
+setblock 4 -60 0 create:factory_gauge[face=floor,facing=south]{bottom_left:{Filter:{id:"minecraft:iron_ingot",count:1},FilterAmount:64,UpTo:1b,Freq:[I;1,2,3,4]}}
+setblock 4 -60 3 create:redstone_link[facing=up,receiver=false]
+setblock 8 -60 3 create:redstone_link[facing=up,receiver=true]
+tp Bob 4 -60 5
+tick 45
+payload create:connect_factory_panel 0000010000003fc4000000010000000fc40200
+tick 45
+data get block 4 -60 0 bottom_left
+expect Satisfied: 0b
+expect TargetedByLinks: [{
+data get block 4 -60 3
+expect LinkedGauges: [{pos: [I; 4, -60, 0], slot: "bottom_left"}]
+execute if block 8 -60 3 create:redstone_link[powered=false]
+expect passed
+item replace block 6 -60 0 container.1 with minecraft:iron_ingot 40
+tick 45
+data get block 4 -60 0 bottom_left
+expect Satisfied: 1b
+execute if block 8 -60 3 create:redstone_link[powered=true]
+expect passed
+# A link that receives turns the gauge off.
+setblock 4 -60 -3 create:redstone_link[facing=up,receiver=true]
+payload create:connect_factory_panel 0000013fffffdfc4000000010000000fc40200
+tick 45
+data get block 4 -60 0 bottom_left
+expect RedstonePowered: 1b
+# The wrench leads its arrows another way.
+item replace entity Bob weapon.mainhand with create:wrench
+payload create:value_settings 0000010000000fc40000010100010004
+tick 1
+data get block 4 -60 0 bottom_left.TargetedByLinks
+expect arrow_bending: 0
+# Without the gauge the link knows of none.
+setblock 4 -60 0 minecraft:air
+tick 45
+data get block 4 -60 3
+expect LinkedGauges: []
+# A wrench takes a chain conveyor with its chains.
+gamemode survival Bob
+setblock -8 -60 0 create:chain_conveyor{Connections:[[I;0,0,8]]}
+setblock -8 -60 8 create:chain_conveyor{Connections:[[I;0,0,-8]]}
+clear Bob
+item replace entity Bob weapon.mainhand with create:wrench
+tp Bob -8 -60 3
+tick 2
+sneak on
+tick 1
+use -8 -60 0 south
+sneak off
+tick 1
+execute if block -8 -60 0 minecraft:air
+expect passed
+data get entity Bob Inventory
+expect create:chain_conveyor
+expect minecraft:iron_chain
+data get block -8 -60 8 Connections
+expect []
+stop

@@ -52,3 +52,22 @@ item replace block 0 80 0 container.1 with minecraft:air
 tick 20
 execute if block 2 80 0 minecraft:redstone_lamp[lit=true]
 expect Test passed
+# As it's turned it looks at the next chest at once.
+setblock 5 80 5 minecraft:chest
+setblock 7 80 5 minecraft:chest
+item replace block 7 80 5 container.0 with minecraft:stone 40
+setblock 6 80 5 create:stockpile_switch[facing=west,target=wall]
+tick 13
+data get block 6 80 5
+expect CurrentAmount: 0
+setblock 6 80 5 create:stockpile_switch[facing=east,target=wall]
+data get block 6 80 5
+expect CurrentAmount: 40
+# A composter has no block entity, so none is chosen to look at.
+setblock 1 80 5 minecraft:composter
+tp Ada 0 80 7 180 0
+give Ada create:stockpile_switch
+use 0 79 5 up
+tick 1
+execute if block 0 80 5 create:stockpile_switch[facing=east,target=wall]
+expect Test failed

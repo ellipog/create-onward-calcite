@@ -2,7 +2,7 @@
 /// links.
 module redstone.panels
 
-import core.level.{add_behaviour, behaviour, changed, loaded, place_of}
+import core.level.{add_behaviour, alive, behaviour, changed, loaded, place_of}
 import core.nbt.{Nbt, text_tag}
 import core.pos.{Pos}
 import core.types.{BEHAVIOUR_PANEL_SUPPORT, Be}
@@ -108,7 +108,7 @@ fn tick(w: mut World, be: Be, i: usize) {
     if not w.redstone.panels.at[i].changed { return }
     w.redstone.panels.at[i].changed = false
     if not is_output(w, be) { notify_link(mut w, be) }
-    changed(mut w, be)
+    if alive(w, be) { changed(mut w, be) }
 }
 
 fn write(w: World, _: Be, i: usize, n: mut Nbt, _client: bool) {
