@@ -11,9 +11,9 @@ import core.player.{creative, hold, may_build}
 import core.pos.{DOWN, Pos, UP, X, Y, Z, axis_of, clockwise, clockwise_about, direction_on, is_positive, opposite}
 import core.stack.{block_of_item}
 import core.state.{block_of, cycled, default_state, get, has, on, replaceable, with, with_flag}
-import core.types.{Be}
+import core.types.{Be, Stack}
 import core.values.{SCROLL_SPEED, add_scroll}
-import core.world.{BlockClass, KindClass, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import core.world.{BlockClass, KindClass, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
 import decoration.brackets.{add_bracket, wrench_bracket}
 import gen.blocks
 import gen.ids
@@ -43,6 +43,7 @@ pub fn register(w: mut World) {
     for b in [blocks.ANDESITE_ENCASED_SHAFT, blocks.BRASS_ENCASED_SHAFT] {
         var cased = pillar(place_pillar)
         cased.sneak_wrench = some(bare_shaft)
+        cased.needs = some(needs_shaft)
         w.blocks[usize(b)] = cased
     }
     w.kinds[usize(ids.BLOCK_ENTITY_ENCASED_SHAFT)] = plain_kinetic()
@@ -59,6 +60,7 @@ pub fn register(w: mut World) {
         cased.transform = some(transformed_cased_cog)
         cased.shaft = some(cased_cog_shaft)
         cased.same_kinetics = some(same_shafts)
+        cased.needs = some(if large { needs_large_cog } else { needs_cog })
         w.blocks[usize(b)] = cased
     }
     w.kinds[usize(ids.BLOCK_ENTITY_ENCASED_COGWHEEL)] = plain_kinetic()
@@ -579,4 +581,20 @@ fn target_changed(w: mut World, be: Be, _: u32) {
     remove_source(mut w, be)
     attach(mut w, be)
     if on(w.bes[be].state, props.BRACKET) and speed(w, be) != 0.0 { award(mut w, be, "speed_controller") }
+}
+
+// `getRequiredItems`: a schematic takes what's in the casing.
+fn needs_shaft(w: mut World, _state: u32, _: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(items.SHAFT) }])
+}
+
+fn needs_cog(w: mut World, _state: u32, _: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(items.COGWHEEL) }])
+}
+
+fn needs_large_cog(w: mut World, _state: u32, _: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(items.LARGE_COGWHEEL) }])
 }
