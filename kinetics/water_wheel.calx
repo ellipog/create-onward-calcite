@@ -59,8 +59,6 @@ pub fn register(w: mut World) {
         picked: some(picked_part),
         shape: some(part_shape),
         tick: some(part_tick),
-        turned: some(turn),
-        mirrored: some(mirror),
     }
     w.items[usize(items.LARGE_WATER_WHEEL)].use_on = some(use_large_item)
     for kind in [ids.BLOCK_ENTITY_WATER_WHEEL, ids.BLOCK_ENTITY_LARGE_WATER_WHEEL] {

@@ -5,7 +5,9 @@ module core.turning
 import core.pos.{EAST, NORTH, SOUTH, WEST, X, Z, axis_of, clockwise, is_horizontal, opposite}
 import core.state.{block_has, block_name, block_of, cycled, get, has, values, with}
 import core.world.{World}
+import gen.blocks
 import gen.props
+import gen.vanilla_blocks
 
 /// The state turned by quarters clockwise, seen from above.
 pub fn rotated(w: World, s: u32, quarters: i32) -> u32 {
@@ -46,8 +48,18 @@ fn side_prop(d: i32) -> u32 {
     return if d == NORTH { props.NORTH } else if d == SOUTH { props.SOUTH } else if d == WEST { props.WEST } else { props.EAST }
 }
 
+// The mod's that have a side or an axis but don't say what turning does to it.
+fn stays(block: u32) -> bool {
+    return block == blocks.BASIN or block == blocks.WATER_WHEEL_STRUCTURE or block == blocks.CRUSHING_WHEEL_CONTROLLER or block == blocks.MINECART_ANCHOR
+}
+
+fn is_anvil(block: u32) -> bool {
+    return block == vanilla_blocks.ANVIL or block == vanilla_blocks.CHIPPED_ANVIL or block == vanilla_blocks.DAMAGED_ANVIL
+}
+
 fn rotated_plain(s: u32, n: i32) -> u32 {
     let block = block_of(s)
+    if stays(block) { return s }
     var out = s
     if has(s, props.FACING) { out = with(out, props.FACING, turned_side(get(s, props.FACING), n)) }
     if has(s, props.AXIS) and n & 1 == 1 {
@@ -67,6 +79,8 @@ fn rotated_plain(s: u32, n: i32) -> u32 {
 
 fn mirrored_plain(s: u32, how: i32) -> u32 {
     let block = block_of(s)
+    // Pillars have an axis and sides: those turn, but aren't mirrored.
+    if stays(block) or is_anvil(block) or (has(s, props.AXIS) and has_sides(block)) { return s }
     if has(s, props.HINGE) {
         let turned = with(s, props.FACING, mirrored_side(get(s, props.FACING), how))
         return cycled(turned, props.HINGE)
