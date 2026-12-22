@@ -544,10 +544,13 @@ fn definitions(root: Json, out: mut Out) ! Error {
         let components = parse_snbt(text(i, "components"))!
         m.insert("components", components)
         let block = text(i, "block")
-        if not block.is_empty() { m.insert("block", Tag.String(block)) }
+        if not block.is_empty() { m.insert("block", Tag.String(block.copy())) }
         let left = text(i, "remainder")
         if not left.is_empty() { m.insert("crafting_remainder", Tag.String(left)) }
         if names_of(i, "overrides").contains("getUseDuration") { m.insert("use_duration", Tag.Int(i32.wrap(int(i, "use_duration")))) }
+        // `SwingControlItem.onEntitySwing` is true for all that have it. An arm's and an ejector's `canDestroyBlock` go by the block and the player.
+        if names_of(i, "overrides").contains("SwingControlItem") { m.insert("swings", Tag.Byte(0)) }
+        if names_of(i, "overrides").contains("canDestroyBlock") and block.is_empty() { m.insert("breaks_blocks", Tag.Byte(0)) }
         let calls = asked_by(asked, "item", id)
         if not calls.is_empty() { m.insert("callbacks", Tag.List(calls)) }
         define(mut bytes, "item", id, Tag.Compound(m))
@@ -792,6 +795,11 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     // `SailBlock.fallOn` and `SeatBlock.fallOn`. The others hurt as much as any block.
     if class.ends_with(".SailBlock") and id != "create:sail_frame" { m.insert("fall_damage", Tag.Float(0.0)) }
     if class.ends_with(".SeatBlock") { m.insert("fall_damage", Tag.Float(0.5)) }
+    // `CardboardBlock.register`.
+    if class.ends_with(".CardboardBlock") {
+        m.insert("ignite", Tag.Int(100))
+        m.insert("burn", Tag.Int(20))
+    }
     if not callbacks.is_empty() { m.insert("callbacks", Tag.List(callbacks)) }
     // The states' own settings, each with the fewest properties that tell it apart.
     var given = List<(String, List<String>)>()
@@ -806,6 +814,14 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
         var s = state_settings(states[i], shapes)
         // `CartAssemblerBlock.getCollisionShape` has none for minecarts. Players have one, which their client goes by.
         if class.ends_with(".CartAssemblerBlock") { s.insert("collision", Tag.List([])) }
+        // `getBlockSupportShape`: a girder's pole holds what's above and below it.
+        if class.ends_with(".GirderBlock") or class.ends_with(".GirderEncasedShaftBlock") {
+            let Tag.List(own_boxes) = boxes(shapes, int(states[i], "collision")) else panic("a shape isn't a list")
+            var all = own_boxes.copy()
+            all.push(Tag.IntArray([4, 0, 4, 12, 16, 12]))
+            s.insert("support", Tag.List(all))
+        }
+        if class.ends_with(".FluidTankBlock") { s.insert("support", Tag.List([Tag.IntArray([0, 0, 0, 16, 16, 16])])) }
         if let (weak, strong) = signals_of(id, given, values_at(given, i)) {
             s.insert("weak", weak)
             s.insert("strong", strong)

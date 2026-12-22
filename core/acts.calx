@@ -30,6 +30,7 @@ const USE_TICK: u32 = 1
 const FINISH: u32 = 2
 const RELEASE: u32 = 4
 const STACKED_ON: u32 = 8
+const DISPENSE: u32 = 32
 
 pub fn register(w: mut World) { w.links.block_act = some(block_act) }
 
@@ -116,6 +117,13 @@ pub fn item_act(w: mut World, item: u32, e: List<u8>) -> bool {
     let bit = u32_le(e, 0)
     let row = usize(item)
     if row >= w.items.len() { return false }
+    if bit == DISPENSE {
+        // `ItemDispenseCall`.
+        let f = w.items[row].dispense else return false
+        let l = level_of(mut w, u64_le(e, 4))
+        let s = unpack(mut w, e[36..].copy())
+        return f(mut w, l, place(e), i32.wrap(u32_le(e, 24)), s)
+    }
     let player = u64_le(e, 12)
     if bit == USE_TICK or bit == FINISH or bit == RELEASE {
         let s = unpack(mut w, e[36..].copy())

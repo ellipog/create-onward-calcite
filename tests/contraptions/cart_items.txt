@@ -39,3 +39,23 @@ expect minecraft:gold_block
 expect InitialOrientation: "west"
 execute as @e[type=create:contraption] on vehicle if entity @s[name=Bob]
 expect passed
+# A dispenser puts one on the rail before it, and throws it out where there's none.
+setblock 15 80 4 minecraft:rail[shape=east_west]
+setblock 14 80 4 minecraft:dispenser[facing=east]{Items:[{Slot:0b,id:"create:chest_minecart_contraption",count:2}]}
+setblock 14 79 4 minecraft:redstone_block
+tick 6
+execute if entity @e[type=minecraft:chest_minecart,x=15,y=80,z=4,dx=0,dy=0,dz=0]
+expect passed
+data get block 14 80 4 Items
+expect count: 1
+execute if entity @e[type=minecraft:item,x=15,y=80,z=4,dx=2,dy=1,dz=2]
+expect Test failed
+setblock 14 79 4 minecraft:stone
+setblock 15 80 4 minecraft:air
+tick 6
+setblock 14 79 4 minecraft:redstone_block
+tick 6
+data get block 14 80 4 Items
+expect-not create:chest_minecart_contraption
+execute if entity @e[type=minecraft:item,x=15,y=79,z=3,dx=3,dy=2,dz=3]
+expect passed
