@@ -1,0 +1,226 @@
+/// Depots, funnels and vaults on contraptions: `DepotMovementBehaviour`, `MountedDepotInteractionBehaviour`,
+/// `DepotMountedStorage`, `ItemVaultMountedStorage` and `FunnelMovementBehaviour`.
+module items.moving
+
+import calcite.{SOUND_SOURCE_BLOCKS, SOUND_SOURCE_PLAYERS}
+import contraptions.storage.{all_items, found_items, holding, place_now, slots_read, store_of, write_slots}
+import core.effects.{sound_at, sound_named}
+import core.entity.{ITEMS, IS_ITEM, OTHERS, OWN, entities_in, is, item_in, remove, set_item, spawn_item}
+import core.inventory.{extract, extract_exact, insert_merging, mark, new_inv, set, size, stacks}
+import core.level.{behaviour, notify, state}
+import core.nbt.{Nbt}
+import core.player.{facing, give, held, hold, level_with}
+import core.pos.{Aabb, DOWN, Pos, UP, Vec3, from_y_rot}
+import core.sounds
+import core.stack.{load, max_count}
+import core.state.{get, no_collision, on}
+import core.transported.{encode_transported, load_transported, transported}
+import core.types.{BEHAVIOUR_DEPOT, Be, EMPTY, Stack, Transported}
+import core.world.{InteractionClass, Inv, InvKind, MAIN_HAND, MountedItemsClass, MovementClass, Pick, VIRTUAL, World}
+import data.contraptions.{Con, MOUNT_DEPOT, MOUNT_VAULT, Mounted, Mover}
+import gen.blocks
+import gen.ids
+import gen.props
+import items.filters.{lets}
+import items.vaults.{block_items}
+
+/// The row of `w.inv_kinds` for `DepotMountedStorage.Handler`.
+const KIND_MOVING_DEPOT: u32 = 107
+
+pub fn register(w: mut World) {
+    w.inv_kinds[usize(KIND_MOVING_DEPOT)] = InvKind { changed: some(depot_changed) }
+    w.mounted_items[usize(MOUNT_DEPOT)] = MountedItemsClass { mount: some(mount_depot), unmount: some(unmount_depot), write: some(write_depot), read: some(read_depot), used: some(unused), synced: true }
+    w.mounted_items[usize(MOUNT_VAULT)] = MountedItemsClass { mount: some(mount_vault), unmount: some(unmount_vault), write: some(write_slots), read: some(read_vault), used: some(unused), no_fuel: true }
+    w.interactions[usize(blocks.DEPOT)] = InteractionClass { known: true, used: some(use_depot) }
+    w.movements[usize(blocks.DEPOT)] = MovementClass { known: true }
+    w.movements[usize(blocks.ANDESITE_FUNNEL)] = MovementClass { known: true, reach: some(funnel_reach), visit: some(funnel_visit) }
+    w.movements[usize(blocks.BRASS_FUNNEL)] = MovementClass { known: true, reach: some(funnel_reach), visit: some(brass_funnel_visit) }
+}
+
+// `handleInteraction`: vaults are never opened, and depots have `use_depot`.
+fn unused(w: mut World, _player: u64, _p: Pos, _mover: Mover) -> bool {
+    w.same()
+    return false
+}
+
+// Vaults
+
+fn mount_vault(w: mut World, _l: usize, _p: Pos, _s: u32, be: Be?) -> Mounted? {
+    let there = be else return none
+    if w.bes[there].kind != ids.BLOCK_ENTITY_ITEM_VAULT { return none }
+    let inv = block_items(w, there)
+    let all = stacks(mut w, inv)
+    return some(holding(mut w, MOUNT_VAULT, all))
+}
+
+fn read_vault(w: mut World, n: Nbt) -> Mounted? {
+    let all = slots_read(mut w, n)
+    return some(holding(mut w, MOUNT_VAULT, all))
+}
+
+// `applyInventoryToBlock`.
+fn unmount_vault(w: mut World, m: Mounted, l: usize, p: Pos, _s: u32) {
+    let be = w.levels[l].at.get(p) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_ITEM_VAULT { return }
+    let inv = block_items(w, be)
+    let all = w.invs.at[m.at].slots.copy()
+    for slot in 0..size(mut w, inv) { set(mut w, inv, slot, if slot < all.len() { all[slot] } else { EMPTY }) }
+    mark(mut w, inv)
+}
+
+// Depots. The one slot has the stack, and `w.goods.moving` how it lies there.
+
+fn new_depot(w: mut World, t: Transported?) -> Mounted {
+    let i = new_inv(mut w, 1, KIND_MOVING_DEPOT)
+    put(mut w, i, t)
+    return Mounted { kind: MOUNT_DEPOT, at: i, data: Nbt.new() }
+}
+
+fn put(w: mut World, i: usize, t: Transported?) {
+    if let one = t {
+        w.goods.moving.insert(i, one)
+        w.invs.at[i].slots[0] = one.stack
+    } else {
+        _ = w.goods.moving.remove(i)
+        w.invs.at[i].slots[0] = EMPTY
+    }
+}
+
+/// `DepotMountedStorage.getHeld`.
+fn on_depot(w: World, i: usize) -> Transported? {
+    let s = w.invs.at[i].slots[0]
+    if s.is_empty() { return none }
+    var t = w.goods.moving.get(i) else return none
+    t.stack = s
+    return some(t)
+}
+
+fn depot_changed(w: mut World, inv: Inv) {
+    let Inv.Own(i) = inv else return
+    w.contraptions.dirty_items.insert(i)
+    let s = w.invs.at[i].slots[0]
+    if s.is_empty() {
+        _ = w.goods.moving.remove(i)
+        return
+    }
+    if let t = w.goods.moving.get(i) { if t.stack.stacks_with(s) { return } }
+    let new = transported(mut w, s)
+    w.goods.moving.insert(i, new)
+}
+
+fn mount_depot(w: mut World, _l: usize, _p: Pos, _s: u32, be: Be?) -> Mounted? {
+    let there = be else return none
+    if w.bes[there].kind != ids.BLOCK_ENTITY_DEPOT { return none }
+    let at = behaviour(w, there, BEHAVIOUR_DEPOT) else return none
+    let t = w.depots.at[at].held
+    return some(new_depot(mut w, t))
+}
+
+fn unmount_depot(w: mut World, m: Mounted, l: usize, p: Pos, _s: u32) {
+    let be = w.levels[l].at.get(p) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_DEPOT { return }
+    let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return
+    w.depots.at[at].held = on_depot(w, m.at)
+    notify(mut w, be)
+}
+
+fn write_depot(w: World, m: Mounted, n: mut Nbt) { if let t = on_depot(w, m.at) { n.put_compound("value", encode_transported(w, t)) } }
+
+fn read_depot(w: mut World, n: Nbt) -> Mounted? {
+    let t = if let one = n.find_compound("value") { some(load_transported(mut w, one)) } else { none }
+    return some(new_depot(mut w, t))
+}
+
+// `MountedDepotInteractionBehaviour`: takes what lies there, and puts down what's in hand.
+fn use_depot(w: mut World, player: u64, hand: i32, p: Pos, mover: Mover) -> bool {
+    if hand != MAIN_HAND { return false }
+    let c = w.contraptions.movers[mover].con else return false
+    let m = found_items(w, store_of(w, c), p) else return false
+    if m.kind != MOUNT_DEPOT { return false }
+    let l = level_with(mut w, player)
+    let at = place_now(w, mover, p).block()
+    var s = held(mut w, player, hand)
+    if let t = on_depot(w, m.at) {
+        var there = t.stack
+        if there.stacks_with(s) {
+            let taken = there.count.min(max_count(w, s) - s.count)
+            s = s.more(taken)
+            there = there.less(taken)
+        }
+        if not there.is_empty() {
+            give(mut w, player, there)
+            let pitch = 1.0 + w.random_f32()
+            sound_named(w, l, at.center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
+            if s.is_empty() {
+                put(mut w, m.at, none)
+                mark(mut w, Inv.Own(m.at))
+                return true
+            }
+        }
+    }
+    if s.is_empty() { return true }
+    var t = transported(mut w, s)
+    let (yaw, _) = facing(w, player)
+    t.from = from_y_rot(f64(yaw))
+    t.was_at = 0.25
+    t.at = 0.25
+    put(mut w, m.at, some(t))
+    mark(mut w, Inv.Own(m.at))
+    hold(mut w, player, hand, EMPTY)
+    sound_at(w, l, at, sounds.DEPOT_SLIDE)
+    return true
+}
+
+// Funnels
+
+fn funnel_reach(w: mut World, c: Con, i: usize) -> Vec3 {
+    w.same()
+    let s = w.contraptions.all[c].actors[i].state
+    let d = get(s, props.FACING)
+    return Vec3.unit(d) * (if d != UP and on(s, props.EXTRACTING) { 0.15 } else { 0.65 })
+}
+
+fn funnel_visit(w: mut World, c: Con, i: usize, p: Pos) { funnel_moves(mut w, c, i, p, false) }
+
+fn brass_funnel_visit(w: mut World, c: Con, i: usize, p: Pos) { funnel_moves(mut w, c, i, p, true) }
+
+fn funnel_moves(w: mut World, c: Con, i: usize, p: Pos, has_filter: bool) {
+    let place = w.contraptions.all[c].actors[i].pos
+    let n = if let there = w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].data.find(place) { there.copy() } else { Nbt.new() }
+    let filter = load(mut w, n.compound("Filter"))
+    if on(w.contraptions.all[c].actors[i].state, props.EXTRACTING) {
+        drop_from(mut w, c, i, p, filter, if has_filter { n.i32("FilterAmount") } else { 1 }, n.bool("UpTo"))
+    } else {
+        pick_up(mut w, c, p, filter)
+    }
+}
+
+
+// `extract`: puts some of what the contraption holds down where it is.
+fn drop_from(w: mut World, c: Con, i: usize, p: Pos, filter: Stack, most: i32, up_to: bool) {
+    let mover = w.contraptions.all[c].mover else return
+    let l = w.contraptions.movers[mover].level
+    var at = w.contraptions.all[c].actors[i].position else return
+    if get(w.contraptions.all[c].actors[i].state, props.FACING) != DOWN { at.y -= 0.5 }
+    if not no_collision(state(w, l, p)) or not entities_in(w, l, Aabb.block(at.block()), ITEMS).is_empty() { return }
+    let store = store_of(w, c)
+    let from = all_items(mut w, store)
+    let s = if up_to { extract(mut w, from, most, Pick.Filter(filter)) } else { extract_exact(mut w, from, most, Pick.Filter(filter)) }
+    if s.is_empty() { return }
+    sound_named(w, l, p.center(), "minecraft:entity.item.pickup", SOUND_SOURCE_BLOCKS, 0.0625, 0.1)
+    _ = spawn_item(w, l, at, s, Vec3.zero(), 5)
+}
+
+// `succ`: takes the items and packages it goes over.
+fn pick_up(w: mut World, c: Con, p: Pos, filter: Stack) {
+    let mover = w.contraptions.all[c].mover else return
+    let l = w.contraptions.movers[mover].level
+    let store = store_of(w, c)
+    let into = all_items(mut w, store)
+    for e in entities_in(w, l, Aabb.block(p), ITEMS | OWN | OTHERS) {
+        let s = item_in(mut w, e)
+        if s.is_empty() or not lets(mut w, filter, s) { continue }
+        let n = insert_merging(mut w, into, s)
+        if n == s.count { remove(w, e.entity) } else if n > 0 and is(e, IS_ITEM) { set_item(w, e.entity, s.less(n)) }
+    }
+}

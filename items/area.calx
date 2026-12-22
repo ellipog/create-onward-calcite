@@ -10,6 +10,7 @@ import items.ejector
 import items.filters
 import items.funnels
 import items.hatches
+import items.moving
 import items.tunnels
 import items.vaults
 
@@ -24,4 +25,5 @@ pub fn register(w: mut World) {
     hatches.register(mut w)
     crates.register(mut w)
     chutes.register(mut w)
+    moving.register(mut w)
 }

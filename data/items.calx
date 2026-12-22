@@ -3,7 +3,7 @@ module data.items
 
 import core.lerp.{Lerped}
 import core.pos.{Pos, Vec3}
-import core.types.{Be, EMPTY, Slab, Stack}
+import core.types.{Be, EMPTY, Slab, Stack, Transported}
 import std.nbt.{Tag}
 import std.regex.{Regex}
 
@@ -155,6 +155,8 @@ pub struct Items {
     pub ejectors: Slab<Ejector>
     /// By the entity's handle.
     pub thrown: Map<u64, Thrown>
+    /// What lies on a depot that's on a contraption, by its storage's place in `World.invs`.
+    pub moving: Map<usize, Transported>
     /// `deniedByInsertion`, of the funnel that's looking for something to take.
     pub denied: bool
     /// `GlobCache`.
@@ -178,6 +180,7 @@ impl Items {
             vaults: Slab.new(),
             ejectors: Slab.new(),
             thrown: Map<u64, Thrown>(),
+            moving: Map<usize, Transported>(),
             denied: false,
             globs: Map<String, Regex>(),
             most_levels: Map<String, i32>(),

@@ -470,8 +470,8 @@ fn play(w: World, mover: Mover, p: Pos, id: str) {
     sound_named(w, w.contraptions.movers[mover].level, at.block().center(), String(id), volume: 0.75)
 }
 
-// `toGlobalVector` of a block's middle.
-fn place_now(w: World, mover: Mover, p: Pos) -> Vec3 {
+/// `toGlobalVector` of a block's middle.
+pub fn place_now(w: World, mover: Mover, p: Pos) -> Vec3 {
     let row = w.moving_kinds[usize(w.contraptions.movers[mover].class)]
     let half = Vec3 { x: 0.5, y: 0.5, z: 0.5 }
     let turned = if let f = row.turn { f(w, mover, p.corner(), 1.0) } else { p.corner() }
