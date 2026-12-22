@@ -494,7 +494,7 @@ fn preview_wanted(w: mut World, who: u64, bytes: List<u8>) {
     let (id, i, crouched) = (r.i32(), r.varint(), r.bool())
     if r.short { return }
     let l = level_with(mut w, who)
-    let e = numbered(w, l, id, feet_of(w, who))
+    let e = numbered(w, l, id)
     if not w.equipment.prints.contains(e) {
         send_preview(w, who, preview_bytes(w, [], [], EMPTY))
         return

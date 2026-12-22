@@ -36,8 +36,6 @@ pub struct Crusher {
     pub entity: u64 = 0
     pub uuid: Uuid = NIL
     pub search: bool = false
-    /// Where that is once it moved as it was told to, none for players. The server stops it at the controller's box.
-    pub drawn: Vec3? = none
 }
 
 pub struct Processing {

@@ -16,6 +16,7 @@ block fall_on: white_seat orange_seat magenta_seat light_blue_seat yellow_seat l
 block projectile: peculiar_bell haunted_bell
 block minecart: cart_assembler controller_rail
 block neighbor_changed_entity: packager repackager
+block open: andesite_door brass_door copper_door train_door framed_glass_door train_trapdoor framed_glass_trapdoor
 block before_break: mechanical_piston sticky_mechanical_piston mechanical_piston_head piston_extension_pole
     copycat_step copycat_panel clipboard chain_conveyor water_wheel_structure track factory_gauge andesite_door
     brass_door copper_door train_door framed_glass_door
