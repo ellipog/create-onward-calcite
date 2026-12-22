@@ -1,0 +1,451 @@
+/// `content/logistics/factoryBoard`: the block with up to four factory gauges on it, its item, the menu and the packets that
+/// set them. `packages.gauges` has what one gauge does.
+module packages.board
+
+import calcite.{LIVE_CLIP_OUTLINE}
+import core.assist.{with_water}
+import core.bytes.{Reader, Writer}
+import core.effects.{clip, sound_at, sound_named}
+import core.entity.{pop}
+import core.level.{UPDATE_ALL, break_block, changed, notify, place_of, send, set_block, state}
+import core.menu.{MENU_FACTORY_PANEL_SET_ITEM, add_ghosts, add_player_slots, new_menu, open_menu}
+import core.nbt.{Nbt, Uuid}
+import core.placing.{break_sound, place_at, place_sound, place_sound_at, place_use}
+import core.player.{creative, eyes_of, facing, give, hint, hold, player as player_now, view}
+import core.pos.{Pos, Vec3, X, Y, opposite}
+import core.sounds.{DENY}
+import core.stack.{component_nbt, unstream, with_component}
+import core.state.{AIR, block_of, collision, default_state, get, is_air, on, with}
+import core.text.{lang, translate}
+import core.types.{Be, EMPTY, Stack}
+import core.values.{configured, refuse_filter}
+import core.world.{BlockClass, FAIL, KindClass, MenuKind, Need, PanelClass, SUCCESS, TRY_EMPTY, Use, World}
+
+import data.packages.{Board, Panel}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{mirror, remove_sound, turn}
+import packages.gauges.{board_at, check_redstone, connect, destroy_gauge, disable, disconnect, disconnect_links, disconnect_one, gauge_at, move_gauge, new_panel, notify_outputs, read_gauge, set_amount, tap, tick_gauge, unlink, watch, write_gauge, write_gauge_safe}
+import packages.network.{BLOCK_DATA, is_tuned, linked_item, network_from, new_network, use_linked}
+import redstone.blocks.{all_sides, away, hang, one_side}
+import redstone.panels.{PANEL_SLOTS}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.FACTORY_GAUGE)] = BlockClass {
+        placement: some(place),
+        placed_by: some(placed_by),
+        survives: some(holds),
+        shape: some(shape),
+        use_item: some(use_item),
+        wrenchable: true,
+        sneak_wrench: some(sneak_wrench),
+        turned: some(turn),
+        mirrored: some(mirror),
+        signals: some(signals),
+        stays: some(take_one_first),
+        needs: some(needs),
+    }
+    var item = linked_item()
+    item.use_on = some(use_on)
+    w.items[usize(items.FACTORY_GAUGE)] = item
+    w.kinds[usize(ids.BLOCK_ENTITY_FACTORY_PANEL)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        before: some(before),
+        ready: some(ready),
+        tick: some(tick),
+        lazy_tick: some(lazy_tick),
+        removed: some(removed),
+        destroyed: some(destroyed),
+        write: some(write),
+        read: some(read),
+        safe: some(write_safe),
+    }
+    w.menu_kinds[usize(MENU_FACTORY_PANEL_SET_ITEM)] = MenuKind { repeats: true, valid: some(menu_valid), closed: some(save_menu) }
+    w.links.value_settings = some(set_value)
+    w.links.panels = some(PanelClass { there: is_there, satisfied: is_satisfied, check: check, unlinked: unlinked })
+    w.packets.insert("create:connect_factory_panel", connect_packet)
+    w.packets.insert("create:configure_factory_panel", configure_packet)
+}
+
+// The block
+
+/// `getTargetedSlot`: the slot a point on a block of a state is closest to.
+pub fn slot_at(p: Pos, s: u32, at: Vec3) -> usize {
+    let local = at - p.corner()
+    let face = get(s, props.FACE)
+    // `getXRot` and `getYRot`
+    let about_x = if face == props.FACE_CEILING { 90.0 } else if face == props.FACE_FLOOR { -90.0 } else { 0.0 }
+    let d = get(s, props.FACING)
+    let side = if d == 2 { 180.0 } else if d == 4 { -90.0 } else if d == 5 { -270.0 } else { 0.0 }
+    let about_y = side + (if face == props.FACE_CEILING { 180.0 } else { 0.0 })
+    var best = 2usize
+    var least = f64.MAX
+    for slot in 0..4usize {
+        let v = Vec3 { x: if slot % 2 == 0 { 0.75 } else { 0.25 }, y: 0.0, z: if slot < 2 { 0.75 } else { 0.25 } }
+        let turned = v.rotated_centered(180.0, Y).rotated_centered(about_x + 90.0, X).rotated_centered(about_y, Y)
+        let far = turned.distance_squared(local)
+        if far > least { continue }
+        least = far
+        best = slot
+    }
+    return best
+}
+
+// The slot of the block at a position that someone looks at.
+fn looked_slot(w: World, l: usize, p: Pos, s: u32, player: u64) -> usize {
+    let far = (if let now = player_now(w, player) { now.block_reach } else { 4.5 }) + 1.0
+    let (yaw, pitch) = facing(w, player)
+    let from = eyes_of(w, player)
+    let hit = clip(w, l, from, from + view(yaw, pitch) * far, LIVE_CLIP_OUTLINE)
+    return slot_at(p, s, Vec3 { x: hit.x, y: hit.y, z: hit.z })
+}
+
+// `canSurvive`: what it's on has to have something to bump into.
+fn holds(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    return not collision(state(w, l, p.to(opposite(away(s))))).is_empty()
+}
+
+fn shape(w: mut World, l: usize, p: Pos, s: u32, side: i32, _there: u32) -> u32 {
+    return if opposite(away(s)) == side and not holds(mut w, l, p, s) { AIR } else { s }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    var s = hang(mut w, u, default_state(blocks.FACTORY_GAUGE), some(holds))
+    if is_air(s) { return AIR }
+    if get(s, props.FACE) == props.FACE_FLOOR { s = with(s, props.FACING, opposite(get(s, props.FACING))) }
+    return with_water(w, u.level, u.pos, s)
+}
+
+fn placed_by(w: mut World, u: Use) {
+    if u.player == 0 { return }
+    let be = board_at(w, u.level, u.pos) else return
+    let slot = looked_slot(w, u.level, u.pos, u.state, u.player)
+    let freq = network_from(w, u.stack)
+    _ = add_gauge(mut w, be, slot, freq)
+}
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    if u.player == 0 { return TRY_EMPTY }
+    if not u.stack.is(items.FACTORY_GAUGE) { return SUCCESS }
+    if not is_tuned(w, u.stack) {
+        refuse(w, u.level, u.pos, u.player)
+        return FAIL
+    }
+    if join(mut w, u) { place_sound_at(mut w, u.level, u.pos, blocks.FACTORY_GAUGE, 1.0, 1.0) }
+    return SUCCESS
+}
+
+// Adds a gauge from someone's hand to the block they use it on, where they hit it. False where there's one.
+fn join(w: mut World, u: Use) -> bool {
+    let be = board_at(w, u.level, u.pos) else return false
+    let s = with_own_network(mut w, u.stack)
+    if s != u.stack { hold(mut w, u.player, u.hand, s) }
+    let freq = network_from(w, s)
+    if not add_gauge(mut w, be, slot_at(u.pos, u.state, u.hit), freq) { return false }
+    hint(w, u.player, lang("logistically_linked.connected"))
+    if not creative(w, u.player) { hold(mut w, u.player, u.hand, s.less(1)) }
+    return true
+}
+
+fn refuse(w: World, l: usize, p: Pos, player: u64) {
+    sound_at(w, l, p, DENY)
+    hint(w, player, lang("factory_panel.tune_before_placing"))
+}
+
+fn sneak_wrench(w: mut World, u: Use) -> i32 {
+    let be = board_at(w, u.level, u.pos) else return SUCCESS
+    if not remove_gauge(mut w, be, slot_at(u.pos, u.state, u.hit)) { return SUCCESS }
+    if not creative(w, u.player) { give(mut w, u.player, Stack.new(items.FACTORY_GAUGE)) }
+    remove_sound(mut w, u.level, u.pos)
+    if count_active(w, be) == 0 { _ = break_block(mut w, u.level, u.pos, false) }
+    return SUCCESS
+}
+
+// `tryDestroySubPanelFirst`: the gauge they look at goes, and the block stays while it has others.
+fn take_one_first(w: mut World, l: usize, p: Pos, s: u32, player: u64) -> bool {
+    let be = board_at(w, l, p) else return false
+    let slot = looked_slot(w, l, p, s, player)
+    if count_active(w, be) < 2 or not remove_gauge(mut w, be, slot) { return false }
+    if not creative(w, player) { pop(mut w, l, p, Stack.new(items.FACTORY_GAUGE)) }
+    return true
+}
+
+fn signals(w: mut World, _l: usize, _p: Pos, s: u32) -> (u32, u32) {
+    w.same()
+    return if on(s, props.POWERED) { (all_sides(15), one_side(15, away(s))) } else { (0, 0) }
+}
+
+fn needs(w: mut World, _s: u32, be: Be?) -> List<Need>? {
+    w.same()
+    var out = List<Need>()
+    if let there = be { for _ in 0..count_active(w, there) { out.push(Need { stack: Stack.new(items.FACTORY_GAUGE) }) } }
+    return some(out)
+}
+
+// The item
+
+fn use_on(w: mut World, u: Use) -> i32 { return use_linked(mut w, u, place_gauge) }
+
+// `place`: beside other gauges in the same block too, where there's room for it.
+fn place_gauge(w: mut World, u: Use) -> i32 {
+    var v = place_use(w, u)
+    if is_free(w, u) {
+        v.pos = u.pos
+        v.state = u.state
+        v.replaces = true
+    }
+    if not is_tuned(w, u.stack) {
+        refuse(w, u.level, v.pos, u.player)
+        return FAIL
+    }
+    if block_of(v.state) == blocks.FACTORY_GAUGE {
+        if is_free(w, v) and not is_air(place(mut w, v)) { _ = join(mut w, v) }
+        return FAIL
+    }
+    v.stack = with_own_network(mut w, u.stack)
+    let result = place_at(mut w, v, blocks.FACTORY_GAUGE)
+    if result == SUCCESS and creative(w, u.player) and v.stack != u.stack { hold(mut w, u.player, u.hand, v.stack) }
+    return result
+}
+
+// `canBeReplaced`: whether there's no gauge yet where they hit a block of gauges.
+fn is_free(w: World, u: Use) -> bool {
+    if block_of(u.state) != blocks.FACTORY_GAUGE { return false }
+    let be = board_at(w, u.level, u.pos) else return false
+    return not w.packages.boards.at[w.bes[be].data].panels[slot_at(u.pos, u.state, u.hit)].active
+}
+
+// `fixCtrlCopiedStack`: a stack picked with its block's data gets the network of one of the gauges.
+fn with_own_network(w: mut World, s: Stack) -> Stack {
+    if not is_tuned(w, s) or network_from(w, s) != none { return s }
+    let data = component_nbt(w, s, BLOCK_DATA)
+    var freq = new_network(mut w)
+    for name in PANEL_SLOTS { if let known = data.compound(name).find_uuid("Freq") { freq = known } }
+    var n = Nbt.new()
+    n.put_text("id", data.text("id"))
+    n.put("Freq", freq.tag())
+    return with_component(mut w, s, BLOCK_DATA, n.tag())
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let panels: List<Panel> = [new_panel(mut w), new_panel(mut w), new_panel(mut w), new_panel(mut w)]
+    w.bes[be].data = w.packages.boards.add(Board { panels: panels })
+}
+
+fn free(w: mut World, at: usize) { w.packages.boards.give_back(at) }
+
+/// `activePanels`.
+pub fn count_active(w: World, be: Be) -> i32 {
+    var n = 0
+    for e in w.packages.boards.at[w.bes[be].data].panels { if e.active { n += 1 } }
+    return n
+}
+
+// `addPanel`.
+fn add_gauge(w: mut World, be: Be, slot: usize, freq: Uuid?) -> bool {
+    let i = w.bes[be].data
+    if w.packages.boards.at[i].panels[slot].active { return false }
+    w.packages.boards.at[i].panels[slot].active = true
+    if let given = freq { w.packages.boards.at[i].panels[slot].network = given }
+    w.packages.boards.at[i].redraw = true
+    notify(mut w, be)
+    let (l, p) = place_of(w, be)
+    if count_active(w, be) > 1 { place_sound(mut w, l, p, blocks.FACTORY_GAUGE) }
+    return true
+}
+
+// `removePanel`.
+fn remove_gauge(w: mut World, be: Be, slot: usize) -> bool {
+    let i = w.bes[be].data
+    if not w.packages.boards.at[i].panels[slot].active { return false }
+    disable(mut w, be, slot)
+    w.packages.boards.at[i].redraw = true
+    let (l, p) = place_of(w, be)
+    if count_active(w, be) > 0 { break_sound(mut w, l, p, blocks.FACTORY_GAUGE) }
+    return true
+}
+
+// Clients have been told to draw it anew once it was sent.
+fn before(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.packages.boards.at[i].redraw and not w.bes[be].stale { w.packages.boards.at[i].redraw = false }
+}
+
+fn ready(w: mut World, be: Be) {
+    for slot in 0..4usize { if w.bes.contains(be) { notify_outputs(mut w, be, slot) } }
+}
+
+fn tick(w: mut World, be: Be) {
+    for slot in 0..4usize { if w.bes.contains(be) { tick_gauge(mut w, be, slot) } }
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    if count_active(w, be) == 0 { _ = set_block(mut w, l, p, AIR, UPDATE_ALL) }
+    if not w.bes.contains(be) or block_of(w.bes[be].state) != blocks.FACTORY_GAUGE { return }
+    let i = w.bes[be].data
+    let restocks = block_of(state(w, l, p.to(opposite(away(w.bes[be].state))))) == blocks.PACKAGER
+    if w.packages.boards.at[i].restocker == restocks { return }
+    w.packages.boards.at[i].restocker = restocks
+    w.packages.boards.at[i].redraw = true
+    send(mut w, be)
+}
+
+fn removed(w: mut World, be: Be) {
+    for slot in 0..4usize { if w.packages.boards.at[w.bes[be].data].panels[slot].active { disconnect(mut w, be, slot) } }
+}
+
+fn destroyed(w: mut World, be: Be) {
+    for slot in 0..4usize { destroy_gauge(mut w, be, slot) }
+    let n = count_active(w, be)
+    let (l, p) = place_of(w, be)
+    if n > 1 { pop(mut w, l, p, Stack.new(items.FACTORY_GAUGE, n - 1)) }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    for slot in 0..4usize { write_gauge(w, be, slot, mut n, client) }
+    let i = w.bes[be].data
+    n.put_bool("Restocker", w.packages.boards.at[i].restocker)
+    if client and w.packages.boards.at[i].redraw { n.put_bool("Redraw", true) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, client: bool) {
+    for slot in 0..4usize { read_gauge(mut w, be, slot, n, client) }
+    w.packages.boards.at[w.bes[be].data].restocker = n.bool("Restocker")
+}
+
+fn write_safe(w: World, be: Be, n: mut Nbt) { for slot in 0..4usize { write_gauge_safe(w, be, slot, mut n) } }
+
+// What links and displays ask
+
+fn is_there(w: World, l: usize, p: Pos, slot: i32) -> bool { return gauge_at(w, l, p, slot) != none }
+
+fn is_satisfied(w: World, l: usize, p: Pos, slot: i32) -> bool {
+    let be = gauge_at(w, l, p, slot) else return false
+    let i = w.bes[be].data
+    return w.packages.boards.at[i].panels[usize.wrap(slot)].satisfied and w.packages.boards.at[i].panels[usize.wrap(slot)].count != 0
+}
+
+fn check(w: mut World, l: usize, p: Pos, slot: i32) { if let be = gauge_at(w, l, p, slot) { check_redstone(mut w, be, usize.wrap(slot)) } }
+
+fn unlinked(w: mut World, l: usize, p: Pos, slot: i32, link: Pos) { if let be = gauge_at(w, l, p, slot) { unlink(mut w, be, usize.wrap(slot), link) } }
+
+// Setting them
+
+// `handleValueSettings`, for each of its gauges. `netId` is 2 more than the slot.
+fn set_value(w: mut World, be: Be, player: u64, hand: i32?, _side: i32, row: i32, value: i32, _control: bool, which: i32) -> bool {
+    if w.bes[be].kind != ids.BLOCK_ENTITY_FACTORY_PANEL { return false }
+    if which >= 2 and which < 6 {
+        let slot = usize.wrap(which - 2)
+        if let h = hand {
+            if tap(mut w, be, slot, player, h) { open(mut w, player, be, slot) }
+        } else {
+            set_amount(mut w, be, slot, row, value)
+        }
+    }
+    if w.bes.contains(be) { changed(mut w, be) }
+    return true
+}
+
+// `FactoryPanelSetItemMenu`.
+fn open(w: mut World, player: u64, be: Be, slot: usize) {
+    var m = new_menu(player, MENU_FACTORY_PANEL_SET_ITEM, some(be))
+    m.number = slot
+    add_player_slots(mut m)
+    add_ghosts(mut w, mut m, 1)
+    var out = Writer.new()
+    out.pos(w.bes[be].pos)
+    out.varint(i32.wrap(slot))
+    _ = open_menu(mut w, m, translate("block.create.factory_gauge"), out.bytes)
+}
+
+fn menu_valid(w: mut World, m: usize) -> bool {
+    w.same()
+    return if let be = w.menus[m].be { w.bes.contains(be) } else { false }
+}
+
+// `saveData`.
+fn save_menu(w: mut World, m: usize) {
+    let be = w.menus[m].be else return
+    let ghosts = w.menus[m].ghosts else return
+    if not w.bes.contains(be) { return }
+    let (player, slot, s) = (w.menus[m].player, w.menus[m].number, w.invs.at[ghosts].slots[0])
+    if not watch(mut w, be, slot, s) {
+        refuse_filter(mut w, player)
+        return
+    }
+    let (l, p) = place_of(w, be)
+    sound_named(w, l, p.center(), "minecraft:entity.item_frame.add_item", volume: 0.25, pitch: 0.1)
+}
+
+// `onFactoryPanelConnection`.
+fn connect_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let (from, from_slot) = (r.pos(), r.varint())
+    let (to, slot) = (r.pos(), r.varint())
+    let relocate = r.bool()
+    if r.short or from_slot < 0 or from_slot > 3 { return }
+    let be = configured(mut w, player, to, 40.0) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_FACTORY_PANEL { return }
+    if gauge_at(w, w.bes[be].level, to, slot) != none {
+        if relocate { move_gauge(mut w, be, usize.wrap(slot), from, from_slot, player) } else { connect(mut w, be, usize.wrap(slot), from, from_slot) }
+    }
+    if w.bes.contains(be) { changed(mut w, be) }
+}
+
+// `onFactoryPanelConfiguration`.
+fn configure_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let (p, chosen) = (r.pos(), r.varint())
+    let address = r.text()
+    var amounts = List<(Pos, i32, i32)>()
+    for _ in 0..r.varint() {
+        if r.short { break }
+        let (at, slot_there) = (r.pos(), r.varint())
+        amounts.push((at, slot_there, r.i32()))
+    }
+    var arrangement = List<Stack>()
+    for _ in 0..r.varint() {
+        if r.short { break }
+        arrangement.push(unstream(mut w, mut r))
+    }
+    let (output, clearing) = (r.varint(), r.varint())
+    let dropped = if r.bool() { some((r.pos(), r.varint())) } else { none }
+    let (clear, reset, links_too) = (r.bool(), r.bool(), r.bool())
+    if r.short or chosen < 0 or chosen > 3 { return }
+    let be = configured(mut w, player, p) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_FACTORY_PANEL { return }
+    let slot = usize.wrap(chosen)
+    let i = w.bes[be].data
+    w.packages.boards.at[i].panels[slot].address = if reset { String() } else { address }
+    w.packages.boards.at[i].panels[slot].output = if reset { 1 } else { output }
+    w.packages.boards.at[i].panels[slot].clearing = if reset { -1 } else { clearing }
+    w.packages.boards.at[i].panels[slot].arrangement = if reset { List<Stack>() } else { arrangement }
+    if reset {
+        w.packages.boards.at[i].panels[slot].clear = true
+        disconnect(mut w, be, slot)
+        _ = watch(mut w, be, slot, EMPTY)
+        w.packages.boards.at[i].panels[slot].count = 0
+        w.packages.boards.at[i].redraw = true
+    } else if links_too {
+        disconnect_links(mut w, be, slot)
+    } else {
+        for (at, from, amount) in amounts {
+            for k in 0..w.packages.boards.at[i].panels[slot].feeds.len() {
+                let c = w.packages.boards.at[i].panels[slot].feeds[k]
+                if c.from == at and c.slot == from { w.packages.boards.at[i].panels[slot].feeds[k].amount = amount }
+            }
+        }
+        if let (at, from) = dropped { disconnect_one(mut w, be, slot, at, from) }
+        if clear { w.packages.boards.at[i].panels[slot].clear = true }
+    }
+    // `blockChanged`
+    notify(mut w, be)
+}

@@ -44,7 +44,14 @@ pub fn place_sound(w: mut World, l: usize, p: Pos, block: u32, except: u64 = 0) 
     if not set.places.is_empty() { sound_named(w, l, p.center(), set.places, SOUND_SOURCE_BLOCKS, (set.volume + 1.0) / 2.0, set.pitch * 0.8, except) }
 }
 
-/// The same sound as loud and as high as it's given.
+/// `BlockSounds.playBreak`: the sound of a block breaking, as loud as that is.
+pub fn break_sound(w: mut World, l: usize, p: Pos, block: u32) {
+    let i = sounds_of(mut w, block)
+    let set = w.sound_sets[i].copy()
+    if not set.breaks.is_empty() { sound_named(w, l, p.center(), set.breaks, SOUND_SOURCE_BLOCKS, (set.volume + 1.0) / 2.0, set.pitch * 0.8) }
+}
+
+/// The placing sound as loud and as high as it's given.
 pub fn place_sound_at(w: mut World, l: usize, p: Pos, block: u32, volume: f32, pitch: f32) {
     let i = sounds_of(mut w, block)
     let set = w.sound_sets[i].copy()
