@@ -1,10 +1,287 @@
-/// What contraptions, bearings, pistons, gantries and minecart couplings keep.
+/// What contraptions keep: the blocks they're made of, the entities that move them, the storage on
+/// them, and what pistons, bearings, pulleys, gantries and carts know.
 module data.contraptions
 
+import core.lerp.{Lerped}
+import core.nbt.{NIL, Nbt, Uuid}
+import core.pos.{Aabb, Pos, UP, Vec3}
+import core.types.{Be, Slab, Stack}
+
+/// A contraption, and an entity that moves one.
+pub type Con = Handle<Contraption>
+pub type Mover = Handle<Moving>
+
+/// `AllContraptionTypes`, by row of `w.contraption_kinds`.
+pub const PISTON: u32 = 0
+pub const PULLEY: u32 = 1
+pub const MOUNTED: u32 = 2
+pub const STABILIZED: u32 = 3
+pub const BEARING: u32 = 4
+pub const GANTRY: u32 = 5
+pub const CLOCKWORK: u32 = 6
+pub const CARRIAGE: u32 = 7
+pub const ELEVATOR: u32 = 8
+pub const CONTRAPTION_NAMES: [str; 9] = ["piston", "pulley", "mounted", "stabilized", "bearing", "gantry", "clockwork", "carriage", "elevator"]
+
+/// `AllMountedStorageTypes`, by row of `w.mounted_items` and `w.mounted_fluids`.
+pub const NO_MOUNT: u8 = 255
+pub const MOUNT_DEPOT: u8 = 0
+pub const MOUNT_CREATIVE_CRATE: u8 = 1
+pub const MOUNT_VAULT: u8 = 2
+pub const MOUNT_TOOLBOX: u8 = 3
+pub const MOUNT_CHEST: u8 = 4
+pub const MOUNT_DISPENSER: u8 = 5
+pub const MOUNT_SIMPLE: u8 = 6
+pub const MOUNT_FALLBACK: u8 = 7
+pub const MOUNTED_ITEMS: [str; 8] = ["depot", "creative_crate", "vault", "toolbox", "chest", "dispenser", "simple", "fallback"]
+pub const MOUNT_FLUID_TANK: u8 = 0
+pub const MOUNT_CREATIVE_FLUID_TANK: u8 = 1
+pub const MOUNTED_FLUIDS: [str; 2] = ["fluid_tank", "creative_fluid_tank"]
+
+/// `AssemblyException`: why something can't be moved, for the player's goggles.
+pub struct Refusal {
+    pub text: Nbt
+    pub at: Pos? = none
+}
+
+/// `StructureTransform`: where a contraption's blocks go in the world.
+pub struct Transform {
+    pub offset: Pos
+    pub angle: i32 = 0
+    /// -1 for none.
+    pub axis: i32 = -1
+    /// `Rotation`: quarter turns clockwise.
+    pub quarters: i32 = 0
+    /// `Mirror`: 0 none, 1 left to right, 2 front to back.
+    pub mirror: i32 = 0
+}
+
+/// `MovementContext` and the block it's of: what a block that does something on a contraption knows.
+/// Its block entity's NBT is the contraption's own.
+pub struct Actor {
+    pub pos: Pos
+    pub state: u32
+    pub position: Vec3? = none
+    pub motion: Vec3
+    pub relative: Vec3
+    pub stall: bool = false
+    pub disabled: bool = false
+    pub first: bool = true
+    pub data: Nbt
+    pub extra: Extra
+}
+
+impl Actor {
+    pub fn new(pos: Pos, state: u32) -> Actor {
+        return Actor { pos: pos, state: state, motion: Vec3.zero(), relative: Vec3.zero(), data: Nbt.new(), extra: Extra.Nothing }
+    }
+}
+
+/// What `Contraption.capture` finds: a block's state, its block entity's NBT, and what clients are sent.
+pub struct Captured {
+    pub state: u32
+    pub data: Nbt? = none
+    pub update: Nbt? = none
+    /// The mod's block entity.
+    pub be: Be? = none
+}
+
+/// `MovementContext.temporaryData`: what isn't saved. A behaviour that needs a kind of its own adds one.
+pub enum Extra {
+    Nothing
+    Done
+    Number(i32)
+    /// A place in a slab of the behaviour's own.
+    Place(usize)
+    /// A stand-in for a player, `core.player`.
+    Player(u64)
+    Lerp(Lerped)
+    /// `ElevatorFloorSelection`: its index, the floor it's about.
+    Floor(i32, i32)
+}
+
+/// `MountedItemStorage` and `MountedFluidStorage`: its type, a `MOUNT_...`, and a place in `w.invs` or
+/// `w.tanks`.
+pub struct Mounted {
+    pub kind: u8
+    pub at: usize
+    /// `isDirty`, for those that are synced.
+    pub dirty: bool = false
+    /// What its type keeps beside that.
+    pub data: Nbt
+}
+
+/// `MountedStorageManager`.
+pub struct Storage {
+    pub items: LinkedMap<Pos, Mounted>
+    pub fluids: LinkedMap<Pos, Mounted>
+    /// `externalHandlers`: the chests of the carts that carry it, by entity.
+    pub carts: List<u64>
+    pub sync_in: i32 = 0
+    /// `TrainCargoManager`: its version, ticks since something was put in or taken, and whether it's one.
+    pub cargo: bool = false
+    pub version: i32 = 0
+    pub idle: i32 = 0
+}
+
+/// `Contraption`. Its blocks and their NBT are the level `level`, with positions from `anchor`.
+pub struct Contraption {
+    pub kind: u32
+    pub level: usize
+    /// `updateTags`: what clients are sent of block entities, where it isn't their NBT.
+    pub updates: Map<Pos, Nbt>
+    pub anchor: Pos
+    pub bounds: Aabb? = none
+    /// `simplifiedEntityColliders`.
+    pub boxes: List<Aabb>
+    pub mover: Mover? = none
+    pub stalled: bool = false
+    /// `hasUniversalCreativeCrate`.
+    pub bottomless: bool = false
+    pub disassembled: bool = false
+    pub actors: List<Actor>
+    /// `disabledActors`.
+    pub disabled: List<Stack>
+    /// `interactors`: the blocks a player can use.
+    pub usable: LinkedSet<Pos>
+    pub glue: List<Aabb>
+    pub glue_taken: List<u64>
+    pub seats: List<Pos>
+    /// `seatMapping`, and who sat there before it was put together.
+    pub seated: LinkedMap<Uuid, i32>
+    pub sitting: Map<Pos, u64>
+    /// `stabilizedSubContraptions` and `pendingSubContraptions`: a bearing's place and side.
+    pub subs: LinkedMap<Uuid, (Pos, i32)>
+    pub pending: List<(Pos, i32)>
+    /// `capturedMultiblocks`: the parts of each controller.
+    pub multis: LinkedMap<Pos, List<Pos>>
+    /// `getStorage`, a place in `w.contraptions.stores`.
+    pub store: usize
+    /// `cachedColliders` and `cachedColliderDirection` of a `TranslatingContraption`.
+    pub front: List<Pos>
+    pub front_side: i32 = -1
+    /// `facing` or `orientation`, of most kinds.
+    pub facing: i32 = 0
+    /// `PistonContraption`.
+    pub length: i32 = 0
+    /// Its `initialExtensionProgress`, and `initialOffset` of a `PulleyContraption`.
+    pub start: i32 = 0
+    pub rod: Aabb = Aabb { min: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, max: Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+    pub retract: bool = false
+    /// `BearingContraption`.
+    pub sails: i32 = 0
+    pub windmill: bool = false
+    /// `ClockworkContraption`: whether it's the minute hand, how far out, and the blocks it leaves alone.
+    pub minutes: bool = false
+    pub out: i32 = 0
+    pub ignored: Set<Pos>
+    /// `MountedContraption`: `CartMovementMode`, and the second cart.
+    pub cart_mode: i32 = 0
+    pub cart: u64 = 0
+    /// `ElevatorContraption`: its column from the anchor, X, Z and the side; and its contact's height.
+    pub column: (i32, i32, i32) = (0, 0, 2)
+    pub contact_y: i32 = 0
+    pub contacts: i32 = 0
+    pub arrived: bool = false
+    pub least_y: i32 = 0
+    pub most_y: i32 = 0
+    pub names_version: i32 = -1
+    pub names: List<Floor>
+    /// `CarriageContraption`: a place in the trains' own slab.
+    pub carriage: usize = 0
+}
+
+/// A floor of an elevator: its contact's height, short and long name.
+pub struct Floor {
+    pub y: i32
+    pub short: String
+    pub long: String
+}
+
+/// Which class an entity that moves a contraption is.
+pub const CONTROLLED: u32 = 0
+pub const ORIENTED: u32 = 1
+pub const ON_GANTRY: u32 = 2
+pub const ON_TRACK: u32 = 3
+
+/// `AbstractContraptionEntity` and its kinds.
+pub struct Moving {
+    pub class: u32
+    /// The entity's handle, 0 until it's in the level, its UUID and its network ID.
+    pub entity: u64 = 0
+    pub uuid: Uuid = NIL
+    pub number: i32 = 0
+    pub level: usize
+    pub con: Con? = none
+    pub at: Vec3
+    /// `xo`, `yo` and `zo`, and whether they're of no use yet, `prevPosInvalid`.
+    pub was: Vec3
+    pub fresh: bool = true
+    pub motion: Vec3
+    pub age: i32 = 0
+    /// `initialized`.
+    pub started: bool = false
+    pub stalled: bool = false
+    /// `getControllingPlayer`.
+    pub pilot: Uuid? = none
+    /// `skipActorStop`.
+    pub quiet: bool = false
+    pub gone: bool = false
+    /// `collidingEntities`: how long ago each last touched it.
+    pub touching: LinkedMap<u64, i32>
+    /// `ControlledContraptionEntity`.
+    pub controller: Pos? = none
+    pub axis: i32 = -1
+    pub angle: f32 = 0.0
+    pub was_angle: f32 = 0.0
+    pub turned: f32 = 0.0
+    /// `OrientedContraptionEntity`: `motionBeforeStall`, `forceAngle`, `attachedExtraInventories`,
+    /// `manuallyPlaced`, the angles, the cart it's coupled through and `INITIAL_ORIENTATION`.
+    pub held_motion: Vec3
+    pub force_angle: bool = false
+    pub chests: bool = false
+    pub placed: bool = false
+    pub yaw: f32 = 0.0
+    pub was_yaw: f32 = 0.0
+    pub to_yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub was_pitch: f32 = 0.0
+    pub coupling: Uuid? = none
+    pub facing: i32 = UP
+    /// `GantryContraptionEntity`: `movementAxis`, `axisMotion`, `sequencedOffsetLimit`.
+    pub gantry_axis: i32 = 0
+    pub gantry_motion: f64 = 0.0
+    pub gantry_limit: f64 = -1.0
+    /// `CarriageContraptionEntity`: a place in the trains' own slab.
+    pub carriage: usize = 0
+}
+
 pub struct Contraptions {
-    pub any: bool = false
+    pub all: SlotMap<Contraption>
+    pub movers: SlotMap<Moving>
+    /// The mover of each entity's handle.
+    pub by_entity: LinkedMap<u64, Mover>
+    pub stores: Slab<Storage>
+    /// Which `MOUNT_...` a block is as storage of items and of fluids, by the block's number.
+    pub item_mounts: List<u8>
+    pub fluid_mounts: List<u8>
+    /// `ContraptionMovementSetting.REGISTRY`, by the block's number: 0 none, 1 movable, 2 no pickup, 3 unmovable.
+    pub settings: List<u8>
+    /// Super glue: its level and box, by the entity's handle.
+    pub glue: LinkedMap<u64, (usize, Aabb)>
 }
 
 impl Contraptions {
-    pub fn new() -> Contraptions { return Contraptions {} }
+    pub fn new() -> Contraptions {
+        return Contraptions {
+            all: SlotMap<Contraption>(),
+            movers: SlotMap<Moving>(),
+            by_entity: LinkedMap<u64, Mover>(),
+            stores: Slab.new(),
+            item_mounts: [],
+            fluid_mounts: [],
+            settings: [],
+            glue: LinkedMap<u64, (usize, Aabb)>(),
+        }
+    }
 }
