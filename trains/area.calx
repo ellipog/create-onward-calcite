@@ -2,16 +2,24 @@
 module trains.area
 
 import core.world.{World}
+import trains.asked
+import trains.board
 import trains.bogey
+import trains.cab
+import trains.conductor
+import trains.controls
+import trains.displays
 import trains.observer
 import trains.placing
 import trains.railway
+import trains.riding
 import trains.schedule
 import trains.signal
 import trains.station
 import trains.target
 import trains.track
 import trains.track_block
+import trains.train_packets
 
 pub fn register(w: mut World) {
     track.register(mut w)
@@ -23,5 +31,13 @@ pub fn register(w: mut World) {
     station.register(mut w)
     observer.register(mut w)
     bogey.register(mut w)
+    board.register(mut w)
+    displays.register(mut w)
+    cab.register(mut w)
+    riding.register(mut w)
+    conductor.register(mut w)
+    controls.register(mut w)
+    asked.register(mut w)
+    train_packets.register(mut w)
     railway.register(mut w)
 }

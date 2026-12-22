@@ -44,6 +44,15 @@ pub fn mover_of(w: World, e: u64) -> Mover? {
     return if moving(w, m) { some(m) } else { none }
 }
 
+/// What moves a contraption, by its entity's number in a level.
+pub fn numbered_mover(w: World, l: usize, number: i32) -> Mover? {
+    for m in w.contraptions.movers.handles() {
+        let it = w.contraptions.movers.find(m) else continue
+        if it.number == number and it.level == l and it.entity != 0 and not it.gone { return some(m) }
+    }
+    return none
+}
+
 /// The mover with a UUID, where it's loaded.
 pub fn mover_named(w: World, who: Uuid) -> Mover? {
     for m in w.contraptions.movers.handles() {
@@ -301,12 +310,15 @@ fn show_uuid(w: World, m: Mover, slot: u32, who: Uuid?) {
 /// `setBlock`: another state for a block of a contraption, which clients are told of. An actor there
 /// keeps the state it had.
 pub fn change_block(w: mut World, m: Mover, p: Pos, s: u32) {
-    let c = con_of(w, m) else return
-    put_block(mut w, c, p, s)
-    var out = Writer.new()
-    out.pos(p)
-    out.varint(i32.wrap(s))
-    send_seen(w, m, "create:contraption_block_changed", out.bytes)
+    let all = if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].parts { f(w, m) } else { [m].to_list() }
+    for one in all {
+        let c = con_of(w, one) else continue
+        put_block(mut w, c, p, s)
+        var out = Writer.new()
+        out.pos(p)
+        out.varint(i32.wrap(s))
+        send_seen(w, one, "create:contraption_block_changed", out.bytes)
+    }
 }
 
 /// Finds the UUID and the number of its entity, once it's in the level.

@@ -1,0 +1,97 @@
+# A train of two carriages, the first on two bogeys, along a curve and up a slope, and taken apart there.
+gamerule spawn_mobs false
+forceload add -16 -16 48 100
+tick 20
+join Ann
+fill 0 -60 3 19 -60 3 create:track[shape=xo]
+fill 26 -58 57 28 -58 95 stone
+give Ann create:track 64
+# The curve, from the east end of the line to one that goes south.
+tp Ann 17.5 -60 5.5
+tick 2
+look -90 60
+use 19 -60 3 1
+tick 2
+tp Ann 25.5 -60 9.5
+tick 2
+look 0 60
+use 27 -61 11 1
+tick 2
+fill 27 -60 12 27 -60 40 create:track[shape=zo]
+# The slope, three blocks up.
+tp Ann 25.5 -60 39.5
+tick 2
+look 0 60
+use 27 -60 40 1
+tick 2
+tp Ann 25.5 -57 56.5
+tick 2
+look 0 60
+use 27 -58 57 1
+tick 2
+fill 27 -57 58 27 -57 95 create:track[shape=zo]
+setblock 16 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 29 -57 85 create:track_station{TargetTrack:[I;-2,0,0],TargetDirection:0b}
+tick 20
+tp Ann 25.5 -57 80.5
+tick 2
+payload create:configure_station 0000074000055fc7000000000103456e64
+tp Ann 12.5 -60 6.5
+tick 2
+payload create:configure_station 0000040000005fc40000000001055374617274
+payload create:configure_station 0000040000005fc40001000000
+tick 2
+setblock 15 -59 3 create:small_bogey[axis=x]
+setblock 10 -59 3 create:large_bogey[axis=x]
+setblock 4 -59 3 create:small_bogey[axis=x]
+fill 10 -58 3 15 -58 3 create:railway_casing
+fill 3 -58 3 5 -58 3 create:railway_casing
+setblock 15 -57 3 create:controls[facing=west]
+setblock 14 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 12 -57 3 chest[facing=north]{Items:[{Slot:0b,id:"minecraft:diamond",count:7}]}
+setblock 4 -57 3 create:red_seat
+summon create:super_glue 12.0 -59 3.5 {Box:[-2.0d,0.0d,-0.5d,4.0d,3.0d,0.5d]}
+summon create:super_glue 4.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,2.0d,3.0d,0.5d]}
+tick 5
+data merge block 16 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"End"}}}],Cyclic:0b}}},InDirection:"up"}}
+payload create:configure_station 0000040000005fc4000001010000
+tick 1
+execute if entity @e[type=create:carriage_contraption]
+expect Count: 2
+execute as @e[type=create:carriage_contraption,limit=1,sort=nearest,x=15,y=-59,z=3] run data get entity @s Pos
+expect [15.5d, -59.0d, 3.5d]
+# On the curve, then on the slope.
+tick 100
+execute as @e[type=create:carriage_contraption,sort=furthest,limit=1,x=0,y=-59,z=3] run data get entity @s Pos
+expect [27.19
+tick 60
+execute as @e[type=create:carriage_contraption,sort=furthest,limit=1,x=0,y=-59,z=3] run data get entity @s Pos
+expect -57.92
+tick 130
+execute as @e[type=create:carriage_contraption,sort=furthest,limit=1,x=0,y=-59,z=3] run data get entity @s Pos
+expect [27.5d, -56.0d, 84.5
+tp Ann 25.5 -57 80.5
+tick 5
+payload create:configure_station 0000074000055fc70001000000
+tick 3
+execute if entity @e[type=create:carriage_contraption]
+expect failed
+# A quarter turned: what stood east stands south now.
+execute if block 27 -56 84 create:small_bogey[axis=z]
+expect passed
+execute if block 27 -56 79 create:large_bogey[axis=z]
+expect passed
+execute if block 27 -56 73 create:small_bogey[axis=z]
+expect passed
+execute if block 27 -54 84 create:controls[facing=north]
+expect passed
+execute if block 27 -54 83 create:blaze_burner[facing=south]
+expect passed
+execute if block 27 -54 81 chest[facing=east]
+expect passed
+data get block 27 -54 81 Items
+expect diamond
+execute if block 27 -54 73 create:red_seat
+expect passed
+execute if entity @e[type=create:super_glue]
+expect Count: 2

@@ -1,0 +1,124 @@
+/// What makes a `Train` go: its speeds, fuel, conductors and station.
+module trains.engine
+
+import contraptions.storage.{fuel_items}
+import core.inventory.{extract, insert}
+import core.nbt.{Nbt}
+import core.stack.{remainder}
+import core.types.{Be, Stack}
+import core.world.{Pick, World}
+import data.curve.{equal}
+import data.trains.{IN_TRANSIT, POST_TRANSIT, PointH, Runtime, Train, TrainH}
+import processing.burner.{burn_time}
+import trains.mail.{move_mail}
+import trains.stops.{release, station_at}
+
+/// `Train.Penalties`, what it costs to go past things.
+pub const PAST_STATION: i32 = 50
+pub const STATION_WITH_TRAIN: i32 = 300
+pub const MANUAL_TRAIN: i32 = 200
+pub const IDLE_TRAIN: i32 = 700
+pub const ARRIVING_TRAIN: i32 = 50
+pub const WAITING_TRAIN: i32 = 50
+pub const ANY_TRAIN: i32 = 25
+pub const RED_SIGNAL: i32 = 25
+pub const REDSTONE_RED_SIGNAL: i32 = 400
+
+/// `maxSpeed`.
+pub fn max_speed(w: World, t: TrainH) -> f32 { return (if w.trains.trains[t].fuel > 0 { w.config.powered_train_top_speed } else { w.config.train_top_speed }) / 20.0 }
+
+/// `maxTurnSpeed`.
+pub fn max_turn_speed(w: World, t: TrainH) -> f32 {
+    return (if w.trains.trains[t].fuel > 0 { w.config.powered_train_turning_top_speed } else { w.config.train_turning_top_speed }) / 20.0
+}
+
+/// `acceleration`.
+pub fn acceleration(w: World, t: TrainH) -> f32 { return (if w.trains.trains[t].fuel > 0 { w.config.powered_train_acceleration } else { w.config.train_acceleration }) / 400.0 }
+
+/// `hasForwardConductor`.
+pub fn drives_ahead(train: Train) -> bool { return train.carriages.any(|c| c.ahead) }
+
+/// `hasBackwardConductor`.
+pub fn drives_astern(train: Train) -> bool { return train.carriages.any(|c| c.astern) }
+
+/// `leaveStation`.
+pub fn leave_station(w: mut World, t: TrainH) {
+    if let p = station_at(w, w.trains.trains[t]) { release(mut w, p, t) }
+    w.trains.trains[t].station = none
+}
+
+/// `approachTargetSpeed`.
+pub fn approach_speed(w: mut World, t: TrainH, by: f32) {
+    let target = w.trains.trains[t].target_speed
+    if equal(target, w.trains.trains[t].speed) { return }
+    if w.trains.trains[t].manual { leave_station(mut w, t) }
+    let step = f64(acceleration(w, t)) * f64(by)
+    let speed = w.trains.trains[t].speed
+    if speed < target { w.trains.trains[t].speed = (speed + step).min(target) } else if speed > target { w.trains.trains[t].speed = (speed - step).max(target) }
+}
+
+fn burns(w: mut World, s: Stack, _: Be?, more: i64) -> bool { return burn_time(mut w, s) > i32.wrap(more) }
+
+/// `burnFuel`: one of what it carries, once what it burnt before is used up.
+pub fn burn_fuel(w: mut World, t: TrainH) {
+    if w.trains.trains[t].fuel > 0 {
+        w.trains.trains[t].fuel -= 1
+        return
+    }
+    var stores = w.trains.trains[t].carriages.map(|c| c.store)
+    if w.trains.trains[t].speed < 0.0 { stores.reverse() }
+    for store in stores {
+        let from = fuel_items(mut w, store) else continue
+        let s = extract(mut w, from, 1, Pick.Test(burns, none, 0))
+        if s.is_empty() { continue }
+        w.trains.trains[t].fuel += burn_time(mut w, s)
+        let rest = remainder(s)
+        if not rest.is_empty() { _ = insert(mut w, from, rest) }
+        return
+    }
+}
+
+/// `getNavigationPenalty`: what it costs others to come by.
+pub fn penalty_of(train: Train) -> i32 {
+    if train.manual { return MANUAL_TRAIN }
+    if train.run.schedule == none or train.run.paused { return IDLE_TRAIN }
+    if train.nav.signal != none and train.nav.signal_ticks > 0 { return WAITING_TRAIN + (train.nav.signal_ticks / 20).min(1000) }
+    if (train.nav.destination != none and train.nav.distance < 50.0) or train.nav.signal_distance < 20.0 { return ARRIVING_TRAIN }
+    return ANY_TRAIN
+}
+
+/// `startCooldown`.
+pub fn cool_down(run: mut Runtime) { run.cooldown = 40 }
+
+/// `destinationReached`: from now on it waits for what its schedule says.
+pub fn reached(w: mut World, t: TrainH) {
+    if w.trains.trains[t].run.state != IN_TRANSIT { return }
+    for c in w.trains.trains[t].carriages { w.contraptions.stores.at[c.store].idle = 0 }
+    now_waits(mut w.trains.trains[t].run)
+}
+
+fn now_waits(run: mut Runtime) {
+    run.state = POST_TRANSIT
+    run.progress.clear()
+    run.context.clear()
+    run.display = true
+    let at = usize.wrap(run.entry)
+    if run.ticks > 0 and at < run.times.len() {
+        if run.times[at] > 0 { run.ticks = (run.times[at] + run.ticks) / 2 }
+        run.times[at] = run.ticks
+    }
+    let columns = if let s = run.schedule { if at < s.entries.len() { s.entries[at].waits.len() } else { 0 } } else { 0 }
+    for _ in 0..columns {
+        run.progress.push(0)
+        run.context.push(Nbt.new())
+    }
+}
+
+/// `arriveAt` a station.
+pub fn arrive(w: mut World, t: TrainH, p: PointH) {
+    w.trains.trains[t].station = some(w.trains.points[p].id)
+    w.trains.trains[t].reserved.clear()
+    reached(mut w, t)
+    move_mail(mut w, p)
+    w.trains.trains[t].mail_ticks = 0
+}

@@ -70,3 +70,18 @@ expect Test passed
 setblock 5 81 1 minecraft:air
 execute if block 5 81 0 create:metal_girder[x=true,z=false]
 expect Test passed
+# A beam holds what hangs under its middle and stands on it, with a shaft through it too.
+setblock -5 82 5 minecraft:lantern[hanging=true]
+setblock -5 84 5 minecraft:torch
+setblock -5 83 5 create:metal_girder[axis=x,x=true]
+tick 2
+execute if block -5 82 5 minecraft:lantern
+expect Test passed
+execute if block -5 84 5 minecraft:torch
+expect Test passed
+setblock -5 83 5 create:metal_girder_encased_shaft[axis=z]
+tick 2
+execute if block -5 82 5 minecraft:lantern
+expect Test passed
+execute if block -5 84 5 minecraft:torch
+expect Test passed

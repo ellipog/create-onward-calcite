@@ -15,6 +15,7 @@ import trains.graph.{group_named}
 import trains.groups.{add_group}
 import trains.network.{load_node, new_edge, new_graph, put_edge}
 import trains.points.{ends_tag, kind_named, loc_nbt, palette_tag, point_nbt, read_ends, read_loc, read_palette, read_point}
+import trains.train_save.{keep_entities, read_train, train_nbt}
 
 const COLORS: [str; 9] = ["yellow", "green", "blue", "orange", "lavender", "red", "cyan", "brown", "white"]
 
@@ -56,6 +57,7 @@ pub fn load(w: mut World) {
 pub fn save(w: mut World) {
     if not w.trains.loaded or not w.trains.changed { return }
     w.trains.changed = false
+    keep_entities(mut w)
     let bytes = railways_nbt(w).bytes()
     let parts = (bytes.len() + PART - 1) / PART
     for i in 0..parts {
@@ -84,6 +86,9 @@ pub fn railways_nbt(w: World) -> Nbt {
         groups.push(group_nbt(w, h))
     }
     n.put_compounds("SignalBlocks", groups)
+    var trains = List<Nbt>()
+    for t in w.trains.by_id.values() { trains.push(train_nbt(w, t, mut dims)) }
+    n.put_compounds("Trains", trains)
     n.put("DimensionPalette", palette_tag(w, dims))
     return n
 }
@@ -93,6 +98,7 @@ pub fn read(w: mut World, n: Nbt) {
     let dims = read_palette(mut w, n.list("DimensionPalette"))
     for one in n.compounds("RailGraphs") { read_graph(mut w, one, dims) }
     for one in n.compounds("SignalBlocks") { read_group(mut w, one) }
+    for one in n.compounds("Trains") { read_train(mut w, one, dims) }
     var beside = List<(nbt.Uuid, nbt.Uuid)>()
     for g in w.trains.networks.values() {
         for p in w.trains.graphs[g].points[usize(SIGNAL)].values() {
@@ -294,6 +300,12 @@ pub fn sweep(w: mut World) {
             if let n = p.a { nodes.insert(n) }
             if let n = p.b { nodes.insert(n) }
             if let e = p.edge { edges.insert(e) }
+        }
+        if let p = t.nav.destination { points.insert(p) }
+        for (p, _) in t.nav.chained.values() { points.insert(p) }
+        for (a, b) in t.nav.path {
+            nodes.insert(a)
+            nodes.insert(b)
         }
     }
     for g in graphs {

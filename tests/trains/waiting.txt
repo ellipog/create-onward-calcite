@@ -1,0 +1,66 @@
+# A train waits at a signal for the one that stands in the section after it, and goes on once that has gone.
+gamerule spawn_mobs false
+forceload add -16 -16 80 32
+tick 20
+join Ann
+tp Ann 16.5 -60 8.5
+fill 0 -60 3 59 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 30 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 50 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+payload create:configure_station 0000078000005fc40000000001034d6964
+tp Ann 34.5 -60 8.5
+tick 2
+payload create:configure_station 00000c8000005fc4000000000103466172
+setblock 20 -60 5 create:track_signal{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 36 -60 5 create:track_signal{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+data get block 20 -60 5
+payload create:configure_station 0000078000005fc40001000000
+tick 2
+setblock 29 -59 3 create:small_bogey[axis=x]
+setblock 29 -58 3 create:railway_casing
+setblock 29 -57 3 create:controls[facing=west]
+setblock 28 -58 3 create:railway_casing
+setblock 28 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+summon create:super_glue 29.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+payload create:configure_station 0000078000005fc4000001010000
+tick 2
+data get block 20 -60 5
+expect State: "red"
+tp Ann 10.5 -60 8.5
+tick 2
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"Mid"}}}],Cyclic:0b}}},InDirection:"up"}}
+payload create:configure_station 0000010000005fc4000001010000
+tick 190
+execute as @e[type=create:carriage_contraption] run data get entity @s Pos
+expect [19.5d, -59.0d, 3.5d]
+expect [29.5d, -59.0d, 3.5d]
+tp Ann 34.5 -60 8.5
+tick 2
+data merge block 30 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"Far"}}}],Cyclic:0b}}},InDirection:"up"}}
+tick 60
+data get block 20 -60 5
+expect State: "green"
+tick 30
+data get block 20 -60 5
+expect State: "red"
+# The second one gets the station's schedule as it comes in, and waits at the next signal: the first stands after it.
+tick 180
+execute as @e[type=create:carriage_contraption] run data get entity @s Pos
+expect [35.5d, -59.0d, 3.5d]
+expect [49.
+data get block 36 -60 5
+expect State: "red"

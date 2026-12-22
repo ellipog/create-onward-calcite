@@ -1,0 +1,64 @@
+# What clients send of a train by its ID: its name, throttle and whistle, and other tracks to put it on.
+forceload add -16 -16 48 32
+tick 20
+gamerule spawn_mobs false
+join Ann
+tp Ann 10.5 -60 8.5
+fill 0 -60 3 39 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 30 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+payload create:configure_station 0000078000005fc4000000000103456e64
+tick 2
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+tick 5
+payload create:configure_station 0000010000005fc4000001010000
+fill 0 -60 9 39 -60 9 create:track[shape=xo]
+tick 2
+tp Ann 6.5 -60 6.5
+tick 5
+# The IDs follow from the world's seed: this is the train's.
+got create:add_train
+expect 9b26b6ce0f5c4d799941219d8c42a2f9
+payload create:c_configure_train 9b26b6ce0f5c4d799941219d8c42a2f9035265780d6372656174653a6d6f6465726e000000ff
+tick 1
+got create:s_configure_train
+expect 9b26b6ce0f5c4d799941219d8c42a2f903526578
+payload create:c_train_honk 9b26b6ce0f5c4d799941219d8c42a2f901
+tick 1
+got create:s_train_honk
+expect 9b26b6ce0f5c4d799941219d8c42a2f901
+payload create:c_train_hud 9b26b6ce0f5c4d799941219d8c42a2f9013fe0000000000000
+# To the track beside its own, facing east, then further on, facing west.
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f90000028000009fc43ff000000000000000000000000000000000000000000000000000030100
+tick 3
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [11.5d, -59.0d, 9.5d]
+data get block 4 -60 5
+expect-not TrainPresent
+tp Ann 14.5 -60 6.5
+tick 12
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f90000038000009fc4bff000000000000000000000000000000000000000000000000000030100
+tick 3
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [13.5d, -59.0d, 9.5d]
+# Not where there's no track, and not from far away.
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f9000003800000bfc43ff000000000000000000000000000000000000000000000000000030100
+tick 2
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [13.5d, -59.0d, 9.5d]
+tp Ann 100.5 -60 6.5
+tick 5
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f90000050000009fc43ff000000000000000000000000000000000000000000000000000030100
+tick 2
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [13.5d, -59.0d, 9.5d]

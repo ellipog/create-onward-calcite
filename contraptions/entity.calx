@@ -6,18 +6,18 @@ import contraptions.actors.{is_active}
 import contraptions.assembly.{put_blocks, search, take_blocks}
 import contraptions.collision.{collide_all}
 import contraptions.contraption.{block_count, find_boxes, free_contraption, new_contraption, read_contraption, start_moving, stop, to_local, write_contraption}
-import contraptions.mover.{box_now, con_of, from_world, locate, make_transform, mover_named, mover_of, move_to, moving, found, send_seen, set_facing, set_stalled, show_all, stalled_angle, start_at_yaw, first_yaw, to_world, turn_back}
+import contraptions.mover.{box_now, con_of, from_world, locate, make_transform, mover_named, mover_of, move_to, moving, numbered_mover, found, send_seen, set_facing, set_stalled, show_all, stalled_angle, start_at_yaw, first_yaw, to_world, turn_back}
 import contraptions.passengers.{add_sitting, count_riders, get_off, place_riders, rider_left, seat_in_world, sitter}
 import contraptions.seats.{leashed_by}
 import contraptions.storage.{store_of, tick_store, use_storage}
 import contraptions.transform.{apply_point, apply_pos, write_transform}
 import core.bytes.{Reader, Writer}
 import core.effects.{clip, sound_at}
-import core.entity.{entity, eyes, feet, keep, kept, numbered, place, remove, ride, riders, set_box, spawn}
+import core.entity.{entity, eyes, feet, keep, kept, place, remove, ride, riders, set_box, spawn}
 import core.level.{be_at, loaded as is_loaded}
 import core.menu.{close_menu}
 import core.nbt.{Nbt}
-import core.player.{body, eyes_of, feet_of, held, level_with, player as player_now}
+import core.player.{body, eyes_of, feet_of, held, level_with, player as player_now, player_of}
 import core.pos.{AXIS_NAMES, Aabb, Pos, Vec3, axis_of}
 import core.sounds.{CONTRAPTION_DISASSEMBLE}
 import core.state.{block_of}
@@ -157,7 +157,7 @@ fn went(w: mut World, _l: usize, e: u64, for_good: bool) {
 /// `discard`.
 pub fn discard(w: mut World, m: Mover) {
     if not moving(w, m) { return }
-    count_riders(mut w, m)
+    if w.contraptions.movers[m].entity != 0 { count_riders(mut w, m) }
     for (rider, _) in w.contraptions.movers[m].riders.copy() { get_off(mut w, m, rider) }
     leave(mut w, m)
     let e = w.contraptions.movers[m].entity
@@ -176,6 +176,7 @@ fn leave(w: mut World, m: Mover) {
 
 // What's left of it goes as the level's tick ends, since what's running may still look at it.
 fn finish(w: mut World, m: Mover) {
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].went { f(mut w, m) }
     let e = w.contraptions.movers[m].entity
     _ = w.contraptions.by_entity.remove(e)
     for player in w.menus.filter(|menu| menu.entity == e and e != 0).map(|menu| menu.player) { close_menu(mut w, player) }
@@ -211,11 +212,14 @@ pub fn write_mover(w: mut World, m: Mover, client: bool) -> Nbt {
 
 fn saved_data(w: mut World, _l: usize, e: u64) -> Nbt? {
     let m = mover_of(w, e) else return none
+    if w.contraptions.movers[m].class == ON_TRACK { return none }
     return some(write_mover(mut w, m, false))
 }
 
 fn keep_now(w: mut World, m: Mover) {
     w.contraptions.movers[m].kept = 0
+    // `CarriageContraptionEntity.shouldBeSaved`: never.
+    if w.contraptions.movers[m].class == ON_TRACK { return }
     let n = write_mover(mut w, m, false)
     keep(w, w.contraptions.movers[m].entity, n)
 }
@@ -257,6 +261,12 @@ fn tick(w: mut World, _l: usize, e: u64) {
         return
     }
     let c = w.contraptions.movers[m].con else {
+        // A carriage a chunk was saved with: its train has it, and those who were on it.
+        if w.contraptions.movers[m].class == ON_TRACK {
+            for rider in riders(w, e) {
+                if player_of(w, rider) == 0 { remove(w, rider) }
+            }
+        }
         discard(mut w, m)
         return
     }
@@ -267,8 +277,10 @@ fn tick(w: mut World, _l: usize, e: u64) {
         if ago < 3 { touching.insert(one, ago + 1) }
     }
     w.contraptions.movers[m].touching = touching
-    w.contraptions.movers[m].was = w.contraptions.movers[m].at
-    w.contraptions.movers[m].fresh = false
+    if not w.moving_kinds[usize(w.contraptions.movers[m].class)].keeps_place {
+        w.contraptions.movers[m].was = w.contraptions.movers[m].at
+        w.contraptions.movers[m].fresh = false
+    }
     if not w.contraptions.movers[m].started { start(mut w, m, c) }
     if let f = w.contraption_kinds[usize(w.contraptions.all[c].kind)].tick { f(mut w, c) }
     let store = store_of(w, c)
@@ -499,7 +511,7 @@ fn interacted(w: mut World, player: u64, bytes: List<u8>) {
     let id = r.i32()
     let p = r.pos()
     let l = level_with(mut w, player)
-    let m = mover_of(w, numbered(w, l, id, feet_of(w, player))) else return
+    let m = numbered_mover(w, l, id) else return
     let now = player_now(w, player) else return
     let e = entity(w, w.contraptions.movers[m].entity) else return
     let size = if let box = box_now(w, m) { box.size() } else { Vec3.zero() }

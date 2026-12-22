@@ -46,3 +46,11 @@ pub fn joined(t: own Nbt, more: Nbt) -> Nbt {
     n.put_list("extra", extra)
     return n
 }
+
+/// A text as it's saved or sent, where one of only letters is a string by itself.
+pub fn text_of(t: Tag) -> Nbt {
+    return match t {
+        String(s) => literal(s),
+        other => Nbt.of(other.copy()),
+    }
+}

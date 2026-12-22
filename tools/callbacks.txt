@@ -37,6 +37,7 @@ block pick: white_toolbox orange_toolbox magenta_toolbox light_blue_toolbox yell
 
 item use_tick: sand_paper red_sand_paper
 item finish: sand_paper red_sand_paper builders_tea
+item dispense: minecart_contraption furnace_minecart_contraption chest_minecart_contraption
 item release: sand_paper red_sand_paper cardboard_package_12x12 cardboard_package_10x12 cardboard_package_10x8
     cardboard_package_12x10 rare_creeper_package rare_darcy_package rare_evan_package rare_jinx_package
     rare_kryppers_package rare_simi_package rare_starlotte_package rare_thunder_package rare_up_package

@@ -1,0 +1,130 @@
+/// `GlobalPackagePort` and the mail that trains take along between stations.
+module trains.mail
+
+import contraptions.storage.{all_items}
+import core.address.{address_of, match_address}
+import core.inventory.{extract_stack, get, insert, new_inv, set, size, stacks}
+import core.level.{loaded}
+import core.pos.{Pos}
+import core.transported.{is_package}
+import core.types.{EMPTY}
+import core.world.{Inv, World}
+import data.trains.{PointH, Port}
+import trains.network.{level_of_point}
+import trains.stops.{present_train}
+
+/// `attachPackagePort`: a postbox at `at` is one of a station's, and gets back what it held while it
+/// wasn't loaded.
+pub fn attach_port(w: mut World, p: PointH, at: Pos, address: String, box: Inv) {
+    if not w.trains.points[p].ports.contains(at) {
+        let inv = new_inv(mut w, 18)
+        w.trains.points[p].ports.insert(at, Port { address: address.copy(), inv: inv })
+        return
+    }
+    // `restoreOfflineBuffer`.
+    let (kept, primed, _) = port_at(w, p, at)!
+    if not primed { return }
+    restoring(mut w, p, at, true)
+    for slot in 0..w.invs.at[kept].slots.len() {
+        let s = w.invs.at[kept].slots[slot]
+        set(mut w, box, slot, s)
+    }
+    restoring(mut w, p, at, false)
+}
+
+fn port_at(w: World, p: PointH, at: Pos) -> (usize, bool, bool)? {
+    let port = w.trains.points[p].ports.find(at) else return none
+    return some((port.inv, port.primed, port.restoring))
+}
+
+// While it's restored, changes to the postbox aren't saved; after that it has nothing more to restore.
+fn restoring(w: mut World, p: PointH, at: Pos, now: bool) {
+    let port = mut w.trains.points[p].ports.find(at) else return
+    port.restoring = now
+    port.primed = now
+}
+
+/// `removePackagePort`.
+pub fn remove_port(w: mut World, p: PointH, at: Pos) {
+    if let port = w.trains.points[p].ports.remove(at) { w.invs.give_back(port.inv) }
+}
+
+/// `saveOfflineBuffer`: keeps what a postbox holds, for when it isn't loaded.
+pub fn save_port(w: mut World, p: PointH, at: Pos, box: Inv) {
+    let (kept, _, busy) = port_at(w, p, at) else return
+    if busy { return }
+    for slot in 0..size(mut w, box) {
+        let s = get(mut w, box, slot)
+        if slot < w.invs.at[kept].slots.len() { w.invs.at[kept].slots[slot] = s }
+    }
+    w.trains.changed = true
+}
+
+// The postbox at a place, if it's loaded.
+fn box_at(w: mut World, l: usize?, at: Pos) -> Inv? {
+    let level = l else return none
+    let class = w.links.postbox else return none
+    if not loaded(w, level, at) { return none }
+    return (class.inventory)(mut w, level, at)
+}
+
+// What follows on a transfer: `primed`, or the postbox's particles.
+fn moved(w: mut World, p: PointH, l: usize?, at: Pos, is_box: bool) {
+    w.trains.changed = true
+    if is_box {
+        if let level = l {
+            if let class = w.links.postbox { (class.sparkle)(mut w, level, at) }
+        }
+        return
+    }
+    if let port = mut w.trains.points[p].ports.find(at) { port.primed = true }
+}
+
+/// `runMailTransfer`: what's in the station's postboxes for elsewhere goes on the train there, and the
+/// packages on it for here go into them.
+pub fn move_mail(w: mut World, p: PointH) {
+    let t = present_train(w, p) else return
+    if w.trains.points[p].ports.is_empty() { return }
+    let l = level_of_point(mut w, p)
+    let ports = w.trains.points[p].ports.copy()
+    for store in w.trains.trains[t].carriages.map(|c| c.store) {
+        let cargo = all_items(mut w, store)
+        for (at, port) in ports {
+            let found = box_at(mut w, l, at)
+            let box = found ?? Inv.Own(port.inv)
+            for slot in 0..size(mut w, box) {
+                let s = get(mut w, box, slot)
+                let address = address_of(w, s)
+                if match_address(mut w, address, port.address) { continue }
+                let went = insert(mut w, cargo, s)
+                if went == 0 { continue }
+                set(mut w, box, slot, if went == s.count { EMPTY } else { s.less(went) })
+                moved(mut w, p, l, at, found != none)
+            }
+        }
+        for s in stacks(mut w, cargo) {
+            if s.is_empty() or not is_package(s.item) { continue }
+            for (at, port) in ports {
+                let address = address_of(w, s)
+                if not match_address(mut w, address, port.address) { continue }
+                let found = box_at(mut w, l, at)
+                let box = found ?? Inv.Own(port.inv)
+                take_in(mut w, l, at, found != none, true)
+                let went = insert(mut w, box, s)
+                take_in(mut w, l, at, found != none, false)
+                if went == 0 { continue }
+                let out = extract_stack(mut w, cargo, s.of_count(went))
+                if out != went { _ = extract_stack(mut w, box, s.of_count(went - out)) }
+                moved(mut w, p, l, at, found != none)
+                break
+            }
+        }
+    }
+}
+
+fn take_in(w: mut World, l: usize?, at: Pos, is_box: bool, now: bool) {
+    let level = l else return
+    let class = w.links.postbox else return
+    if is_box { (class.taking)(mut w, level, at, now) }
+}
+

@@ -1,0 +1,157 @@
+/// `TrackPaverV2` and `createHeightProfileForTracks`: where a roller on a train paves along the tracks
+/// under it, and how high.
+module trains.paver
+
+import contraptions.contraption.{block_in}
+import core.pos.{Pos, UP, Vec3, X, clockwise}
+import core.state.{get, has}
+import core.world.{World}
+import data.contraptions.{Con, ON_TRACK}
+import data.curve.{Curve, bezier, derivative, slerp}
+import data.trains.{EdgeH, GraphH}
+import gen.props
+import trains.graph.{dim_of, length_of, loc_of, position_on}
+import trains.riding.{carriage_of}
+import trains.travel.{Select, Trip, travel}
+
+const ROOT: f64 = 1.4142135381698608
+
+/// `createHeightProfileForTracks` of an actor of a contraption: the height at each X and Z. None where
+/// it isn't on a train that's on tracks.
+pub fn tracks_under(w: mut World, c: Con, i: usize) -> LinkedMap<(i32, i32), f32>? {
+    let m = w.contraptions.all[c].mover else return none
+    if w.contraptions.movers[m].class != ON_TRACK { return none }
+    let (t, index) = carriage_of(w, m) else return none
+    let g = w.trains.trains[t].graph else return none
+    var scout = w.trains.trains[t].points[w.trains.trains[t].carriages[index].bogeys[0].at + 1]
+    var axis = X
+    if let s = block_in(w, c, Pos.zero()) {
+        if has(s, props.AXIS) { axis = get(s, props.AXIS) }
+    }
+    let ahead = w.contraptions.movers[m].facing
+    let facing = get(w.contraptions.all[c].actors[i].state, props.FACING)
+    let p = w.contraptions.all[c].actors[i].pos
+    let step = if ahead % 2 == 1 { 1 } else { -1 }
+    let beside = f64((if axis == X { 0 - p.z } else { 0 - p.x }) * step)
+    var before = f64((if axis == X { 0 - p.x } else { p.z }) * step) - 1.0
+    if facing == clockwise(ahead) { before += 1.0 }
+    var trip = Trip.new(Select.Steer(0, Vec3.unit(UP)))
+    _ = travel(mut w, g, mut scout, before + 1.0, mut trip)
+    trip.stretches = some(List<(EdgeH, f64, f64)>())
+    _ = travel(mut w, g, mut scout, 2.0, mut trip)
+    var heights = LinkedMap<(i32, i32), f32>()
+    let l = w.contraptions.all[c].world
+    let dim = dim_of(mut w, l)
+    for (e, from, to) in trip.stretches ?? List<(EdgeH, f64, f64)>() {
+        let edge = w.trains.edges.find(e) else continue
+        if edge.between or loc_of(w, edge.a).dim != dim { continue }
+        pave(w, g, e, beside, from, to, mut heights)
+    }
+    var out = LinkedMap<(i32, i32), f32>()
+    for (at, y) in heights { out.insert(at, f32.nearest(p.y) + y) }
+    return some(out)
+}
+
+// `pave`.
+fn pave(w: World, g: GraphH, e: EdgeH, beside: f64, from: f64, to: f64, out: mut LinkedMap<(i32, i32), f32>) {
+    let edge = w.trains.edges.find(e) else return
+    if let turn = edge.turn {
+        pave_curve(turn, beside, from, to, mut out)
+        return
+    }
+    let gone = loc_of(w, edge.b).vec() - loc_of(w, edge.a).vec()
+    let way = Vec3 { x: gone.x.max(-1.0).min(1.0), y: gone.y.max(-1.0).min(1.0), z: gone.z.max(-1.0).min(1.0) }
+    let extent = i32.saturate(((to - from) / way.length() + 0.5).floor())
+    let length = length_of(w, e)
+    let at = position_on(w, some(g), e, from.max(0.0625).min(length - 0.0625) / length)
+    pave_straight((at - Vec3 { x: 0.0, y: if gone.y != 0.0 { 1.0 } else { 0.5 }, z: 0.0 }).block(), way, beside, extent, mut out)
+}
+
+fn whole(v: f64) -> f64 { return f64(i32.saturate(v)) }
+
+fn mark(at: Vec3, out: mut LinkedMap<(i32, i32), f32>) {
+    let p = at.block()
+    out.insert((p.x, p.z), f32.nearest(p.y))
+}
+
+// `paveStraight`.
+fn pave_straight(from: Pos, way: Vec3, beside: f64, extent: i32, out: mut LinkedMap<(i32, i32), f32>) {
+    let across = way.cross(Vec3.unit(UP))
+    let along = way.normalized()
+    let diagonal = Vec3 { x: way.x, y: 0.0, z: way.z }.length() > 1.125
+    let flip = if beside > 0.0 { 1.0 } else if beside < 0.0 { -1.0 } else { 0.0 }
+    let by = if diagonal { ROOT } else { 1.0 }
+    let now = i32.saturate((beside / by).abs() * 2.0 + 0.5)
+    let next = i32.saturate(((beside + flip) / by).abs() * 2.0 + 0.5)
+    for i in 0..extent {
+        let middle = from.center() + way * f64(i)
+        let target = middle + across * (flip * whole(f64(now) / 2.0))
+        if not diagonal {
+            mark(target, mut out)
+            continue
+        }
+        if now % 2 == 1 or next % 2 == 0 {
+            for side in [1.0, -1.0] { mark(target + (along * side + across.normalized() * flip) * 0.5, mut out) }
+        }
+        if now % 2 == 0 or next % 2 == 1 { mark(if now % 2 == 1 { middle + across * (flip * whole(f64(now + 1) / 2.0)) } else { target }, mut out) }
+    }
+}
+
+// `isInTriangle`.
+fn within(a: (f32, f32), b: (f32, f32), c: (f32, f32), p: (f32, f32)) -> bool {
+    let (px, py) = (p.0 - c.0, p.1 - c.1)
+    let (bx, by) = (c.0 - b.0, b.1 - c.1)
+    let d = by * (a.0 - c.0) + bx * (a.1 - c.1)
+    let s = by * px + bx * py
+    let t = (c.1 - a.1) * px + (a.0 - c.0) * py
+    return if d < 0.0 { s <= 0.0 and t <= 0.0 and s + t >= d } else { s >= 0.0 and t >= 0.0 and s + t <= d }
+}
+
+fn flat(v: Vec3) -> (f32, f32) { return (f32.nearest(v.x), f32.nearest(v.z)) }
+
+// `paveCurve`.
+fn pave_curve(turn: Curve, beside: f64, from: f64, to: f64, out: mut LinkedMap<(i32, i32), f32>) {
+    var heights = LinkedMap<(i32, i32), f64>()
+    let base = turn.blocks.0
+    let radius = 0.0 - beside
+    let (r1, r2) = (radius - 0.575, radius + 0.575)
+    let off = Vec3 { x: 0.0, y: 0.1875, z: 0.0 } - Vec3 { x: f64(base.x), y: f64(base.y), z: f64(base.z) }
+    let (start, end) = (turn.starts.0 + off, turn.starts.1 + off)
+    let (handle1, handle2) = (turn.axes.0 * turn.handle + start, turn.axes.1 * turn.handle + end)
+    let count = turn.segments
+    let (first, last) = (from / turn.length, to / turn.length)
+    let low = 0.0 - f64(1.175f32)
+    for i in 0..count {
+        let t = f32.nearest(i) * turn.steps[usize.wrap(i)] / f32.nearest(count)
+        let t1 = if i + 1 == count { 1.0f32 } else { f32.nearest(i + 1) * turn.steps[usize.wrap(i + 1)] / f32.nearest(count) }
+        if f64(t1) < first or f64(t) > last { continue }
+        let (at, side) = beneath(turn, start, end, handle1, handle2, t, low)
+        let (at1, side1) = beneath(turn, start, end, handle1, handle2, t1, low)
+        let (a3, b3, c3, d3) = (at + side * r2, at1 + side1 * r2, at1 + side1 * r1, at + side * r1)
+        let (a, b, c, d) = (flat(a3), flat(b3), flat(c3), flat(d3))
+        let (min_x, max_x) = (a3.x.min(b3.x).min(c3.x).min(d3.x), a3.x.max(b3.x).max(c3.x).max(d3.x))
+        let (min_z, max_z) = (a3.z.min(b3.z).min(c3.z).min(d3.z), a3.z.max(b3.z).max(c3.z).max(d3.z))
+        let y = (at + at1).y / 2.0
+        for x in i32.saturate(min_x.floor())..=i32.saturate(max_x.floor()) {
+            for z in i32.saturate(min_z.floor())..=i32.saturate(max_z.floor()) {
+                let p = (f32.nearest(x) + 0.5f32, f32.nearest(z) + 0.5f32)
+                if not within(a, b, c, p) and not within(a, c, d, p) { continue }
+                if let old = heights.get((x, z)) {
+                    if old <= y { continue }
+                }
+                heights.insert((x, z), y)
+            }
+        }
+    }
+    for ((x, z), y) in heights {
+        let floor = y.floor()
+        out.insert((x + base.x, z + base.z), f32.nearest(i32.saturate(floor) + base.y) + (if y - floor >= 0.5 { 0.5f32 } else { 0.0f32 }))
+    }
+}
+
+// Where the ground is under a curve, and which way across it is.
+fn beneath(turn: Curve, start: Vec3, end: Vec3, handle1: Vec3, handle2: Vec3, t: f32, low: f64) -> (Vec3, Vec3) {
+    let up = if turn.normals.0 == turn.normals.1 { turn.normals.0 } else { slerp(t, turn.normals.0, turn.normals.1) }
+    let side = up.cross(derivative(start, end, handle1, handle2, t).normalized()).normalized()
+    return (bezier(start, end, handle1, handle2, t) + up * low, side)
+}

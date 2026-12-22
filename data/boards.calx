@@ -1,0 +1,65 @@
+/// What display boards show.
+module data.boards
+
+import std.nbt.{Tag}
+
+/// How wide a letter is on a board: `FlapDisplaySection.MONOSPACE`.
+pub const LETTER: f32 = 7.0
+
+/// `FlapDisplaySection`: some flaps of a line with a text of their own.
+pub struct Section {
+    pub width: f32
+    /// Which letters its flaps turn through.
+    pub cycle: String
+    pub single: bool = false
+    pub gap: bool = false
+    pub right: bool = false
+    pub wide: bool = false
+    pub text: Tag? = none
+    /// `sendTransition`: the tick in which clients are told to turn the flaps to the text.
+    pub turns: i64 = 0
+}
+
+/// `FlapDisplayLayout`: a line of a board.
+pub struct Line {
+    pub key: String
+    pub sections: List<Section>
+}
+
+impl Line {
+    /// `loadDefault`: one section as long as the line.
+    pub fn plain(letters: i32) -> Line {
+        return Line { key: String("Default"), sections: [Section { width: f32.nearest(letters) * LETTER, cycle: String("alphabet") }] }
+    }
+}
+
+/// `FlapDisplayBlockEntity`.
+pub struct Board {
+    /// `isController`: it's the top left one of its board, which has all that's shown.
+    pub first: bool = false
+    pub running: bool = false
+    pub width: i32 = 1
+    pub height: i32 = 1
+    /// `none` until something needs them.
+    pub lines: List<Line>?
+    /// For each line its dye, -1 for none, whether it glows, and whether someone wrote it by hand.
+    pub colors: List<i32>
+    pub glowing: List<bool>
+    pub manual: List<bool>
+    /// Whether some section turns, until clients have been told.
+    pub turning: bool = false
+}
+
+impl Board {
+    pub fn new() -> Board { return Board { lines: none, colors: [-1, -1], glowing: [false, false], manual: [false, false] } }
+
+    /// `getMaxCharCount`: how many letters fit in a line with so many gaps.
+    pub fn letters(self, gaps: i32) -> i32 { return i32.saturate((f32.nearest(self.width) * 16.0 - 2.0 - 4.0 * f32.nearest(gaps)) / 3.5) }
+
+    /// `initDefaultSections`.
+    pub fn plain_lines(self) -> List<Line> {
+        var out = List<Line>()
+        for _ in 0..self.height * 2 { out.push(Line.plain(self.letters(0))) }
+        return out
+    }
+}

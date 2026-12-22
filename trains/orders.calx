@@ -1,0 +1,262 @@
+/// `ScheduleRuntime` and `ScheduleInstruction`: trains going by their schedules.
+module trains.orders
+
+import contraptions.storage.{all_items}
+import core.address.{address_of, glob_matches, match_address}
+import core.inventory.{get, size, stacks}
+import core.level.{loaded}
+import core.nbt.{Nbt}
+import core.pos.{Pos}
+import core.text.{literal}
+import core.transported.{is_package}
+import core.types.{EMPTY, Stack}
+import core.world.{Inv, World}
+import data.schedules.{DELIVER, Entry, FETCH, GO_TO, RENAME, Schedule}
+import data.trains.{GraphH, IN_TRANSIT, POST_TRANSIT, PRE_TRANSIT, PointH, Route, Runtime, STATION, TrainH}
+import gen.items
+import trains.engine.{cool_down, drives_ahead, drives_astern, reached}
+import trains.navigation.{path_to, set_out}
+import trains.network.{level_of_point}
+import trains.schedule.{with_schedule}
+import trains.status.{found_path, missing_conductor, new_schedule, no_match, no_package_target, no_path}
+import trains.stops.{cancel, station_at}
+import trains.waits.{wait_tick, waiting_text}
+
+/// `tick`.
+pub fn schedule_tick(w: mut World, t: TrainH) {
+    let run = w.trains.trains[t].run.schedule != none and not w.trains.trains[t].run.paused
+    if not run or w.trains.trains[t].derailed { return }
+    if w.trains.trains[t].nav.destination != none {
+        w.trains.trains[t].run.ticks += 1
+        return
+    }
+    if at_end(mut w.trains.trains[t].run) { return }
+    w.trains.trains[t].run.cooldown -= 1
+    if w.trains.trains[t].run.cooldown >= 0 { return }
+    let state = w.trains.trains[t].run.state
+    if state == IN_TRANSIT { return }
+    if state == POST_TRANSIT {
+        wait_on(mut w, t)
+        return
+    }
+    let route = next_order(mut w, t) else return
+    found_path(mut w.trains.trains[t].status)
+    if station_at(w, w.trains.trains[t]) == some(route.destination) {
+        w.trains.trains[t].run.state = IN_TRANSIT
+        reached(mut w, t)
+        return
+    }
+    if set_out(mut w, t, some(route)) != -1.0 {
+        w.trains.trains[t].run.state = IN_TRANSIT
+        w.trains.trains[t].run.ticks = 0
+    }
+}
+
+// `checkEndOfScheduleReached`.
+fn at_end(run: mut Runtime) -> bool {
+    let (count, again) = if let s = run.schedule { (s.entries.len(), s.cyclic) } else { return true }
+    if usize.wrap(run.entry) < count { return false }
+    run.entry = 0
+    if not again {
+        run.paused = true
+        run.completed = true
+    }
+    return true
+}
+
+// The entry it's at.
+fn entry_now(run: Runtime) -> Entry? {
+    let schedule = run.schedule else return none
+    let at = usize.wrap(run.entry)
+    return if at < schedule.entries.len() { some(schedule.entries[at].copy()) } else { none }
+}
+
+fn go_on(run: mut Runtime) {
+    run.state = PRE_TRANSIT
+    run.entry += 1
+}
+
+// `tickConditions`.
+fn wait_on(w: mut World, t: TrainH) {
+    let entry = entry_now(w.trains.trains[t].run) else return
+    if not entry.waits_for() {
+        go_on(mut w.trains.trains[t].run)
+        return
+    }
+    for i in 0..entry.waits.len() {
+        let progress = usize.wrap(if i < w.trains.trains[t].run.progress.len() { w.trains.trains[t].run.progress[i] } else { 0 })
+        if progress >= entry.waits[i].len() {
+            go_on(mut w.trains.trains[t].run)
+            return
+        }
+        if i >= w.trains.trains[t].run.context.len() or i >= w.trains.trains[t].run.progress.len() { continue }
+        var context = w.trains.trains[t].run.context[i].copy()
+        let version = context.i32("StatusVersion")
+        let done = wait_tick(mut w, t, entry.waits[i][progress], mut context)
+        if i == 0 and (done or version != context.i32("StatusVersion")) { w.trains.trains[t].run.display = true }
+        if done {
+            context = Nbt.new()
+            w.trains.trains[t].run.progress[i] += 1
+        }
+        w.trains.trains[t].run.context[i] = context
+    }
+    for c in w.trains.trains[t].carriages { w.contraptions.stores.at[c.store].idle += 1 }
+}
+
+/// `startCurrentInstruction`: the way to where it goes next, if it goes anywhere.
+pub fn next_order(w: mut World, t: TrainH) -> Route? {
+    if at_end(mut w.trains.trains[t].run) { return none }
+    let entry = entry_now(w.trains.trains[t].run) else return none
+    if entry.order == GO_TO or entry.order == DELIVER or entry.order == FETCH {
+        if not drives_ahead(w.trains.trains[t]) and not drives_astern(w.trains.trains[t]) {
+            missing_conductor(mut w.trains.trains[t].status, false)
+            cool_down(mut w.trains.trains[t].run)
+            return none
+        }
+        let g = w.trains.trains[t].graph else return none
+        return if entry.order == GO_TO { go_to(mut w, t, g, entry.label()) } else if entry.order == DELIVER { deliver(mut w, t, g) } else { fetch(mut w, t, g, entry.label()) }
+    }
+    if entry.order == RENAME { w.trains.trains[t].run.title = entry.label() } else { w.trains.trains[t].throttle = f64(f32.nearest(entry.data.i32("Value")) / 100.0) }
+    go_on(mut w.trains.trains[t].run)
+    return none
+}
+
+// The way to the best of the stations. Its owner is told if there are some, but no way there.
+fn best_of(w: mut World, t: TrainH, stations: List<PointH>) -> Route? {
+    let best = path_to(mut w, t, stations, f64.MAX)
+    if best == none {
+        if not stations.is_empty() { no_path(mut w.trains.trains[t].status) }
+        cool_down(mut w.trains.trains[t].run)
+    }
+    return best
+}
+
+fn stations_on(w: World, g: GraphH) -> List<PointH> {
+    var out = List<PointH>()
+    for p in w.trains.graphs[g].points[usize(STATION)].values() { out.push(p) }
+    return out
+}
+
+// `DestinationInstruction.start`.
+fn go_to(w: mut World, t: TrainH, g: GraphH, filter: String) -> Route? {
+    var stations = List<PointH>()
+    for p in stations_on(w, g) {
+        let name = w.trains.points[p].name.copy()
+        if glob_matches(mut w, filter, name) { stations.push(p) }
+    }
+    if stations.is_empty() { no_match(mut w.trains.trains[t].status, filter) }
+    return best_of(mut w, t, stations)
+}
+
+// `DeliverPackagesInstruction.start`: to where one of the packages on board goes.
+fn deliver(w: mut World, t: TrainH, g: GraphH) -> Route? {
+    var first: String? = none
+    var stations = List<PointH>()
+    for store in w.trains.trains[t].carriages.map(|c| c.store) {
+        let cargo = all_items(mut w, store)
+        for s in stacks(mut w, cargo) {
+            if s.is_empty() or not is_package(s.item) { continue }
+            let address = address_of(w, s)
+            if first == none { first = some(address.copy()) }
+            for p in stations_on(w, g) {
+                for (_, port) in w.trains.points[p].ports.copy() {
+                    if match_address(mut w, address, port.address) {
+                        stations.push(p)
+                        break
+                    }
+                }
+            }
+        }
+    }
+    if stations.is_empty() {
+        if let address = first {
+            no_package_target(mut w.trains.trains[t].status, address)
+            cool_down(mut w.trains.trains[t].run)
+        } else { go_on(mut w.trains.trains[t].run) }
+        return none
+    }
+    return best_of(mut w, t, stations)
+}
+
+// `FetchPackagesInstruction.start`: to where a package for somewhere else waits.
+fn fetch(w: mut World, t: TrainH, g: GraphH, label: String) -> Route? {
+    let filter = if label.trim().is_empty() { String("*") } else { label.copy() }
+    var stations = List<PointH>()
+    for p in stations_on(w, g) {
+        let l = level_of_point(mut w, p) else continue
+        for (at, port) in w.trains.points[p].ports.copy() {
+            for s in in_box(mut w, l, at, port.inv) {
+                if s.is_empty() or not is_package(s.item) { continue }
+                let address = address_of(w, s)
+                if match_address(mut w, address, port.address) or not glob_matches(mut w, filter, address) { continue }
+                stations.push(p)
+            }
+        }
+    }
+    if stations.is_empty() {
+        cool_down(mut w.trains.trains[t].run)
+        go_on(mut w.trains.trains[t].run)
+        return none
+    }
+    return best_of(mut w, t, stations)
+}
+
+fn in_box(w: mut World, l: usize, at: Pos, kept: usize) -> List<Stack> {
+    var box = Inv.Own(kept)
+    if loaded(w, l, at) {
+        if let class = w.links.postbox {
+            if let there = (class.inventory)(mut w, l, at) { box = there }
+        }
+    }
+    var out = List<Stack>()
+    for i in 0..size(mut w, box) { out.push(get(mut w, box, i)) }
+    return out
+}
+
+/// `setSchedule`.
+pub fn give_schedule(w: mut World, t: TrainH, schedule: own Schedule, auto: bool) {
+    let count = schedule.entries.len()
+    var run = Runtime.new()
+    run.entry = if count == 0 { 0 } else { schedule.progress.max(0).min(i32.wrap(count) - 1) }
+    run.paused = false
+    run.auto = auto
+    for _ in 0..count { run.times.push(-1) }
+    run.display = true
+    run.ticks = w.trains.trains[t].run.ticks
+    run.cooldown = w.trains.trains[t].run.cooldown
+    run.schedule = some(schedule)
+    w.trains.trains[t].run = run
+    new_schedule(mut w.trains.trains[t].status)
+}
+
+/// `discardSchedule`.
+pub fn drop_schedule(w: mut World, t: TrainH) {
+    cancel(mut w, t)
+    var run = Runtime.new()
+    run.ticks = w.trains.trains[t].run.ticks
+    run.cooldown = w.trains.trains[t].run.cooldown
+    run.display = w.trains.trains[t].run.display
+    w.trains.trains[t].run = run
+}
+
+/// `returnSchedule`: takes its schedule away and gives it as an item, unless it's a station's.
+pub fn take_schedule(w: mut World, t: TrainH) -> Stack {
+    var schedule = w.trains.trains[t].run.schedule.copy() else return EMPTY
+    schedule.progress = w.trains.trains[t].run.entry
+    let auto = w.trains.trains[t].run.auto
+    let s = if auto { EMPTY } else { with_schedule(mut w, Stack.new(items.SCHEDULE), schedule) }
+    drop_schedule(mut w, t)
+    return s
+}
+
+/// `getWaitingStatus`.
+pub fn waiting_status(w: mut World, t: TrainH) -> Nbt {
+    let empty = literal("")
+    let entry = entry_now(w.trains.trains[t].run) else return empty
+    if entry.waits.is_empty() { return empty }
+    if w.trains.trains[t].run.progress.is_empty() or w.trains.trains[t].run.context.is_empty() { return empty }
+    let progress = usize.wrap(w.trains.trains[t].run.progress[0])
+    if progress >= entry.waits[0].len() { return empty }
+    let context = w.trains.trains[t].run.context[0].copy()
+    return waiting_text(mut w, t, entry.waits[0][progress], context)
+}

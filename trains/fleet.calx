@@ -1,0 +1,125 @@
+/// The trains of `GlobalRailwayManager`: making one, adding it, taking it away, and what clients are told
+/// of each.
+module trains.fleet
+
+import contraptions.storage.{clear_store, new_store, set_cargo}
+import core.bytes.{Writer}
+import core.nbt.{Nbt, Uuid}
+import core.player.{send_payload}
+import core.text.{translate}
+import core.world.{World}
+import data.trains.{Bogey, Carriage, GraphH, ICONS, Navigation, Place, PointH, Runtime, Status, Train, TrainH, Travel}
+import trains.cars.{cab_of, movers_of}
+import trains.sync.{broadcast}
+
+/// A `Carriage` with one or two bogeys so far apart, and room for what it carries.
+pub fn new_carriage(w: mut World, bogeys: own List<Bogey>, length: i32) -> Carriage {
+    w.trains.last_carriage += 1
+    let store = new_store(mut w)
+    set_cargo(mut w, store, true)
+    return Carriage {
+        id: w.trains.last_carriage,
+        bogeys: bogeys,
+        length: length,
+        store: store,
+        entity: Nbt.new(),
+        riders: LinkedMap<i32, Nbt>(),
+        places: LinkedMap<u32, Place>(),
+    }
+}
+
+/// A `Train`, which isn't on the railways yet: its wheels from the front, and its carriages.
+pub fn new_train(w: mut World, id: Uuid, graph: GraphH?, carriages: own List<Carriage>, spacing: own List<i32>, points: own List<Travel>) -> TrainH {
+    let offset = i32.saturate((w.random_f32() * 100.0).floor())
+    let stress = spacing.map(|_| 0.0)
+    return w.trains.trains.insert(Train {
+        id: id,
+        graph: graph,
+        carriages: carriages,
+        spacing: spacing,
+        stress: stress,
+        name: translate("create.train.unnamed").tag(),
+        status: Status { queued: [] },
+        nav: Navigation { path: [], chained: LinkedMap<Uuid, (PointH, usize)>() },
+        run: Runtime.new(),
+        occupied: LinkedMap<Uuid, Uuid?>(),
+        reserved: LinkedSet<Uuid>(),
+        observers: LinkedSet<Uuid>(),
+        filtering: LinkedMap<Uuid, (i32, bool)>(),
+        points: points,
+        migrating: [],
+        tick_offset: offset,
+    })
+}
+
+/// `addTrain`.
+pub fn add_train(w: mut World, t: TrainH) {
+    w.trains.by_id.insert(w.trains.trains[t].id, t)
+    w.trains.moving.push(t)
+    w.trains.changed = true
+}
+
+/// `removeTrain`: its entities go as they next tick, with nothing they carry.
+pub fn remove_train(w: mut World, t: TrainH) {
+    let id = w.trains.trains[t].id
+    if w.trains.by_id.get(id) == some(t) { _ = w.trains.by_id.remove(id) }
+    w.trains.moving.retain(|o| o != t)
+    w.trains.waiting.retain(|o| o != t)
+    w.trains.changed = true
+    for i in 0..w.trains.trains[t].carriages.len() {
+        for m in movers_of(w, t, i) {
+            if let at = cab_of(w, m) { w.trains.cabs.at[at].store = none }
+        }
+        let store = w.trains.trains[t].carriages[i].store
+        drop_store(mut w, store)
+    }
+    _ = w.trains.trains.remove(t)
+}
+
+/// Gives back what a carriage kept things in.
+pub fn drop_store(w: mut World, store: usize) {
+    clear_store(mut w, store)
+    w.contraptions.stores.give_back(store)
+}
+
+fn put_bogey(b: Bogey, out: mut Writer) {
+    out.varint(i32.wrap(b.kind))
+    out.bool(false)
+    out.nbt(b.data)
+}
+
+// `Train.STREAM_CODEC`.
+fn train_bytes(w: World, t: TrainH) -> List<u8> {
+    var out = Writer.new()
+    let train = w.trains.trains[t].copy()
+    out.uuid(train.id)
+    out.bool(train.owner != none)
+    if let who = train.owner { out.uuid(who) }
+    out.varint(i32.wrap(train.carriages.len()))
+    for c in train.carriages {
+        put_bogey(c.bogeys[0], mut out)
+        out.bool(c.bogeys.len() > 1)
+        if c.bogeys.len() > 1 { put_bogey(c.bogeys[1], mut out) }
+        out.varint(c.length)
+    }
+    out.varint(i32.wrap(train.spacing.len()))
+    for s in train.spacing { out.varint(s) }
+    out.bool(train.double_ended)
+    out.tag(train.name)
+    out.text(ICONS[train.icon])
+    out.i32(train.color)
+    return out.bytes
+}
+
+/// `AddTrainPacket`, to everyone.
+pub fn show_train(w: World, t: TrainH) { broadcast(w, "create:add_train", train_bytes(w, t)) }
+
+/// `AddTrainPacket`, to one player.
+pub fn send_train(w: World, t: TrainH, player: u64) { send_payload(w, player, String("create:add_train"), train_bytes(w, t)) }
+
+/// `RemoveTrainPacket`.
+pub fn hide_train(w: World, id: Uuid) {
+    var out = Writer.new()
+    out.uuid(id)
+    broadcast(w, "create:remove_train", out.bytes)
+}

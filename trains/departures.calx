@@ -1,0 +1,141 @@
+/// `GlobalTrainDisplayData` and `submitPredictions`: when trains are expected where, for the displays.
+module trains.departures
+
+import core.address.{glob_matches}
+import core.nbt.{Nbt}
+import core.text.{literal}
+import core.world.{World}
+import data.schedules.{DELAY, GO_TO, RENAME, Schedule}
+import data.trains.{Departure, POST_TRANSIT, TrainH}
+import items.attributes.{plain_text}
+import trains.engine.{max_speed, max_turn_speed}
+import trains.stops.{station_at}
+import trains.waits.{wait_ticks}
+
+/// `TBD`: it isn't known when.
+const UNKNOWN: i32 = -1
+/// `INVALID`: nothing after it can be told.
+const NEVER: i32 = -2
+
+/// `refresh`.
+pub fn refresh_departures(w: mut World) {
+    w.trains.departures.clear()
+    for t in all_trains(w) {
+        if w.trains.trains[t].run.paused or w.trains.trains[t].derailed or w.trains.trains[t].graph == none { continue }
+        let schedule = w.trains.trains[t].run.schedule.copy() else continue
+        for d in departures_of(w, t, schedule) {
+            if not w.trains.departures.contains(d.destination) { w.trains.departures.insert(d.destination.copy(), []) }
+            if let there = mut w.trains.departures.find(d.destination) { there.push(d.copy()) }
+        }
+    }
+}
+
+fn all_trains(w: World) -> List<TrainH> {
+    var out = List<TrainH>()
+    for t in w.trains.by_id.values() { out.push(t) }
+    return out
+}
+
+/// `prepare`: the next to come to the stations a filter names.
+pub fn departures_to(w: mut World, filter: String, most: usize) -> List<Departure> {
+    var found = List<(i32, String, usize)>()
+    var all = List<Departure>()
+    for (name, there) in w.trains.departures.copy() {
+        if not glob_matches(mut w, filter, name) { continue }
+        for d in there {
+            let ticks = if d.ticks == UNKNOWN { i32.MAX } else if d.ticks < 200 { 0 } else { d.ticks }
+            let who = if let t = w.trains.trains.find(d.train) { plain_text(t.name) } else { String() }
+            found.push((ticks, who, all.len()))
+            all.push(d.copy())
+        }
+    }
+    found.sort()
+    var out = List<Departure>()
+    for (_, _, i) in found {
+        if out.len() >= most { break }
+        out.push(all[i].copy())
+    }
+    return out
+}
+
+// `submitPredictions`.
+fn departures_of(w: World, t: TrainH, schedule: Schedule) -> List<Departure> {
+    var out = List<Departure>()
+    let count = schedule.entries.len()
+    let run = w.trains.trains[t].run.copy()
+    let nav = w.trains.trains[t].nav.copy()
+    let current = usize.wrap(run.entry)
+    var time = 0
+    if run.state == POST_TRANSIT or current >= count {
+        if let p = station_at(w, w.trains.trains[t]) { tell(mut out, t, schedule, current, w.trains.points[p].name, run.title, 0) }
+        let stay = stay_of(schedule, current)
+        time = if stay == NEVER { NEVER } else { stay }
+    } else if let p = nav.destination {
+        let top = max_speed(w, t)
+        let speed = (w.trains.trains[t].throttle * f64(top)).min(f64((top + max_turn_speed(w, t)) / 2.0))
+        time = i32.saturate(nav.distance / speed) * 2
+        if run.times.len() > current and nav.started_at != 0.0 and run.times[current] > 0 {
+            let then = f32.nearest(f64(run.times[current]) * (nav.distance / nav.started_at).max(0.0).min(1.0))
+            time = (time + i32.saturate(then)) / 2
+        }
+        tell(mut out, t, schedule, current, w.trains.points[p].name, run.title, time)
+        let stay = stay_of(schedule, current)
+        time = if stay == NEVER { NEVER } else { time + stay }
+    } else { _ = predict(mut out, t, schedule, run.times, current, current, run.title, time) }
+    var title = run.title.copy()
+    for i in 1..count {
+        let at = (i + current) % count
+        if at == 0 and not schedule.cyclic { break }
+        if schedule.entries[at].order == RENAME {
+            title = schedule.entries[at].label()
+            continue
+        }
+        time = predict(mut out, t, schedule, run.times, current, at, title, time)
+    }
+    return out
+}
+
+// `predictForEntry`: gives the time after it.
+fn predict(out: mut List<Departure>, t: TrainH, schedule: Schedule, times: List<i32>, current: usize, at: usize, title: String, so_far: i32) -> i32 {
+    if schedule.entries[at].order != GO_TO or times.len() <= current { return so_far }
+    let stay = stay_of(schedule, at)
+    let to = schedule.entries[at].label()
+    if so_far < 0 {
+        tell(mut out, t, schedule, at, to, title, so_far)
+        return so_far.min(stay)
+    }
+    let time = if times[at] == UNKNOWN { UNKNOWN } else { so_far + times[at] }
+    tell(mut out, t, schedule, at, to, title, time)
+    return if stay == NEVER { NEVER } else if time == UNKNOWN { time } else { time + stay }
+}
+
+// `estimateStayDuration`: of the first column with nothing but delays.
+fn stay_of(schedule: Schedule, entry: usize) -> i32 {
+    if entry >= schedule.entries.len() and not schedule.cyclic { return NEVER }
+    let at = if entry >= schedule.entries.len() { 0usize } else { entry }
+    if at >= schedule.entries.len() { return NEVER }
+    for column in schedule.entries[at].waits {
+        if column.any(|o| o.kind != DELAY) { continue }
+        var total = 0
+        for wait in column { total += wait_ticks(wait.data) }
+        return total
+    }
+    return NEVER
+}
+
+// `createPrediction`.
+fn tell(out: mut List<Departure>, t: TrainH, schedule: Schedule, entry: usize, destination: String, title: String, time: i32) {
+    if time == NEVER { return }
+    let count = schedule.entries.len()
+    out.push(Departure { train: t, ticks: time, title: title_at(schedule, entry, count, title), destination: destination.copy() })
+}
+
+fn title_at(schedule: Schedule, entry: usize, count: usize, title: String) -> Nbt {
+    if entry >= count and not schedule.cyclic { return literal(" ") }
+    if not title.trim().is_empty() { return literal(title) }
+    for i in 1..count {
+        let next = schedule.entries[(entry % count + i) % count].copy()
+        if next.order == GO_TO { return literal(next.label().replace("*", "").trim()) }
+    }
+    return literal(title)
+}
