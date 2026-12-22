@@ -1,0 +1,309 @@
+/// `content/logistics/vault`: item vaults, which join to one as big as three by three by nine.
+module items.vaults
+
+import core.entity.{scatter_all}
+import core.inventory.{fullness, new_inv, load_slots, save_filled}
+import core.level.{be_at, be_of, changed, refresh_signals, set_block, state}
+import core.multi.{add_multi, cells, controller, form, is_controller, leave, main_axis, multi, split}
+import core.nbt.{Nbt}
+import core.placing.{place_at, place_item}
+import core.player.{creative, held, stack_in}
+import core.pos.{Pos, Vec3, Y, axis_of, from_y_rot, is_positive, opposite}
+import core.state.{block_of, default_state, get, is as is_block, replaceable, with, with_flag}
+import core.types.{Be, EMPTY, Stack}
+import core.world.{BlockClass, Inv, InvKind, KindClass, MultiClass, SUCCESS, Use, World}
+import data.items.{Vault}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{turn, turn_block}
+
+/// Rows of `w.inv_kinds`: all of a vault, `ConnectedItemVaultHandler`, and what one of its blocks
+/// holds, `ItemVaultHandler`.
+const KIND_VAULT: u32 = 104
+const KIND_PART: u32 = 105
+
+pub fn register(w: mut World) {
+    w.inv_kinds[usize(KIND_VAULT)] = InvKind {
+        size: some(slots),
+        get: some(get_item),
+        set: some(put_item),
+        all: some(all_items),
+        changed: some(vault_changed),
+        version: some(version),
+    }
+    w.inv_kinds[usize(KIND_PART)] = InvKind { changed: some(part_changed) }
+    w.blocks[usize(blocks.ITEM_VAULT)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        wrenchable: true,
+        wrench: some(wrench),
+        turned: some(turn),
+        analog: some(signal_of),
+    }
+    w.items[usize(items.ITEM_VAULT)].use_on = some(place_vaults)
+    w.items[usize(items.ITEM_VAULT)].data = some(own_data)
+    w.kinds[usize(ids.BLOCK_ENTITY_ITEM_VAULT)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        destroyed: some(destroyed),
+        closed: some(closed),
+        write: some(write),
+        read: some(read),
+        items: some(vault_items),
+        multi: some(MultiClass { axis: main_axis, longest: longest, length_key: "Length", alone: alone, joined: forget, updated: updated }),
+    }
+}
+
+// The block
+
+fn is_vault(s: u32) -> bool { return is_block(s, blocks.ITEM_VAULT) }
+
+fn vault_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_ITEM_VAULT) }
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = default_state(blocks.ITEM_VAULT)
+    let on_top_of = state(w, u.level, u.pos.to(opposite(u.face)))
+    let axis = if not u.sneaking and is_vault(on_top_of) { get(on_top_of, props.AXIS) } else { axis_of(from_y_rot(f64(u.yaw))) }
+    return with(s, props.AXIS, axis)
+}
+
+fn placed(w: mut World, l: usize, p: Pos, s: u32, before: u32) {
+    if block_of(before) == block_of(s) { return }
+    let be = vault_at(w, l, p) else return
+    if is_controller(w, be) { form(mut w, be) }
+}
+
+// From above or below it's taken apart, and turned.
+fn wrench(w: mut World, u: Use) -> i32 {
+    var v = u
+    if axis_of(u.face) == Y {
+        if let be = vault_at(w, u.level, u.pos) {
+            split(mut w, be, false)
+            leave(mut w, be, true)
+        }
+        v.state = with_flag(u.state, props.LARGE, false)
+    }
+    return turn_block(mut w, v)
+}
+
+fn signal_of(w: mut World, l: usize, p: Pos, _s: u32) -> i32 {
+    let be = vault_at(w, l, p) else return 0
+    let c = whole(mut w, be) else return 0
+    return w.goods.vaults.at[w.bes[c].data].signal
+}
+
+// The item
+
+// `ItemVaultItem.placeBlock`: one from an item that has the data of one is one by itself.
+fn own_data(w: mut World, _s: Stack, n: own Nbt) -> Nbt {
+    w.same()
+    var out = n
+    for key in ["Length", "Size", "Controller", "LastKnownPos"] { out.remove(key) }
+    return out
+}
+
+// `ItemVaultItem.place`: onto the end of a wide one it places a whole layer.
+fn place_vaults(w: mut World, u: Use) -> i32 {
+    let target = if replaceable(u.state) { u.pos } else { u.pos.to(u.face) }
+    let result = place_item(mut w, u)
+    if result != SUCCESS or u.player == 0 or u.sneaking { return result }
+    let on_top_of = state(w, u.level, target.to(opposite(u.face)))
+    if not is_vault(on_top_of) { return result }
+    // `SymmetryWandItem.presentInHotbar`.
+    for slot in 0u32..9 { if stack_in(mut w, u.player, slot).is(items.WAND_OF_SYMMETRY) { return result } }
+    let be = vault_at(w, u.level, target.to(opposite(u.face))) else return result
+    let c = controller(w, be) else return result
+    let (m, axis) = (multi(w, c), get(on_top_of, props.AXIS))
+    if m.width == 1 or axis_of(u.face) != axis { return result }
+    let start = w.bes[c].pos.toward(u.face, if is_positive(u.face) { m.length } else { 1 })
+    if start.along(axis) != target.along(axis) { return result }
+    var count = 0
+    for p in cells(start, axis, m.width, 1) {
+        let s = state(w, u.level, p)
+        if is_vault(s) { continue }
+        if not replaceable(s) { return result }
+        count += 1
+    }
+    if not creative(w, u.player) and held(mut w, u.player, u.hand).count < count { return result }
+    for p in cells(start, axis, m.width, 1) {
+        let s = state(w, u.level, p)
+        if is_vault(s) { continue }
+        var v = u
+        v.pos = p
+        v.state = s
+        v.hit = p.center() + Vec3.unit(u.face) * 0.5
+        v.inside = false
+        v.replaces = true
+        v.stack = held(mut w, u.player, u.hand)
+        if v.stack.is_empty() { break }
+        _ = place_at(mut w, v, blocks.ITEM_VAULT, some(("minecraft:block.netherite_block.place", 0.1, 1.5)))
+    }
+    return result
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let many = usize.wrap(w.config.vault_capacity)
+    let inv = new_inv(mut w, many, KIND_PART, some(be))
+    w.bes[be].data = w.goods.vaults.add(Vault { inv: inv, parts: [] })
+    add_multi(mut w, be)
+}
+
+fn free(w: mut World, at: usize) {
+    let inv = w.goods.vaults.at[at].inv
+    w.invs.at[inv].owner = none
+    w.invs.give_back(inv)
+    w.goods.vaults.give_back(at)
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    let i = w.goods.vaults.at[w.bes[be].data].inv
+    let all = w.invs.at[i].slots.copy()
+    for slot in 0..w.invs.at[i].slots.len() { w.invs.at[i].slots[slot] = EMPTY }
+    scatter_all(mut w, l, p, all)
+    split(mut w, be, true)
+}
+
+// The one it's part of no longer has all its blocks.
+fn closed(w: mut World, be: Be) { if let c = controller(w, be) { forget(mut w, c) } }
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    if client { return }
+    n.put_text("StorageType", String("CombinedInv"))
+    n.put("Inventory", save_filled(w, w.goods.vaults.at[w.bes[be].data].inv))
+}
+
+fn read(w: mut World, be: Be, n: Nbt, client: bool) {
+    forget(mut w, be)
+    if let c = controller(w, be) { forget(mut w, c) }
+    if client { return }
+    let i = w.goods.vaults.at[w.bes[be].data].inv
+    load_slots(mut w, i, n.get("Inventory"))
+}
+
+fn longest(_w: World, width: i32) -> i32 { return width * 3 }
+
+// `removeController`.
+fn alone(w: mut World, be: Be, _keep: bool) {
+    let (l, p, s) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    if is_vault(s) { _ = set_block(mut w, l, p, with_flag(s, props.LARGE, false), 22) }
+    forget(mut w, be)
+}
+
+// `notifyMultiUpdated`.
+fn updated(w: mut World, be: Be) {
+    let (l, p, s) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    let next = with_flag(s, props.LARGE, multi(w, be).width > 2)
+    if is_vault(s) { _ = set_block(mut w, l, p, next, 6) }
+    forget(mut w, be)
+    changed(mut w, be)
+}
+
+// What it holds
+
+// `itemCapability = null`: what it's made of is found anew when it's asked for.
+fn forget(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    w.goods.vaults.at[at].parts.clear()
+}
+
+// `initCapability`: the controller of the vault, with the inventories of all its blocks known, or
+// none where some aren't there.
+fn whole(w: mut World, be: Be) -> Be? {
+    let c = controller(w, be) else return none
+    if w.bes[c].kind != ids.BLOCK_ENTITY_ITEM_VAULT { return none }
+    let at = w.bes[c].data
+    if not w.goods.vaults.at[at].parts.is_empty() { return some(c) }
+    let (l, m) = (w.bes[c].level, multi(w, c))
+    var parts = List<usize>()
+    for p in cells(w.bes[c].pos, main_axis(w.bes[c].state), m.width, m.length) {
+        let part = vault_at(w, l, p) else return none
+        parts.push(w.goods.vaults.at[w.bes[part].data].inv)
+    }
+    if parts.is_empty() { return none }
+    w.next_id += 1
+    w.goods.vaults.at[at].id = i32.wrap(w.next_id)
+    w.goods.vaults.at[at].version = 0
+    w.goods.vaults.at[at].parts = parts
+    let signal = fullness(mut w, Inv.Made(KIND_VAULT, c, 0))
+    w.goods.vaults.at[at].signal = signal
+    return some(c)
+}
+
+fn vault_items(w: mut World, be: Be, _side: i32) -> Inv { return if let c = whole(mut w, be) { Inv.Made(KIND_VAULT, c, 0) } else { Inv.Nothing } }
+
+/// What one block of a vault holds, `getInventoryOfBlock`, for what carries it off.
+pub fn block_items(w: World, be: Be) -> Inv { return Inv.Own(w.goods.vaults.at[w.bes[be].data].inv) }
+
+// The inventories it's made of now, none for one that has changed since it was asked for.
+fn parts_of(w: World, inv: Inv) -> usize? {
+    let Inv.Made(_, be, _) = inv else return none
+    if not w.bes.contains(be) or w.bes[be].kind != ids.BLOCK_ENTITY_ITEM_VAULT { return none }
+    return some(w.bes[be].data)
+}
+
+fn slots(w: mut World, inv: Inv) -> usize {
+    let at = parts_of(w, inv) else return 0
+    w.same()
+    return w.goods.vaults.at[at].parts.len() * usize.wrap(w.config.vault_capacity)
+}
+
+// Which block's inventory a slot is in, and which slot of it.
+fn part_with(w: World, inv: Inv, slot: usize) -> (usize, usize)? {
+    let at = parts_of(w, inv) else return none
+    let n = usize.wrap(w.config.vault_capacity)
+    if slot / n >= w.goods.vaults.at[at].parts.len() { return none }
+    return some((w.goods.vaults.at[at].parts[slot / n], slot % n))
+}
+
+fn get_item(w: mut World, inv: Inv, slot: usize) -> Stack {
+    w.same()
+    let (i, n) = part_with(w, inv, slot) else return EMPTY
+    return w.invs.at[i].slots[n]
+}
+
+fn put_item(w: mut World, inv: Inv, slot: usize, s: Stack) {
+    let (i, n) = part_with(w, inv, slot) else return
+    w.invs.at[i].slots[n] = s
+    part_changed(mut w, Inv.Own(i))
+}
+
+fn all_items(w: mut World, inv: Inv) -> List<Stack> {
+    w.same()
+    var out = List<Stack>()
+    let at = parts_of(w, inv) else return out
+    for i in w.goods.vaults.at[at].parts { out.extend(w.invs.at[i].slots) }
+    return out
+}
+
+// Its block's to be saved.
+fn part_changed(w: mut World, inv: Inv) {
+    let Inv.Own(i) = inv else return
+    if let be = w.invs.at[i].owner { if w.bes.contains(be) { w.bes[be].changed = true } }
+}
+
+fn version(w: mut World, inv: Inv) -> (i32, i32) {
+    w.same()
+    let at = parts_of(w, inv) else return (0, 0)
+    return (w.goods.vaults.at[at].id, w.goods.vaults.at[at].version)
+}
+
+// `incrementVersion`: comparators beside any of its blocks hear of it.
+fn vault_changed(w: mut World, inv: Inv) {
+    let at = parts_of(w, inv) else return
+    let Inv.Made(_, be, _) = inv else return
+    w.goods.vaults.at[at].version += 1
+    w.bes[be].changed = true
+    let now = fullness(mut w, inv)
+    if now == w.goods.vaults.at[at].signal { return }
+    w.goods.vaults.at[at].signal = now
+    let m = multi(w, be)
+    let l = w.bes[be].level
+    for p in cells(w.bes[be].pos, main_axis(w.bes[be].state), m.width, m.length) { if be_at(w, l, p) != none { refresh_signals(mut w, l, p) } }
+}

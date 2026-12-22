@@ -1,0 +1,62 @@
+/// `content/logistics/crate`: the creative crate, which gives as much as is wanted of what its filter
+/// shows and takes in anything.
+module items.crates
+
+import core.player.{looking_order}
+import core.pos.{axis_of, clockwise_about}
+import core.stack.{max_count}
+import core.state.{default_state, get, with}
+import core.types.{Be, EMPTY, Stack}
+import core.values.{add_filter, filter_item}
+import core.world.{BlockClass, Filter, Inv, InvKind, KindClass, Use, World}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{mirror, turn}
+
+/// The row of `w.inv_kinds` for `BottomlessItemHandler`.
+const KIND_CRATE: u32 = 106
+
+pub fn register(w: mut World) {
+    w.inv_kinds[usize(KIND_CRATE)] = InvKind { size: some(slots), get: some(get_item) }
+    w.blocks[usize(blocks.CREATIVE_CRATE)] = BlockClass {
+        placement: some(place),
+        wrenchable: true,
+        rotated: some(rotated),
+        turned: some(turn),
+        mirrored: some(mirror),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_CREATIVE_CRATE)] = KindClass { known: true, create: some(create), items: some(crate_items) }
+}
+
+// `WrenchableDirectionalBlock`.
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with(default_state(blocks.CREATIVE_CRATE), props.FACING, looking_order(u.yaw, u.pitch)[0])
+}
+
+fn rotated(s: u32, side: i32) -> u32 {
+    let faces = get(s, props.FACING)
+    return if axis_of(faces) == axis_of(side) { s } else { with(s, props.FACING, clockwise_about(faces, axis_of(side))) }
+}
+
+fn create(w: mut World, be: Be) { add_filter(mut w, be, Filter {}) }
+
+fn crate_items(w: mut World, be: Be, _side: i32) -> Inv {
+    w.same()
+    return Inv.Made(KIND_CRATE, be, 0)
+}
+
+fn slots(w: mut World, _inv: Inv) -> usize {
+    w.same()
+    return 2
+}
+
+// The first slot is always full, and what's put in the second is gone.
+fn get_item(w: mut World, inv: Inv, slot: usize) -> Stack {
+    let Inv.Made(_, be, _) = inv else return EMPTY
+    if slot != 0 or not w.bes.contains(be) { return EMPTY }
+    let s = filter_item(w, be)
+    w.same()
+    return if s.is_empty() { EMPTY } else { s.of_count(max_count(w, s)) }
+}

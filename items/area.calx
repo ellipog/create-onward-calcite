@@ -4,10 +4,13 @@ module items.area
 import core.world.{World}
 import items.attributes
 import items.chutes
+import items.crates
 import items.depot
 import items.filters
 import items.funnels
+import items.hatches
 import items.tunnels
+import items.vaults
 
 pub fn register(w: mut World) {
     attributes.register(mut w)
@@ -15,5 +18,8 @@ pub fn register(w: mut World) {
     depot.register(mut w)
     funnels.register(mut w)
     tunnels.register(mut w)
+    vaults.register(mut w)
+    hatches.register(mut w)
+    crates.register(mut w)
     chutes.register(mut w)
 }

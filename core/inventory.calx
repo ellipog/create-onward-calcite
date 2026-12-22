@@ -74,6 +74,7 @@ pub fn stacks(w: mut World, inv: Inv) -> List<Stack> {
             return out
         },
         Inv.Made(kind, _, _) => {
+            if let f = w.inv_kinds[usize(kind)].all { return f(mut w, inv) }
             let f = w.inv_kinds[usize(kind)].get else return []
             var out = List<Stack>()
             for i in 0..size(mut w, inv) { out.push(f(mut w, inv, i)) }

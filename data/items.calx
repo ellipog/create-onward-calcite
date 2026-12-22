@@ -88,6 +88,18 @@ pub struct Tunnel {
     pub synced: bool = false
 }
 
+/// `ItemVaultBlockEntity`.
+pub struct Vault {
+    /// What this block of it holds, in `World.invs`.
+    pub inv: usize
+    /// Those of all its blocks where it's the controller, once they're asked for.
+    pub parts: List<usize>
+    /// `getId` and `getVersion`, and what comparators read.
+    pub id: i32 = 0
+    pub version: i32 = 0
+    pub signal: i32 = 0
+}
+
 /// What an open filter menu keeps besides its slots.
 pub struct FilterMenu {
     pub respect: bool = false
@@ -107,6 +119,7 @@ pub struct Items {
     pub funnels: Slab<Funnel>
     pub chutes: Slab<Chute>
     pub tunnels: Slab<Tunnel>
+    pub vaults: Slab<Vault>
     /// `deniedByInsertion`, of the funnel that's looking for something to take.
     pub denied: bool
     /// `GlobCache`.
@@ -127,6 +140,7 @@ impl Items {
             funnels: Slab.new(),
             chutes: Slab.new(),
             tunnels: Slab.new(),
+            vaults: Slab.new(),
             denied: false,
             globs: Map<String, Regex>(),
             most_levels: Map<String, i32>(),

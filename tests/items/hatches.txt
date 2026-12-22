@@ -1,0 +1,35 @@
+# A hatch puts what's in hand in the chest behind it, all but the hotbar while they sneak, and what its filter lets through.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 minecraft:chest[facing=north]
+setblock 0 80 1 create:item_hatch[facing=north]
+tick 2
+join Pat
+tp Pat 0.5 80 3.5
+item replace entity Pat weapon.mainhand with minecraft:iron_ingot 5
+use 0 80 1 south
+tick 1
+data get block 0 80 0 Items
+expect iron_ingot
+expect count: 5
+execute if block 0 80 1 create:item_hatch[open=true]
+expect Test passed
+tick 12
+execute if block 0 80 1 create:item_hatch[open=false]
+expect Test passed
+item replace entity Pat weapon.mainhand with minecraft:gold_ingot 5
+item replace entity Pat inventory.3 with minecraft:diamond 2
+item replace entity Pat inventory.4 with minecraft:shulker_box 1
+sneak on
+use 0 80 1 south
+tick 1
+data get block 0 80 0 Items
+expect diamond
+expect-not gold_ingot
+expect-not shulker_box
+sneak off
+data merge block 0 80 1 {Filter:{id:"minecraft:apple",count:1},FilterAmount:64,UpTo:1b}
+use 0 80 1 south
+tick 1
+data get block 0 80 0 Items
+expect-not gold_ingot

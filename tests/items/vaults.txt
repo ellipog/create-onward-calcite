@@ -1,0 +1,73 @@
+# Vaults join, share one inventory, tell comparators how full they are, and come apart again.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:item_vault[axis=x]
+tick 3
+data get block 0 80 0
+expect Size: 1
+expect Length: 1
+setblock 0 80 1 create:item_vault[axis=x]
+setblock 0 81 0 create:item_vault[axis=x]
+setblock 0 81 1 create:item_vault[axis=x]
+tick 3
+data get block 0 80 0
+expect Size: 2
+expect Length: 1
+data get block 0 81 1
+expect Controller: [I; 0, 80, 0]
+setblock 1 80 0 create:item_vault[axis=x]
+setblock 1 80 1 create:item_vault[axis=x]
+setblock 1 81 0 create:item_vault[axis=x]
+setblock 1 81 1 create:item_vault[axis=x]
+tick 3
+data get block 0 80 0
+expect Size: 2
+expect Length: 2
+# A chute drops into it, and what's in one block of it comes out at another through a funnel.
+setblock 0 82 0 create:chute
+setblock 2 80 1 create:andesite_funnel[facing=down,extracting=true]
+setblock 1 79 1 create:andesite_funnel[facing=down,extracting=true]
+setblock 1 77 1 create:depot
+setblock 2 80 0 minecraft:stone
+setblock 2 81 0 minecraft:comparator[facing=west]
+tick 2
+data get block 2 81 0 OutputSignal
+expect 0
+data merge block 0 82 0 {Item:{id:"minecraft:iron_ingot",count:3},ItemPosition:0.5f}
+tick 20
+data get block 2 81 0 OutputSignal
+expect 1
+data get block 0 82 0
+expect-not iron_ingot
+tick 80
+data get block 0 80 0 Inventory
+expect []
+# A crate gives what its filter shows without end, sixteen at a time here.
+setblock 8 82 0 create:creative_crate[facing=up]
+setblock 8 81 0 create:chute
+setblock 8 80 0 create:item_vault[axis=x]
+tick 2
+data merge block 8 82 0 {Filter:{id:"minecraft:gold_ingot",count:1},FilterAmount:64,UpTo:1b}
+tick 100
+data get block 8 80 0 Inventory
+expect gold_ingot
+expect count: 64
+# Broken in the middle, both ends are on their own and keep their items.
+setblock -8 80 0 create:item_vault[axis=x]
+setblock -7 80 0 create:item_vault[axis=x]
+setblock -6 80 0 create:item_vault[axis=x]
+tick 3
+data get block -8 80 0
+expect Length: 3
+data merge block -8 80 0 {Inventory:[{id:"minecraft:coal",count:5}]}
+data merge block -7 80 0 {Inventory:[{id:"minecraft:apple",count:5}]}
+tick 1
+setblock -7 80 0 minecraft:air
+tick 3
+data get block -8 80 0
+expect Length: 1
+expect coal
+data get block -6 80 0
+expect Length: 1
+execute positioned -7 80 0 run data get entity @e[type=item,distance=..3,limit=1,sort=nearest] Item
+expect apple

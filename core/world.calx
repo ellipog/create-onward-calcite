@@ -721,6 +721,8 @@ pub struct InvKind {
     pub size: (fn(mut World, Inv) -> usize)? = none
     pub get: (fn(mut World, Inv, usize) -> Stack)? = none
     pub set: fn(mut World, Inv, usize, Stack)? = none
+    /// All its slots at once, where that's quicker than one by one.
+    pub all: (fn(mut World, Inv) -> List<Stack>)? = none
 }
 
 /// Tanks of fluids.
