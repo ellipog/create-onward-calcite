@@ -150,7 +150,7 @@ pub fn set_motion(w: World, e: u64, v: Vec3, sync: bool = false) {
 /// Sets one number of it, a `LIVE_FIELD_...`.
 pub fn set_field(w: World, e: u64, field: u32, value: f64) {
     // The server has no such field yet.
-    if field >= HEAVY { return }
+    if field >= UNSEEN { return }
     if let err(x) = w.ctx.live_entity_set(Entity { raw: e }, field, value) {
         w.failed("live_entity_set", x)
         w.say("live_entity_set: field {field}, {value}, {if let now = entity(w, e) { kind(now) } else { 0 }}")
@@ -311,10 +311,9 @@ pub fn add_effect(w: World, e: u64, effect: String, ticks: i32, level: i32 = 0, 
     if let err(x) = w.ctx.live_entity_effect(Entity { raw: e }, effect, ticks, level, if shown { 6 } else { 0 }) { w.failed("live_entity_effect", x) }
 }
 
-/// Fields of a player's for `set_field` that the server has no numbers for yet: heavy boots, so
-/// `isUnderWater` is false; `getVisibilityPercent` of 0, so mobs don't see them and forget them; and
+/// Fields of a player's for `set_field` that the server has no numbers for yet:
+/// `getVisibilityPercent` of 0, so mobs don't see them and forget them; and
 /// the size of their box, 0 for that of their pose.
-pub const HEAVY: u32 = 1000
 pub const UNSEEN: u32 = 1001
 pub const BOX_WIDTH: u32 = 1002
 pub const BOX_HEIGHT: u32 = 1003

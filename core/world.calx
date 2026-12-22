@@ -1223,13 +1223,11 @@ pub struct Hooks {
     pub use_entity: List<fn(mut World, u64, i32, u64) -> i32>
     pub attack_entity: List<fn(mut World, u64, u64) -> bool>
     /// A player broke a block, `mineBlock`: player, level, where, the state it was, the tool as it
-    /// is after that. `core.calls.after_mined` calls it.
+    /// is after that.
     pub mined: List<fn(mut World, u64, usize, Pos, u32, Stack)>
     /// A player took a block away, in creative too: player, level, where, the state it was.
-    /// `core.calls.after_mined` calls it.
     pub broken: List<fn(mut World, u64, usize, Pos, u32)>
     /// A player hurt a living entity by hand, `itemAttackInteraction`: player, entity.
-    /// `core.calls.after_hit` calls it.
     pub player_hit: List<fn(mut World, u64, u64)>
     /// After the block entities of a level ticked, `END_WORLD_TICK`.
     pub level_tick: List<fn(mut World, usize)>

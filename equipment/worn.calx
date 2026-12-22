@@ -4,7 +4,7 @@ module equipment.worn
 
 import calcite.{LIVE_FIELD_AIR, LIVE_FIELD_FIRE_IMMUNE, LivePlayer}
 import core.awards.{award_player}
-import core.entity.{BOX_HEIGHT, BOX_WIDTH, HEAVY, PLAYER_FIRE_IMMUNE, PLAYER_HEAVY_BOOTS, SYNCED_BOOL, UNSEEN, bounds, entity, read, set_extra, set_field}
+import core.entity.{BOX_HEIGHT, BOX_WIDTH, PLAYER_FIRE_IMMUNE, PLAYER_HEAVY_BOOTS, SYNCED_BOOL, UNSEEN, bounds, entity, read, set_extra, set_field}
 import core.flow.{fluid_height}
 import core.level.{level_of, state}
 import core.player.{CHEST_SLOT, DEAD, FEET_SLOT, FLYING, HEAD_SLOT, INVULNERABLE, LEGS_SLOT, SNEAKING, player, player_of, players, stack_in}
@@ -81,7 +81,6 @@ fn tick(w: mut World) {
             let heavy = is_boots(feet)
             if heavy != worn.heavy {
                 worn.heavy = heavy
-                set_field(w, now.entity, HEAVY, if heavy { 1.0 } else { 0.0 })
                 set_extra(w, now.entity, PLAYER_HEAVY_BOOTS, SYNCED_BOOL, [if heavy { 1 } else { 0 }])
             }
         }
