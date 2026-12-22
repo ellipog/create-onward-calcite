@@ -173,7 +173,7 @@ fn write_channel(out: mut String, c: Channel, all: List<String>) {
     }
 }
 
-const START: str = "forceload add -16 -16 16 16\ntick 5\njoin Ada\ntp Ada 1 80 1\ntick 2\n"
+const START: str = "gamerule spawn_mobs false\nforceload add -16 -16 16 16\ntick 5\njoin Ada\ntp Ada 1 80 1\ntick 2\n"
 const END: str = "tick 60\nsave-all\ntick 5\nsetblock 2 80 2 create:creative_motor\ntick 2\ndata get block 2 80 2\nexpect create:motor\n"
 
 fn main() {
@@ -182,10 +182,21 @@ fn main() {
     let one_script = args[1].ends_with(".txt")
     var out = "# Broken packets on every channel a client may send. Written by `tools/packets.calx` from `packets.list`.\n{START}"
     var next = 2i64
+    // What the channel before did first, which those with the same share, and the ID it had for "@1".
+    var (done, was) = (List<String>(), next)
     for line in list.split("\n") {
         if line.trim() == "" or line.starts_with("#") { continue }
         if not one_script { next = 2 }
-        let c = read_channel(line, mut next)
+        let now = next
+        var c = read_channel(line, mut next)
+        if one_script and not c.first.is_empty() and c.first == done {
+            next = was
+            c = read_channel(line, mut next)
+            c.first = []
+        } else {
+            done = c.first.copy()
+            was = now
+        }
         if one_script {
             out.push_str("# {c.name}\nclose\nsetblock 2 80 2 minecraft:air\nclear Ada\ntp Ada 1 80 1\n")
             write_channel(mut out, c, some_ways(c))
