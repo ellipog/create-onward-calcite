@@ -3,6 +3,7 @@ module contraptions.area
 
 import contraptions.assembler
 import contraptions.bearing
+import contraptions.breakers
 import contraptions.cart_items
 import contraptions.carts
 import contraptions.chassis
@@ -11,11 +12,13 @@ import contraptions.elevator
 import contraptions.entity
 import contraptions.gantry
 import contraptions.glue
+import contraptions.harvester
 import contraptions.mover
 import contraptions.oriented
 import contraptions.passengers
 import contraptions.piston
 import contraptions.pulley
+import contraptions.roller
 import contraptions.sails
 import contraptions.seats
 import contraptions.storage
@@ -42,4 +45,7 @@ pub fn register(w: mut World) {
     carts.register(mut w)
     assembler.register(mut w)
     cart_items.register(mut w)
+    breakers.register(mut w)
+    harvester.register(mut w)
+    roller.register(mut w)
 }

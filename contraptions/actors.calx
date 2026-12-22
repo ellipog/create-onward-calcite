@@ -83,7 +83,7 @@ pub fn collect(w: mut World, c: Con, i: usize, s: Stack) {
     if left.is_empty() { return }
     let at = w.contraptions.all[c].actors[i].position else return
     let going = (w.contraptions.all[c].actors[i].motion + Vec3 { x: 0.0, y: 0.5, z: 0.0 }) * f64(w.random_f32() * 0.3)
-    _ = spawn_item(w, w.contraptions.all[c].world, at, left, going)
+    _ = spawn_item(w, w.contraptions.all[c].world, at, left, going, 0)
 }
 
 /// `ContraptionControlsMovement.getFilter`: what contraption controls switch, none where they've no data.

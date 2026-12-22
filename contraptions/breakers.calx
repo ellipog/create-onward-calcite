@@ -292,7 +292,7 @@ fn cut_tree(w: mut World, c: Con, i: usize, p: Pos, s: u32) {
         let left = one.less(insert(mut w, into, one))
         if left.is_empty() { continue }
         let far = if let here = w.contraptions.all[c].actors[i].position { at.center().distance(here) } else { 1.0 }
-        _ = spawn_item(w, l, at.center(), left, w.contraptions.all[c].actors[i].relative * f64(f32.nearest(far) / 20.0f32))
+        _ = spawn_item(w, l, at.center(), left, w.contraptions.all[c].actors[i].relative * f64(f32.nearest(far) / 20.0f32), 0)
     }
 }
 
@@ -332,5 +332,6 @@ fn ploughed(w: mut World, c: Con, i: usize, p: Pos, s: u32) {
     wait_for_more(mut w, c, i, p, s)
     if block_of(s) != vanilla_blocks.SNOW { return }
     let l = w.contraptions.all[c].world
-    for one in drops(mut w, l, p, s, Stack.new(vanilla_items.IRON_SHOVEL)) { collect(mut w, c, i, one) }
+    let who = if let m = w.contraptions.all[c].mover { w.contraptions.movers[m].entity } else { 0 }
+    for one in drops(mut w, l, p, s, Stack.new(vanilla_items.IRON_SHOVEL), who) { collect(mut w, c, i, one) }
 }

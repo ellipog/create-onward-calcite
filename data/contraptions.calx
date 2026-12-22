@@ -410,6 +410,20 @@ pub const UNMOVABLE: u8 = 3
 /// sent to clients as it changes: `SyncedMountedStorage.isDirty`.
 pub const SYNCED: u32 = 250
 pub const CREATIVE_CRATE_INV: u32 = 251
+/// What portable interfaces give others of a contraption's storage.
+pub const INTERFACE_INV: u32 = 252
+pub const INTERFACE_TANKS: u32 = 252
+
+/// `PortableStorageInterfaceBlockEntity`.
+pub struct Interface {
+    /// `transferTimer`.
+    pub timer: i32 = 0
+    pub distance: f32 = 0.0
+    pub powered: bool = false
+    pub keep_alive: i32 = 0
+    /// `connectedEntity`.
+    pub mover: Mover? = none
+}
 
 pub struct Contraptions {
     pub all: SlotMap<Contraption>
@@ -442,12 +456,15 @@ pub struct Contraptions {
     pub contacts: Slab<Contact>
     pub carriages: Slab<Carriage>
     pub assemblers: Slab<Assembler>
+    pub interfaces: Slab<Interface>
     /// `loadedMinecartsByUUID`: the carts that are coupled or held still.
     pub carts: LinkedMap<Uuid, Cart>
     /// The gantry carriages put down whose block entities haven't ticked yet.
     pub new_carriages: Set<(usize, Pos)>
     /// `LOADED_COLUMNS`.
     pub columns: Map<ColumnAt, Column>
+    /// `dontPropagate` of the rollers: one's taking over what another is set to.
+    pub sharing: bool = false
 }
 
 impl Storage {
@@ -486,6 +503,7 @@ impl Contraptions {
             contacts: Slab.new(),
             carriages: Slab.new(),
             assemblers: Slab.new(),
+            interfaces: Slab.new(),
             carts: LinkedMap<Uuid, Cart>(),
             new_carriages: Set<(usize, Pos)>(),
             columns: Map<ColumnAt, Column>(),
