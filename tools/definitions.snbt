@@ -1,0 +1,247 @@
+{
+  shared: {
+    order: {type: "record", fields: [
+      {name: "ordered_stacks", type: "$stacks"},
+      {name: "ordered_crafts", type: {type: "list", of: {type: "record", fields: [
+        {name: "pattern", type: "$stacks"},
+        {name: "count", type: "varint"}
+      ]}}}
+    ]},
+    stacks: {type: "record", fields: [
+      {name: "entries", type: {type: "list", of: {type: "record", fields: [
+        {name: "item_stack", type: "item"},
+        {name: "count", type: "varint"}
+      ]}}}
+    ]},
+    clipboard_pages: {type: "list", of: {type: "list", of: {type: "record", fields: [
+      {name: "checked", type: "bool"},
+      {name: "text", type: "text"},
+      {name: "icon", type: "item"},
+      {name: "item_amount", type: "int"}
+    ]}}},
+    optional_uuid: {type: "record", fields: [{name: "value", type: {type: "optional", of: "uuid"}}]},
+    fluid_particle: {type: "record", fields: [
+      {name: "fluid", type: {type: "entry", of: "minecraft:fluid"}},
+      {name: "components", type: "components"}
+    ]}
+  },
+  particle_type: {
+    rotation_indicator: {type: "record", fields: [
+      {name: "color", type: "int"},
+      {name: "speed", type: "float"},
+      {name: "radius1", type: "float"},
+      {name: "radius2", type: "float"},
+      {name: "life_span", type: "int"},
+      {name: "axis", type: {type: "enum", values: ["x", "y", "z"]}}
+    ]},
+    air_flow: {type: "record", fields: [{name: "x", type: "int"}, {name: "y", type: "int"}, {name: "z", type: "int"}]},
+    air: {type: "record", fields: [{name: "drag", type: "float"}, {name: "speed", type: "float"}]},
+    steam_jet: "unit",
+    cube: {type: "record", fields: [
+      {name: "r", type: "float"},
+      {name: "g", type: "float"},
+      {name: "b", type: "float"},
+      {name: "scale", type: "float"},
+      {name: "avg_age", type: "int"},
+      {name: "hot", type: "bool"}
+    ]},
+    fluid_particle: "$fluid_particle",
+    basin_fluid: "$fluid_particle",
+    wifi: "unit",
+    soul: "unit",
+    soul_base: "unit",
+    soul_perimeter: "unit",
+    soul_expanding_perimeter: "unit"
+  },
+  entity_type: {
+    ejector_item: {callbacks: ["tick", "physics", "hurt"], data: [
+      {name: "item", codec: "item", default: {}}
+    ]},
+    contraption: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+      {name: "stalled", codec: "bool", default: false},
+      {name: "controlled_by", codec: "$optional_uuid", default: {}},
+      {name: "coupling", codec: "$optional_uuid", default: {}},
+      {name: "initial_orientation", codec: "varint", default: 1}
+    ]},
+    stationary_contraption: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+      {name: "stalled", codec: "bool", default: false},
+      {name: "controlled_by", codec: "$optional_uuid", default: {}}
+    ]},
+    carriage_contraption: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+      {name: "stalled", codec: "bool", default: false},
+      {name: "controlled_by", codec: "$optional_uuid", default: {}},
+      {name: "coupling", codec: "$optional_uuid", default: {}},
+      {name: "initial_orientation", codec: "varint", default: 1},
+      {name: "carriage_data", codec: "raw", default: [B; ]},
+      {name: "track_graph", codec: "$optional_uuid", default: {}},
+      {name: "scheduled", codec: "bool", default: false}
+    ]},
+    super_glue: {callbacks: ["tick", "physics", "interact", "hurt"]},
+    gantry_contraption: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+      {name: "stalled", codec: "bool", default: false},
+      {name: "controlled_by", codec: "$optional_uuid", default: {}}
+    ]},
+    seat: {callbacks: ["tick", "physics", "interact", "hurt"]},
+    potato_projectile: {callbacks: ["tick", "physics", "hurt"]},
+    package: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+      {name: "health", codec: "float", default: 5.0f}
+    ]},
+    crafting_blueprint: {callbacks: ["tick", "physics", "interact", "hurt"], data: [
+      {name: "direction", codec: "varint", default: 3},
+      {name: "recipes", codec: "nbt", default: {}}
+    ]}
+  },
+  data_component_type: {
+    fluid_max_capacity: "varint",
+    banktank_air: "varint",
+    belt_first_shaft: "block_pos",
+    inferred_from_recipe: "bool",
+    placement_pattern: {type: "enum", values: ["solid", "checkered", "inversecheckered", "chance25", "chance50", "chance75"]},
+    shaper_brush: {type: "enum", values: ["cuboid", "sphere", "cylinder", "surface", "cluster"]},
+    shaper_brush_params: "block_pos",
+    shaper_placement_options: {type: "enum", values: ["merged", "attached", "inserted"]},
+    shaper_tool: {type: "enum", values: ["fill", "place", "replace", "clear", "overlay", "flatten"]},
+    shaper_block_used: "block_state",
+    shaper_swap: "bool",
+    shaper_block_data: "nbt",
+    filter_items: "items",
+    filter_items_respect_nbt: "bool",
+    filter_items_blacklist: "bool",
+    attribute_filter_whitelist_mode: {type: "enum", values: ["whitelist_disj", "whitelist_conj", "blacklist"]},
+    attribute_filter_matched_attributes: {type: "list", of: {type: "record", fields: [
+      {name: "attribute", type: {type: "dispatch", key: "type", of: [
+        {name: "create:placeable"},
+        {name: "create:consumable"},
+        {name: "create:fluid_container"},
+        {name: "create:enchanted"},
+        {name: "create:max_enchanted"},
+        {name: "create:renamed"},
+        {name: "create:damaged"},
+        {name: "create:badly_damaged"},
+        {name: "create:not_stackable"},
+        {name: "create:equipable"},
+        {name: "create:furnace_fuel"},
+        {name: "create:washable"},
+        {name: "create:hauntable"},
+        {name: "create:crushable"},
+        {name: "create:smeltable"},
+        {name: "create:smokable"},
+        {name: "create:blastable"},
+        {name: "create:compostable"},
+        {name: "create:in_tag", fields: [{name: "value", type: {type: "tag", of: "minecraft:item"}}]},
+        {name: "create:in_item_group", fields: [{name: "value", type: {type: "optional", of: "id"}}]},
+        {name: "create:added_by", fields: [{name: "value", type: "string"}]},
+        {name: "create:has_enchant", fields: [{name: "value", type: {type: "entry", of: "minecraft:enchantment"}}]},
+        {name: "create:shulker_fill_level", fields: [{name: "value", type: {type: "enum", values: ["empty", "partial", "full"]}}]},
+        {name: "create:has_color", fields: [{name: "value", type: {type: "enum", values: ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]}}]},
+        {name: "create:has_fluid", fields: [{name: "value", type: {type: "optional", of: {type: "entry", of: "minecraft:fluid"}}}]},
+        {name: "create:has_name", fields: [{name: "value", type: "string"}]},
+        {name: "create:book_author", fields: [{name: "value", type: "string"}]},
+        {name: "create:book_copy", fields: [{name: "value", type: "int"}]}
+      ]}},
+      {name: "inverted", type: "bool"}
+    ]}},
+    clipboard_content: {type: "record", fields: [
+      {name: "type", type: {type: "enum", values: ["empty", "written", "editing"]}},
+      {name: "pages", type: "$clipboard_pages"},
+      {name: "read_only", type: "bool"},
+      {name: "previously_opened_page", type: "varint"},
+      {name: "copied_values", type: {type: "optional", of: "nbt"}}
+    ]},
+    track_connecting_from: {type: "record", fields: [
+      {name: "pos", type: "block_pos"},
+      {name: "axis", type: "vec3"},
+      {name: "normal", type: "vec3"},
+      {name: "end", type: "vec3"}
+    ]},
+    track_extend_curve: "bool",
+    track_targeting_item_selected_pos: "block_pos",
+    track_targeting_item_selected_direction: "bool",
+    track_targeting_item_bezier: {type: "record", fields: [
+      {name: "curve_target", type: "block_pos"},
+      {name: "segment", type: "int"}
+    ]},
+    schematic_deployed: "bool",
+    schematic_owner: "string",
+    schematic_file: "string",
+    schematic_anchor: "block_pos",
+    schematic_rotation: {type: "enum", values: ["none", "clockwise_90", "180", "counterclockwise_90"]},
+    schematic_mirror: {type: "enum", values: ["none", "left_right", "front_back"]},
+    schematic_bounds: "vec3i",
+    schematic_hash: "int",
+    chromatic_compound_collecting_light: "int",
+    sand_paper_polishing: {type: "record", fields: [{name: "item", type: "item"}]},
+    sand_paper_jei: "unit",
+    minecart_contraption_data: "nbt",
+    linked_controller_items: "items",
+    toolbox_inventory: {type: "record", fields: [
+      {name: "items", type: {type: "record", fields: [
+        {name: "items", type: {type: "map", key: "int", of: "item"}},
+        {name: "size", type: "int"}
+      ]}},
+      {name: "filters", type: {type: "list", of: "item"}}
+    ]},
+    toolbox_uuid: "uuid",
+    sequenced_assembly_progress: "float",
+    sequenced_assembly_junk: {type: "record", fields: [
+      {name: "chance", type: "float"},
+      {name: "junks", type: {type: "list", of: {type: "record", fields: [
+        {name: "id", type: {type: "entry", of: "minecraft:item"}},
+        {name: "count", type: {type: "default", of: "varint", value: 1}},
+        {name: "components", type: {type: "default", of: "components", value: {}}},
+        {name: "chance", type: {type: "default", of: "float", value: 1.0f}}
+      ]}}}
+    ]},
+    train_schedule: "nbt",
+    symmetry_wand: {type: "record", fields: [
+      {name: "orientation_index", type: "int"},
+      {name: "position", type: "vec3"},
+      {name: "type", type: "string"},
+      {name: "enable", type: "bool"}
+    ]},
+    symmetry_wand_enable: "bool",
+    symmetry_wand_simulate: "bool",
+    potion_fluid_bottle_type: {type: "enum", values: ["regular", "splash", "lingering"]},
+    schematicannon_options: {type: "record", fields: [
+      {name: "replace_mode", type: "int"},
+      {name: "skip_missing", type: "bool"},
+      {name: "replace_block_entities", type: "bool"}
+    ]},
+    auto_request_data: {type: "record", fields: [
+      {name: "encoded_request", type: "$order"},
+      {name: "encoded_target_address", type: "string"},
+      {name: "target_offset", type: "block_pos"},
+      {name: "target_dim", type: "string"},
+      {name: "is_valid", type: "bool"}
+    ]},
+    shopping_list: {type: "record", fields: [
+      {name: "purchases", type: {type: "list", of: {type: "record", fields: [
+        {name: "first", type: "int"},
+        {name: "second", type: "block_pos"}
+      ]}}},
+      {name: "shop_owner", type: "uuid"},
+      {name: "shop_network", type: "uuid"}
+    ]},
+    shopping_list_address: "string",
+    package_address: "string",
+    package_contents: "items",
+    package_order_data: {type: "record", fields: [
+      {name: "order_id", type: "int"},
+      {name: "link_index", type: "int"},
+      {name: "is_final_link", type: "bool"},
+      {name: "fragment_index", type: "int"},
+      {name: "is_final", type: "bool"},
+      {name: "order_context", type: {type: "optional", of: "$order"}}
+    ]},
+    package_order_context: "$order",
+    click_to_link_data: {type: "record", fields: [
+      {name: "selected_pos", type: "block_pos"},
+      {name: "selected_dim", type: "id"}
+    ]},
+    clipboard_type: {type: "enum", values: ["empty", "written", "editing"]},
+    clipboard_pages: "$clipboard_pages",
+    clipboard_read_only: "unit",
+    clipboard_copied_values: "nbt",
+    clipboard_previously_opened_page: "int"
+  }
+}

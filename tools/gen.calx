@@ -499,6 +499,36 @@ fn definitions(root: Json, out: mut Out) ! Error {
         define(mut bytes, "block_entity_type", id, Tag.Compound(m))
         count += 1
     }
+    // Components before items, whose defaults name them.
+    let tables = parse_snbt((try fs.read_text("tools/definitions.snbt")) ?? panic("run this in the repo"))!
+    let shared = compound(tables, "shared")
+    for (registry, key) in [("data_component_type", "codec"), ("particle_type", "codec"), ("entity_type", "")] {
+        let given = compound(tables, registry)
+        for (id, _) in entries_of(registries["minecraft:{registry}"].copy()) {
+            let name = id[id.find(":")! + 1..]
+            if not id.starts_with("create:") { continue }
+            if not given.contains(name) { panic("{registry} {id} isn't in definitions.snbt") }
+            let value = resolve(given[name], shared)
+            var m = LinkedMap<String, Tag>()
+            if key.is_empty() { m = entity_definition(root, id, value) } else { m.insert(String(key), value) }
+            define(mut bytes, registry, id, Tag.Compound(m))
+            count += 1
+        }
+    }
+    for f in array(root, "fluids") {
+        let id = text(f, "id")
+        if not id.starts_with("create:") { continue }
+        var m = LinkedMap<String, Tag>()
+        for key in ["block", "bucket"] {
+            if text(f, key) != "minecraft:air" { m.insert(String(key), Tag.String(text(f, key))) }
+        }
+        // `FlowableFluid`: a level is lost by two a block, so it goes three blocks out.
+        m.insert("tick_rate", Tag.Int(25))
+        m.insert("spread", Tag.Int(3))
+        m.insert("source_conversion", Tag.Byte(0))
+        define(mut bytes, "fluid", id, Tag.Compound(m))
+        count += 1
+    }
     for i in array(root, "items") {
         let id = text(i, "id")
         if not id.starts_with("create:") { continue }
@@ -513,6 +543,64 @@ fn definitions(root: Json, out: mut Out) ! Error {
     }
     try out.bin("definitions", "u8", bytes)
     println("{count} definitions, {bytes.len()} bytes")
+}
+
+fn compound(tag: Tag, key: str) -> LinkedMap<String, Tag> {
+    let Tag.Compound(m) = tag else panic("not a compound")
+    let Tag.Compound(inner) = m[key] else panic("{key} isn't a compound")
+    return inner.copy()
+}
+
+// `tag` with each `"$name"` in it replaced by what `shared` has under that name.
+fn resolve(tag: Tag, shared: LinkedMap<String, Tag>) -> Tag {
+    match tag {
+        Tag.String(s) => {
+            return if s.starts_with("$") { resolve(shared[s[1..].copy()], shared) } else { tag.copy() }
+        }
+        Tag.List(list) => {
+            var out = List<Tag>()
+            for item in list { out.push(resolve(item, shared)) }
+            return Tag.List(out)
+        }
+        Tag.Compound(m) => {
+            var out = LinkedMap<String, Tag>()
+            for (key, value) in m { out.insert(key.copy(), resolve(value, shared)) }
+            return Tag.Compound(out)
+        }
+        _ => return tag.copy(),
+    }
+}
+
+// An entity type's own facts, and its synced data with the numbers the client has for it.
+fn entity_definition(root: Json, id: String, given: Tag) -> LinkedMap<String, Tag> {
+    let Tag.Compound(m) = given else panic("not a compound")
+    let types = array(root, "entity_types")
+    let e = types[types.position(|t| text(t, "id") == id)!].copy()
+    var out = LinkedMap<String, Tag>()
+    for key in ["width", "height", "eye_height"] { out.insert(String(key), Tag.Float(f32.nearest(float(e, key)))) }
+    out.insert("category", Tag.String(text(e, "category")))
+    out.insert("tracking_range", Tag.Int(i32.wrap(int(e, "tracking_range"))))
+    out.insert("update_interval", Tag.Int(i32.wrap(int(e, "update_interval"))))
+    out.insert("fire_immune", Tag.Byte(if bool_of(e, "fire_immune") { 1 } else { 0 }))
+    for (key, value) in m {
+        if key != "data" { out.insert(key.copy(), value.copy()) }
+    }
+    var slots = List<Tag>()
+    let had = array(e, "data")
+    if m.contains("data") {
+        let Tag.List(given_slots) = m["data"] else panic("data isn't a list")
+        for item in given_slots {
+            let Tag.Compound(slot) = item else panic("a slot isn't a compound")
+            let Tag.String(name) = slot["name"] else panic("a slot has no name")
+            let i = had.position(|s| text(s, "name") == name or text(s, "name") == "data_{name}" or text(s, "name") == "data_{name}_id") ?? panic("{id} has no {name}")
+            var full = slot.copy()
+            full.insert("index", Tag.Int(i32.wrap(int(had[i], "index"))))
+            full.insert("serializer", Tag.Int(i32.wrap(int(had[i], "serializer"))))
+            slots.push(Tag.Compound(full))
+        }
+    }
+    if not slots.is_empty() { out.insert("data", Tag.List(slots)) }
+    return out
 }
 
 fn entries_of(registry: Json) -> LinkedMap<String, Json> {

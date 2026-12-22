@@ -1,7 +1,7 @@
 /// Registers what `gen/definitions.bin` holds, in the order the client numbers it.
 module core.setup
 
-import calcite.{AbiError, GlobalCtx, LOG_LEVEL_ERROR, LOG_LEVEL_INFO, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_ITEM, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT}
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_ERROR, LOG_LEVEL_INFO, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_DATA_COMPONENT_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_PARTICLE_TYPE, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT}
 import gen.tables.{DEFINITIONS}
 
 pub fn register(ctx: GlobalCtx) ! AbiError {
@@ -22,6 +22,10 @@ pub fn register(ctx: GlobalCtx) ! AbiError {
             "block" => REGISTRY_BLOCK,
             "block_entity_type" => REGISTRY_BLOCK_ENTITY_TYPE,
             "item" => REGISTRY_ITEM,
+            "data_component_type" => REGISTRY_DATA_COMPONENT_TYPE,
+            "entity_type" => REGISTRY_ENTITY_TYPE,
+            "fluid" => REGISTRY_FLUID,
+            "particle_type" => REGISTRY_PARTICLE_TYPE,
             _ => fail AbiError { code: STATUS_BAD_ARGUMENT },
         }
         if let err(e) = ctx.registry_register(id, name.copy(), definition) {
