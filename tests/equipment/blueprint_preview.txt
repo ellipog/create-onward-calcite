@@ -1,0 +1,82 @@
+# What a blueprint shows of a section before it's used, recipes that come from a recipe viewer, and
+# what crafting leaves behind.
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+fill -1 -60 3 1 -58 3 minecraft:stone
+join Ada
+payload minecraft:register 6372656174653a626c75657072696e745f70726576696577
+gamemode survival Ada
+item replace entity Ada hotbar.0 with create:crafting_blueprint
+use 0 -59 3 north
+tick 2
+got custom_payload
+# Nothing for one that's empty, nor for what isn't a blueprint.
+payload create:request_blueprint_preview 000000020400
+got custom_payload
+expect 6372656174653a626c75657072696e745f70726576696577000000
+payload create:request_blueprint_preview 000000010400
+got custom_payload
+expect 6372656174653a626c75657072696e745f70726576696577000000
+# Two planks for sticks, set as a recipe viewer does. What was set by hand before goes.
+interact 2
+tick 1
+payload create:blueprint_complete_recipe 04014b0000000000014b000004bb080000
+click 36 0 1
+click 30 0 0
+payload create:blueprint_complete_recipe 04014b00000000014b000004bb080000
+tick 1
+close
+tick 25
+data get entity @e[type=create:crafting_blueprint,limit=1] recipes.4.Inventory
+expect [{count: 1, id: "minecraft:oak_planks"}, {}, {}, {count: 1, id: "minecraft:oak_planks"}, {}, {}, {}, {}, {}, {count: 4, id: "minecraft:stick"}, {}]
+# Both are missing.
+payload create:request_blueprint_preview 000000020400
+got custom_payload
+expect 6372656174653a626c75657072696e745f707265766965770001024b000004bb080000
+# It's kept for 20 ticks, and by itself for one who sneaks.
+item replace entity Ada hotbar.3 with minecraft:oak_planks 1
+item replace entity Ada hotbar.5 with minecraft:oak_planks 4
+payload create:request_blueprint_preview 000000020400
+got custom_payload
+expect 6372656174653a626c75657072696e745f707265766965770001024b000004bb080000
+payload create:request_blueprint_preview 000000020401
+got custom_payload
+expect 6372656174653a626c75657072696e745f7072657669657701044b00000008bb080000
+tick 25
+payload create:request_blueprint_preview 000000020400
+got custom_payload
+expect 6372656174653a626c75657072696e745f7072657669657701024b00000004bb080000
+# With a wrench in hand the menu opens again. A new recipe takes the place of what it worked out.
+clear Ada
+item replace entity Ada hotbar.0 with create:wrench
+item replace entity Ada hotbar.1 with minecraft:red_dye 2
+item replace entity Ada hotbar.2 with create:white_toolbox
+interact 2
+tick 1
+click 36 0 1
+click 39 0 1
+click 28 0 0
+click 36 0 0
+click 28 0 0
+click 29 0 0
+click 37 0 0
+click 29 0 0
+tick 1
+close
+tick 1
+data get entity @e[type=create:crafting_blueprint,limit=1] recipes.4
+expect InferredIcon: 1b
+expect id: "create:red_toolbox"
+# Dyeing a toolbox keeps what's in it.
+clear Ada
+item replace entity Ada hotbar.1 with minecraft:red_dye 2
+item replace entity Ada hotbar.2 with create:white_toolbox[minecraft:custom_name="Tools"]
+item replace entity Ada hotbar.0 with minecraft:stone
+interact 2
+tick 1
+data get entity Ada Inventory
+expect create:red_toolbox
+expect Tools
+expect count: 1, Slot: 1b, id: "minecraft:red_dye"
+stop

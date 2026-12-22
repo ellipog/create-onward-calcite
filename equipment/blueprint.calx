@@ -1,0 +1,590 @@
+/// `content/equipment/blueprint`: crafting blueprints, which hang on a wall, a floor or a ceiling and
+/// craft what's set in each of their sections out of a player's inventory.
+module equipment.blueprint
+
+import calcite.{LiveEntity, SOUND_SOURCE_NEUTRAL, SOUND_SOURCE_PLAYERS}
+import core.bytes.{Reader, Writer}
+import core.effects.{entity_drops, has_room, in_border, mob_griefing, sound_named}
+import core.entity.{COLLIDES, GONE, IS_LIVING, IS_PLAYER, OTHERS, block_pos, entities_in, entity, feet, is, keep, kept, kind, numbered, place, read, remove, set_box, set_synced, spawn, spawn_item}
+import core.inventory.{picks, set}
+import core.level.{state}
+import core.menu.{MENU_CRAFTING_BLUEPRINT, add_ghosts, add_player_slots, menu_of_kind, new_menu, open_menu}
+import core.nbt.{Nbt}
+import core.player.{count_stat, creative, eyes_of, facing, feet_of, give, held, is_stand_in, level_with, may_build, may_change, player, player_of, send_payload, set_stack_in, sneaking, stacks_of, use_up, view}
+import core.pos.{Aabb, DOWN, Pos, UP, Vec3, X, Y, axis_of, clockwise, counter_clockwise, data_2d, direction_named, from_2d, from_y_rot, is_horizontal, opposite, to_y_rot}
+import core.recipes.{Crafted, crafted}
+import core.stack.{component_nbt, item_name, load_all, max_count, save_all, stream, unstream}
+import core.state.{block_of, center_face, is_solid}
+import core.text.{translate}
+import core.turning.{mirrored_side, turned_side}
+import core.types.{EMPTY, Stack}
+import core.world.{CONSUME, EntityClass, FAIL, Inv, MenuKind, PASS, Pick, SUCCESS, Use, World}
+import data.equipment.{Hung, Preview, Print}
+import gen.entity_types
+import gen.items
+import gen.vanilla_blocks
+
+/// The nine that go in, what's made, and what's shown beside it.
+const SLOTS: usize = 11
+const INPUTS: usize = 9
+const RESULT: usize = 9
+/// The player's slots come first in its menu.
+const FIRST: usize = 36
+/// For how many ticks after it was last asked for a preview is kept.
+const PREVIEW_TICKS: i64 = 20
+
+pub fn register(w: mut World) {
+    w.items[usize(items.CRAFTING_BLUEPRINT)].use_on = some(hang)
+    w.entities[usize(entity_types.CRAFTING_BLUEPRINT)] = EntityClass {
+        loaded: some(loaded),
+        unloaded: some(unloaded),
+        tick: some(tick),
+        interact: some(interact),
+        hurt: some(hurt),
+        shown: some(shown),
+        channel: "create:nbt_spawn",
+        turned: some(turned),
+    }
+    w.menu_kinds[usize(MENU_CRAFTING_BLUEPRINT)] = MenuKind { repeats: true, changed: some(changed), valid: some(valid), closed: some(closed) }
+    w.packets.insert("create:blueprint_complete_recipe", complete_recipe)
+    w.packets.insert("create:request_blueprint_preview", preview_wanted)
+    w.hooks.attack_entity.push(hit)
+}
+
+// Where it hangs
+
+// Which ways are right and up on it, as one sees it who looks at it.
+fn sides(h: Hung) -> (i32, i32) {
+    if is_horizontal(h.facing) { return (counter_clockwise(h.facing), UP) }
+    return (clockwise(h.orientation), if h.facing == UP { h.orientation } else { opposite(h.orientation) })
+}
+
+// Its position, which is in the middle of the block it's at for each size.
+fn middle(h: Hung) -> Vec3 { return h.pos.center() - Vec3.unit(h.facing) * 0.46875 }
+
+// Its yaw and pitch.
+fn turn(h: Hung) -> (f32, f32) {
+    if is_horizontal(h.facing) { return (f32.nearest(data_2d(h.facing) * 90), 0.0f32) }
+    return (if is_horizontal(h.orientation) { 180.0f32 + to_y_rot(h.orientation) } else { 0.0f32 }, if h.facing == UP { -90.0f32 } else { 90.0f32 })
+}
+
+// `calculateBoundingBox`.
+fn box_of(h: Hung) -> Aabb {
+    let (right, up) = sides(h)
+    let at = if h.size == 2 { middle(h) + Vec3.unit(right) * 0.5 + Vec3.unit(up) * 0.5 } else { middle(h) }
+    let wide = f64(h.size) / 2.0
+    let half = Vec3 { x: wide, y: wide, z: wide }.with(axis_of(h.facing), 0.03125)
+    return Aabb { min: at - half, max: at + half }
+}
+
+// `survives`: it's held, and there's nothing in its way. `me` is itself, if it's in the level.
+fn survives(w: World, l: usize, h: Hung, me: u64) -> bool {
+    let (right, up) = sides(h)
+    let first = (h.size.max(1) - 1) / -2
+    for i in 0..h.size.max(1) {
+        for j in 0..h.size.max(1) {
+            let s = state(w, l, h.pos.to(opposite(h.facing)).toward(right, i + first).toward(up, j + first))
+            if center_face(s, h.facing) or is_solid(s) { continue }
+            if block_of(s) != vanilla_blocks.REPEATER and block_of(s) != vanilla_blocks.COMPARATOR { return false }
+        }
+    }
+    let box = box_of(h)
+    if not has_room(w, l, box) or not in_border(w, l, box) { return false }
+    if entities_in(w, l, box.grown(0.0000001)).any(|e| e.entity != me and is(e, COLLIDES)) { return false }
+    return may_hang(w, l, h, box, me)
+}
+
+// `canCoexist(false)`: no other blueprint there, nor anything that hangs the same way.
+fn may_hang(w: World, l: usize, h: Hung, box: Aabb, me: u64) -> bool {
+    for (e, p) in w.equipment.prints {
+        if e != me and p.level == l and box_of(p.at).intersects(box) { return false }
+    }
+    for e in entities_in(w, l, box, OTHERS) {
+        let what = kind(e)
+        let faces = if what == entity_types.PAINTING {
+            from_2d(read(w, e.entity).i32("facing") & 3)
+        } else if what == entity_types.ITEM_FRAME or what == entity_types.GLOW_ITEM_FRAME {
+            read(w, e.entity).i32("Facing")
+        } else {
+            continue
+        }
+        if faces == h.facing { return false }
+    }
+    return true
+}
+
+// The item
+
+// `useOn`: hangs it up as large as there's room for.
+fn hang(w: mut World, u: Use) -> i32 {
+    let at = u.pos.to(u.face)
+    if u.player != 0 and not may_build(w, u.player) { return FAIL }
+    var h = Hung { pos: at, facing: u.face, orientation: if is_horizontal(u.face) { DOWN } else { from_y_rot(f64(u.yaw)) }, size: 3 }
+    while h.size > 1 and not survives(w, u.level, h, 0) { h.size -= 1 }
+    var n = saved(h, Nbt.new())
+    var others = Nbt.new()
+    let given = component_nbt(w, u.stack, "minecraft:custom_data")
+    if not given.is_empty() {
+        // `updateCustomEntityTag`.
+        n.merge(given)
+        h = hung(n, at)
+        others = given
+        for key in ["Orientation", "Facing", "Size", "Recipes", "block_pos", "id", "UUID", "Pos", "Rotation", "Motion", "Passengers"] { others.remove(key) }
+    }
+    if not survives(w, u.level, h, 0) { return CONSUME }
+    let (yaw, pitch) = turn(h)
+    let e = spawn(w, u.level, entity_types.CRAFTING_BLUEPRINT, middle(h), yaw, pitch, others.bytes())
+    if e == 0 { return CONSUME }
+    add(mut w, u.level, e, h, n.compound("Recipes"))
+    keep(w, e, saved(h, n.compound("Recipes")))
+    sound_named(w, u.level, middle(h), "minecraft:entity.painting.place", SOUND_SOURCE_NEUTRAL)
+    if u.player != 0 { count_stat(w, u.player, "minecraft:used", item_name(u.stack.item)) }
+    use_up(mut w, u.player, u.hand)
+    return SUCCESS
+}
+
+// The entity
+
+// `addAdditionalSaveData`.
+fn saved(h: Hung, recipes: Nbt) -> Nbt {
+    var n = Nbt.new()
+    n.put_direction("Orientation", h.orientation)
+    n.put_direction("Facing", h.facing)
+    n.put_i32("Size", h.size)
+    n.put_compound("Recipes", recipes.copy())
+    n.put_pos("block_pos", h.pos)
+    return n
+}
+
+// `readAdditionalSaveData` of one at `there`.
+fn hung(n: Nbt, there: Pos) -> Hung {
+    let at = n.find_pos("block_pos") ?? there
+    return Hung {
+        pos: if at.closer_than(there, 16.0) { at } else { there },
+        facing: side_in(n, "Facing"),
+        orientation: side_in(n, "Orientation"),
+        size: n.i32("Size", 1),
+    }
+}
+
+fn side_in(n: Nbt, key: str) -> i32 {
+    let name = n.find_text(key) else return DOWN
+    return direction_named(name) ?? DOWN
+}
+
+fn add(w: mut World, l: usize, e: u64, h: Hung, recipes: Nbt) {
+    w.equipment.prints.insert(e, Print { level: l, at: h, recipes: recipes.copy(), inferred: Map<i32, bool>() })
+    set_box(w, e, box_of(h))
+    var out = Writer.new()
+    out.varint(h.facing)
+    set_synced(w, e, 0, out.bytes)
+    show_recipes(w, e, recipes)
+}
+
+fn show_recipes(w: World, e: u64, recipes: Nbt) {
+    var out = Writer.new()
+    out.nbt(recipes)
+    set_synced(w, e, 1, out.bytes)
+}
+
+fn loaded(w: mut World, l: usize, e: u64) {
+    if w.equipment.prints.contains(e) { return }
+    let now = entity(w, e) else return
+    let n = kept(w, e)
+    let h = hung(n, block_pos(now))
+    add(mut w, l, e, h, n.compound("Recipes"))
+    put(w, e, h, now)
+}
+
+// Has it where it hangs.
+fn put(w: World, e: u64, h: Hung, now: LiveEntity) {
+    let (yaw, pitch) = turn(h)
+    if middle(h).close_to(feet(now), 0.0001) and yaw == now.yaw and pitch == now.pitch { return }
+    place(w, e, middle(h), yaw, pitch)
+}
+
+fn unloaded(w: mut World, _l: usize, e: u64, _gone: bool) { _ = w.equipment.prints.remove(e) }
+
+// `getAddEntityPacket`.
+fn shown(w: mut World, l: usize, e: u64) -> List<u8> {
+    loaded(mut w, l, e)
+    let p = w.equipment.prints.find(e) else return Nbt.new().bytes()
+    return saved(p.at, p.recipes).bytes()
+}
+
+// `HangingEntity.rotate` and `mirror` of one that's saved.
+fn turned(_w: World, n: own Nbt, quarters: i32, mirror: i32) -> Nbt {
+    var out = n
+    let faces = mirrored_side(turned_side(side_in(out, "Facing"), quarters), mirror)
+    out.put_direction("Facing", faces)
+    return out
+}
+
+fn tick(w: mut World, l: usize, e: u64) {
+    loaded(mut w, l, e)
+    let now = entity(w, e) else return
+    var h = Hung { pos: Pos.zero(), facing: DOWN, orientation: DOWN, size: 1 }
+    if let p = w.equipment.prints.find(e) { h = p.at } else { return }
+    if not middle(h).close_to(feet(now), 0.0001) {
+        // `setPos`: someone teleported it.
+        h.pos = block_pos(now)
+        w.equipment.prints[e].at = h
+        keep(w, e, saved(h, w.equipment.prints[e].recipes))
+        set_box(w, e, box_of(h))
+        put(w, e, h, now)
+    }
+    if w.equipment.prints[e].checks < 100 {
+        w.equipment.prints[e].checks += 1
+        return
+    }
+    w.equipment.prints[e].checks = 0
+    if survives(w, l, h, e) { return }
+    _ = w.equipment.prints.remove(e)
+    remove(w, e)
+    drop(mut w, l, h, 0)
+}
+
+fn hurt(w: mut World, l: usize, e: u64, _name: String, _amount: f32, by: u64) -> bool {
+    var who = 0u64
+    if by != 0 {
+        if let now = entity(w, by) {
+            if is(now, IS_PLAYER) {
+                who = player_of(w, by)
+            } else if is(now, IS_LIVING) and kind(now) != entity_types.ARMOR_STAND and not mob_griefing(w, l) {
+                return false
+            }
+        }
+    }
+    break_off(mut w, l, e, who)
+    return true
+}
+
+fn break_off(w: mut World, l: usize, e: u64, who: u64) {
+    var h: Hung? = none
+    if let p = w.equipment.prints.find(e) { h = some(p.at) }
+    let at = h else return
+    _ = w.equipment.prints.remove(e)
+    remove(w, e, true)
+    drop(mut w, l, at, who)
+}
+
+// `dropItem`.
+fn drop(w: mut World, l: usize, h: Hung, who: u64) {
+    if not entity_drops(w, l) { return }
+    sound_named(w, l, middle(h), "minecraft:entity.painting.break", SOUND_SOURCE_NEUTRAL)
+    if who != 0 and creative(w, who) { return }
+    let going = Vec3 { x: w.random_f64() * 0.2 - 0.1, y: 0.2, z: w.random_f64() * 0.2 - 0.1 }
+    let out = if is_horizontal(h.facing) { Vec3.unit(h.facing) * 0.15000000596046448 } else { Vec3.zero() }
+    _ = spawn_item(w, l, middle(h) + out, Stack.new(items.CRAFTING_BLUEPRINT), going)
+}
+
+// `skipAttackInteraction`: the first hit on a section empties it, else it comes off.
+fn hit(w: mut World, who: u64, e: u64) -> bool {
+    if not w.equipment.prints.contains(e) { return false }
+    let now = player(w, who) else return true
+    let (l, h) = (w.equipment.prints[e].level, w.equipment.prints[e].at)
+    let eyes = eyes_of(w, who)
+    let (yaw, pitch) = facing(w, who)
+    let reach = now.block_reach - if creative(w, who) { 0.0 } else { 0.5 }
+    if let there = box_of(h).clip(eyes, eyes + view(yaw, pitch) * reach) {
+        let i = section_at(h, there - middle(h))
+        if not items_of(mut w, e, i)[RESULT].is_empty() {
+            save_items(mut w, e, i, List<Stack>())
+            return true
+        }
+    }
+    if not may_change(w, who, h.pos) { return true }
+    if read(w, e).bool("Invulnerable") and not creative(w, who) { return true }
+    break_off(mut w, l, e, who)
+    return true
+}
+
+// Its sections
+
+// `getSectionAt` a point from its position.
+fn section_at(h: Hung, at: Vec3) -> i32 {
+    if h.size <= 1 { return 0 }
+    let (yaw, pitch) = turn(h)
+    let more = if h.size == 3 { 1.5 } else { 0.5 }
+    let v = at.rotated(f64(yaw), Y).rotated(f64(-pitch), X)
+    let x = i32.saturate((v.x + more).floor()).max(0).min(h.size - 1)
+    let y = i32.saturate((v.y + more).floor()).max(0).min(h.size - 1)
+    return x + y * h.size
+}
+
+// `BlueprintSection.getItems`.
+fn items_of(w: mut World, e: u64, i: i32) -> List<Stack> {
+    var n = Nbt.new()
+    if let p = w.equipment.prints.find(e) {
+        if let t = p.recipes.tags.find("{i}") { n = Nbt.of(t.copy()) }
+    }
+    if w.equipment.prints.contains(e) { w.equipment.prints[e].inferred.insert(i, n.bool("InferredIcon")) }
+    var out = load_all(mut w, n.get("Inventory"))
+    while out.len() > SLOTS { _ = out.pop() }
+    while out.len() < SLOTS { out.push(EMPTY) }
+    return out
+}
+
+// `BlueprintSection.save`.
+fn save_items(w: mut World, e: u64, i: i32, given: List<Stack>) {
+    if not w.equipment.prints.contains(e) { return }
+    var all = given.copy()
+    while all.len() < SLOTS { all.push(EMPTY) }
+    var n = Nbt.new()
+    n.put("Inventory", save_all(w, all))
+    n.put_bool("InferredIcon", inferred(w, e, i))
+    w.equipment.prints[e].recipes.tags.insert("{i}", n.tag())
+    show_recipes(w, e, w.equipment.prints[e].recipes)
+    keep(w, e, saved(w.equipment.prints[e].at, w.equipment.prints[e].recipes))
+}
+
+fn inferred(w: World, e: u64, i: i32) -> bool {
+    let p = w.equipment.prints.find(e) else return false
+    return p.inferred.get(i) ?? false
+}
+
+fn set_inferred(w: mut World, e: u64, i: i32, on: bool) {
+    if w.equipment.prints.contains(e) { w.equipment.prints[e].inferred.insert(i, on) }
+}
+
+// Crafting
+
+// The first slot with one left of what a filter lets through. `taken` has how many of each are spoken for.
+fn find_one(w: mut World, filter: Stack, theirs: List<Stack>, taken: mut List<i32>) -> usize? {
+    for i in 0..theirs.len() {
+        if not picks(mut w, Pick.Filter(filter), theirs[i]) or theirs[i].count == taken[i] { continue }
+        taken[i] += 1
+        return some(i)
+    }
+    return none
+}
+
+// None of each of so many slots.
+fn no_counts(n: usize) -> List<i32> {
+    var out = List<i32>()
+    for _ in 0..n { out.push(0) }
+    return out
+}
+
+fn interact(w: mut World, who: u64, hand: i32, e: u64, at: Vec3) -> i32 {
+    if who == 0 or is_stand_in(who) or not w.equipment.prints.contains(e) { return PASS }
+    let l = w.equipment.prints[e].level
+    let i = section_at(w.equipment.prints[e].at, at)
+    let wanted = items_of(mut w, e, i)
+    if held(mut w, who, hand).is(items.WRENCH) or wanted[RESULT].is_empty() {
+        open(mut w, who, e, i, wanted)
+        return SUCCESS
+    }
+    craft(mut w, who, l, wanted)
+    let crouched = sneaking(w, who)
+    w.equipment.previews.retain(|p| p.entity != e or p.index != i or p.player != who or p.sneaking != crouched)
+    return SUCCESS
+}
+
+// Crafts it once, or as long as it goes on a stack while they're sneaking.
+fn craft(w: mut World, who: u64, l: usize, wanted: List<Stack>) {
+    var made = 0
+    loop {
+        let theirs = stacks_of(mut w, who)
+        var taken = no_counts(theirs.len())
+        var grid = List<Stack>()
+        for i in 0..INPUTS {
+            if wanted[i].is_empty() {
+                grid.push(EMPTY)
+                continue
+            }
+            let slot = find_one(mut w, wanted[i], theirs, mut taken) else return
+            grid.push(theirs[slot].of_count(1))
+        }
+        let c = crafted(mut w, l, grid, 3, 3) else return
+        if c.result.is_empty() or c.result.count + made > max_count(w, c.result) { return }
+        if made == 0 {
+            let pitch = 1.0 + w.random_f32()
+            sound_named(w, l, feet_of(w, who).block().center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
+        }
+        made += c.result.count
+        count_stat(w, who, "minecraft:crafted", item_name(c.result.item))
+        for i in 0..theirs.len() {
+            if taken[i] != 0 { set_stack_in(mut w, who, u32.wrap(i), theirs[i].less(taken[i])) }
+        }
+        give(mut w, who, c.result)
+        for s in c.left { give(mut w, who, s) }
+        if not sneaking(w, who) { return }
+    }
+}
+
+// The menu
+
+fn open(w: mut World, who: u64, e: u64, i: i32, there: List<Stack>) {
+    let now = entity(w, e) else return
+    var m = new_menu(who, MENU_CRAFTING_BLUEPRINT)
+    m.entity = e
+    m.number = usize.wrap(i)
+    add_player_slots(mut m)
+    add_ghosts(mut w, mut m, SLOTS)
+    if let ghosts = m.ghosts {
+        for slot in 0..SLOTS { w.invs.at[ghosts].slots[slot] = there[slot] }
+    }
+    var out = Writer.new()
+    out.varint(now.id)
+    out.varint(i)
+    _ = open_menu(mut w, m, translate("item.create.crafting_blueprint"), out.bytes)
+}
+
+// `BlueprintCraftSlot.setChanged`.
+fn changed(w: mut World, m: usize, slot: usize) {
+    if slot < FIRST or slot > FIRST + RESULT { return }
+    let ghosts = w.menus[m].ghosts else return
+    let (e, i) = (w.menus[m].entity, i32.wrap(w.menus[m].number))
+    if slot == FIRST + RESULT {
+        if not w.invs.at[ghosts].slots[RESULT].is_empty() { set_inferred(mut w, e, i, false) }
+        return
+    }
+    if not w.equipment.prints.contains(e) { return }
+    let l = w.equipment.prints[e].level
+    let grid = w.invs.at[ghosts].slots[..INPUTS].copy()
+    if let c = crafted(mut w, l, grid, 3, 3) {
+        w.invs.at[ghosts].slots[RESULT] = c.result
+        set_inferred(mut w, e, i, true)
+    } else if not w.invs.at[ghosts].slots[RESULT].is_empty() and inferred(w, e, i) {
+        w.invs.at[ghosts].slots[RESULT] = EMPTY
+        set_inferred(mut w, e, i, false)
+    }
+}
+
+// `canPlayerUse`: within 8 blocks more than they reach entities.
+fn valid(w: mut World, m: usize) -> bool {
+    w.same()
+    let p = w.equipment.prints.find(w.menus[m].entity) else return false
+    let now = entity(w, w.menus[m].entity) else return false
+    let who = player(w, w.menus[m].player) else return false
+    if is(now, GONE) { return false }
+    let (box, eyes) = (box_of(p.at), eyes_of(w, w.menus[m].player))
+    let near = Vec3 { x: eyes.x.max(box.min.x).min(box.max.x), y: eyes.y.max(box.min.y).min(box.max.y), z: eyes.z.max(box.min.z).min(box.max.z) }
+    return near.close_to(eyes, who.entity_reach + 8.0)
+}
+
+fn closed(w: mut World, m: usize) {
+    let ghosts = w.menus[m].ghosts else return
+    let (e, i, all) = (w.menus[m].entity, i32.wrap(w.menus[m].number), w.invs.at[ghosts].slots.copy())
+    save_items(mut w, e, i, all)
+}
+
+// `onBlueprintAssignCompleteRecipe`: they chose a recipe in a recipe viewer.
+fn complete_recipe(w: mut World, who: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    var inputs = List<Stack>()
+    for _ in 0..r.varint() {
+        inputs.push(unstream(mut w, mut r))
+        if r.short { return }
+    }
+    let result = unstream(mut w, mut r)
+    if r.short or result.is_empty() { return }
+    let m = menu_of_kind(w, who, MENU_CRAFTING_BLUEPRINT) else return
+    let ghosts = w.menus[m].ghosts else return
+    for i in 0..inputs.len().min(INPUTS) { set(mut w, Inv.Own(ghosts), i, inputs[i]) }
+    set(mut w, Inv.Own(ghosts), RESULT, result)
+}
+
+// The preview
+
+// `onBlueprintPreviewRequest`: what the client shows of the section they look at.
+fn preview_wanted(w: mut World, who: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let (id, i, crouched) = (r.i32(), r.varint(), r.bool())
+    if r.short { return }
+    let l = level_with(mut w, who)
+    let e = numbered(w, l, id, feet_of(w, who))
+    if not w.equipment.prints.contains(e) {
+        send_preview(w, who, preview_bytes(w, [], [], EMPTY))
+        return
+    }
+    let now = w.ticks
+    w.equipment.previews.retain(|p| p.seen >= now - PREVIEW_TICKS)
+    let at = w.equipment.previews.position(|p| p.entity == e and p.index == i and p.player == who and p.sneaking == crouched)
+    if let there = at {
+        w.equipment.previews[there].seen = now
+        send_preview(w, who, w.equipment.previews[there].bytes)
+        return
+    }
+    let made = preview(mut w, who, e, i, crouched)
+    send_preview(w, who, made)
+    w.equipment.previews.push(Preview { entity: e, index: i, player: who, sneaking: crouched, seen: now, bytes: made })
+}
+
+fn send_preview(w: World, who: u64, bytes: List<u8>) { send_payload(w, who, "create:blueprint_preview", bytes.copy()) }
+
+fn preview_bytes(w: World, there: List<Stack>, missing: List<Stack>, result: Stack) -> List<u8> {
+    var out = Writer.new()
+    for all in [there.copy(), missing.copy()] {
+        out.varint(i32.wrap(all.len()))
+        for s in all { out.append(stream(w, s)) }
+    }
+    out.append(stream(w, result))
+    return out.bytes
+}
+
+// Counts one more of a kind of stack.
+fn count_one(all: mut List<Stack>, s: Stack) {
+    for i in 0..all.len() {
+        if all[i].stacks_with(s) {
+            all[i] = all[i].more(1)
+            return
+        }
+    }
+    all.push(s.of_count(1))
+}
+
+// `BlueprintPreviewPacket.toList`: in stacks no larger than they get.
+fn in_stacks(w: World, all: List<Stack>) -> List<Stack> {
+    var out = List<Stack>()
+    for s in all {
+        let most = max_count(w, s)
+        var left = s
+        while left.count > most {
+            out.push(s.of_count(most))
+            left = left.less(most)
+        }
+        out.push(left)
+    }
+    return out
+}
+
+// `createPreview`.
+fn preview(w: mut World, who: u64, e: u64, i: i32, crouched: bool) -> List<u8> {
+    let wanted = items_of(mut w, e, i)
+    if wanted.all(|s| s.is_empty()) { return preview_bytes(w, [], [], EMPTY) }
+    let theirs = stacks_of(mut w, who)
+    var taken = no_counts(theirs.len())
+    var (grid, there, missing) = (List<Stack>(), List<Stack>(), List<Stack>())
+    for filter in wanted[..INPUTS].copy() {
+        if filter.is_empty() {
+            grid.push(EMPTY)
+        } else if let slot = find_one(mut w, filter, theirs, mut taken) {
+            grid.push(theirs[slot].of_count(1))
+            count_one(mut there, theirs[slot])
+        } else {
+            count_one(mut missing, filter)
+        }
+    }
+    if not missing.is_empty() { return preview_bytes(w, in_stacks(w, there), in_stacks(w, missing), wanted[RESULT]) }
+    let l = w.equipment.prints[e].level
+    let c = crafted(mut w, l, grid, 3, 3) else return preview_bytes(w, in_stacks(w, there), [], EMPTY)
+    if c.result.is_empty() { return preview_bytes(w, in_stacks(w, there), [], EMPTY) }
+    let times = if crouched { how_often(mut w, wanted, theirs, mut taken, c) } else { 1 }
+    return preview_bytes(w, in_stacks(w, there.map(|s| s.of_count(s.count * times))), [], c.result.of_count(c.result.count * times))
+}
+
+// How often it can be crafted till the result is a full stack. What the first one takes is in `taken`.
+fn how_often(w: mut World, wanted: List<Stack>, theirs: List<Stack>, taken: mut List<i32>, c: Crafted) -> i32 {
+    let most = max_count(w, c.result)
+    var times = 1
+    while c.result.count * (times + 1) <= most {
+        for filter in wanted[..INPUTS].copy() {
+            if filter.is_empty() { continue }
+            if find_one(mut w, filter, theirs, mut taken) == none { return times }
+        }
+        times += 1
+    }
+    return times
+}

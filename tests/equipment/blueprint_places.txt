@@ -1,0 +1,65 @@
+# Blueprints of each size on floors, ceilings and walls, and what hangs beside them.
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+join Ada
+gamemode survival Ada
+look 0 0
+# On the floor it's turned the way they look.
+item replace entity Ada hotbar.0 with create:crafting_blueprint 9
+use 4 -61 1 up
+tick 2
+data get entity @e[type=create:crafting_blueprint,limit=1]
+expect Size: 3
+expect Facing: "up"
+expect Orientation: "south"
+expect Rotation: [180.0f, -90.0f]
+expect Pos: [4.5d, -59.96875d, 1.5d]
+kill @e[type=create:crafting_blueprint]
+tick 1
+# Under a ceiling of two by two.
+fill 0 -57 2 1 -57 3 minecraft:stone
+use 1 -57 2 down
+tick 2
+data get entity @e[type=create:crafting_blueprint,limit=1]
+expect Size: 1
+expect Rotation: [180.0f, 90.0f]
+expect Pos: [1.5d, -57.03125d, 2.5d]
+kill @e[type=create:crafting_blueprint]
+tick 1
+use 1 -57 3 down
+tick 2
+data get entity @e[type=create:crafting_blueprint,limit=1]
+expect Size: 2
+expect Pos: [1.5d, -57.03125d, 3.5d]
+# Without what holds it, it falls within 100 ticks.
+setblock 0 -57 2 minecraft:air
+tick 102
+execute if entity @e[type=create:crafting_blueprint]
+expect Test failed
+execute if entity @e[type=item,nbt={Item:{id:"create:crafting_blueprint"}}]
+expect Test passed
+kill @e[type=item]
+# An item frame that looks the same way leaves it less room.
+fill -1 -60 3 1 -58 3 minecraft:stone
+summon item_frame 1 -58 2 {Facing:2b}
+tick 2
+use 0 -59 3 north
+tick 2
+data get entity @e[type=create:crafting_blueprint,limit=1]
+expect Size: 2
+kill @e[type=item_frame]
+kill @e[type=create:crafting_blueprint]
+kill @e[type=item]
+tick 1
+# What's in its custom data comes with it: two planks make four sticks.
+item replace entity Ada hotbar.0 with create:crafting_blueprint[minecraft:custom_data={Size:1,CustomName:"Sticks",Recipes:{"0":{InferredIcon:1b,Inventory:[{id:"minecraft:oak_planks",count:1},{},{},{id:"minecraft:oak_planks",count:1},{},{},{},{},{},{id:"minecraft:stick",count:4},{}]}}}]
+use 0 -59 3 north
+tick 2
+data get entity @e[type=create:crafting_blueprint,limit=1]
+expect Size: 1
+expect CustomName: "Sticks"
+expect id: "minecraft:stick"
+data get entity Ada Inventory
+expect []
+stop

@@ -140,6 +140,37 @@ pub struct Clipboard {
     pub editor: Uuid
 }
 
+/// Where a blueprint hangs: the block it's in, the side it faces, which way is up on one that lies,
+/// and how many blocks wide it is.
+pub struct Hung {
+    pub pos: Pos
+    pub facing: i32
+    pub orientation: i32
+    pub size: i32
+}
+
+/// `BlueprintEntity`.
+pub struct Print {
+    pub level: usize
+    pub at: Hung
+    /// By the section's number, as they're saved.
+    pub recipes: Nbt
+    /// `inferredIcon` of each section.
+    pub inferred: Map<i32, bool>
+    /// `ticksSinceLastCheck`.
+    pub checks: i32 = 0
+}
+
+/// `BlueprintPreviewPacket`, as it was sent to a player who looks at a section, and when they last asked.
+pub struct Preview {
+    pub entity: u64
+    pub index: i32
+    pub player: u64
+    pub sneaking: bool
+    pub seen: i64
+    pub bytes: List<u8>
+}
+
 pub struct Equipment {
     pub bells: Slab<Bell>
     pub backtanks: Slab<Backtank>
@@ -163,6 +194,9 @@ pub struct Equipment {
     pub limited: usize? = none
     /// By player.
     pub tool_slots: Map<u64, ToolSlots>
+    /// By entity.
+    pub prints: Map<u64, Print>
+    pub previews: List<Preview>
     /// By projectile.
     pub shots: Map<u64, Shot>
     pub clipboards: Slab<Clipboard>
@@ -184,6 +218,8 @@ impl Equipment {
             toolboxes: Slab.new(),
             filters: Map<usize, List<Stack>>(),
             tool_slots: Map<u64, ToolSlots>(),
+            prints: Map<u64, Print>(),
+            previews: [],
             shots: Map<u64, Shot>(),
             clipboards: Slab.new(),
         }
