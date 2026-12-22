@@ -181,6 +181,7 @@ pub fn mark(w: mut World, inv: Inv) {
         },
         Inv.Joined(i) => {
             for p in w.joined.at[i].copy() { mark(mut w, p) }
+            if let s = w.contraptions.cargo.get(i) { w.contraptions.stores.at[s].exchanged() }
         },
         Inv.Made(kind, _, _) => {
             if let f = w.inv_kinds[usize(kind)].changed { f(mut w, inv) }

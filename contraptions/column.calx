@@ -1,15 +1,15 @@
 /// `ElevatorColumn` and the elevator contact: the floors of an elevator, and calling it to one.
 module contraptions.column
 
-import contraptions.mover.{mover_of}
+import contraptions.mover.{numbered_mover}
 import contraptions.piston.{rotated_facing}
 import core.bytes.{Reader, Writer}
 import core.doors.{DOORS_NONE, add_doors, set_doors}
 import core.effects.{conditions}
-import core.entity.{entity, feet, numbered}
+import core.entity.{entity, feet}
 import core.level.{UPDATE_CLIENTS, be_of, changed, loaded, notify, place_of, powered, schedule, set_block, state, update_neighbors}
 import core.nbt.{Nbt}
-import core.player.{body, feet_of, level_with, send_payload}
+import core.player.{body, level_with, send_payload}
 import core.pos.{Pos, is_horizontal, opposite}
 import core.state.{block_of, copied, cycled, default_state, get, on, with, with_flag}
 import core.text.{literal}
@@ -397,7 +397,7 @@ fn read(w: mut World, be: Be, n: Nbt, client: bool) {
 /// The mover with a network ID in a player's level, if it's an elevator's, and its contraption.
 fn elevator_with(w: mut World, player: u64, id: i32) -> (Mover, Con)? {
     let l = level_with(mut w, player)
-    let m = mover_of(w, numbered(w, l, id, feet_of(w, player))) else return none
+    let m = numbered_mover(w, l, id) else return none
     let c = w.contraptions.movers[m].con else return none
     return if w.contraptions.all[c].kind == ELEVATOR { some((m, c)) } else { none }
 }

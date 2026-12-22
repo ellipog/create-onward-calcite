@@ -6,9 +6,9 @@
 /// `CollectingNeighborUpdater`'s: what one of them changes itself is told before the rest.
 module core.level
 
-import calcite.{BLOCK_CALLBACK_NEIGHBOR, BLOCK_CALLBACK_PLACE, BLOCK_CALLBACK_RANDOM_TICK, BLOCK_CALLBACK_REMOVE, BLOCK_CALLBACK_SHAPE, BLOCK_CALLBACK_TICK, BLOCK_UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS, BLOCK_UPDATE_SKIP_ON_PLACE, BlockNeighborCall, BlockPlaceCall, BlockTickCall, LIVE_SIGNAL_ANALOG, LIVE_SIGNAL_BEST, LIVE_SIGNAL_DIRECT_TO, LIVE_SIGNAL_FROM, LIVE_UPDATE_CLIENTS, LIVE_UPDATE_COMPARATORS, LIVE_UPDATE_INDIRECT, LIVE_UPDATE_NEIGHBORS, LIVE_UPDATE_NEIGHBORS_EXCEPT, LIVE_UPDATE_ONE, LIVE_UPDATE_SHAPES, World as Host}
+import calcite.{BLOCK_CALLBACK_NEIGHBOR, BLOCK_CALLBACK_PLACE, BLOCK_CALLBACK_RANDOM_TICK, BLOCK_CALLBACK_REMOVE, BLOCK_CALLBACK_SHAPE, BLOCK_CALLBACK_TICK, BLOCK_UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS, BLOCK_UPDATE_SKIP_ON_PLACE, BlockNeighborCall, BlockPlaceCall, BlockTickCall, LIVE_SIGNAL_ANALOG, LIVE_SIGNAL_BEST, LIVE_SIGNAL_DIRECT_TO, LIVE_SIGNAL_FROM, LIVE_UPDATE_CLIENTS, LIVE_UPDATE_COMPARATORS, LIVE_UPDATE_INDIRECT, LIVE_UPDATE_NEIGHBORS, LIVE_UPDATE_NEIGHBORS_EXCEPT, LIVE_UPDATE_ONE, LIVE_UPDATE_SHAPES, STATUS_CONFLICT, World as Host}
 import core.nbt.{NIL, Nbt}
-import core.pos.{Pos}
+import core.pos.{Pos, Vec3}
 import core.state.{AIR, block_of, is_air, kind_of}
 import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_KINETIC, Be, Behaviour, BlockEntity, Kinetic}
 import core.world.{BehaviourClass, KIND_COUNT, Level, VIRTUAL, World}
@@ -201,6 +201,28 @@ pub fn send_block(w: mut World, l: usize, p: Pos) {
 pub fn schedule(w: World, l: usize, p: Pos, delay: i32, priority: i32 = 0) {
     if l >= VIRTUAL { return }
     if let err(e) = w.ctx.live_tick_schedule(host(w, l), p.x, p.y, p.z, u32.wrap(delay), priority) { w.failed("live_tick_schedule", e) }
+}
+
+/// Where a nether portal leads.
+pub enum Exit {
+    /// The level and the place there.
+    To(usize, Vec3)
+    /// The server looks it up as the tick ends: ask again.
+    Later
+    Nowhere
+}
+
+/// `getPortalDestination` of a nether portal's block for what goes in at it toward a side. It makes the
+/// portal on the other side where there's none.
+pub fn portal_exit(w: mut World, l: usize, p: Pos, side: i32) -> Exit {
+    if l >= VIRTUAL { return Exit.Nowhere }
+    return match w.ctx.live_portal_exit(host(w, l), p.x, p.y, p.z, u32.wrap(side)) {
+        ok(at) => {
+            let to = level_of(mut w, at.world)
+            Exit.To(to, Vec3 { x: at.x, y: at.y, z: at.z })
+        },
+        err(e) => if e.code == STATUS_CONFLICT { Exit.Later } else { Exit.Nowhere },
+    }
 }
 
 /// `scheduleTick` of the fluid that's there. With -1 the ones waiting there are taken out.

@@ -54,7 +54,8 @@ pub fn add_glue(w: mut World, l: usize, box: Aabb) -> u64 {
 fn loaded(w: mut World, l: usize, e: u64) {
     if w.contraptions.glue.contains(e) { return }
     let now = entity.entity(w, e) else return
-    let box = entity.kept(w, e).find_box("Box") else {
+    // A summoned one has it with the rest of its data only.
+    let box = (entity.kept(w, e).find_box("Box") ?? entity.read(w, e).find_box("Box")) else {
         entity.remove(w, e)
         return
     }
