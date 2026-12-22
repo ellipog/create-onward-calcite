@@ -1,0 +1,35 @@
+# A backtank fills as it turns, shows it to a comparator, and is taken up and put down with its air.
+forceload add -16 -16 16 16
+tick 20
+fill -3 79 -3 8 79 8 minecraft:stone
+setworldspawn 0 80 3
+setblock 0 80 0 create:copper_backtank
+setblock 0 81 0 create:creative_motor[facing=down]
+setblock 1 80 0 minecraft:comparator[facing=west]
+setblock 2 80 0 minecraft:redstone_wire
+join Ada
+gamemode survival Ada
+tick 200
+save-all
+data get block 0 80 0
+expect Air: 1
+execute if block 2 80 0 minecraft:redstone_wire[power=1]
+expect Test passed
+use 0 80 0 south
+tick 1
+execute if block 0 80 0 minecraft:air
+expect Test passed
+data get entity Ada equipment
+expect create:banktank_air
+item replace entity Ada weapon.mainhand with create:netherite_backtank[create:banktank_air=1199,enchantments={"create:capacity":1},custom_name="Big"]
+setblock 0 81 0 minecraft:air
+use 0 79 0 up
+tick 2
+data get block 0 80 0
+expect Air: 1199
+expect CapacityEnchantment: 1
+expect Big
+setblock 0 81 0 create:creative_motor[facing=down]
+tick 40
+data get block 0 80 0
+expect Air: 1200

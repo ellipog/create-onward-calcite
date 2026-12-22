@@ -1,10 +1,72 @@
 /// What tools, armour, toolboxes, clipboards and symmetry wands keep.
 module data.equipment
 
+import core.nbt.{Nbt}
+import core.types.{Slab, Stack}
+import std.nbt.{Tag}
+
+/// `AbstractBellBlockEntity`.
+pub struct Bell {
+    pub ringing: bool = false
+    pub ticks: i32 = 0
+    pub side: i32 = 0
+    /// `effectTicks` of a haunted one.
+    pub effect: i32 = 0
+    /// Clients haven't been told that it rang.
+    pub rang: bool = false
+}
+
+/// `HauntedBellPulser.WARMUP` of a player: ticks till the first pulse, and the tick they were last seen with a bell.
+pub struct Pulser {
+    pub left: i32
+    pub seen: i64
+}
+
+/// `BacktankBlockEntity`.
+pub struct Backtank {
+    pub air: i32 = 0
+    pub timer: i32 = 0
+    /// `capacityEnchantLevel`.
+    pub capacity: i32 = 0
+    pub name: Tag? = none
+    /// The components it was placed with.
+    pub patch: Nbt
+}
+
+/// What a player wore at the last tick, and what came of it.
+pub struct Worn {
+    pub feet: Stack
+    pub legs: Stack
+    pub chest: Stack
+    pub head: Stack
+    pub fireproof: bool = false
+    pub heavy: bool = false
+    pub hides: bool = false
+    /// The air they had, while a diving helmet gives them theirs, else -1.
+    pub air: i32 = -1
+}
+
 pub struct Equipment {
-    pub any: bool = false
+    pub bells: Slab<Bell>
+    pub backtanks: Slab<Backtank>
+    /// By player.
+    pub pulsers: Map<u64, Pulser>
+    pub worn: Map<u64, Worn>
+    /// `attackStrengthTicker`: the tick each player last hit something in.
+    pub struck: Map<u64, i64>
+    /// Those who drank a builder's tea in this tick, and their hands: they get the bottle once it's gone.
+    pub bottles: List<(u64, i32)>
 }
 
 impl Equipment {
-    pub fn new() -> Equipment { return Equipment {} }
+    pub fn new() -> Equipment {
+        return Equipment {
+            bells: Slab.new(),
+            backtanks: Slab.new(),
+            pulsers: Map<u64, Pulser>(),
+            worn: Map<u64, Worn>(),
+            struck: Map<u64, i64>(),
+            bottles: [],
+        }
+    }
 }

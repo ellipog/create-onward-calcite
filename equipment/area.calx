@@ -2,8 +2,18 @@
 module equipment.area
 
 import core.world.{World}
+import equipment.backtank
+import equipment.bells
+import equipment.small
+import equipment.sword
+import equipment.worn
 import equipment.wrench
 
 pub fn register(w: mut World) {
     wrench.register(mut w)
+    bells.register(mut w)
+    backtank.register(mut w)
+    worn.register(mut w)
+    small.register(mut w)
+    sword.register(mut w)
 }

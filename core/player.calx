@@ -9,6 +9,7 @@ import core.level.{host, level_of}
 import core.nbt.{NIL, Nbt, Uuid}
 import core.pos.{Pos, Vec3}
 import core.stack.{damaged, enchantment, has_component, item_name, max_damage, pack, unpack}
+import core.text.{literal}
 import core.types.{EMPTY, Stack}
 import core.world.{MAIN_HAND, StandIn, World}
 import std.math.{cos, sin}
@@ -231,6 +232,18 @@ pub fn tell(w: World, p: u64, text: Nbt, overlay: bool = false) {
 
 /// `sendOverlayMessage`.
 pub fn hint(w: World, p: u64, text: Nbt) { tell(w, p, text, true) }
+
+/// The slots of what they wear, for `stack_in`.
+pub const FEET_SLOT: u32 = 36
+pub const LEGS_SLOT: u32 = 37
+pub const CHEST_SLOT: u32 = 38
+pub const HEAD_SLOT: u32 = 39
+
+/// A line under an empty title, for so many ticks.
+pub fn subtitle(w: World, p: u64, text: Nbt, fade_in: i32, stay: i32, fade_out: i32) {
+    if p == 0 or is_stand_in(p) { return }
+    if let err(e) = w.ctx.player_send_title(Player { raw: p }, literal(String()).bytes(), text.bytes(), fade_in, stay, fade_out) { w.failed("player_send_title", e) }
+}
 
 /// Sends a payload to every player who sees the chunk a position is in.
 pub fn send_watching(w: World, l: usize, p: Pos, channel: str, payload: List<u8>) {

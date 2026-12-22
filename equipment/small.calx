@@ -1,0 +1,55 @@
+/// The builder's tea and the tree fertilizer.
+module equipment.small
+
+import core.effects.{grown_tree}
+import core.level.{break_block, set_block, state}
+import core.player.{add, creative, held, hold, use_up}
+import core.stack.{block_in_tag}
+import core.state.{block_of, conductor, hardness, no_collision, on}
+import core.types.{Stack}
+import core.world.{ItemClass, PASS, SUCCESS, Use, Using, World}
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+
+pub fn register(w: mut World) {
+    w.items[usize(items.BUILDERS_TEA)] = ItemClass { finish: some(drunk) }
+    w.items[usize(items.TREE_FERTILIZER)] = ItemClass { use_on: some(fertilize) }
+    w.hooks.server_tick.push(bottle)
+}
+
+// `BuildersTeaItem.finishUsingItem`: the server has them drink it, then they get the bottle back.
+fn drunk(w: mut World, u: Using) -> bool {
+    if not creative(w, u.player) { w.equipment.bottles.push((u.player, u.hand)) }
+    return false
+}
+
+fn bottle(w: mut World) {
+    while let (p, hand) = w.equipment.bottles.pop() {
+        let one = Stack.new(vanilla_items.GLASS_BOTTLE)
+        if held(mut w, p, hand).is_empty() { hold(mut w, p, hand, one) } else { _ = add(mut w, p, one) }
+    }
+}
+
+// `TreeFertilizerItem.useOn`.
+fn fertilize(w: mut World, u: Use) -> i32 {
+    let block = block_of(u.state)
+    if not block_in_tag(mut w, block, "minecraft:saplings") or on(u.state, props.HANGING) { return PASS }
+    let tree = grown_tree(w, u.level, u.pos) else return PASS
+    for (by, new) in tree {
+        let p = u.pos.plus(by)
+        let old = state(w, u.level, p)
+        if hardness(old) == -1.0 { continue }
+        // Leaves don't take the place of solid blocks.
+        if not conductor(new) and not no_collision(old) { continue }
+        let there = block_of(old)
+        if block_of(new) == vanilla_blocks.DIRT and there == vanilla_blocks.GRASS_BLOCK { continue }
+        let drop = there != block and there != block_of(new) and not block_in_tag(mut w, there, "minecraft:replaceable_by_trees") and
+            not block_in_tag(mut w, there, "minecraft:mangrove_roots_can_grow_through") and not block_in_tag(mut w, there, "minecraft:mangrove_logs_can_grow_through")
+        _ = break_block(mut w, u.level, p, drop)
+        _ = set_block(mut w, u.level, p, new)
+    }
+    use_up(mut w, u.player, u.hand)
+    return SUCCESS
+}

@@ -1,0 +1,229 @@
+/// Backtanks as blocks, and the air in those someone wears.
+module equipment.backtank
+
+import calcite.{SOUND_SOURCE_PLAYERS}
+import core.assist.{with_water}
+import core.awards.{award}
+import core.effects.{sound, sound_named, survives_blast}
+import core.level.{be_of, break_block, changed, send, update_comparators}
+import core.nbt.{Nbt}
+import core.placing.{is_block_item}
+import core.player.{CHEST_SLOT, FEET_SLOT, HEAD_SLOT, LEGS_SLOT, creative, feet_of, held, is_stand_in, level_with, set_stack_in, stack_in, subtitle}
+import core.pos.{Pos, UP, Y, opposite}
+import core.sounds
+import core.stack.{component, component_int, enchantment, in_tag, item_of_block, patch_nbt, with_component, with_patch}
+import core.state.{block_of, default_state, on, with}
+import core.text.{colored, joined, literal, translate}
+import core.types.{Be, Stack}
+import core.world.{BlockClass, Broken, KindClass, Need, SUCCESS, TRY_EMPTY, Use, World}
+import data.equipment.{Backtank}
+import fluids.tank.{signal_for}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{heading_state, mirror, shaft_heading, turn}
+import kinetics.network.{speed}
+import std.nbt.{Tag}
+
+pub const AIR: str = "create:banktank_air"
+
+pub fn register(w: mut World) {
+    for b in [blocks.COPPER_BACKTANK, blocks.NETHERITE_BACKTANK] {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(place),
+            placed_by: some(placed_by),
+            use_item: some(put_on),
+            wrenchable: true,
+            turned: some(turn),
+            mirrored: some(mirror),
+            shaft: some(shaft_up),
+            axis: some(upright),
+            impact: 4.0,
+            analog: some(analog),
+            drops: some(drops),
+            picked: some(picked),
+            needs: some(needs),
+        }
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_BACKTANK)] = KindClass {
+        known: true, kinetic: true, create: some(create), free: some(free), tick: some(tick), speed_changed: some(turned_on), write: some(write), read: some(read),
+    }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    let s = default_state(block_for(u.stack))
+    w.same()
+    let faced = if let d = shaft_heading(w, u) { with(s, props.FACING, opposite(d)) } else { heading_state(u, s) }
+    return with_water(w, u.level, u.pos, faced)
+}
+
+fn block_for(s: Stack) -> u32 { return if s.item == item_of_block(blocks.NETHERITE_BACKTANK) { blocks.NETHERITE_BACKTANK } else { blocks.COPPER_BACKTANK } }
+
+fn shaft_up(_w: World, _at: usize, _p: Pos, _s: u32, d: i32) -> bool { return d == UP }
+
+fn upright(_: u32) -> i32 { return Y }
+
+fn placed_by(w: mut World, u: Use) {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_BACKTANK) else return
+    let i = w.bes[be].data
+    let (level, air, name, patch) = (enchantment(w, u.stack, "create:capacity"), component_int(w, u.stack, AIR) ?? 0, component(w, u.stack, "minecraft:custom_name"), patch_nbt(w, u.stack))
+    w.equipment.backtanks.at[i].capacity = level
+    w.equipment.backtanks.at[i].air = air
+    if name != none { w.equipment.backtanks.at[i].name = name }
+    w.equipment.backtanks.at[i].patch = patch
+    send(mut w, be)
+}
+
+fn put_on(w: mut World, u: Use) -> i32 {
+    if u.player == 0 or is_stand_in(u.player) or u.sneaking { return TRY_EMPTY }
+    let main = held(mut w, u.player)
+    if is_block_item(main) or not stack_in(mut w, u.player, CHEST_SLOT).is_empty() { return TRY_EMPTY }
+    sound_named(w, u.level, u.pos.center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.75, 1.0)
+    let s = picked(mut w, u.level, u.pos, u.state, true)
+    set_stack_in(mut w, u.player, CHEST_SLOT, s)
+    _ = break_block(mut w, u.level, u.pos, false)
+    return SUCCESS
+}
+
+fn picked(w: mut World, l: usize, p: Pos, s: u32, _: bool) -> Stack {
+    let plain = Stack.new(item_of_block(block_of(s)))
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_BACKTANK) else return with_component(mut w, plain, AIR, Tag.Int(0))
+    let i = w.bes[be].data
+    let (air, patch) = (w.equipment.backtanks.at[i].air, w.equipment.backtanks.at[i].patch.copy())
+    let dressed = with_patch(mut w, plain, patch)
+    return with_component(mut w, dressed, AIR, Tag.Int(air))
+}
+
+// Its loot table keeps the air, and `getDrops` adds the rest it was placed with.
+fn drops(w: mut World, b: Broken) -> List<Stack> {
+    if not survives_blast(mut w, b.blast) { return [] }
+    let plain = Stack.new(item_of_block(block_of(b.state)))
+    let be = b.be else return [plain]
+    let i = w.bes[be].data
+    var patch = w.equipment.backtanks.at[i].patch.copy()
+    patch.remove(AIR)
+    let air = w.equipment.backtanks.at[i].air
+    let filled = with_component(mut w, plain, AIR, Tag.Int(air))
+    return [with_patch(mut w, filled, patch)]
+}
+
+fn needs(w: mut World, s: u32, _: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(item_of_block(block_of(s))) }])
+}
+
+fn analog(w: mut World, l: usize, p: Pos, _: u32) -> i32 {
+    w.same()
+    return if let be = be_of(w, l, p, ids.BLOCK_ENTITY_BACKTANK) { comparator(w, w.bes[be].data) } else { 0 }
+}
+
+// `getComparatorOutput`.
+fn comparator(w: World, i: usize) -> i32 {
+    let t = w.equipment.backtanks.at[i].copy()
+    return signal_for(f64(f32.nearest(t.air) / f32.nearest(max_air_of(w, t.capacity))))
+}
+
+fn create(w: mut World, be: Be) {
+    let i = w.equipment.backtanks.add(Backtank { patch: Nbt.new() })
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.equipment.backtanks.give_back(i) }
+
+fn turned_on(w: mut World, be: Be, _: f32) { if speed(w, be) != 0.0 { award(mut w, be, "backtank") } }
+
+fn tick(w: mut World, be: Be) {
+    let turning = speed(w, be).abs()
+    if turning == 0.0 or on(w.bes[be].state, props.WATERLOGGED) { return }
+    let i = w.bes[be].data
+    if w.equipment.backtanks.at[i].timer > 0 {
+        w.equipment.backtanks.at[i].timer -= 1
+        w.bes[be].changed = true
+        return
+    }
+    let most = max_air_of(w, w.equipment.backtanks.at[i].capacity)
+    if w.equipment.backtanks.at[i].air == most { return }
+    let before = comparator(w, i)
+    let more = ((i32.saturate(turning) - 100) / 20).max(1).min(5)
+    let air = most.min(w.equipment.backtanks.at[i].air + more)
+    w.equipment.backtanks.at[i].air = air
+    w.equipment.backtanks.at[i].timer = (i32.saturate(128.0 - turning / 5.0) - 108).max(0).min(20)
+    w.bes[be].changed = true
+    if comparator(w, i) != before {
+        let (l, p) = (w.bes[be].level, w.bes[be].pos)
+        changed(mut w, be)
+        update_comparators(mut w, l, p)
+    }
+    if air == most { send(mut w, be) }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let t = w.equipment.backtanks.at[w.bes[be].data].copy()
+    n.put_i32("Air", t.air)
+    n.put_i32("Timer", t.timer)
+    n.put_i32("CapacityEnchantment", t.capacity)
+    if let name = t.name { n.put("CustomName", name.copy()) }
+    n.put_compound("Components", t.patch.copy())
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    w.equipment.backtanks.at[i] = Backtank {
+        air: n.i32("Air"), timer: n.i32("Timer"), capacity: n.i32("CapacityEnchantment"), name: n.get("CustomName"), patch: n.compound("Components"),
+    }
+}
+
+// `BacktankUtil.maxAir` for a level of the capacity enchantment.
+fn max_air_of(w: World, capacity: i32) -> i32 { return w.config.air_in_backtank + w.config.enchanted_backtank_capacity * capacity }
+
+/// `BacktankUtil.maxAir`.
+pub fn max_air(w: World, s: Stack) -> i32 { return max_air_of(w, enchantment(w, s, "create:capacity")) }
+
+/// `BacktankUtil.getAir`.
+pub fn air_in(w: World, s: Stack) -> i32 { return (component_int(w, s, AIR) ?? 0).min(max_air(w, s)) }
+
+/// `BacktankUtil.getAllWithAir`: the slots of what a player wears that has air left, the emptiest first.
+pub fn with_air(w: mut World, p: u64) -> List<(u32, Stack)> {
+    var out = List<(u32, Stack)>()
+    if p == 0 or is_stand_in(p) { return out }
+    for slot in [FEET_SLOT, LEGS_SLOT, CHEST_SLOT, HEAD_SLOT] {
+        let s = stack_in(mut w, p, slot)
+        if not s.is_empty() and in_tag(mut w, s.item, "create:pressurized_air_sources") and air_in(w, s) > 0 { out.push((slot, s)) }
+    }
+    out.sort_by(|a, b| air_in(w, a.1).cmp(air_in(w, b.1)))
+    return out
+}
+
+/// `BacktankUtil.consumeAir` of what's in a slot of a player's.
+pub fn use_air(w: mut World, p: u64, tank: (u32, Stack), by: i32) {
+    let (slot, s) = tank
+    let (most, air) = (max_air(w, s), air_in(w, s))
+    let now = (air - by).max(0)
+    let less = with_component(mut w, s, AIR, Tag.Int(now.min(most)))
+    set_stack_in(mut w, p, slot, less)
+    warn(mut w, p, air, now, f32.nearest(most) / 10.0)
+    warn(mut w, p, air, now, 1.0)
+}
+
+// `sendWarning`.
+fn warn(w: mut World, p: u64, air: i32, now: i32, threshold: f32) {
+    if f32.nearest(now) > threshold or f32.nearest(air) <= threshold { return }
+    let empty = threshold == 1.0
+    let l = level_with(mut w, p)
+    let at = feet_of(w, p).block().center()
+    sound(w, l, at, sounds.DENY, 1.0, 1.25)
+    sound(w, l, at, sounds.STEAM, 0.5, 0.5)
+    let what = colored(translate(if empty { "create.backtank.depleted" } else { "create.backtank.low" }), "gray")
+    subtitle(w, p, joined(colored(literal("\u{26A0} "), if empty { "red" } else { "gold" }), what), 10, 40, 10)
+}
+
+/// `BacktankUtil.canAbsorbDamage`: takes the air a use costs of what they wear, in place of wearing
+/// the tool. `uses` is how many a full tank is good for.
+pub fn absorbs(w: mut World, p: u64, uses: i32) -> bool {
+    if uses == 0 or creative(w, p) { return true }
+    let tanks = with_air(mut w, p)
+    if tanks.is_empty() { return false }
+    let cost = (w.config.air_in_backtank / uses).max(1)
+    use_air(mut w, p, tanks[0], cost)
+    return true
+}

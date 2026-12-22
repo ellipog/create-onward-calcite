@@ -298,6 +298,27 @@ pub fn add_effect(w: World, e: u64, effect: String, ticks: i32, level: i32 = 0, 
     }
 }
 
+/// Fields of a player's for `set_field` that the server has no numbers for yet: heavy boots, so
+/// `isUnderWater` is false; `getVisibilityPercent` of 0, so mobs don't see them and forget them; and
+/// the size of their box, 0 for that of their pose.
+pub const HEAVY: u32 = 65
+pub const UNSEEN: u32 = 66
+pub const BOX_WIDTH: u32 = 67
+pub const BOX_HEIGHT: u32 = 68
+
+/// The network IDs of `EntityDataSerializers`: one of vanilla's, and `NBT_COMPOUND_HANDLER` after those.
+pub const SYNCED_BOOL: u32 = 8
+pub const SYNCED_NBT: u32 = 49
+
+/// `AllSynchedDatas` of a player, by their place after vanilla's own.
+pub const PLAYER_FIRE_IMMUNE: u32 = 1
+pub const PLAYER_HEAVY_BOOTS: u32 = 2
+pub const PLAYER_TOOLBOX: u32 = 5
+
+/// Sets a synched value the mod adds to one of vanilla's entities: its place, its serializer, and the
+/// value as that writes it. The server has no call for it yet, so clients keep what they have.
+pub fn set_extra(_w: World, _e: u64, _place: u32, _serializer: u32, _value: List<u8>) {}
+
 /// `setBoundingBox` of an entity of the mod's, which then moves along with it. The server has no
 /// call for it yet, so it stays the size of its type there.
 pub fn set_box(_w: World, _e: u64, _box: Aabb) {}

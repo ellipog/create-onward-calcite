@@ -1068,6 +1068,8 @@ pub struct Links {
     /// title it's made with, once the players in the game have what they have of a statistic there.
     pub scores: (fn(mut World, usize, String) -> List<(String, i32)>?)? = none
     pub stat_scores: (fn(mut World, usize, String, Nbt, String) -> List<(String, i32)>?)? = none
+    /// `ExtendoGripItem.postDamageEntity`: a player hit an entity.
+    pub hit_reached: fn(mut World, u64)? = none
     /// `CardboardArmorHandler.testForStealth` of an entity.
     pub stealthy: (fn(mut World, u64) -> bool)? = none
     /// `GenericItemEmptying.emptyItem` with `simulate`: the fluid one of a stack holds, and what's

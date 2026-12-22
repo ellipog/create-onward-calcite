@@ -1,0 +1,52 @@
+# Bells hang and stand as vanilla's do, ring for a hand and for redstone, and turn above soul fire.
+forceload add -16 -16 16 16
+tick 20
+fill -3 79 -3 8 79 8 minecraft:stone
+setworldspawn 0 80 3
+setblock 4 80 0 minecraft:stone
+setblock 4 81 4 minecraft:stone
+tick 2
+join Ada
+gamemode survival Ada
+payload minecraft:register 6372656174653a736f756c5f70756c7365
+item replace entity Ada weapon.mainhand with create:peculiar_bell 10
+look 180 0
+tick 2
+use 0 79 0 up
+execute if block 0 80 0 create:peculiar_bell[attachment=floor,facing=north]
+expect Test passed
+use 4 80 0 west
+execute if block 3 80 0 create:peculiar_bell[attachment=single_wall,facing=east]
+expect Test passed
+use 4 81 4 down
+execute if block 4 80 4 create:peculiar_bell[attachment=ceiling]
+expect Test passed
+# What it hangs on goes, and it goes too.
+setblock 4 80 0 minecraft:air
+execute if block 3 80 0 minecraft:air
+expect Test passed
+item replace entity Ada weapon.mainhand with minecraft:air
+use 0 80 0 south
+tick 2
+use 0 80 0 east
+tick 5
+setblock 1 80 0 minecraft:redstone_block
+tick 2
+execute if block 0 80 0 create:peculiar_bell[powered=true]
+expect Test passed
+# Above soul fire it's a haunted one.
+setblock 4 78 4 minecraft:soul_sand
+setblock 4 79 4 minecraft:soul_fire
+tick 1
+execute if block 4 80 4 create:haunted_bell[attachment=ceiling]
+expect Test passed
+tick 25
+use 4 80 4 south
+tick 1
+got create:soul_pulse
+expect 0000010000004050
+expect 0000000a00
+item replace entity Ada weapon.mainhand with create:haunted_bell
+tick 14
+got create:soul_pulse
+expect 0000000300

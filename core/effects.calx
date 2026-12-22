@@ -122,6 +122,12 @@ pub fn loot(w: mut World, l: usize, table: String, at: Vec3, tool: Stack = EMPTY
     }
 }
 
+/// What bone meal would make of the sapling at a position that's about to grow, with those of its
+/// kind around it and the block under it: `TreesDreamWorld`. The blocks of the tree where nothing's
+/// in its way, by their places from the sapling, or none where the server can't tell, which has no
+/// call for it yet.
+pub fn grown_tree(_w: World, _l: usize, _p: Pos) -> List<(Pos, u32)>? { return none }
+
 /// `getMaxLocalRawBrightness`, or the sky's or blocks' light alone, a `LIVE_LIGHT_...`.
 pub fn light_at(w: World, l: usize, p: Pos, which: u32 = LIVE_LIGHT_BOTH) -> i32 {
     if l >= VIRTUAL { return 15 }

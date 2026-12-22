@@ -1,0 +1,327 @@
+/// The peculiar and the haunted bell, the pulses that show where monsters can spawn, and what bells do
+/// on contraptions.
+module equipment.bells
+
+import core.awards.{award_player}
+import core.bytes.{Writer}
+import core.effects.{sound, sound_named}
+import core.level.{be_at, powered, send, set_block, show, state}
+import core.nbt.{Nbt}
+import core.placing.{can_stay}
+import core.player.{count_stat, feet_of, held, level_with, players, send_watching, spectator}
+import core.pos.{DOWN, EAST, NORTH, Pos, SOUTH, UP, Vec3, WEST, X, Y, axis_of, clockwise, opposite}
+import core.sounds
+import core.stack.{block_in_tag}
+import core.state.{block_of, center_face, copied, default_state, get, is_air, on, sturdy, with, with_flag}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, MovementClass, PASS, SUCCESS, Use, World}
+import calcite.{SOUND_SOURCE_BLOCKS}
+import contraptions.actors.{data_of, set_data}
+import data.contraptions.{CARRIAGE, Con, ELEVATOR, Extra}
+import data.equipment.{Bell, Pulser}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import kinetics.blocks.{heading, mirror, turn}
+
+const RING_DURATION: i32 = 74
+/// Of a haunted bell: how far its pulse goes, how long till it can ring again and how long it smokes.
+const DISTANCE: i32 = 10
+const RECHARGE_TICKS: i32 = 65
+const EFFECT_TICKS: i32 = 20
+/// The same of one in a hand or on a contraption.
+const NEAR: i32 = 3
+const HAND_RECHARGE: i64 = 8
+const WARMUP_TICKS: i32 = 10
+/// 250 milliseconds.
+const FORGOTTEN_TICKS: i64 = 5
+
+pub fn register(w: mut World) {
+    for b in [blocks.PECULIAR_BELL, blocks.HAUNTED_BELL] {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(if b == blocks.PECULIAR_BELL { place_peculiar } else { place_haunted }),
+            survives: some(holds),
+            shape: some(shape),
+            neighbor: some(neighbor),
+            use_empty: some(ring_by_hand),
+            projectile: some(shot),
+            turned: some(turn),
+            mirrored: some(mirror),
+        }
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_PECULIAR_BELL)] = KindClass {
+        known: true, create: some(create), free: some(free), tick: some(tick), write: some(write), read: some(read),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_CURSED_BELL)] = KindClass {
+        known: true, create: some(create_haunted), free: some(free), tick: some(tick), write: some(write), read: some(read),
+    }
+    for b in [vanilla_blocks.BELL, blocks.PECULIAR_BELL, blocks.DESK_BELL] {
+        w.movements[usize(b)] = MovementClass {
+            known: true, active: some(active), tick: some(ride), speed_changed: some(jolted), stop: some(stopped),
+        }
+    }
+    w.movements[usize(blocks.HAUNTED_BELL)] = MovementClass {
+        known: true, active: some(active), tick: some(recharge), speed_changed: some(jolted), stop: some(stopped), visit: some(visit), write: some(keep_recharge),
+    }
+    w.hooks.server_tick.push(pulse_from_hands)
+    w.hooks.left.push(gone)
+}
+
+fn place_haunted(w: mut World, u: Use) -> u32 { return place(mut w, u, blocks.HAUNTED_BELL) }
+
+fn place_peculiar(w: mut World, u: Use) -> u32 {
+    let s = place(mut w, u, blocks.PECULIAR_BELL)
+    if is_air(s) { return s }
+    let under = state(w, u.level, u.pos.below())
+    return converted(w, u.level, u.pos, s, under)
+}
+
+// `BellBlock.getStateForPlacement`.
+fn place(w: mut World, u: Use, block: u32) -> u32 {
+    let (l, p) = (u.level, u.pos)
+    if axis_of(u.face) == Y {
+        let kind = if u.face == DOWN { props.ATTACHMENT_CEILING } else { props.ATTACHMENT_FLOOR }
+        let s = with(with(default_state(block), props.ATTACHMENT, kind), props.FACING, heading(u))
+        return if can_stay(mut w, l, p, s) { s } else { 0 }
+    }
+    let (a, b) = if axis_of(u.face) == X { (WEST, EAST) } else { (NORTH, SOUTH) }
+    let both = sturdy(state(w, l, p.to(a)), b) and sturdy(state(w, l, p.to(b)), a)
+    let wall = if both { props.ATTACHMENT_DOUBLE_WALL } else { props.ATTACHMENT_SINGLE_WALL }
+    let s = with(with(default_state(block), props.FACING, opposite(u.face)), props.ATTACHMENT, wall)
+    if can_stay(mut w, l, p, s) { return s }
+    let below = sturdy(state(w, l, p.below()), UP)
+    let other = with(s, props.ATTACHMENT, if below { props.ATTACHMENT_FLOOR } else { props.ATTACHMENT_CEILING })
+    return if can_stay(mut w, l, p, other) { other } else { 0 }
+}
+
+// The side of what it hangs on or stands on: the opposite of `getConnectedDirection`.
+fn held_from(s: u32) -> i32 {
+    let kind = get(s, props.ATTACHMENT)
+    return if kind == props.ATTACHMENT_FLOOR { DOWN } else if kind == props.ATTACHMENT_CEILING { UP } else { get(s, props.FACING) }
+}
+
+fn holds(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    let d = held_from(s)
+    let there = state(w, l, p.to(d))
+    if d != UP { return sturdy(there, opposite(d)) }
+    return center_face(there, DOWN) and not block_in_tag(mut w, block_of(there), "minecraft:unstable_bottom_center")
+}
+
+fn shape(w: mut World, l: usize, p: Pos, s: u32, side: i32, there: u32) -> u32 {
+    let now = hung(mut w, l, p, s, side, there)
+    return if side == DOWN and block_of(now) == blocks.PECULIAR_BELL { converted(w, l, p, now, there) } else { now }
+}
+
+// `BellBlock.updateShape`.
+fn hung(w: mut World, l: usize, p: Pos, s: u32, side: i32, there: u32) -> u32 {
+    let (kind, d) = (get(s, props.ATTACHMENT), held_from(s))
+    if d == side and kind != props.ATTACHMENT_DOUBLE_WALL and not holds(mut w, l, p, s) { return 0 }
+    if axis_of(side) != axis_of(get(s, props.FACING)) { return s }
+    if kind == props.ATTACHMENT_DOUBLE_WALL and not sturdy(there, side) {
+        return with(with(s, props.ATTACHMENT, props.ATTACHMENT_SINGLE_WALL), props.FACING, opposite(side))
+    }
+    if kind == props.ATTACHMENT_SINGLE_WALL and opposite(d) == side and sturdy(there, get(s, props.FACING)) {
+        return with(s, props.ATTACHMENT, props.ATTACHMENT_DOUBLE_WALL)
+    }
+    return s
+}
+
+// `tryConvert`: above soul fire, a peculiar bell becomes a haunted one.
+fn converted(w: World, l: usize, p: Pos, s: u32, under: u32) -> u32 {
+    let b = block_of(under)
+    if b != vanilla_blocks.SOUL_FIRE and b != vanilla_blocks.SOUL_CAMPFIRE { return s }
+    sound(w, l, p.center(), sounds.HAUNTED_BELL_CONVERT)
+    return copied(s, blocks.HAUNTED_BELL)
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, _from: Pos) {
+    let now = powered(w, l, p)
+    if now == on(s, props.POWERED) { return }
+    _ = set_block(mut w, l, p, with_flag(s, props.POWERED, now))
+    if not now { return }
+    let (d, kind) = (get(s, props.FACING), get(s, props.ATTACHMENT))
+    let along = kind == props.ATTACHMENT_CEILING or kind == props.ATTACHMENT_FLOOR
+    _ = ring(mut w, l, p, if along { d } else { clockwise(d) }, 0, true)
+}
+
+fn ring_by_hand(w: mut World, u: Use) -> i32 {
+    if not can_ring(u.state, u.face, u.hit.y - f64(u.pos.y)) { return PASS }
+    return if ring(mut w, u.level, u.pos, u.face, u.player, true) { SUCCESS } else { PASS }
+}
+
+fn shot(w: mut World, l: usize, p: Pos, s: u32, _: u64, player: u64, hit: Vec3, side: i32) {
+    // It has ticked once by the time clients get it, so they don't see it swing.
+    if can_ring(s, side, hit.y - f64(p.y)) { _ = ring(mut w, l, p, side, player, false) }
+}
+
+// `canRingFrom`.
+fn can_ring(s: u32, side: i32, height: f64) -> bool {
+    if axis_of(side) == Y or height > 0.8124 { return false }
+    let kind = get(s, props.ATTACHMENT)
+    let same = axis_of(get(s, props.FACING)) == axis_of(side)
+    return if kind == props.ATTACHMENT_FLOOR or kind == props.ATTACHMENT_CEILING { same } else { not same }
+}
+
+// `ring` of the block and its block entity.
+fn ring(w: mut World, l: usize, p: Pos, side: i32, player: u64, seen: bool) -> bool {
+    let be = be_at(w, l, p) else return false
+    let kind = w.bes[be].kind
+    if kind != ids.BLOCK_ENTITY_PECULIAR_BELL and kind != ids.BLOCK_ENTITY_CURSED_BELL { return false }
+    let i = w.bes[be].data
+    var b = w.equipment.bells.at[i]
+    let haunted = kind == ids.BLOCK_ENTITY_CURSED_BELL
+    if haunted {
+        if b.ringing and b.ticks < RECHARGE_TICKS { return false }
+        send_pulse(w, l, p, DISTANCE)
+        b.effect = EFFECT_TICKS
+    }
+    b.ringing = true
+    b.ticks = 0
+    b.side = side
+    b.rang = seen
+    w.equipment.bells.at[i] = b
+    send(mut w, be)
+    ring_sound(w, l, p, haunted)
+    if player != 0 {
+        count_stat(w, player, "minecraft:custom", "minecraft:bell_ring")
+        if haunted { award_player(w, player, "haunted_bell") }
+    }
+    return true
+}
+
+fn ring_sound(w: World, l: usize, p: Pos, haunted: bool) {
+    if haunted { sound(w, l, p.center(), sounds.HAUNTED_BELL_USE, 4.0, 1.0) } else { sound(w, l, p.center(), sounds.PECULIAR_BELL_USE, 2.0, 0.94) }
+}
+
+/// `HauntedBellPulser.sendPulse`.
+pub fn send_pulse(w: World, l: usize, p: Pos, distance: i32) {
+    var out = Writer.new()
+    out.pos(p)
+    out.i32(distance)
+    out.bool(false)
+    send_watching(w, l, p, "create:soul_pulse", out.bytes)
+}
+
+fn create(w: mut World, be: Be) {
+    let i = w.equipment.bells.add(Bell {})
+    w.bes[be].data = i
+}
+
+// It smokes once it's put down: `HauntedBellBlock.onPlace`.
+fn create_haunted(w: mut World, be: Be) {
+    let i = w.equipment.bells.add(Bell { effect: EFFECT_TICKS })
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.equipment.bells.give_back(i) }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.equipment.bells.at[i].rang and not w.bes[be].stale {
+        // Clients were told. Those who come later don't see it.
+        w.equipment.bells.at[i].rang = false
+        show(w, be, false)
+    }
+    var b = w.equipment.bells.at[i]
+    if b.ringing { b.ticks += 1 }
+    if b.ticks >= RING_DURATION {
+        b.ringing = false
+        b.ticks = 0
+    }
+    if b.effect > 0 { b.effect -= 1 }
+    w.equipment.bells.at[i] = b
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let b = w.equipment.bells.at[w.bes[be].data]
+    if client and b.rang { n.put_direction("Ringing", b.side) }
+    if w.bes[be].kind == ids.BLOCK_ENTITY_CURSED_BELL { n.put_i32("EffectTicks", b.effect) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    w.equipment.bells.at[i].effect = n.i32("EffectTicks")
+}
+
+// `HauntedBellPulser.hauntedBellCreatesPulse`.
+fn pulse_from_hands(w: mut World) {
+    let now = w.ticks
+    for p in players(w) {
+        if spectator(w, p) { continue }
+        if not held(mut w, p, 0).is(items.HAUNTED_BELL) and not held(mut w, p, 1).is(items.HAUNTED_BELL) { continue }
+        var t = w.equipment.pulsers.get(p) ?? Pulser { left: WARMUP_TICKS, seen: now }
+        if now - t.seen >= FORGOTTEN_TICKS { t.left = WARMUP_TICKS }
+        let first = t.left == 1
+        t.left -= 1
+        t.seen = now
+        w.equipment.pulsers.insert(p, t)
+        if t.left > 0 { continue }
+        let l = level_with(mut w, p)
+        if first or w.levels[l].time % HAND_RECHARGE != 0 { send_pulse(w, l, feet_of(w, p).block(), NEAR) }
+    }
+}
+
+fn gone(w: mut World, p: u64) { _ = w.equipment.pulsers.remove(p) }
+
+// `BellMovementBehaviour`.
+fn active(w: mut World, c: Con, i: usize) -> bool {
+    w.same()
+    return not w.contraptions.all[c].actors[i].disabled and w.contraptions.all[c].kind != CARRIAGE
+}
+
+fn ride(w: mut World, c: Con, i: usize) {
+    let moved = if let Extra.Done = w.contraptions.all[c].actors[i].extra { true } else { false }
+    if w.contraptions.all[c].kind == ELEVATOR and not w.contraptions.all[c].arrived {
+        w.contraptions.all[c].actors[i].extra = Extra.Done
+    } else if moved {
+        sound_of(w, c, i)
+        w.contraptions.all[c].actors[i].extra = Extra.Nothing
+    }
+}
+
+fn jolted(w: mut World, c: Con, i: usize, old: Vec3, now: Vec3) {
+    w.same()
+    if w.contraptions.all[c].kind == ELEVATOR { return }
+    let a = w.contraptions.all[c].actors[i].copy()
+    if (old.dot(now) <= 0.0 and a.relative.length() != 0.0) or a.first { sound_of(w, c, i) }
+}
+
+fn stopped(w: mut World, c: Con, i: usize) { if w.contraptions.all[c].actors[i].position != none and active(mut w, c, i) { sound_of(w, c, i) } }
+
+fn sound_of(w: World, c: Con, i: usize) {
+    let l = w.contraptions.all[c].world
+    let at = w.contraptions.all[c].actors[i].position else return
+    let (p, b) = (at.block(), block_of(w.contraptions.all[c].actors[i].state))
+    if b == blocks.DESK_BELL {
+        sound(w, l, p.center(), sounds.DESK_BELL_USE)
+    } else if b == blocks.PECULIAR_BELL or b == blocks.HAUNTED_BELL {
+        ring_sound(w, l, p, b == blocks.HAUNTED_BELL)
+    } else { sound_named(w, l, p.center(), "minecraft:block.bell.use", SOUND_SOURCE_BLOCKS, 2.0, 1.0) }
+}
+
+// `HauntedBellMovementBehaviour`.
+fn left_of(w: World, c: Con, i: usize) -> i32 {
+    if let Extra.Number(n) = w.contraptions.all[c].actors[i].extra { return n }
+    return data_of(w, c, i).i32("Recharge")
+}
+
+fn recharge(w: mut World, c: Con, i: usize) {
+    let left = left_of(w, c, i)
+    if left > 0 { w.contraptions.all[c].actors[i].extra = Extra.Number(left - 1) }
+}
+
+fn visit(w: mut World, c: Con, i: usize, p: Pos) {
+    if left_of(w, c, i) != 0 { return }
+    send_pulse(w, w.contraptions.all[c].world, p, NEAR)
+    w.contraptions.all[c].actors[i].extra = Extra.Number(RECHARGE_TICKS)
+    sound_of(w, c, i)
+}
+
+fn keep_recharge(w: mut World, c: Con, i: usize) {
+    var n = data_of(w, c, i)
+    n.put_i32("Recharge", left_of(w, c, i))
+    let p = w.contraptions.all[c].actors[i].pos
+    set_data(mut w, c, p, n)
+}

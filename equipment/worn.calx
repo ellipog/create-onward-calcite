@@ -1,0 +1,171 @@
+/// What wearing the mod's armor does: diving helmets, diving boots, a whole suit of netherite, and
+/// hiding in cardboard armor.
+module equipment.worn
+
+import calcite.{LIVE_FIELD_AIR, LIVE_FIELD_FIRE_IMMUNE, LivePlayer}
+import core.awards.{award_player}
+import core.entity.{BOX_HEIGHT, BOX_WIDTH, HEAVY, PLAYER_FIRE_IMMUNE, PLAYER_HEAVY_BOOTS, SYNCED_BOOL, UNSEEN, bounds, entity, read, set_extra, set_field}
+import core.flow.{fluid_height}
+import core.level.{level_of, state}
+import core.player.{CHEST_SLOT, DEAD, FEET_SLOT, FLYING, HEAD_SLOT, INVULNERABLE, LEGS_SLOT, SNEAKING, player, player_of, players, stack_in}
+import core.pos.{Pos, Vec3}
+import core.stack.{fluid_in_tag, full_component}
+import core.state.{fluid, is}
+import core.types.{Stack}
+import core.world.{World}
+import data.equipment.{Worn}
+import equipment.backtank.{air_in, use_air, with_air}
+import gen.items
+import gen.vanilla_blocks
+import std.nbt.{Tag}
+
+/// The most air a player has.
+const MOST_AIR: i32 = 300
+/// `LivePlayer.flags`: they swim lying down.
+const SWIMMING: u32 = 128
+
+pub fn register(w: mut World) {
+    w.hooks.server_tick.push(tick)
+    w.hooks.left.push(gone)
+    w.links.stealthy = some(stealthy)
+}
+
+fn gone(w: mut World, p: u64) { _ = w.equipment.worn.remove(p) }
+
+/// `CardboardArmorHandler.testForStealth`: whether an entity's a player who hides in cardboard armor.
+pub fn stealthy(w: mut World, e: u64) -> bool {
+    w.same()
+    let p = player_of(w, e)
+    return if p == 0 { false } else if let worn = w.equipment.worn.get(p) { worn.hides } else { false }
+}
+
+fn is_cardboard(s: Stack) -> bool {
+    return s.is(items.CARDBOARD_HELMET) or s.is(items.CARDBOARD_CHESTPLATE) or s.is(items.CARDBOARD_LEGGINGS) or s.is(items.CARDBOARD_BOOTS)
+}
+
+fn is_helmet(s: Stack) -> bool { return s.is(items.COPPER_DIVING_HELMET) or s.is(items.NETHERITE_DIVING_HELMET) }
+
+fn is_boots(s: Stack) -> bool { return s.is(items.COPPER_DIVING_BOOTS) or s.is(items.NETHERITE_DIVING_BOOTS) }
+
+// `not canBeHurtBy(lava())`.
+fn stands_lava(w: mut World, s: Stack) -> bool {
+    if s.is_empty() { return false }
+    let Tag.Compound(m) = full_component(mut w, s, "minecraft:damage_resistant") ?? Tag.Int(0) else return false
+    let types = m.find("types") else return false
+    return match types {
+        Tag.String(t) => t == "#minecraft:is_fire" or t == "minecraft:lava",
+        Tag.List(all) => all.any(|t| if let Tag.String(one) = t { one == "minecraft:lava" } else { false }),
+        _ => false,
+    }
+}
+
+fn tick(w: mut World) {
+    for p in players(w) {
+        let now = player(w, p) else continue
+        let (feet, legs, chest, head) = (stack_in(mut w, p, FEET_SLOT), stack_in(mut w, p, LEGS_SLOT), stack_in(mut w, p, CHEST_SLOT), stack_in(mut w, p, HEAD_SLOT))
+        var worn = w.equipment.worn.get(p) ?? Worn { feet: Stack.new(0), legs: Stack.new(0), chest: Stack.new(0), head: Stack.new(0) }
+        if feet != worn.feet or legs != worn.legs or chest != worn.chest or head != worn.head {
+            worn.feet = feet
+            worn.legs = legs
+            worn.chest = chest
+            worn.head = head
+            // `NetheriteDivingHandler`.
+            let suit = is_helmet(head) and stands_lava(mut w, head) and is_tank(chest) and stands_lava(mut w, chest) and air_in(w, chest) > 0 and
+                (legs.is_empty() == false and stands_lava(mut w, legs)) and (feet.is_empty() == false and stands_lava(mut w, feet))
+            if suit != worn.fireproof {
+                worn.fireproof = suit
+                set_field(w, now.entity, LIVE_FIELD_FIRE_IMMUNE, if suit { 1.0 } else { 0.0 })
+                set_extra(w, now.entity, PLAYER_FIRE_IMMUNE, SYNCED_BOOL, [if suit { 1 } else { 0 }])
+            }
+            // `DivingBootsItem.affects`. What the boots do to how they move is up to their client.
+            let heavy = is_boots(feet)
+            if heavy != worn.heavy {
+                worn.heavy = heavy
+                set_field(w, now.entity, HEAVY, if heavy { 1.0 } else { 0.0 })
+                set_extra(w, now.entity, PLAYER_HEAVY_BOOTS, SYNCED_BOOL, [if heavy { 1 } else { 0 }])
+            }
+        }
+        let hides = now.flags & SNEAKING != 0 and now.flags & (FLYING | SWIMMING | DEAD) == 0 and is_cardboard(head) and is_cardboard(chest) and is_cardboard(legs) and is_cardboard(feet)
+        if hides != worn.hides {
+            worn.hides = hides
+            hide(w, now, hides)
+        }
+        w.equipment.worn.insert(p, worn)
+        if is_helmet(head) and now.flags & (INVULNERABLE | DEAD) == 0 { breathe(mut w, now, head) } else if worn.air >= 0 { w.equipment.worn[p].air = -1 }
+    }
+}
+
+fn is_tank(s: Stack) -> bool { return s.is(items.COPPER_BACKTANK) or s.is(items.NETHERITE_BACKTANK) }
+
+// `playerHitboxChangesWhenHidingAsBox`, and mobs that don't see them.
+fn hide(w: World, now: LivePlayer, on: bool) {
+    set_field(w, now.entity, BOX_WIDTH, if on { 0.6 } else { 0.0 })
+    set_field(w, now.entity, BOX_HEIGHT, if on { 0.8 } else { 0.0 })
+    set_field(w, now.entity, UNSEEN, if on { 1.0 } else { 0.0 })
+    if on { award_player(w, now.player, "cardboard_armor") }
+}
+
+// `DivingHelmetItem.breatheUnderwater` and `breatheInLava`, for one who wears a helmet.
+fn breathe(w: mut World, now: LivePlayer, head: Stack) {
+    let (l, p) = (level_of(mut w, now.world), now.player)
+    let last = w.equipment.worn[p].air
+    let second = w.levels[l].time % 20 == 0
+    let eyes = Vec3 { x: now.x, y: now.eye_y, z: now.z }
+    let at = eyes.block()
+    let s = state(w, l, at)
+    let under = fluid(s) != 0 and fluid_in_tag(mut w, fluid(s), "minecraft:water") and f64(at.y) + f64(fluid_height(w, l, at)) > eyes.y
+    if under and not is(s, vanilla_blocks.BUBBLE_COLUMN) {
+        let tanks = with_air(mut w, p)
+        if tanks.is_empty() {
+            w.equipment.worn[p].air = -1
+            return
+        }
+        // The server takes air from them each tick; they have it back before that, as one who
+        // breathes water does. It's read as they go under and once a second.
+        var air = last
+        if last < 0 or second {
+            let n = read(w, now.entity)
+            if last < 0 { air = n.i32("Air", MOST_AIR) }
+            if not n.compounds("active_effects").any(|e| breathes(e.text("id"))) {
+                if second { use_air(mut w, p, tanks[0], 1) }
+                award_player(w, p, "diving_suit")
+            }
+        }
+        air = MOST_AIR.min(air + 4)
+        w.equipment.worn[p].air = air
+        set_field(w, now.entity, LIVE_FIELD_AIR, f64(air))
+        return
+    }
+    w.equipment.worn[p].air = -1
+    if not stands_lava(mut w, head) or not in_lava(mut w, l, now.entity) { return }
+    let tanks = with_air(mut w, p)
+    if tanks.is_empty() { return }
+    award_player(w, p, "diving_suit_lava")
+    for (_, tank) in tanks {
+        if not stands_lava(mut w, tank) { continue }
+        if second { use_air(mut w, p, tanks[0], 1) }
+        return
+    }
+}
+
+// `MobEffectUtil.hasWaterBreathing`.
+fn breathes(effect: String) -> bool {
+    return effect == "minecraft:water_breathing" or effect == "minecraft:conduit_power" or effect == "minecraft:breath_of_the_nautilus"
+}
+
+// `isInLava`.
+fn in_lava(w: mut World, l: usize, e: u64) -> bool {
+    let now = entity(w, e) else return false
+    let b = bounds(now).grown(-0.001)
+    let (a, z) = (b.min.block(), b.max.block())
+    for x in a.x..=z.x {
+        for y in a.y..=z.y {
+            for k in a.z..=z.z {
+                let p = Pos.new(x, y, k)
+                let f = fluid(state(w, l, p))
+                if f != 0 and fluid_in_tag(mut w, f, "minecraft:lava") and f64(y) + f64(fluid_height(w, l, p)) >= b.min.y { return true }
+            }
+        }
+    }
+    return false
+}

@@ -1,0 +1,80 @@
+/// The cardboard sword: it knocks back but hurts nobody except arthropods, with a sound of its own.
+module equipment.sword
+
+import calcite.{LIVE_FIELD_EXHAUSTION}
+import core.effects.{sound}
+import core.entity.{IS_LIVING, IS_PLAYER, ON_GROUND, entity, is, kind, motion, read, set_field, set_motion}
+import core.level.{level_of}
+import core.player.{SPRINTING, count_stat, flag, held, player}
+import core.pos.{Vec3}
+import core.sounds
+import core.stack.{enchantment, tagged}
+import core.world.{ItemClass, Use, World}
+import gen.items
+import std.math.{PI, cos, sin}
+
+/// `getCurrentItemAttackStrengthDelay` with an attack speed of 5.
+const DELAY: f64 = 4.0
+
+pub fn register(w: mut World) {
+    w.items[usize(items.CARDBOARD_SWORD)] = ItemClass { attack: some(attack) }
+    w.hooks.attack_block.push(knock)
+    w.hooks.attack_entity.push(count_hit)
+    w.hooks.left.push(gone)
+}
+
+fn gone(w: mut World, p: u64) { _ = w.equipment.struck.remove(p) }
+
+// `cardboardSwordsMakeNoiseOnClick`.
+fn knock(w: mut World, u: Use) -> bool {
+    if held(mut w, u.player).is(items.CARDBOARD_SWORD) { sound(w, u.level, u.pos.center(), sounds.CARDBOARD_SWORD, 0.5, 1.85, u.player) }
+    return false
+}
+
+// Keeps when anyone last hit something with another item, for `getAttackStrengthScale`.
+fn count_hit(w: mut World, p: u64, _: u64) -> bool {
+    if not held(mut w, p).is(items.CARDBOARD_SWORD) {
+        let now = w.ticks
+        w.equipment.struck.insert(p, now)
+    }
+    return false
+}
+
+// `Player.attack`, for those whom `CardboardSwordItem.damage` spares.
+fn attack(w: mut World, p: u64, e: u64) -> bool {
+    let it = entity(w, e) else return false
+    let who = player(w, p) else return false
+    if not is(it, IS_LIVING) or tagged(mut w, "minecraft:entity_type", "minecraft:arthropod", kind(it)) { return false }
+    let now = w.ticks
+    let waited = if let last = w.equipment.struck.get(p) { now - last } else { 1000i64 }
+    w.equipment.struck.insert(p, now)
+    let strong = (f64.nearest(waited) + 0.5) / DELAY > 0.9
+    let l = level_of(mut w, who.world)
+    let at = Vec3 { x: who.x + 0.5, y: who.y + 0.5, z: who.z + 0.5 }
+    let more = strong and flag(w, p, SPRINTING)
+    // Those who hit hear it by themselves.
+    if more { sound(w, l, at, sounds.CARDBOARD_SWORD, 0.75, 1.85, p) }
+    let s = held(mut w, p)
+    // `ATTACK_KNOCKBACK` of the sword, and of the enchantment for each level.
+    let power = (2.0 + f64(enchantment(w, s, "minecraft:knockback"))) / 2.0 + if more { 0.5 } else { 0.0 }
+    push(w, e, power, f64(who.yaw) * PI / 180.0)
+    sound(w, l, at, sounds.CARDBOARD_SWORD, 0.75, 1.85, p)
+    count_stat(w, p, "minecraft:used", "create:cardboard_sword")
+    if let f = w.links.hit_reached { f(mut w, p) }
+    set_field(w, who.entity, LIVE_FIELD_EXHAUSTION, 0.1)
+    return true
+}
+
+// `LivingEntity.knockback`.
+fn push(w: World, e: u64, strength: f64, yaw: f64) {
+    let it = entity(w, e) else return
+    var resists = 0.0
+    for a in read(w, e).compounds("attributes") {
+        if a.text("id") == "minecraft:knockback_resistance" { resists = a.f64("base") }
+    }
+    let power = strength * (1.0 - resists)
+    if power <= 0.0 { return }
+    let (old, away) = (motion(it), Vec3 { x: sin(yaw), y: 0.0, z: -cos(yaw) } * power)
+    let up = if is(it, ON_GROUND) { (old.y / 2.0 + power).min(0.4) } else { old.y }
+    set_motion(w, e, Vec3 { x: old.x / 2.0 - away.x, y: up, z: old.z / 2.0 - away.z }, is(it, IS_PLAYER))
+}

@@ -92,6 +92,20 @@ pub fn without_component(w: mut World, s: Stack, id: str) -> Stack {
     return Stack { item: s.item, count: s.count, patch: patch_of(mut w, tags) }
 }
 
+/// `getComponentsPatch` as NBT, a removed component as `!id`.
+pub fn patch_nbt(w: World, s: Stack) -> Nbt { return Nbt { tags: w.patches.rows[usize(s.patch)].tags.copy() } }
+
+/// `applyComponents`: a patch over what the stack has.
+pub fn with_patch(w: mut World, s: Stack, patch: Nbt) -> Stack {
+    if s.is_empty() or patch.is_empty() { return s }
+    var tags = w.patches.rows[usize(s.patch)].tags.copy()
+    for (k, t) in patch.tags {
+        _ = tags.remove(if k.starts_with("!") { k[1..] } else { "!{k}" })
+        tags.insert(k.copy(), t.copy())
+    }
+    return Stack { item: s.item, count: s.count, patch: patch_of(mut w, tags) }
+}
+
 /// The same item and components in another item: `transmuteCopy`.
 pub fn as_item(s: Stack, item: u32, count: i32) -> Stack { return if s.is_empty() { EMPTY } else { Stack { item: item, count: count, patch: s.patch } } }
 
