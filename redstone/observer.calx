@@ -2,12 +2,11 @@
 module redstone.observer
 
 import core.inventory.{container_at, is_empty, is_nothing, stacks}
-import core.level.{UPDATE_CLIENTS, be_at, be_of, block, has_behaviour, place_of, schedule, set_block, state, update_neighbors}
+import core.level.{UPDATE_CLIENTS, alive, be_at, be_of, block, has_behaviour, place_of, schedule, set_block, state, update_neighbors}
 import core.nbt.{Nbt}
 import core.pos.{Pos, opposite}
 import core.stack.{block_in_tag, item_of_block, save_tag, with_component}
 import core.state.{block_of, default_state, on, with_flag}
-import core.tanks.{no_tanks, tanks_at}
 import core.targets.{add_target, add_version_tracker, await_version, filter_asks, forget_version, has_target, still_waiting, target_changed, target_drain, target_extract, target_inv}
 import core.transported.{holds_transported, lying_near}
 import core.types.{BEHAVIOUR_OBSERVE, BEHAVIOUR_PIPE, BEHAVIOUR_TANK_OBSERVE, Be, EMPTY, Stack}
@@ -18,6 +17,7 @@ import gen.blocks
 import gen.ids
 import gen.props
 import redstone.directed.{target_side, toward, transformed, wrenched}
+import redstone.threshold.{holds_things}
 import std.nbt.{Tag}
 
 // `DEFAULT_DELAY`.
@@ -44,7 +44,7 @@ fn can_detect(w: mut World, l: usize, p: Pos) -> bool {
     if let be = be_at(w, l, p) {
         if holds_transported(w, be) or has_behaviour(w, be, BEHAVIOUR_PIPE) or w.bes[be].kind == ids.BLOCK_ENTITY_FUNNEL { return true }
     }
-    return not is_nothing(container_at(mut w, l, p)) or not no_tanks(tanks_at(mut w, l, p))
+    return holds_things(mut w, l, p)
 }
 
 fn neighbor(w: mut World, l: usize, p: Pos, _: u32, _source: u32, from: Pos) { target_changed(mut w, l, p, from) }
@@ -106,6 +106,7 @@ fn tick(w: mut World, be: Be) {
         if holds_transported(w, there) {
             for t in lying_near(mut w, there, 0.45) {
                 if passes(mut w, be, t.stack) and w.redstone.observers.at[i].off_in != LASTS { activate(mut w, be) }
+                if not alive(w, be) { return }
             }
             return
         }

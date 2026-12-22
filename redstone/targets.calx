@@ -136,7 +136,8 @@ fn write_book(w: mut World, link: Be, line: i32, text: List<Nbt>) {
     var content = parts.compound("minecraft:written_book_content")
     var pages = content.list("pages")
     var i = 0
-    while i - line < i32.wrap(text.len()) and i < i32.wrap(PAGES) {
+    // In 64 bits: the client says which line.
+    while i64(i) - i64(line) < i64.wrap(text.len()) and i < i32.wrap(PAGES) {
         let at = usize.wrap(i)
         if pages.len() <= at {
             pages.push(raw(if i < line { literal("").tag() } else { text[usize.wrap(i - line)].copy().tag() }))
