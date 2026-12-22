@@ -1,0 +1,322 @@
+/// Where the blocks of a contraption are as its entity moves and turns them: `toGlobalVector` and the
+/// like of `AbstractContraptionEntity`, its three classes' own, and what's sent to who sees it.
+module contraptions.mover
+
+import contraptions.contraption.{put_block}
+import contraptions.transform.{by_angles}
+import core.bytes.{Writer}
+import core.entity.{entity, feet, place, set_synced, uuid, watchers}
+import core.lerp.{shortest_turn}
+import core.nbt.{Uuid}
+import core.player.{send_payload}
+import core.pos.{Aabb, Pos, SOUTH, Vec3, X, Y, Z, is_horizontal, to_y_rot}
+import core.world.{World}
+import data.contraptions.{CONTROLLED, Con, ELEVATOR, GANTRY, MOUNTED, Mover, Moving, ON_TRACK, ORIENTED, PISTON, PULLEY, Transform}
+import std.math.{atan2}
+
+const HALF: Vec3 = Vec3 { x: 0.5, y: 0.5, z: 0.5 }
+
+/// Fills in how each class turns. A carriage does it as `OrientedContraptionEntity`, which it extends.
+pub fn register(w: mut World) {
+    let row = usize(CONTROLLED)
+    w.moving_kinds[row].turn = some(turn_controlled)
+    w.moving_kinds[row].turn_back = some(turn_back_controlled)
+    w.moving_kinds[row].transform = some(transform_controlled)
+    w.moving_kinds[row].stalled_angle = some(angle_controlled)
+    w.moving_kinds[row].rotation = some(rotation_controlled)
+    w.moving_kinds[row].contact_motion = some(contact_controlled)
+    for i in [usize(ORIENTED), usize(ON_TRACK)] {
+        w.moving_kinds[i].turn = some(turn_oriented)
+        w.moving_kinds[i].turn_back = some(turn_back_oriented)
+        w.moving_kinds[i].transform = some(transform_oriented)
+        w.moving_kinds[i].stalled_angle = some(angle_oriented)
+        w.moving_kinds[i].rotation = some(rotation_oriented)
+        w.moving_kinds[i].anchor = some(anchor_oriented)
+    }
+}
+
+/// Whether it's still there.
+pub fn moving(w: World, m: Mover) -> bool { return w.contraptions.movers.contains(m) and not w.contraptions.movers[m].gone }
+
+/// What moves a contraption, by its entity's handle.
+pub fn mover_of(w: World, e: u64) -> Mover? {
+    let m = w.contraptions.by_entity.get(e) else return none
+    return if moving(w, m) { some(m) } else { none }
+}
+
+/// The mover with a UUID, where it's loaded.
+pub fn mover_named(w: World, who: Uuid) -> Mover? {
+    for m in w.contraptions.movers.handles() {
+        if w.contraptions.movers[m].uuid == who and not w.contraptions.movers[m].gone { return some(m) }
+    }
+    return none
+}
+
+/// `getContraption`.
+pub fn con_of(w: World, m: Mover) -> Con? { return if moving(w, m) { w.contraptions.movers[m].con } else { none } }
+
+/// Whether its class is a `TranslatingContraption`.
+pub fn translates(kind: u32) -> bool { return kind == PISTON or kind == PULLEY or kind == ELEVATOR or kind == GANTRY }
+
+// Places
+
+/// `getPrevPositionVec`.
+pub fn before(w: World, m: Mover) -> Vec3 { return if w.contraptions.movers[m].fresh { w.contraptions.movers[m].at } else { w.contraptions.movers[m].was } }
+
+/// `getAnchorVec`, or `getPrevAnchorVec`.
+pub fn anchor(w: World, m: Mover, earlier: bool = false) -> Vec3 {
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].anchor { return f(w, m, earlier) }
+    return if earlier { before(w, m) } else { w.contraptions.movers[m].at }
+}
+
+/// `applyRotation`.
+pub fn turn(w: World, m: Mover, v: Vec3, part: f32 = 1.0) -> Vec3 {
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].turn { return f(w, m, v, part) }
+    return v
+}
+
+/// `reverseRotation`.
+pub fn turn_back(w: World, m: Mover, v: Vec3, part: f32 = 1.0) -> Vec3 {
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].turn_back { return f(w, m, v, part) }
+    return v
+}
+
+/// `toGlobalVector`.
+pub fn to_world(w: World, m: Mover, v: Vec3, part: f32 = 1.0, earlier: bool = false) -> Vec3 { return turn(w, m, v - HALF, part) + HALF + anchor(w, m, earlier) }
+
+/// `toLocalVector`.
+pub fn from_world(w: World, m: Mover, v: Vec3, part: f32 = 1.0, earlier: bool = false) -> Vec3 { return turn_back(w, m, v - anchor(w, m, earlier) - HALF, part) + HALF }
+
+/// `getContactPointMotion`: how something that touches it there moves along.
+pub fn contact_motion(w: World, m: Mover, at: Vec3) -> Vec3 {
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].contact_motion { return f(w, m, at) }
+    return contact(w, m, at)
+}
+
+/// `AbstractContraptionEntity.getContactPointMotion`.
+pub fn contact(w: World, m: Mover, at: Vec3) -> Vec3 {
+    if w.contraptions.movers[m].fresh { return Vec3.zero() }
+    let there = to_world(w, m, from_world(w, m, at, 0.0, true), 1.0, true)
+    return there - at + w.contraptions.movers[m].at - before(w, m)
+}
+
+/// `getRotationState`: about X, Y and Z, and `secondYRotation`.
+pub fn rotation(w: World, m: Mover) -> (f32, f32, f32, f32) {
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].rotation { return f(w, m) }
+    return (0.0, 0.0, 0.0, 0.0)
+}
+
+/// `makeStructureTransform`.
+pub fn make_transform(w: World, m: Mover) -> Transform {
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].transform { return f(w, m) }
+    return by_angles((anchor(w, m) + HALF).block(), 0.0, 0.0, 0.0)
+}
+
+/// `getStalledAngle`.
+pub fn stalled_angle(w: World, m: Mover) -> f32 {
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].stalled_angle { return f(w, m) }
+    return 0.0
+}
+
+/// Its bounding box now, none where the contraption has none.
+pub fn box_now(w: World, m: Mover) -> Aabb? {
+    let c = w.contraptions.movers[m].con else return none
+    let b = w.contraptions.all[c].bounds else return none
+    return some(b.moved(anchor(w, m)))
+}
+
+/// `setPos`.
+pub fn move_to(w: mut World, m: Mover, at: Vec3) {
+    w.contraptions.movers[m].at = at
+    let e = w.contraptions.movers[m].entity
+    if e != 0 { place(w, e, at, 0.0, 0.0) }
+}
+
+/// Takes over where the server has it, for those that ride something.
+pub fn locate(w: mut World, m: Mover) {
+    let now = entity(w, w.contraptions.movers[m].entity) else return
+    w.contraptions.movers[m].at = feet(now)
+}
+
+/// `setContraptionMotion`.
+pub fn go(w: mut World, m: Mover, by: Vec3) { w.contraptions.movers[m].motion = by }
+
+/// `isWithinBlockInteractionRange`'s place: the block of the world a place on the contraption is in.
+pub fn block_now(w: World, m: Mover, p: Pos) -> Pos { return to_world(w, m, p.center(), 0.0).block() }
+
+// `ControlledContraptionEntity`
+
+fn angle_at(w: World, m: Mover, part: f32) -> f32 {
+    let (was, now) = (w.contraptions.movers[m].was_angle, w.contraptions.movers[m].angle)
+    return if part == 1.0 { now } else { angle_between(part, was, now) }
+}
+
+/// `AngleHelper.angleLerp`.
+pub fn angle_between(part: f32, from: f32, to: f32) -> f32 { return f32.nearest(f64(from) + f64(shortest_turn(from, to)) * f64(part)) }
+
+fn turn_controlled(w: World, m: Mover, v: Vec3, part: f32) -> Vec3 {
+    let axis = w.contraptions.movers[m].axis
+    return if axis < 0 { v } else { v.rotated(f64(angle_at(w, m, part)), axis) }
+}
+
+fn turn_back_controlled(w: World, m: Mover, v: Vec3, part: f32) -> Vec3 {
+    let axis = w.contraptions.movers[m].axis
+    return if axis < 0 { v } else { v.rotated(-f64(angle_at(w, m, part)), axis) }
+}
+
+fn rotation_controlled(w: World, m: Mover) -> (f32, f32, f32, f32) {
+    let (axis, angle) = (w.contraptions.movers[m].axis, w.contraptions.movers[m].angle)
+    return (if axis == X { angle } else { 0.0 }, if axis == Y { angle } else { 0.0 }, if axis == Z { angle } else { 0.0 }, 0.0)
+}
+
+fn transform_controlled(w: World, m: Mover) -> Transform {
+    let (x, y, z, _) = rotation_controlled(w, m)
+    return by_angles((anchor(w, m) + HALF).block(), x, y, z)
+}
+
+fn angle_controlled(w: World, m: Mover) -> f32 { return w.contraptions.movers[m].angle }
+
+fn contact_controlled(w: World, m: Mover, at: Vec3) -> Vec3 {
+    if let c = w.contraptions.movers[m].con {
+        if translates(w.contraptions.all[c].kind) { return w.contraptions.movers[m].motion }
+    }
+    return contact(w, m, at)
+}
+
+// `OrientedContraptionEntity`
+
+/// `getInitialYaw`.
+pub fn first_yaw(m: Moving) -> f32 { return to_y_rot(if is_horizontal(m.facing) { m.facing } else { SOUTH }) }
+
+/// `getViewYRot`.
+pub fn view_yaw(m: Moving, part: f32 = 1.0) -> f32 { return -(if part == 1.0 { m.yaw } else { angle_between(part, m.was_yaw, m.yaw) }) }
+
+/// `getViewXRot`.
+pub fn view_pitch(m: Moving, part: f32 = 1.0) -> f32 { return if part == 1.0 { m.pitch } else { angle_between(part, m.was_pitch, m.pitch) } }
+
+fn turn_oriented(w: World, m: Mover, v: Vec3, part: f32) -> Vec3 {
+    let (first, pitch, yaw) = (first_yaw(w.contraptions.movers[m]), view_pitch(w.contraptions.movers[m], part), view_yaw(w.contraptions.movers[m], part))
+    return v.rotated(f64(first), Y).rotated(f64(pitch), Z).rotated(f64(yaw), Y)
+}
+
+fn turn_back_oriented(w: World, m: Mover, v: Vec3, part: f32) -> Vec3 {
+    let (first, pitch, yaw) = (first_yaw(w.contraptions.movers[m]), view_pitch(w.contraptions.movers[m], part), view_yaw(w.contraptions.movers[m], part))
+    return v.rotated(-f64(yaw), Y).rotated(-f64(pitch), Z).rotated(-f64(first), Y)
+}
+
+fn rotation_oriented(w: World, m: Mover) -> (f32, f32, f32, f32) {
+    let (first, pitch, yaw) = (first_yaw(w.contraptions.movers[m]), w.contraptions.movers[m].pitch, w.contraptions.movers[m].yaw)
+    if pitch != 0.0 and yaw != 0.0 { return (0.0, first, pitch, -yaw) }
+    return (0.0, first - yaw, pitch, 0.0)
+}
+
+fn transform_oriented(w: World, m: Mover) -> Transform { return by_angles((anchor(w, m) + HALF).block(), 0.0, first_yaw(w.contraptions.movers[m]) - w.contraptions.movers[m].yaw, 0.0) }
+
+fn angle_oriented(w: World, m: Mover) -> f32 { return w.contraptions.movers[m].yaw }
+
+fn anchor_oriented(w: World, m: Mover, earlier: bool) -> Vec3 {
+    let at = if earlier { before(w, m) } else { w.contraptions.movers[m].at }
+    return at - Vec3 { x: 0.5, y: 0.0, z: 0.5 }
+}
+
+/// `yawFromVector`.
+pub fn yaw_of(v: Vec3) -> f32 { return f32.nearest((4.71238898038469 + atan2(v.z, v.x)) / 3.141592653589793 * 180.0) }
+
+// What clients are sent
+
+/// Sends a payload to everyone who sees it. `body` starts after the entity's number.
+pub fn send_seen(w: World, m: Mover, channel: str, body: List<u8>) {
+    let e = w.contraptions.movers[m].entity
+    if e == 0 { return }
+    var out = Writer.new()
+    out.i32(w.contraptions.movers[m].number)
+    out.append(body)
+    for player in watchers(w, e) { send_payload(w, player, String(channel), out.bytes) }
+}
+
+/// `entityData.set(STALLED)`.
+pub fn set_stalled(w: mut World, m: Mover, stalled: bool) {
+    if w.contraptions.movers[m].stalled == stalled { return }
+    w.contraptions.movers[m].stalled = stalled
+    var out = Writer.new()
+    out.bool(stalled)
+    show(w, m, 0, out)
+}
+
+/// `setControllingPlayer`.
+pub fn set_pilot(w: mut World, m: Mover, who: Uuid?) {
+    w.contraptions.movers[m].pilot = who
+    show_uuid(w, m, 1, who)
+}
+
+/// `setCouplingId`.
+pub fn set_coupling(w: mut World, m: Mover, cart: Uuid?) {
+    w.contraptions.movers[m].coupling = cart
+    show_uuid(w, m, 2, cart)
+}
+
+/// `setInitialOrientation`, with what comes of the synched value changing.
+pub fn set_facing(w: mut World, m: Mover, d: i32) {
+    let old = w.contraptions.movers[m].facing
+    w.contraptions.movers[m].facing = d
+    if old != d and is_horizontal(d) and not w.contraptions.movers[m].placed { start_at_yaw(mut w, m, to_y_rot(d)) }
+    var out = Writer.new()
+    out.varint(d)
+    show(w, m, 3, out)
+}
+
+/// `startAtYaw`.
+pub fn start_at_yaw(w: mut World, m: Mover, yaw: f32) {
+    w.contraptions.movers[m].yaw = yaw
+    w.contraptions.movers[m].was_yaw = yaw
+    w.contraptions.movers[m].to_yaw = yaw
+    w.contraptions.movers[m].force_angle = true
+}
+
+/// Sends its synched values, once its entity is there.
+pub fn show_all(w: World, m: Mover) {
+    var out = Writer.new()
+    out.bool(w.contraptions.movers[m].stalled)
+    show(w, m, 0, out)
+    if w.contraptions.movers[m].pilot != none { show_uuid(w, m, 1, w.contraptions.movers[m].pilot) }
+    if w.contraptions.movers[m].class != ORIENTED and w.contraptions.movers[m].class != ON_TRACK { return }
+    if w.contraptions.movers[m].coupling != none { show_uuid(w, m, 2, w.contraptions.movers[m].coupling) }
+    var side = Writer.new()
+    side.varint(w.contraptions.movers[m].facing)
+    show(w, m, 3, side)
+}
+
+fn show(w: World, m: Mover, slot: u32, value: Writer) {
+    let e = w.contraptions.movers[m].entity
+    if e != 0 { set_synced(w, e, slot, value.bytes) }
+}
+
+fn show_uuid(w: World, m: Mover, slot: u32, who: Uuid?) {
+    var out = Writer.new()
+    out.bool(who != none)
+    if let u = who { out.uuid(u) }
+    show(w, m, slot, out)
+}
+
+/// `setBlock`: another state for a block of a contraption, which clients are told of. An actor there
+/// keeps the state it had.
+pub fn change_block(w: mut World, m: Mover, p: Pos, s: u32) {
+    let c = con_of(w, m) else return
+    put_block(mut w, c, p, s)
+    var out = Writer.new()
+    out.pos(p)
+    out.varint(i32.wrap(s))
+    send_seen(w, m, "create:contraption_block_changed", out.bytes)
+}
+
+/// Finds the UUID and the number of its entity, once it's in the level.
+pub fn found(w: mut World, m: Mover, e: u64) {
+    let now = entity(w, e) else return
+    w.contraptions.movers[m].entity = e
+    w.contraptions.movers[m].uuid = uuid(now)
+    w.contraptions.movers[m].number = now.id
+    w.contraptions.by_entity.insert(e, m)
+}
+
+/// Whether a contraption on it is a cart's.
+pub fn on_cart(w: World, m: Mover) -> bool { return if let c = w.contraptions.movers[m].con { w.contraptions.all[c].kind == MOUNTED } else { false } }

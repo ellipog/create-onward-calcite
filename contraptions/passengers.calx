@@ -1,0 +1,190 @@
+/// Who rides a contraption: its seats, the contraptions its bearings hold, and where each is.
+/// `AbstractContraptionEntity`'s passengers, `SeatMovementBehaviour` and `SeatInteractionBehaviour`.
+module contraptions.passengers
+
+import calcite.{LiveEntity}
+import contraptions.contraption.{bearing_of, seat_of}
+import contraptions.mover.{con_of, mover_of, send_seen, to_world}
+import contraptions.seats.{is_leashed, is_seat, may_sit, seat_at, seat_height, sit_down}
+import contraptions.transform.{apply_pos}
+import core.bytes.{Writer}
+import core.entity.{IS_LIVING, IS_PLAYER, bounds, entity, held_by, is, kind, place, ride, riders, seat, sit_pose, uuid}
+import core.level.{state}
+import core.nbt.{Uuid}
+import core.pos.{Pos, Vec3}
+import core.state.{CAN_OCCLUDE, block_name, block_of, flag, get}
+import core.world.{InteractionClass, MovementClass, World}
+import data.contraptions.{Con, Mover, Transform}
+import gen.blocks
+import gen.entity_types
+import gen.props
+
+pub fn register(w: mut World) {
+    for b in blocks.WHITE_SEAT..=blocks.BLACK_SEAT {
+        w.movements[usize(b)] = MovementClass { known: true, start: some(find_index), visit: some(bump_out) }
+        w.interactions[usize(b)] = InteractionClass { known: true, touched: some(seat_touched) }
+    }
+}
+
+/// `getPassengerPosition`: where a rider's feet are, but for `seat_height`. None for one without a seat.
+pub fn rider_place(w: World, m: Mover, e: LiveEntity) -> Vec3? {
+    let c = con_of(w, m) else return none
+    if kind(e) == entity_types.CONTRAPTION {
+        if let p = bearing_of(w, c, uuid(e)) { return some(to_world(w, m, p.center()) - Vec3 { x: 0.0, y: 0.5, z: 0.0 }) }
+    }
+    let p = seat_of(w, c, uuid(e)) else return none
+    let tall = bounds(e).size().y
+    let on_it = p.corner() + Vec3 { x: 0.5, y: tall + 0.125 - held_by(e) - seat_height(kind(e)), z: 0.5 }
+    return some(to_world(w, m, on_it) + Vec3 { x: 0.0, y: 0.5 - tall, z: 0.0 })
+}
+
+/// `positionRider` of all who ride it.
+pub fn place_riders(w: World, m: Mover) {
+    let e = w.contraptions.movers[m].entity
+    for (rider, _) in w.contraptions.movers[m].riders {
+        let now = entity(w, rider) else continue
+        let at = rider_place(w, m, now) else continue
+        let up = if mover_of(w, rider) != none { 0.0 } else { seat_height(kind(now)) - 0.125 }
+        seat(w, e, rider, at + Vec3 { x: 0.0, y: up, z: 0.0 } - w.contraptions.movers[m].at)
+    }
+}
+
+/// Looks who got on and off since it last did.
+pub fn count_riders(w: mut World, m: Mover) {
+    let e = w.contraptions.movers[m].entity
+    let now = riders(w, e)
+    var gone = List<u64>()
+    for (rider, _) in w.contraptions.movers[m].riders {
+        if not now.contains(rider) { gone.push(rider) }
+    }
+    for rider in gone {
+        if let at = rider_left(mut w, m, rider) { set_down(w, rider, at) }
+    }
+    for rider in now { rider_on(mut w, m, rider) }
+}
+
+fn rider_on(w: mut World, m: Mover, rider: u64) {
+    if w.contraptions.movers[m].riders.contains(rider) { return }
+    let now = entity(w, rider) else return
+    w.contraptions.movers[m].riders.insert(rider, (uuid(now), now.id))
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].passenger { f(mut w, m, rider, true) }
+}
+
+/// Puts someone who got off where they're to be.
+pub fn set_down(w: World, rider: u64, at: Vec3) {
+    let now = entity(w, rider) else return
+    place(w, rider, at, now.yaw, now.pitch, true)
+}
+
+/// `removePassenger` and `getDismountLocationForPassenger`: gives where a rider that got off goes,
+/// none where that's as the server has it. Nothing comes of it the second time.
+pub fn rider_left(w: mut World, m: Mover, rider: u64) -> Vec3? {
+    let (who, number) = w.contraptions.movers[m].riders.get(rider) else return none
+    var to: Vec3? = none
+    if let now = entity(w, rider) {
+        if is(now, IS_LIVING) { to = rider_place(w, m, now) }
+        sit_pose(w, now, false)
+    }
+    _ = w.contraptions.movers[m].riders.remove(rider)
+    if let c = con_of(w, m) {
+        _ = w.contraptions.all[c].seated.remove(who)
+        send_seats(w, m, c, number)
+    }
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].passenger { f(mut w, m, rider, false) }
+    return to
+}
+
+/// Has a rider get off, where they're to be then.
+pub fn get_off(w: mut World, m: Mover, rider: u64) {
+    let at = rider_left(mut w, m, rider)
+    _ = ride(w, rider, 0)
+    if let to = at { set_down(w, rider, to) }
+}
+
+// `ContraptionSeatMappingPacket`.
+fn send_seats(w: World, m: Mover, c: Con, dismounted: i32) {
+    var out = Writer.new()
+    out.varint(i32.wrap(w.contraptions.all[c].seated.len()))
+    for (who, i) in w.contraptions.all[c].seated {
+        out.uuid(who)
+        out.i32(i)
+    }
+    out.i32(dismounted)
+    send_seen(w, m, "create:contraption_seat_mapping", out.bytes)
+}
+
+/// `addSittingPassenger`: a player takes a mob's place, nothing takes a player's.
+pub fn add_sitting(w: mut World, m: Mover, e: u64, index: usize) {
+    let c = con_of(w, m) else return
+    let now = entity(w, e) else return
+    if index >= w.contraptions.all[c].seats.len() { return }
+    count_riders(mut w, m)
+    let p = w.contraptions.all[c].seats[index]
+    for (rider, (who, _)) in w.contraptions.movers[m].riders.copy() {
+        if seat_of(w, c, who) != some(p) { continue }
+        let there = entity(w, rider) else continue
+        if is(there, IS_PLAYER) or not is(now, IS_PLAYER) { return }
+        get_off(mut w, m, rider)
+    }
+    w.contraptions.all[c].seated.insert(uuid(now), i32.wrap(index))
+    if not ride(w, e, w.contraptions.movers[m].entity, true) {
+        _ = w.contraptions.all[c].seated.remove(uuid(now))
+        return
+    }
+    sit_pose(w, now, true)
+    rider_on(mut w, m, e)
+    send_seats(w, m, c, -1)
+    place_riders(w, m)
+}
+
+/// Who sits on the seat at a place in `seats`, as the mapping has it.
+pub fn sitter(w: World, m: Mover, c: Con, index: usize) -> u64? {
+    for (rider, (who, _)) in w.contraptions.movers[m].riders {
+        if w.contraptions.all[c].seated.get(who) == some(i32.wrap(index)) { return some(rider) }
+    }
+    return none
+}
+
+/// `addPassengersToWorld`: those on seats sit down on the seats that are back in the world.
+pub fn seat_in_world(w: World, l: usize, c: Con, t: Transform, all: LinkedMap<u64, (Uuid, i32)>) {
+    for (rider, (who, _)) in all {
+        let p = seat_of(w, c, who) else continue
+        let to = apply_pos(t, p)
+        if not is_seat(block_of(state(w, l, to))) or seat_at(w, l, to) != none { continue }
+        sit_down(w, l, to, rider)
+    }
+}
+
+// Seats as actors
+
+fn index_of(w: World, c: Con, p: Pos) -> usize? { return w.contraptions.all[c].seats.position(|s| s == p) }
+
+// `SeatMovementBehaviour.startMoving`.
+fn find_index(w: mut World, c: Con, i: usize) {
+    let at = index_of(w, c, w.contraptions.all[c].actors[i].pos)
+    w.contraptions.all[c].actors[i].data.put_i32("SeatIndex", if let n = at { i32.wrap(n) } else { -1 })
+}
+
+// `SeatMovementBehaviour.visitNewPosition`: a block in the way pushes them off.
+fn bump_out(w: mut World, c: Con, i: usize, p: Pos) {
+    let m = w.contraptions.all[c].mover else return
+    let index = w.contraptions.all[c].actors[i].data.i32("SeatIndex")
+    if index < 0 { return }
+    let s = state(w, w.contraptions.all[c].world, p)
+    let slab = block_name(block_of(s)).ends_with("_slab") and get(s, props.TYPE) == props.TYPE_BOTTOM
+    if not slab and not flag(s, CAN_OCCLUDE) { return }
+    let rider = sitter(w, m, c, usize.wrap(index)) else return
+    _ = rider_left(mut w, m, rider)
+    _ = ride(w, rider, 0)
+    set_down(w, rider, p.center() + Vec3 { x: 0.0, y: if slab { 0.5 } else { 1.0 }, z: 0.0 })
+}
+
+// `SeatInteractionBehaviour.handleEntityCollision`.
+fn seat_touched(w: mut World, e: u64, p: Pos, m: Mover) {
+    let c = con_of(w, m) else return
+    let index = index_of(w, c, p) else return
+    let now = entity(w, e) else return
+    if not may_sit(mut w, now) or is_leashed(w, e) { return }
+    add_sitting(mut w, m, e, index)
+}
+

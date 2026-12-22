@@ -311,6 +311,25 @@ pub fn numbered(w: World, l: usize, id: i32) -> u64 {
     return 0
 }
 
+/// Sets a synched value of an entity of the mod's: its place among those the mod defines for the
+/// type, and the value as its codec writes it to clients.
+pub fn set_synced(w: World, e: u64, place_in: u32, value: List<u8>) {
+    if let err(x) = w.ctx.live_entity_slot(Entity { raw: e }, place_in, value) { w.failed("live_entity_slot", x) }
+}
+
+/// `aboveGroundTickCount = 0`: a player who stands on what the server sees no block in isn't flying.
+/// The server has no call for it yet, so it throws out those who stand on a contraption for long.
+pub fn not_floating(_w: World, _e: u64) {}
+
+/// `setInSittingPose` of a wolf, cat or parrot.
+pub fn sit_pose(w: World, e: LiveEntity, on: bool) {
+    let what = kind(e)
+    if what != entity_types.WOLF and what != entity_types.CAT and what != entity_types.PARROT { return }
+    var n = Nbt.new()
+    n.put_bool("Sitting", on)
+    write(w, e.entity, n)
+}
+
 /// `getVehicleAttachmentPoint`: how high above its feet it's held by what it rides.
 pub fn held_by(e: LiveEntity) -> f64 { return if is(e, IS_PLAYER) { 0.6 } else { 0.0 } }
 

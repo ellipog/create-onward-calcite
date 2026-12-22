@@ -1,0 +1,447 @@
+/// `ContraptionCollider`: what moving contraptions do to entities in their way, and when a block stops
+/// them. The maths is `ContinuousOBBCollider`, `OrientedBB` and `Matrix3d`. Players work it out on
+/// their own client.
+module contraptions.collision
+
+import calcite.{LIVE_FIELD_FALL_DISTANCE, LIVE_FIELD_ON_GROUND}
+import contraptions.contraption.{block_in, front_of, has_block}
+import contraptions.mover.{anchor, before, box_now, con_of, contact_motion, from_world, locate, moving, on_cart, rotation, translates}
+import core.effects.{sound_named}
+import core.entity.{IGNORES_PISTONS, IS_ITEM, IS_PLAYER, bounds, collide, entities_in, entity, feet, is, kind, motion, not_floating, put_at, riders, set_field, set_motion}
+import core.level.{loaded, state}
+import core.pos.{Aabb, Pos, UP, Vec3, Y, is_positive, nearest_direction}
+import core.stack.{block_in_tag}
+import core.state.{block_of, friction, is as is_block, no_collision, replaceable}
+import core.world.{World}
+import data.contraptions.{CONTROLLED, Con, ELEVATOR, Mover, ORIENTED}
+import gen.blocks
+import gen.entity_types
+import gen.vanilla_blocks
+import std.math.{cos, sin}
+
+/// `ContraptionHandler.tick`: after everything in a level moved.
+pub fn collide_all(w: mut World, l: usize) {
+    for m in w.contraptions.movers.handles() {
+        if not moving(w, m) or w.contraptions.movers[m].level != l { continue }
+        if w.contraptions.movers[m].class >= ORIENTED { locate(mut w, m) }
+        push_entities(mut w, m)
+    }
+}
+
+// Which entities
+
+const HANGING_AND_FLYING: [u32; 26] = [
+    entity_types.ITEM_FRAME, entity_types.GLOW_ITEM_FRAME, entity_types.PAINTING, entity_types.LEASH_KNOT, entity_types.ARROW, entity_types.SPECTRAL_ARROW, entity_types.TRIDENT,
+    entity_types.SNOWBALL, entity_types.EGG, entity_types.ENDER_PEARL, entity_types.EXPERIENCE_BOTTLE, entity_types.SPLASH_POTION, entity_types.LINGERING_POTION, entity_types.FIREBALL,
+    entity_types.SMALL_FIREBALL, entity_types.DRAGON_FIREBALL, entity_types.WITHER_SKULL, entity_types.SHULKER_BULLET, entity_types.LLAMA_SPIT, entity_types.FIREWORK_ROCKET,
+    entity_types.FISHING_BOBBER, entity_types.WIND_CHARGE, entity_types.BREEZE_WIND_CHARGE, entity_types.POTATO_PROJECTILE, entity_types.VEX, entity_types.ENDER_DRAGON,
+]
+
+/// Whether an entity type is one of the minecarts.
+pub fn is_cart(type_number: u32) -> bool {
+    return [
+        entity_types.MINECART, entity_types.CHEST_MINECART, entity_types.FURNACE_MINECART, entity_types.HOPPER_MINECART, entity_types.TNT_MINECART, entity_types.SPAWNER_MINECART,
+        entity_types.COMMAND_BLOCK_MINECART,
+    ].any(|one| one == type_number)
+}
+
+// `canCollideWith`, of an entity that rides nothing. `under` is what the contraption itself rides.
+fn touches(type_number: u32, flags: u32, carted: bool) -> bool {
+    if is_cart(type_number) { return not carted }
+    if flags & IGNORES_PISTONS != 0 or HANGING_AND_FLYING.any(|one| one == type_number) { return false }
+    return not [entity_types.SUPER_GLUE, entity_types.SEAT, entity_types.CONTRAPTION, entity_types.STATIONARY_CONTRAPTION, entity_types.CARRIAGE_CONTRAPTION, entity_types.GANTRY_CONTRAPTION].any(|one| one == type_number)
+}
+
+// `collideEntities`.
+fn push_entities(w: mut World, m: Mover) {
+    let c = con_of(w, m) else return
+    let box = box_now(w, m) else return
+    let l = w.contraptions.movers[m].level
+    let near = entities_in(w, l, box.grown(2.0).expanded(Vec3 { x: 0.0, y: 32.0, z: 0.0 }))
+    if near.is_empty() { return }
+    let going = w.contraptions.movers[m].at - before(w, m)
+    let at = anchor(w, m)
+    let (x, y, z, lean) = rotation(w, m)
+    let turned = Matrix.of_turns(x, y, z)
+    let upright = x == 0.0 and z == 0.0
+    let carted = on_cart(w, m)
+    var under = List<u64>()
+    if let me = entity(w, w.contraptions.movers[m].entity) {
+        var next = me.vehicle
+        while next != 0 {
+            under.push(next)
+            next = if let one = entity(w, next) { one.vehicle } else { 0 }
+        }
+    }
+    for e in near {
+        if e.vehicle != 0 or under.contains(e.entity) or not touches(kind(e), e.flags, carted) { continue }
+        if is(e, IS_PLAYER) { not_floating(w, e.entity) }
+        for rider in riders(w, e.entity) { not_floating(w, rider) }
+        if is(e, IS_PLAYER) { continue }
+        push_one(mut w, m, c, e.entity, going, at, turned, lean, upright)
+        if not moving(w, m) { return }
+    }
+}
+
+fn push_one(w: mut World, m: Mover, c: Con, e: u64, going: Vec3, at: Vec3, turned: Matrix, lean: f32, upright: bool) {
+    let now = entity(w, e) else return
+    let l = w.contraptions.movers[m].level
+    var place = feet(now)
+    var box = bounds(now)
+    let shift = to_contraption(place, box, at, turned, lean)
+    let relative = turned.apply(motion(now) - going)
+    let local = box.moved(shift).grown(1.0e-7)
+    let hit = collide_many(w.contraptions.all[c].boxes, local.center(), local.size() * 0.5, turned, relative, f64(now.step_height), upright)
+    let hard = hit.response != Vec3.zero()
+    let timed = hit.time != 1.0
+    let kept = turned.undo(if timed { relative.normalized() * (relative.length() * hit.time) } else { relative }) + going
+    var response = turned.undo(hit.response).rotated(f64(lean), Y)
+    let normal = turned.undo(hit.normal).rotated(f64(lean), Y).normalized()
+    var surface = hit.surface
+    var (bounce, slide) = (0.0, 0.0)
+    var where = turned.undo(hit.location).rotated(f64(lean), Y)
+    if where != Vec3.zero() {
+        where = where + (place + box.center()) * 0.5
+        if timed { where = where + Vec3 { x: 0.0, y: kept.y, z: 0.0 } }
+        if let s = block_in(w, c, from_world(w, m, place, 0.0).block()) {
+            if block_in_tag(mut w, block_of(s), "minecraft:climbable") {
+                surface = true
+                response = response + Vec3 { x: 0.0, y: f64(0.1f32), z: 0.0 }
+            }
+        }
+        let p = from_world(w, m, where, 0.0).block()
+        if let s = block_in(w, c, p) {
+            if w.contraptions.all[c].usable.contains(p) {
+                if let f = w.interactions[usize(block_of(s))].touched {
+                    f(mut w, e, p, m)
+                    if not moving(w, m) { return }
+                }
+            }
+            bounce = bounce_of(mut w, block_of(s))
+            slide = f64((friction(s) - 0.6).max(0.0))
+        }
+    }
+    let has_normal = normal != Vec3.zero()
+    let any_hit = hard or timed
+    var speed = motion(now)
+    if bounce > 0.0 and has_normal and any_hit and bounced(mut w, m, e, place, speed, normal, bounce) {
+        sound_named(w, l, place, "minecraft:block.slime_block.fall", volume: 0.5)
+        return
+    }
+    let first_speed = speed
+    if timed and kept.y != speed.y { speed = Vec3 { x: speed.x, y: kept.y, z: speed.z } }
+    if hard {
+        let least = 1.0 / 128.0
+        let was = speed
+        if was.x != 0.0 and response.x.abs() > least and (was.x > 0.0) == (response.x < 0.0) { speed = Vec3 { x: 0.0, y: speed.y, z: speed.z } }
+        if was.y != 0.0 and response.y != 0.0 and (was.y > 0.0) == (response.y < 0.0) { speed = Vec3 { x: speed.x, y: going.y, z: speed.z } }
+        if was.z != 0.0 and response.z.abs() > least and (was.z > 0.0) == (response.z < 0.0) { speed = Vec3 { x: speed.x, y: speed.y, z: 0.0 } }
+    }
+    if bounce == 0.0 and slide > 0.0 and has_normal and any_hit and not upright {
+        let much = Vec3 { x: normal.x, y: 0.0, z: normal.z }.length() * 1.25
+        let down = Vec3 { x: 0.0, y: first_speed.y * 0.9 - f64(0.01f32), z: 0.0 }
+        let along = normal.cross(down.cross(normal)).normalized()
+        speed = speed.scaled(Vec3 { x: 0.85, y: 0.0, z: 0.85 }) + along * ((f64(0.2f32) + slide) * down.length() * much) + Vec3 { x: 0.0, y: f64(-0.1f32) - normal.y * 0.125, z: 0.0 }
+    }
+    if not hard and not surface {
+        if speed != motion(now) { set_motion(w, e, speed) }
+        return
+    }
+    let step = f64(now.step_height)
+    var by = stepping(w, l, e, box, response, step)
+    place = place + by
+    box = box.moved(by)
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].run_over {
+        speed = f(mut w, m, now, going, speed)
+        if entity(w, e) == none { return }
+    }
+    if surface {
+        w.contraptions.movers[m].touching.insert(e, 0)
+        set_field(w, e, LIVE_FIELD_FALL_DISTANCE, 0.0)
+        let walks = bounce != 0.0 or slide == 0.0
+        if walks or upright {
+            if walks { set_field(w, e, LIVE_FIELD_ON_GROUND, 1.0) }
+            if is(now, IS_ITEM) { speed = speed.scaled(Vec3 { x: 0.5, y: 1.0, z: 0.5 }) }
+        }
+        by = stepping(w, l, e, box, contact_motion(w, m, place), step)
+        place = place + Vec3 { x: by.x, y: 0.0, z: by.z }
+    }
+    put_at(w, e, place)
+    set_motion(w, e, speed, true)
+}
+
+/// `BlockHelper.getBounceMultiplier`.
+pub fn bounce_of(w: mut World, block: u32) -> f64 {
+    if block == vanilla_blocks.SLIME_BLOCK { return 0.8 }
+    return if block_in_tag(mut w, block, "minecraft:beds") { 0.66 * 0.8 } else { 0.0 }
+}
+
+// `bounceEntity`.
+fn bounced(w: mut World, m: Mover, e: u64, place: Vec3, speed: Vec3, normal: Vec3, factor: f64) -> bool {
+    w.same()
+    let relative = speed - contact_motion(w, m, place)
+    let change = normal * (factor * 2.0 * relative.dot(normal))
+    if change.dot(change) < f64(0.1f32) { return false }
+    set_motion(w, e, speed - change)
+    return true
+}
+
+// `getWorldToLocalTranslation`.
+fn to_contraption(place: Vec3, box: Aabb, at: Vec3, turned: Matrix, lean: f32) -> Vec3 {
+    let half = Vec3 { x: 0.5, y: 0.5, z: 0.5 }
+    let up = Vec3 { x: 0.0, y: box.size().y / 2.0, z: 0.0 }
+    return turned.apply((place + up - at - half).rotated(-f64(lean), Y)) + half - up - place
+}
+
+// `collide`: `Entity.collide`, which steps up where that gets it further.
+fn stepping(w: World, l: usize, e: u64, box: Aabb, by: Vec3, step: f64) -> Vec3 {
+    if by == Vec3.zero() { return by }
+    let got = collide(w, l, box, by, e)
+    let landed = by.y != got.y and by.y < 0.0
+    if step <= 0.0 or not landed or (by.x == got.x and by.z == got.z) { return got }
+    var high = collide(w, l, box, Vec3 { x: by.x, y: step, z: by.z }, e)
+    let up = collide(w, l, box.expanded(Vec3 { x: by.x, y: 0.0, z: by.z }), Vec3 { x: 0.0, y: step, z: 0.0 }, e)
+    if up.y < step {
+        let then = collide(w, l, box.moved(up), Vec3 { x: by.x, y: 0.0, z: by.z }, e) + up
+        if then.x * then.x + then.z * then.z > high.x * high.x + high.z * high.z { high = then }
+    }
+    if high.x * high.x + high.z * high.z > got.x * got.x + got.z * got.z { return high + collide(w, l, box.moved(high), Vec3 { x: 0.0, y: by.y - high.y, z: 0.0 }, e) }
+    return got
+}
+
+// Blocks
+
+/// `collideBlocks`: whether something stops a contraption that only goes along a line.
+pub fn collide_blocks(w: mut World, m: Mover) -> bool {
+    let c = con_of(w, m) else return false
+    let by = w.contraptions.movers[m].motion
+    if not stopped_by_blocks(w, m) or by == Vec3.zero() { return false }
+    let box = box_now(w, m) else return false
+    let (d, l) = (nearest_direction(by), w.contraptions.movers[m].level)
+    var at = w.contraptions.movers[m].at.block()
+    if is_positive(d) { at = at.to(d) }
+    if hits_world(mut w, c, l, at, d) { return true }
+    for other in w.contraptions.movers.handles() {
+        if other == m or not moving(w, other) or w.contraptions.movers[other].class != CONTROLLED { continue }
+        if w.contraptions.movers[other].level != w.contraptions.movers[m].level or not stopped_by_blocks(w, other) { continue }
+        let there = box_now(w, other) else continue
+        if not box.grown(1.0).intersects(there) or not box.moved(by).intersects(there.moved(w.contraptions.movers[other].motion)) { continue }
+        let o = w.contraptions.movers[other].con else return false
+        let from = at.minus(w.contraptions.movers[other].at.block())
+        for p in front_of(mut w, c, d) {
+            if has_block(w, o, p.plus(from)) { return true }
+        }
+    }
+    return false
+}
+
+/// `supportsTerrainCollision`.
+pub fn stopped_by_blocks(w: World, m: Mover) -> bool {
+    let c = w.contraptions.movers[m].con else return false
+    return translates(w.contraptions.all[c].kind) and w.contraptions.all[c].kind != ELEVATOR
+}
+
+/// `isCollidingWithWorld`: whether a block is in the way of a contraption that goes toward `d`, with its
+/// anchor at `at`.
+pub fn hits_world(w: mut World, c: Con, l: usize, at: Pos, d: i32) -> bool {
+    for p in front_of(mut w, c, d) {
+        let there = p.plus(at)
+        if not loaded(w, l, there) { return true }
+        let s = state(w, l, there)
+        let open = no_collision(s)
+        if is_block(s, vanilla_blocks.COCOA) { continue }
+        if let mine = block_in(w, c, p) {
+            let row = usize(block_of(mine))
+            if let f = w.movements[row].breaks {
+                if not f(mut w, l, there, s) and not open { return true }
+                continue
+            }
+            if let f = w.movements[row].harvests {
+                if not f(mut w, l, there, s) and not open { return true }
+                continue
+            }
+        }
+        if is_block(s, blocks.PULLEY_MAGNET) and p.is_zero() and d == UP { continue }
+        if not replaceable(s) and not open { return true }
+    }
+    return false
+}
+
+// The maths
+
+/// `Matrix3d`, by rows.
+struct Matrix {
+    a: Vec3
+    b: Vec3
+    c: Vec3
+}
+
+impl Matrix {
+    /// `ContraptionRotationState.asMatrix`, of angles in degrees.
+    fn of_turns(x: f32, y: f32, z: f32) -> Matrix {
+        var out = Matrix { a: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, b: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, c: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+        if x != 0.0 {
+            let (s, c) = turn_of(-x)
+            out = out.times(Matrix { a: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, b: Vec3 { x: 0.0, y: c, z: -s }, c: Vec3 { x: 0.0, y: s, z: c } })
+        }
+        if y != 0.0 {
+            let (s, c) = turn_of(-y)
+            out = out.times(Matrix { a: Vec3 { x: c, y: 0.0, z: s }, b: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, c: Vec3 { x: -s, y: 0.0, z: c } })
+        }
+        if z != 0.0 {
+            let (s, c) = turn_of(-z)
+            out = out.times(Matrix { a: Vec3 { x: c, y: -s, z: 0.0 }, b: Vec3 { x: s, y: c, z: 0.0 }, c: Vec3 { x: 0.0, y: 0.0, z: 1.0 } })
+        }
+        return out
+    }
+
+    fn times(self, o: Matrix) -> Matrix { return Matrix { a: o.undo(self.a), b: o.undo(self.b), c: o.undo(self.c) } }
+
+    /// `transform`.
+    fn apply(self, v: Vec3) -> Vec3 { return Vec3 { x: v.dot(self.a), y: v.dot(self.b), z: v.dot(self.c) } }
+
+    /// `transformTransposed`.
+    fn undo(self, v: Vec3) -> Vec3 { return self.a * v.x + self.b * v.y + self.c * v.z }
+
+    /// Every number in it without its sign.
+    fn plain(self) -> Matrix { return Matrix { a: plain_of(self.a), b: plain_of(self.b), c: plain_of(self.c) } }
+}
+
+fn plain_of(v: Vec3) -> Vec3 { return Vec3 { x: v.x.abs(), y: v.y.abs(), z: v.z.abs() } }
+
+// `Mth.sin` and `Mth.cos` of an angle in degrees: from a table with 65536 steps to a turn.
+fn turn_of(degrees: f32) -> (f64, f64) {
+    let angle = f64(f32.nearest(f64(degrees) / 180.0 * 3.141592653589793))
+    let step = 10430.378350470453
+    let near = (angle.abs() * step + 0.5).floor() / step
+    let s = f64(f32.nearest(sin(near)))
+    return (if angle < 0.0 { -s } else { s }, f64(f32.nearest(cos(near))))
+}
+
+/// `CollisionResponse`.
+struct Hit {
+    surface: bool = false
+    response: Vec3
+    normal: Vec3
+    location: Vec3
+    time: f64 = 1.0
+}
+
+/// `ContinuousSeparationManifold`.
+struct Manifold {
+    /// `stepSeparationAxis`.
+    up: Vec3
+    entry: f64 = -1.0
+    exit: f64 = 1.7976931348623157e308
+    discrete: bool = true
+    at: Vec3
+    step: f64 = 1.7976931348623157e308
+    normal: Vec3
+    normal_by: f64 = 1.7976931348623157e308
+    axis: Vec3
+    by: f64 = 1.7976931348623157e308
+}
+
+impl Manifold {
+    // `separate`: true where they don't touch.
+    fn separate(mut self, axis: Vec3, t: f64, a: f64, b: f64, going: f64, of_block: bool) -> bool {
+        let diff = t.abs() - (a + b)
+        let touching = diff <= 0.0
+        if not touching and sign(going) == sign(t) { return true }
+        let side = if t < 0.0 or 1.0 / t < 0.0 { -1.0 } else { 1.0 }
+        let apart = side * diff.abs()
+        if not touching {
+            self.discrete = false
+            if apart.abs() > going.abs() { return true }
+            self.entry = (apart.abs() / going.abs()).max(self.entry)
+            self.exit = ((diff + a.abs() + b.abs()) / going.abs()).min(self.exit)
+        }
+        if of_block and -diff <= self.normal_by.abs() {
+            self.normal = axis
+            self.normal_by = apart
+        }
+        let dot = self.up.dot(axis)
+        if dot != 0.0 and touching { self.step_over(axis, sign(dot) * t - (a + b)) }
+        if -diff <= self.by.abs() {
+            self.axis = axis
+            self.by = apart
+            self.at = axis * (side * (if of_block { -a } else { -b }) - sign(apart) * 0.125)
+        }
+        return false
+    }
+
+    fn step_over(mut self, axis: Vec3, apart: f64) {
+        let cross = axis.cross(self.up)
+        if cross == Vec3.zero() {
+            if self.step.abs() > -apart { self.step = -apart }
+            return
+        }
+        let away = axis * apart
+        let plane = axis.cross(cross)
+        let above = self.up.cross(cross)
+        let high = (away - plane * (away.dot(above) / plane.dot(above))).length()
+        if self.step.abs() > high.abs() and high != 0.0 { self.step = high }
+    }
+
+    // `getTimeOfImpact`.
+    fn time(self) -> f64 { return if self.entry > self.exit { -1.0 } else { self.entry } }
+}
+
+fn sign(v: f64) -> f64 { return if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 } }
+
+// `withSignedEpsilon`.
+fn widened(v: f64) -> f64 { return v + sign(v) * 1.0e-4 }
+
+// `collideMany`: a turned box, `middle` and half its size, that goes against others in one tick.
+fn collide_many(boxes: List<Aabb>, middle: Vec3, half: Vec3, turned: Matrix, going: Vec3, step: f64, flat_first: bool) -> Hit {
+    var out = Hit { response: Vec3.zero(), normal: Vec3.zero(), location: Vec3.zero() }
+    let plain = turned.plain()
+    let reach = plain.apply(half)
+    let ahead = middle + going
+    // How far the box reaches, as the first look has it.
+    let loose = Vec3 { x: (plain.a.x + plain.a.y + plain.a.z) * half.x + 0.5, y: (plain.b.x + plain.b.y + plain.b.z) * half.y + 0.5, z: (plain.c.x + plain.c.y + plain.c.z) * half.z + 0.5 }
+    var near = List<(Vec3, Vec3)>()
+    for box in boxes {
+        let (mid, size) = ((box.min + box.max) * 0.5, (box.max - box.min) * 0.5)
+        let away = plain_of(ahead - mid)
+        if away.x > size.x + loose.x or away.y > size.y + loose.y or away.z > size.z + loose.z { continue }
+        near.push((mid, size))
+    }
+    if near.is_empty() { return out }
+    // The columns of the matrix: the axes of the box, as the contraption has them.
+    let u0 = Vec3 { x: turned.a.x, y: turned.b.x, z: turned.c.x }.normalized()
+    let u1 = Vec3 { x: turned.a.y, y: turned.b.y, z: turned.c.y }.normalized()
+    let u2 = Vec3 { x: turned.a.z, y: turned.b.z, z: turned.c.z }.normalized()
+    let along = turned.undo(going)
+    for flat in [true, false] {
+        let last = not flat or not flat_first
+        if flat and not flat_first { continue }
+        for (mid, size) in near {
+            let delta = middle + out.response - mid
+            var mf = Manifold { up: u1, at: Vec3.zero(), normal: Vec3.zero(), axis: Vec3.zero() }
+            if mf.separate(Vec3 { x: 1.0, y: 0.0, z: 0.0 }, delta.x, size.x, reach.x, going.x, true) { continue }
+            if mf.separate(Vec3 { x: 0.0, y: 1.0, z: 0.0 }, delta.y, size.y, reach.y, going.y, true) { continue }
+            if mf.separate(Vec3 { x: 0.0, y: 0.0, z: 1.0 }, delta.z, size.z, reach.z, going.z, true) { continue }
+            let there = turned.undo(delta)
+            let wide = plain.undo(size)
+            if mf.separate(u0, there.x, wide.x, half.x, along.x, false) { continue }
+            if mf.separate(u1, there.y, wide.y, half.y, along.y, false) { continue }
+            if mf.separate(u2, there.z, wide.z, half.z, along.z, false) { continue }
+            if last { out.surface = true }
+            var time = mf.time()
+            let timed = time > 0.0 and time < 1.0
+            if not timed and mf.discrete {
+                out.response = out.response + (if mf.step <= step { mf.up * widened(mf.step) } else { mf.axis * widened(mf.by) })
+                time = 0.0
+            }
+            if time >= 0.0 and out.time > time {
+                out.normal = mf.normal * widened(mf.normal_by)
+                out.location = mf.at
+            }
+            if timed and out.time > time { out.time = time }
+        }
+        if last or (out.response.y == 0.0 and out.time == 1.0) { break }
+        out.response = Vec3 { x: out.response.x * 129.0 / 128.0, y: out.response.y, z: out.response.z * 129.0 / 128.0 }
+    }
+    return out
+}

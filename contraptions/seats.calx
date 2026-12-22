@@ -1,0 +1,174 @@
+/// `SeatBlock` and `SeatEntity`: seats that stand in the world, and who may sit on one.
+module contraptions.seats
+
+import core.assist.{default_of, with_water}
+import core.entity.{IS_LIVING, IS_PLAYER, OWN, block_pos, entities_in, entity, held_by, hurt, is, kind, read, remove, ride, riders, seat, sit_pose, spawn, write}
+import core.level.{set_block, state}
+import core.nbt.{Uuid}
+import core.player.{body, creative, find_in, give, is_stand_in, sneaking, uuid}
+import core.pos.{Aabb, Pos, Vec3}
+import core.stack.{dye_color, tagged}
+import core.state.{block_of, copied}
+import core.types.{Stack}
+import core.world.{BlockClass, EntityClass, SUCCESS, TRY_EMPTY, Use, World}
+import calcite.{LiveEntity}
+import gen.blocks
+import gen.entity_types
+import gen.vanilla_items
+import std.nbt.{Tag}
+
+pub fn register(w: mut World) {
+    for b in blocks.WHITE_SEAT..=blocks.BLACK_SEAT { w.blocks[usize(b)] = BlockClass { placement: some(place), use_item: some(use_seat), land: some(stood_on), fall_on: some(fell_on) } }
+    w.entities[usize(entity_types.SEAT)] = EntityClass { tick: some(tick_seat), left: some(got_off) }
+}
+
+/// Whether a block is a `SeatBlock`.
+pub fn is_seat(b: u32) -> bool { return b >= blocks.WHITE_SEAT and b <= blocks.BLACK_SEAT }
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, default_of(u))
+}
+
+fn use_seat(w: mut World, u: Use) -> i32 {
+    if sneaking(w, u.player) or is_stand_in(u.player) { return TRY_EMPTY }
+    let color = dye_color(mut w, u.stack)
+    if color >= 0 and blocks.WHITE_SEAT + u32.wrap(color) != block_of(u.state) {
+        _ = set_block(mut w, u.level, u.pos, copied(u.state, blocks.WHITE_SEAT + u32.wrap(color)))
+        return SUCCESS
+    }
+    let me = body(w, u.player)
+    if let there = seat_at(w, u.level, u.pos) {
+        let on_it = riders(w, there)
+        if not on_it.is_empty() {
+            if let first = entity(w, on_it[0]) {
+                if is(first, IS_PLAYER) { return TRY_EMPTY }
+            }
+        }
+        for e in on_it { _ = ride(w, e, 0) }
+        if ride(w, me, there) { put_on(w, there, me) }
+        return SUCCESS
+    }
+    let leashed = leashed_by(mut w, u.level, u.player)
+    if leashed != 0 { unleash(mut w, leashed, u.player, u.stack) }
+    sit_down(w, u.level, u.pos, if leashed != 0 { leashed } else { me })
+    return SUCCESS
+}
+
+// `onEntityMovement`: a mob that steps on it sits down.
+fn stood_on(w: mut World, l: usize, _p: Pos, s: u32, e: u64) {
+    let now = entity(w, e) else return
+    let p = block_pos(now)
+    if not may_sit(mut w, now) or block_of(state(w, l, p)) != block_of(s) or seat_at(w, l, p) != none or is_leashed(w, e) { return }
+    sit_down(w, l, p, e)
+}
+
+// `fallOn`: it counts as half as far.
+fn fell_on(w: mut World, _l: usize, _p: Pos, _s: u32, e: u64, far: f64) -> bool {
+    w.same()
+    let harm = (far * 0.5 - 3.0).ceil()
+    if harm > 0.0 { _ = hurt(w, e, "minecraft:fall", f32.nearest(harm)) }
+    return true
+}
+
+/// The seat entity on a block, none where nobody sits there: `isSeatOccupied`.
+pub fn seat_at(w: World, l: usize, p: Pos) -> u64? {
+    for e in entities_in(w, l, Aabb.block(p), OWN) {
+        if kind(e) == entity_types.SEAT { return some(e.entity) }
+    }
+    return none
+}
+
+/// `canBePickedUp`.
+pub fn may_sit(w: mut World, e: LiveEntity) -> bool {
+    if not is(e, IS_LIVING) or is(e, IS_PLAYER) or kind(e) == entity_types.SHULKER { return false }
+    if tagged(mut w, "minecraft:entity_type", String("create:ignore_seat"), kind(e)) { return false }
+    return w.config.seat_hostile_mobs or not is_monster(kind(e))
+}
+
+/// Whether its `MobCategory` is `MONSTER`.
+pub fn is_monster(type_number: u32) -> bool {
+    return [
+        entity_types.BLAZE, entity_types.BOGGED, entity_types.BREEZE, entity_types.CAMEL_HUSK, entity_types.CAVE_SPIDER, entity_types.CREAKING, entity_types.CREEPER,
+        entity_types.DROWNED, entity_types.ELDER_GUARDIAN, entity_types.ENDERMAN, entity_types.ENDERMITE, entity_types.ENDER_DRAGON, entity_types.EVOKER, entity_types.FROSTBITE,
+        entity_types.GHAST, entity_types.GIANT, entity_types.GUARDIAN, entity_types.HOGLIN, entity_types.HUSK, entity_types.ILLUSIONER, entity_types.MAGMA_CUBE,
+        entity_types.PARCHED, entity_types.PHANTOM, entity_types.PIGLIN, entity_types.PIGLIN_BRUTE, entity_types.PILLAGER, entity_types.RAVAGER, entity_types.SHULKER,
+        entity_types.SILVERFISH, entity_types.SKELETON, entity_types.SLIME, entity_types.SPIDER, entity_types.STRAY, entity_types.SULFUR_CUBE, entity_types.VEX,
+        entity_types.VINDICATOR, entity_types.WARDEN, entity_types.WITCH, entity_types.WITHER, entity_types.WITHER_SKELETON, entity_types.ZOGLIN, entity_types.ZOMBIE,
+        entity_types.ZOMBIE_HORSE, entity_types.ZOMBIE_NAUTILUS, entity_types.ZOMBIE_VILLAGER, entity_types.ZOMBIFIED_PIGLIN,
+    ].any(|one| one == type_number)
+}
+
+// Leads
+
+// Who holds its lead. What it's tied to a fence with isn't anyone.
+fn lead_holder(w: World, e: u64) -> Uuid? { return read(w, e).compound("leash").find_uuid("UUID") }
+
+/// `isLeashed`.
+pub fn is_leashed(w: World, e: u64) -> bool { return read(w, e).has("leash") }
+
+/// `getLeashed`: a mob near a player that they hold by a lead and that may sit, or 0.
+pub fn leashed_by(w: mut World, l: usize, player: u64) -> u64 {
+    let me = entity(w, body(w, player)) else return 0
+    let who = uuid(w, player)
+    for e in entities_in(w, l, Aabb.new(me.min_x, me.min_y, me.min_z, me.max_x, me.max_y, me.max_z).grown(10.0)) {
+        if may_sit(mut w, e) and lead_holder(w, e.entity) == some(who) { return e.entity }
+    }
+    return 0
+}
+
+fn unleash(w: mut World, e: u64, player: u64, held: Stack) {
+    // Something that isn't a lead's data takes the one it had away.
+    var n = read(w, e)
+    n.tags.clear()
+    n.put("leash", Tag.Byte(0))
+    write(w, e, n)
+    if not creative(w, player) or held.is_empty() or find_in(mut w, player, held.item) == none { give(mut w, player, Stack.new(vanilla_items.LEAD)) }
+}
+
+// The entity
+
+/// `sitDown`.
+pub fn sit_down(w: World, l: usize, p: Pos, e: u64) {
+    let there = spawn(w, l, entity_types.SEAT, Vec3 { x: f64(p.x) + 0.5, y: f64(p.y), z: f64(p.z) + 0.5 })
+    if there == 0 { return }
+    if not ride(w, e, there, true) { return }
+    put_on(w, there, e)
+    if let now = entity(w, e) { sit_pose(w, now, true) }
+}
+
+// `positionRider`, and the seat's own height.
+fn put_on(w: World, vehicle: u64, rider: u64) {
+    let now = entity(w, rider) else return
+    seat(w, vehicle, rider, Vec3 { x: 0.0, y: 1.0 / 16.0 + f64(0.35f32) + seat_height(kind(now)) - held_by(now), z: 0.0 })
+}
+
+fn tick_seat(w: mut World, l: usize, e: u64) {
+    w.same()
+    let now = entity(w, e) else return
+    let on_it = riders(w, e)
+    if on_it.is_empty() or not is_seat(block_of(state(w, l, block_pos(now)))) {
+        remove(w, e)
+        return
+    }
+    for one in on_it { put_on(w, e, one) }
+}
+
+// `removePassenger` and `getDismountLocationForPassenger`.
+fn got_off(w: mut World, _l: usize, _e: u64, rider: u64, to: Vec3) -> Vec3? {
+    w.same()
+    if let now = entity(w, rider) { sit_pose(w, now, false) }
+    return some(to + Vec3 { x: 0.0, y: 0.5, z: 0.0 })
+}
+
+/// `getCustomEntitySeatOffset`: how much higher an entity of a type sits.
+pub fn seat_height(type_number: u32) -> f64 {
+    if type_number == entity_types.PARROT or type_number == entity_types.CAT { return f64(1.0f32 / 12.0f32) }
+    if type_number == entity_types.SKELETON or type_number == entity_types.SPIDER or type_number == entity_types.CAVE_SPIDER or type_number == entity_types.COD { return 0.125 }
+    if type_number == entity_types.WOLF or type_number == entity_types.TROPICAL_FISH or type_number == entity_types.PUFFERFISH { return 0.0625 }
+    if type_number == entity_types.FROG or type_number == entity_types.PACKAGE { return 0.09375 }
+    if type_number == entity_types.SALMON { return f64(1.0f32 / 24.0f32) }
+    return 0.0
+}

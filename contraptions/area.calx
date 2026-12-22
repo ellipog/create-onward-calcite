@@ -2,7 +2,11 @@
 module contraptions.area
 
 import contraptions.chassis
+import contraptions.entity
 import contraptions.glue
+import contraptions.mover
+import contraptions.passengers
+import contraptions.seats
 import contraptions.storage
 import contraptions.traits.{find_traits}
 import core.world.{World}
@@ -12,4 +16,8 @@ pub fn register(w: mut World) {
     chassis.register(mut w)
     glue.register(mut w)
     storage.register(mut w)
+    mover.register(mut w)
+    entity.register(mut w)
+    seats.register(mut w)
+    passengers.register(mut w)
 }

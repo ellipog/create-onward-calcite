@@ -240,6 +240,10 @@ pub struct Moving {
     /// `skipActorStop`.
     pub quiet: bool = false
     pub gone: bool = false
+    /// Who rides it, with their UUID and network ID, as it was last told.
+    pub riders: LinkedMap<u64, (Uuid, i32)>
+    /// How long ago it was last kept with its entity.
+    pub kept: i32 = 0
     /// `collidingEntities`: how long ago each last touched it.
     pub touching: LinkedMap<u64, i32>
     /// `ControlledContraptionEntity`.
@@ -371,6 +375,8 @@ pub struct Contraptions {
     pub movers: SlotMap<Moving>
     /// The mover of each entity's handle.
     pub by_entity: LinkedMap<u64, Mover>
+    /// Those that went this tick, which are taken out of `movers` as it ends.
+    pub finished: List<Mover>
     pub stores: Slab<Storage>
     /// The places in `w.invs` and `w.tanks` of synced storage that changed since it was sent.
     pub dirty_items: Set<usize>
@@ -394,12 +400,18 @@ pub struct Contraptions {
     pub columns: Map<ColumnAt, Column>
 }
 
+impl Moving {
+    /// One in a level, at a place.
+    pub fn new(class: u32, l: usize, at: Vec3) -> Moving { return Moving { class: class, level: l, at: at, was: at, motion: Vec3.zero(), riders: LinkedMap<u64, (Uuid, i32)>(), touching: LinkedMap<u64, i32>(), held_motion: Vec3.zero() } }
+}
+
 impl Contraptions {
     pub fn new() -> Contraptions {
         return Contraptions {
             all: SlotMap<Contraption>(),
             movers: SlotMap<Moving>(),
             by_entity: LinkedMap<u64, Mover>(),
+            finished: [],
             stores: Slab.new(),
             dirty_items: Set<usize>(),
             dirty_fluids: Set<usize>(),

@@ -1,0 +1,550 @@
+/// `AbstractContraptionEntity` and `ControlledContraptionEntity`: the entity that moves a contraption,
+/// from when it's put together till it's taken apart.
+module contraptions.entity
+
+import contraptions.actors.{is_active}
+import contraptions.assembly.{put_blocks, search, take_blocks}
+import contraptions.collision.{collide_all}
+import contraptions.contraption.{block_count, find_boxes, free_contraption, new_contraption, read_contraption, start_moving, stop, to_local, write_contraption}
+import contraptions.mover.{box_now, con_of, from_world, locate, make_transform, mover_named, mover_of, move_to, moving, found, send_seen, set_facing, set_stalled, show_all, stalled_angle, start_at_yaw, first_yaw, to_world, turn_back}
+import contraptions.passengers.{add_sitting, count_riders, get_off, place_riders, rider_left, seat_in_world, sitter}
+import contraptions.seats.{leashed_by}
+import contraptions.storage.{store_of, tick_store, use_storage}
+import contraptions.transform.{apply_point, apply_pos, write_transform}
+import core.bytes.{Reader, Writer}
+import core.effects.{clip, sound_at}
+import core.entity.{entity, eyes, feet, keep, kept, numbered, place, remove, ride, riders, set_box, spawn}
+import core.level.{be_at, loaded as is_loaded}
+import core.menu.{close_menu}
+import core.nbt.{Nbt}
+import core.player.{body, eyes_of, feet_of, held, level_with, player as player_now}
+import core.pos.{AXIS_NAMES, Aabb, Pos, Vec3, axis_of}
+import core.sounds.{CONTRAPTION_DISASSEMBLE}
+import core.state.{block_of}
+import core.world.{EntityClass, World}
+import data.contraptions.{BEARING, CARRIAGE, CONTROLLED, Con, Mover, Moving, ON_GANTRY, ON_TRACK, ORIENTED, STABILIZED, Tried}
+import gen.entity_types
+import gen.items
+
+/// `ContraptionSyncLimiting.LIMIT`.
+const MOST_SENT: usize = 1048576 - 20000
+/// How many ticks go between two times it's kept with its entity, besides when it's saved.
+const KEPT_EVERY: i32 = 20
+
+const TYPES: [u32; 4] = [entity_types.STATIONARY_CONTRAPTION, entity_types.CONTRAPTION, entity_types.GANTRY_CONTRAPTION, entity_types.CARRIAGE_CONTRAPTION]
+
+pub fn register(w: mut World) {
+    for t in TYPES {
+        w.entities[usize(t)] = EntityClass {
+            loaded: some(came),
+            unloaded: some(went),
+            tick: some(tick),
+            hurt: some(unhurt),
+            left: some(dismounted),
+            save: some(saved_data),
+            shown: some(shown),
+            channel: "create:nbt_spawn",
+        }
+    }
+    w.moving_kinds[usize(CONTROLLED)].tick = some(tick_controlled)
+    w.moving_kinds[usize(CONTROLLED)].write = some(write_controlled)
+    w.moving_kinds[usize(CONTROLLED)].read = some(read_controlled)
+    w.hooks.level_tick.push(level_done)
+    w.hooks.saved.push(keep_all)
+    w.packets.insert("create:contraption_interact", interacted)
+}
+
+// Coming and going
+
+/// `create` and `setContraption`: an entity for a contraption, which isn't in the level yet. The
+/// contraptions its bearings hold become entities of their own.
+pub fn new_mover(w: mut World, class: u32, l: usize, c: Con, at: Vec3) -> Mover {
+    let m = w.contraptions.movers.insert(Moving.new(class, l, at))
+    w.contraptions.movers[m].con = some(c)
+    w.contraptions.all[c].mover = some(m)
+    w.contraptions.all[c].world = l
+    if class == CONTROLLED and w.contraptions.all[c].kind == BEARING { w.contraptions.movers[m].axis = axis_of(w.contraptions.all[c].facing) }
+    for (p, d) in w.contraptions.all[c].pending.copy() { hold_upright(mut w, c, l, p, d) }
+    w.contraptions.all[c].pending.clear()
+    find_boxes(mut w, c)
+    return m
+}
+
+// `Contraption.onEntityCreated`, for one bearing: what's on it stays upright.
+fn hold_upright(w: mut World, c: Con, l: usize, p: Pos, d: i32) {
+    let sub = new_contraption(mut w, STABILIZED, l)
+    w.contraptions.all[sub].facing = d
+    match search(mut w, sub, l, p.to(d), -1) {
+        Tried.Yes => {},
+        _ => {
+            free_contraption(mut w, sub)
+            return
+        },
+    }
+    start_moving(mut w, sub)
+    if block_count(w, sub) == 0 {
+        free_contraption(mut w, sub)
+        return
+    }
+    take_blocks(mut w, sub, l, Pos.zero())
+    let at = p.to(d).corner() + Vec3 { x: 0.5, y: 0.0, z: 0.5 }
+    let m = new_mover(mut w, ORIENTED, l, sub, at)
+    face(mut w, m, d)
+    if not add_to_level(mut w, m) { return }
+    let who = w.contraptions.movers[m].uuid
+    let to = to_local(w, c, p)
+    w.contraptions.all[c].subs.insert(who, (to, d))
+}
+
+/// `OrientedContraptionEntity.create`: which way it was put together.
+pub fn face(w: mut World, m: Mover, d: i32) {
+    set_facing(mut w, m, d)
+    let yaw = first_yaw(w.contraptions.movers[m])
+    start_at_yaw(mut w, m, yaw)
+}
+
+/// `addFreshEntity`. Where the server has no such entity, the blocks go back where they were.
+pub fn add_to_level(w: mut World, m: Mover) -> bool {
+    let (l, at) = (w.contraptions.movers[m].level, w.contraptions.movers[m].at)
+    let e = spawn(w, l, TYPES[usize(w.contraptions.movers[m].class)], at)
+    if e == 0 {
+        disassemble(mut w, m)
+        return false
+    }
+    found(mut w, m, e)
+    fit_box(w, m)
+    show_all(w, m)
+    keep_now(mut w, m)
+    return true
+}
+
+/// `setBoundingBox`: as large as its contraption.
+pub fn fit_box(w: World, m: Mover) {
+    if let box = box_now(w, m) { set_box(w, w.contraptions.movers[m].entity, box) }
+}
+
+fn came(w: mut World, l: usize, e: u64) {
+    if w.contraptions.by_entity.contains(e) { return }
+    let now = entity(w, e) else return
+    let class = TYPES.to_list().position(|t| u64(t) == now.kind & 0xFFFFFFFF) else return
+    let m = w.contraptions.movers.insert(Moving.new(u32.wrap(class), l, feet(now)))
+    found(mut w, m, e)
+    let n = kept(w, e)
+    if let known = n.find_compound("Contraption") {
+        if let c = read_contraption(mut w, l, known) {
+            w.contraptions.movers[m].con = some(c)
+            w.contraptions.all[c].mover = some(m)
+        }
+    }
+    w.contraptions.movers[m].started = n.bool("Initialized")
+    w.contraptions.movers[m].stalled = n.bool("Stalled")
+    if let f = w.moving_kinds[class].read { f(mut w, m, n) }
+    fit_box(w, m)
+    show_all(w, m)
+}
+
+fn went(w: mut World, _l: usize, e: u64, for_good: bool) {
+    let m = w.contraptions.by_entity.get(e) else return
+    if w.contraptions.movers[m].gone { return }
+    if for_good {
+        leave(mut w, m)
+    } else {
+        w.contraptions.movers[m].gone = true
+        finish(mut w, m)
+    }
+}
+
+/// `discard`.
+pub fn discard(w: mut World, m: Mover) {
+    if not moving(w, m) { return }
+    count_riders(mut w, m)
+    for (rider, _) in w.contraptions.movers[m].riders.copy() { get_off(mut w, m, rider) }
+    leave(mut w, m)
+    let e = w.contraptions.movers[m].entity
+    if e != 0 { remove(w, e) }
+}
+
+// `remove`.
+fn leave(w: mut World, m: Mover) {
+    if let c = w.contraptions.movers[m].con {
+        if not w.contraptions.movers[m].quiet { stop(mut w, c) }
+    }
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].removed { f(mut w, m) }
+    w.contraptions.movers[m].gone = true
+    finish(mut w, m)
+}
+
+// What's left of it goes as the level's tick ends, since what's running may still look at it.
+fn finish(w: mut World, m: Mover) {
+    let e = w.contraptions.movers[m].entity
+    _ = w.contraptions.by_entity.remove(e)
+    for player in w.menus.filter(|menu| menu.entity == e and e != 0).map(|menu| menu.player) { close_menu(mut w, player) }
+    w.contraptions.finished.push(m)
+}
+
+fn level_done(w: mut World, l: usize) {
+    collide_all(mut w, l)
+    sweep(mut w)
+}
+
+/// Frees what's left of the entities that went.
+pub fn sweep(w: mut World) {
+    while let m = w.contraptions.finished.pop() {
+        let gone = w.contraptions.movers.remove(m) else continue
+        if let c = gone.con {
+            if w.contraptions.all.contains(c) { free_contraption(mut w, c) }
+        }
+    }
+}
+
+// What's saved and sent
+
+/// `writeAdditional`.
+pub fn write_mover(w: mut World, m: Mover, client: bool) -> Nbt {
+    var n = Nbt.new()
+    if let c = w.contraptions.movers[m].con { n.put_compound("Contraption", write_contraption(mut w, c, client)) }
+    n.put_bool("Stalled", w.contraptions.movers[m].stalled)
+    n.put_bool("Initialized", w.contraptions.movers[m].started)
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].write { f(w, m, mut n, client) }
+    return n
+}
+
+fn saved_data(w: mut World, _l: usize, e: u64) -> Nbt? {
+    let m = mover_of(w, e) else return none
+    return some(write_mover(mut w, m, false))
+}
+
+fn keep_now(w: mut World, m: Mover) {
+    w.contraptions.movers[m].kept = 0
+    let n = write_mover(mut w, m, false)
+    keep(w, w.contraptions.movers[m].entity, n)
+}
+
+fn keep_all(w: mut World) {
+    for m in w.contraptions.movers.handles() {
+        if moving(w, m) and w.contraptions.movers[m].entity != 0 { keep_now(mut w, m) }
+    }
+}
+
+// `NbtSpawnPacket`: null in place of what's too long to send.
+fn shown(w: mut World, _l: usize, e: u64) -> List<u8> {
+    var out = Writer.new()
+    if let m = mover_of(w, e) { out.nbt(write_mover(mut w, m, true)) }
+    return if out.bytes.is_empty() or out.bytes.len() > MOST_SENT { [0] } else { out.bytes }
+}
+
+fn write_controlled(w: World, m: Mover, n: mut Nbt, _client: bool) {
+    if let p = w.contraptions.movers[m].controller { n.put_pos("ControllerRelative", p.minus(w.contraptions.movers[m].at.block())) }
+    let axis = w.contraptions.movers[m].axis
+    if axis >= 0 { n.put_text("Axis", String(AXIS_NAMES[usize.wrap(axis)])) }
+    n.put_f32("Angle", w.contraptions.movers[m].angle)
+}
+
+fn read_controlled(w: mut World, m: Mover, n: Nbt) {
+    if let p = n.find_pos("ControllerRelative") { w.contraptions.movers[m].controller = some(p.plus(w.contraptions.movers[m].at.block())) }
+    if let i = AXIS_NAMES.to_list().position(|name| n.text("Axis") == name) { w.contraptions.movers[m].axis = i32.wrap(i) }
+    w.contraptions.movers[m].angle = n.f32("Angle")
+}
+
+// Each tick
+
+fn tick(w: mut World, _l: usize, e: u64) {
+    let m = mover_of(w, e) else {
+        remove(w, e)
+        return
+    }
+    let c = w.contraptions.movers[m].con else {
+        discard(mut w, m)
+        return
+    }
+    w.contraptions.movers[m].age += 1
+    if w.contraptions.movers[m].class == ORIENTED or w.contraptions.movers[m].class == ON_TRACK { locate(mut w, m) }
+    var touching = LinkedMap<u64, i32>()
+    for (one, ago) in w.contraptions.movers[m].touching {
+        if ago < 3 { touching.insert(one, ago + 1) }
+    }
+    w.contraptions.movers[m].touching = touching
+    w.contraptions.movers[m].was = w.contraptions.movers[m].at
+    w.contraptions.movers[m].fresh = false
+    if not w.contraptions.movers[m].started { start(mut w, m, c) }
+    if let f = w.contraption_kinds[usize(w.contraptions.all[c].kind)].tick { f(mut w, c) }
+    let store = store_of(w, c)
+    tick_store(mut w, store, e)
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].tick { f(mut w, m) }
+    if not moving(w, m) { return }
+    count_riders(mut w, m)
+    place_riders(w, m)
+    w.contraptions.movers[m].kept += 1
+    if w.contraptions.movers[m].kept >= KEPT_EVERY { keep_now(mut w, m) }
+}
+
+// `contraptionInitialize`: those its bearings hold and those who sat on it get on.
+fn start(w: mut World, m: Mover, c: Con) {
+    let e = w.contraptions.movers[m].entity
+    var held_ones = List<u64>()
+    for (who, _) in w.contraptions.all[c].subs {
+        if let sub = mover_named(w, who) { held_ones.push(w.contraptions.movers[sub].entity) }
+    }
+    for one in held_ones { _ = ride(w, one, e, true) }
+    let seats = w.contraptions.all[c].seats.copy()
+    for i in 0..seats.len() {
+        if let who = w.contraptions.all[c].sitting.get(seats[i]) { add_sitting(mut w, m, who, i) }
+    }
+    w.contraptions.all[c].sitting.clear()
+    w.contraptions.movers[m].started = true
+}
+
+fn unhurt(w: mut World, _l: usize, _e: u64, _damage: String, _much: f32, _by: u64) -> bool {
+    w.same()
+    return true
+}
+
+fn dismounted(w: mut World, _l: usize, e: u64, rider: u64, _to: Vec3) -> Vec3? {
+    let m = mover_of(w, e) else return none
+    return rider_left(mut w, m, rider)
+}
+
+/// `tickActors`: every block that does something on the contraption does it.
+pub fn tick_actors(w: mut World, m: Mover) {
+    let c = con_of(w, m) else return
+    let class = usize(w.contraptions.movers[m].class)
+    let before = w.contraptions.all[c].stalled
+    w.contraptions.all[c].stalled = false
+    w.contraptions.movers[m].quiet = true
+    for i in 0..w.contraptions.all[c].actors.len() {
+        tick_actor(mut w, m, c, class, i)
+        if not moving(w, m) {
+            stop(mut w, c)
+            return
+        }
+    }
+    w.contraptions.movers[m].quiet = false
+    for (rider, (who, _)) in w.contraptions.movers[m].riders {
+        if not w.contraptions.all[c].subs.contains(who) { continue }
+        let sub = mover_of(w, rider) else continue
+        if let other = w.contraptions.movers[sub].con {
+            if w.contraptions.all[other].stalled {
+                w.contraptions.all[c].stalled = true
+                break
+            }
+        }
+    }
+    let now = w.contraptions.all[c].stalled
+    if now and not before { stalls(mut w, m) }
+    set_stalled(mut w, m, now)
+}
+
+fn tick_actor(w: mut World, m: Mover, c: Con, class: usize, i: usize) {
+    let (p, row) = (w.contraptions.all[c].actors[i].pos, usize(block_of(w.contraptions.all[c].actors[i].state)))
+    if not w.movements[row].known { return }
+    let old = w.contraptions.all[c].actors[i].motion
+    let reach = if let f = w.movements[row].reach { f(mut w, c, i) } else { Vec3.zero() }
+    let at = to_world(w, m, p.center() + reach)
+    let visits = triggers(mut w, m, c, i, row, at, reach) and not w.contraptions.all[c].actors[i].stall
+    w.contraptions.all[c].actors[i].position = some(at)
+    let on = if let f = w.moving_kinds[class].actor_active { f(mut w, m, i) } else { is_active(mut w, c, i) }
+    if not on and not w.movements[row].always { return }
+    if visits {
+        if let f = w.movements[row].visit { f(mut w, c, i, at.block()) }
+        if not moving(w, m) { return }
+        w.contraptions.all[c].actors[i].first = false
+    }
+    let going = w.contraptions.all[c].actors[i].motion
+    if old != going {
+        if let f = w.movements[row].speed_changed { f(mut w, c, i, old, going) }
+        if not moving(w, m) { return }
+    }
+    if let f = w.movements[row].tick { f(mut w, c, i) }
+    if moving(w, m) and w.contraptions.all[c].actors[i].stall { w.contraptions.all[c].stalled = true }
+}
+
+// `shouldActorTrigger`: works out the actor's motion, and tells whether it came to another block.
+fn triggers(w: mut World, m: Mover, c: Con, i: usize, row: usize, at: Vec3, reach: Vec3) -> bool {
+    // One that stalls keeps the motion it had.
+    if w.contraptions.all[c].actors[i].stall { return false }
+    let kind = w.contraptions.all[c].kind
+    if let was = w.contraptions.all[c].actors[i].position {
+        var by = at - was
+        if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].actor_motion { by = f(w, m, by) }
+        let relative = turn_back(w, m, by)
+        w.contraptions.all[c].actors[i].motion = by
+        w.contraptions.all[c].actors[i].relative = relative
+        let anyway = kind == CARRIAGE or w.movements[row].portable
+        if was.block() != at.block() or ((relative.length() > 0.0 or anyway) and w.contraptions.all[c].actors[i].first) { return true }
+    }
+    if w.contraptions.movers[m].class != CONTROLLED or kind != BEARING { return false }
+    // On the axis of a bearing it's only turned about itself.
+    let facing = w.contraptions.all[c].facing
+    let axis = axis_of(facing)
+    let p = w.contraptions.all[c].actors[i].pos
+    if reach.with(axis, 0.0) != Vec3.zero() or not p.with(axis, 0).is_zero() { return false }
+    let by = Vec3.unit(facing) * (f64(w.contraptions.movers[m].turned) / 360.0)
+    w.contraptions.all[c].actors[i].motion = by
+    w.contraptions.all[c].actors[i].relative = by
+    let left = w.contraptions.all[c].actors[i].data.i32("StationaryTimer")
+    w.contraptions.all[c].actors[i].data.put_i32("StationaryTimer", if left > 0 { left - 1 } else { 20 })
+    return left <= 0
+}
+
+// `onContraptionStalled`.
+fn stalls(w: mut World, m: Mover) {
+    if w.contraptions.movers[m].class == CONTROLLED {
+        if let p = w.contraptions.movers[m].controller {
+            if let be = be_at(w, w.contraptions.movers[m].level, p) {
+                if let row = w.controllers.get(w.bes[be].kind) { (row.stalled)(mut w, be) }
+            }
+        }
+    }
+    var out = Writer.new()
+    out.vec(w.contraptions.movers[m].at)
+    out.f32(stalled_angle(w, m))
+    send_seen(w, m, "create:contraption_stall", out.bytes)
+}
+
+/// `refreshPSIs`.
+pub fn refresh_interfaces(w: mut World, m: Mover) {
+    let c = con_of(w, m) else return
+    let class = usize(w.contraptions.movers[m].class)
+    for i in 0..w.contraptions.all[c].actors.len() {
+        let row = usize(block_of(w.contraptions.all[c].actors[i].state))
+        if not w.movements[row].portable { continue }
+        let on = if let f = w.moving_kinds[class].actor_active { f(mut w, m, i) } else { is_active(mut w, c, i) }
+        let at = w.contraptions.all[c].actors[i].position else continue
+        if not on { continue }
+        if let f = w.movements[row].visit { f(mut w, c, i, at.block()) }
+    }
+}
+
+// `ControlledContraptionEntity.tickContraption`.
+fn tick_controlled(w: mut World, m: Mover) {
+    w.contraptions.movers[m].turned = w.contraptions.movers[m].angle - w.contraptions.movers[m].was_angle
+    w.contraptions.movers[m].was_angle = w.contraptions.movers[m].angle
+    tick_actors(mut w, m)
+    if not moving(w, m) { return }
+    let p = w.contraptions.movers[m].controller else return
+    let l = w.contraptions.movers[m].level
+    if not is_loaded(w, l, p) { return }
+    let be = be_at(w, l, p) else {
+        discard(mut w, m)
+        return
+    }
+    let row = w.controllers.get(w.bes[be].kind) else {
+        discard(mut w, m)
+        return
+    }
+    if not (row.holds)(w, be, m) { (row.attach)(mut w, be, m) }
+}
+
+/// `setPos` of an entity a block entity moves.
+pub fn shift(w: mut World, m: Mover, by: Vec3) {
+    let at = w.contraptions.movers[m].at + by
+    move_to(mut w, m, at)
+}
+
+// Taking it apart
+
+/// `disassemble`: its blocks go back into the world, and who rode it with them.
+pub fn disassemble(w: mut World, m: Mover) {
+    if not moving(w, m) { return }
+    let c = w.contraptions.movers[m].con else return
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].disassembling {
+        if not f(mut w, m) { return }
+    }
+    let l = w.contraptions.movers[m].level
+    let e = w.contraptions.movers[m].entity
+    let t = make_transform(w, m)
+    stop(mut w, c)
+    var out = Writer.new()
+    write_transform(mut out, t)
+    send_seen(w, m, "create:contraption_disassemble", out.bytes)
+    put_blocks(mut w, c, l, t)
+    if e != 0 { count_riders(mut w, m) }
+    let on_it = w.contraptions.movers[m].riders.copy()
+    seat_in_world(w, l, c, t, on_it)
+    let still = if e == 0 { List<u64>() } else { riders(w, e) }
+    for (rider, (who, _)) in on_it {
+        if not still.contains(rider) {
+            _ = rider_left(mut w, m, rider)
+            continue
+        }
+        let (p, d) = w.contraptions.all[c].subs.get(who) else continue
+        let sub = mover_of(w, rider) else continue
+        move_to(mut w, sub, apply_pos(t, p.to(d)).corner())
+        disassemble(mut w, sub)
+    }
+    w.contraptions.movers[m].quiet = true
+    let touched = w.contraptions.movers[m].touching.copy()
+    var moves = List<(u64, Vec3)>()
+    for (one, _) in touched {
+        let now = entity(w, one) else continue
+        moves.push((one, apply_point(t, from_world(w, m, feet(now), 0.0)) + Vec3 { x: 0.0, y: 0.0625, z: 0.0 }))
+    }
+    let at = w.contraptions.movers[m].at.block()
+    discard(mut w, m)
+    for (one, to) in moves {
+        if let now = entity(w, one) { place(w, one, to, now.yaw, now.pitch, true) }
+    }
+    sound_at(w, l, at, CONTRAPTION_DISASSEMBLE)
+}
+
+// Players
+
+// `AllHandle.onContraptionInteraction`.
+fn interacted(w: mut World, player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let hand = if r.bool() { r.varint() } else { 0 }
+    let id = r.i32()
+    let p = r.pos()
+    let l = level_with(mut w, player)
+    let m = mover_of(w, numbered(w, l, id)) else return
+    let now = player_now(w, player) else return
+    let e = entity(w, w.contraptions.movers[m].entity) else return
+    let size = if let box = box_now(w, m) { box.size() } else { Vec3.zero() }
+    var far = now.block_reach + 10.0 + size.x.max(size.y)
+    let eye = eyes_of(w, player)
+    if eye.distance(eyes(e)) > 128.0 or clip(w, l, eye, eyes(e)).hit != 0 { far -= 3.0 }
+    if feet_of(w, player).distance_squared(w.contraptions.movers[m].at) > far * far { return }
+    _ = use_at(mut w, m, player, p, hand)
+}
+
+/// `handlePlayerInteraction`: a player uses the block at a place on a contraption.
+pub fn use_at(w: mut World, m: Mover, player: u64, p: Pos, hand: i32) -> bool {
+    let c = con_of(w, m) else return false
+    let index = w.contraptions.all[c].seats.position(|s| s == p)
+    if index == none or held(mut w, player, hand).is(items.WRENCH) {
+        if not w.contraptions.all[c].usable.contains(p) { return use_storage(mut w, player, p, m) }
+        let s = w.virtuals.at[w.contraptions.all[c].level - 1000].blocks.get(p) ?? 0
+        let f = w.interactions[usize(block_of(s))].used else return false
+        return f(mut w, player, hand, p, m)
+    }
+    let seat_index = index ?? 0
+    let me = body(w, player)
+    let now = entity(w, me) else return false
+    if now.vehicle != 0 { return false }
+    count_riders(mut w, m)
+    if let there = sitter(w, m, c, seat_index) {
+        if let one = entity(w, there) {
+            if one.flags & 128 != 0 { return false }
+        }
+        get_off(mut w, m, there)
+    }
+    let l = w.contraptions.movers[m].level
+    let leashed = leashed_by(mut w, l, player)
+    add_sitting(mut w, m, if leashed != 0 { leashed } else { me }, seat_index)
+    return true
+}
+
+/// Whether a box in the level touches one.
+pub fn near_box(w: World, m: Mover, box: Aabb) -> bool { return if let mine = box_now(w, m) { mine.intersects(box) } else { false } }
+
+/// Those of a class in a level.
+pub fn movers_in(w: World, l: usize, class: u32) -> List<Mover> {
+    var out = List<Mover>()
+    for m in w.contraptions.movers.handles() {
+        if moving(w, m) and w.contraptions.movers[m].level == l and w.contraptions.movers[m].class == class { out.push(m) }
+    }
+    return out
+}
+
+/// Whether it's the kind that a gantry shaft moves.
+pub fn on_gantry(w: World, m: Mover) -> bool { return w.contraptions.movers[m].class == ON_GANTRY }

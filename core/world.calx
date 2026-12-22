@@ -3,7 +3,7 @@
 /// `core` reaches code it can't import.
 module core.world
 
-import calcite.{AbiError, LOG_LEVEL_ERROR, LiveCtx, STATUS_NOT_FOUND}
+import calcite.{AbiError, LOG_LEVEL_ERROR, LiveCtx, LiveEntity, STATUS_NOT_FOUND}
 import core.config.{Config}
 import core.nbt.{Nbt, Uuid}
 import core.pos.{Pos, Vec3}
@@ -205,6 +205,11 @@ pub struct EntityClass {
     /// `hurtServer`: level, entity, the damage type's ID, how much, who's behind it. True where it
     /// was hurt.
     pub hurt: (fn(mut World, usize, u64, String, f32, u64) -> bool)? = none
+    /// `removePassenger` and `getDismountLocationForPassenger`: level, vehicle, rider, where the
+    /// server puts it. Gives where it goes instead, or none.
+    pub left: (fn(mut World, usize, u64, u64, Vec3) -> Vec3?)? = none
+    /// `addAdditionalSaveData`: what's kept with it, as it's about to be saved.
+    pub save: (fn(mut World, usize, u64) -> Nbt?)? = none
     /// What clients that know the type get after what `add_entity` has, and the channel of that
     /// payload, `getAddEntityPacket`.
     pub shown: (fn(mut World, usize, u64) -> List<u8>)? = none
@@ -656,6 +661,18 @@ pub struct MovingClass {
     pub removed: fn(mut World, Mover)? = none
     /// `addPassenger` and `removePassenger`, after its own: the passenger, whether it got on.
     pub passenger: fn(mut World, Mover, u64, bool)? = none
+    /// `handleDamageFromTrain`: an entity it hit, how it moves itself, the entity's motion. Gives the motion it leaves it with.
+    pub run_over: (fn(mut World, Mover, LiveEntity, Vec3, Vec3) -> Vec3)? = none
+}
+
+/// `IControlContraption`: a block entity that moves a contraption.
+pub struct ControllerClass {
+    /// `isAttachedTo`.
+    pub holds: fn(World, Be, Mover) -> bool
+    /// `attach`.
+    pub attach: fn(mut World, Be, Mover)
+    /// `onStall`.
+    pub stalled: fn(mut World, Be)
 }
 
 /// `MountedItemStorageType` and its storage. The places are in `w.invs`.
@@ -994,6 +1011,8 @@ pub struct World {
     pub interactions: List<InteractionClass>
     pub contraption_kinds: List<ContraptionClass>
     pub moving_kinds: List<MovingClass>
+    /// By the block entity's kind.
+    pub controllers: Map<u32, ControllerClass>
     pub mounted_items: List<MountedItemsClass>
     pub mounted_fluids: List<MountedFluidsClass>
     pub patches: Patches
@@ -1077,6 +1096,7 @@ impl World {
             interactions: [],
             contraption_kinds: [],
             moving_kinds: [],
+            controllers: Map<u32, ControllerClass>(),
             mounted_items: [],
             mounted_fluids: [],
             patches: Patches { rows: [Patch { tags: LinkedMap<String, Tag>(), bytes: [] }], by_bytes: Map<List<u8>, u32>() },
