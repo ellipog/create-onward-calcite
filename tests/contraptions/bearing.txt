@@ -1,0 +1,98 @@
+# Mechanical, windmill and clockwork bearings.
+forceload add -16 -16 48 48
+tick 20
+# A mechanical bearing turns what's glued by slime, and puts it down again where it stops.
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+setblock 0 81 0 minecraft:slime_block
+setblock 1 81 0 minecraft:gold_block
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 3
+data get block 0 80 0
+expect Running: 1b
+execute if block 0 81 0 minecraft:air
+expect passed
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect Type: "create:bearing"
+expect Axis: "y"
+expect Sails: 0
+expect Facing: 1
+tick 40
+data get block 0 80 0
+expect-not Angle: 0.0f
+setblock 0 79 0 minecraft:air
+tick 5
+data get block 0 80 0
+expect Running: 0b
+execute if block 0 81 0 minecraft:slime_block
+expect passed
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+# Without anything on it, it stays as it is.
+setblock 0 81 0 minecraft:air
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 5
+data get block 0 80 0
+expect Running: 0b
+setblock 0 79 0 minecraft:air
+setblock 0 80 0 minecraft:air
+# A windmill with 16 sails gives 2 RPM, and wants 8.
+setblock 20 80 0 create:windmill_bearing[facing=south]
+setblock 20 80 -1 create:shaft[axis=z]
+fill 19 79 1 20 80 1 create:white_sail[facing=south]
+setblock 22 79 -1 minecraft:stone
+setworldspawn 22 80 -1
+join Mill
+tick 5
+as Mill
+use 20 80 0 east
+tick 3
+data get block 20 80 0
+expect Running: 0b
+expect not_enough_sails
+fill 17 79 1 20 82 1 create:white_sail[facing=south]
+setblock 20 80 1 create:red_sail[facing=south]
+use 20 80 0 east
+tick 3
+data get block 20 80 0
+expect Running: 1b
+expect LastGenerated: 2.0f
+expect-not not_enough_sails
+data get block 20 80 -1
+expect Speed: 2.0f
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect Sails: 16
+tick 30
+use 20 80 0 east
+tick 3
+data get block 20 80 0
+expect Running: 0b
+execute if block 20 80 1 create:red_sail[facing=south]
+expect passed
+execute if block 17 82 1 create:white_sail[facing=south]
+expect passed
+data get block 20 80 -1
+expect-not Speed: 2.0f
+# A clock's hands: the hour hand right on it, the minute hand what's next and not joined to that.
+time set 6000
+setblock 0 80 20 create:clockwork_bearing[facing=up]
+setblock 0 81 20 minecraft:gold_block
+setblock 0 82 20 minecraft:iron_block
+setblock 0 79 20 create:creative_motor[facing=up]
+tick 3
+data get block 0 80 20
+expect Running: 1b
+expect HourAngle
+execute if block 0 81 20 minecraft:air
+expect passed
+execute if block 0 82 20 minecraft:air
+expect passed
+execute if entity @e[type=create:stationary_contraption]
+expect Count: 2
+setblock 0 80 20 minecraft:air
+tick 3
+execute if block 0 81 20 minecraft:gold_block
+expect passed
+execute if block 0 82 20 minecraft:iron_block
+expect passed
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed

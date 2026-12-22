@@ -1,12 +1,14 @@
 /// `content/contraptions`: assembly, moving and what works while it moves.
 module contraptions.area
 
+import contraptions.bearing
 import contraptions.chassis
 import contraptions.entity
 import contraptions.glue
 import contraptions.mover
 import contraptions.passengers
 import contraptions.piston
+import contraptions.sails
 import contraptions.seats
 import contraptions.storage
 import contraptions.traits.{find_traits}
@@ -22,4 +24,6 @@ pub fn register(w: mut World) {
     seats.register(mut w)
     passengers.register(mut w)
     piston.register(mut w)
+    bearing.register(mut w)
+    sails.register(mut w)
 }

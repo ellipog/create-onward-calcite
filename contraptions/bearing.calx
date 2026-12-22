@@ -1,0 +1,642 @@
+/// `content/contraptions/bearing`: the mechanical, the windmill and the clockwork bearing, and what's
+/// held upright by a bearing on a contraption.
+module contraptions.bearing
+
+import contraptions.assembly.{read_refusal, refuse, search, take_blocks, write_refusal}
+import contraptions.contraption.{block_count, blocks_in, breaks_blocks, free_contraption, has_block, new_contraption, round_bounds, start_moving, stop}
+import contraptions.entity.{add_to_level, disassemble, new_mover}
+import contraptions.linear.{limited}
+import contraptions.mover.{move_to, moving}
+import core.assist.{default_of}
+import core.awards.{award}
+import core.effects.{conditions, sound_at}
+import core.level.{alive, be_at, changed, place_of, send, set_lazy_rate, state}
+import core.lerp.{shortest_turn}
+import core.nbt.{Nbt}
+import core.player.{may_build}
+import core.pos.{Pos, axis_of, axis_step, opposite}
+import core.sounds.{CONTRAPTION_ASSEMBLE, CONTRAPTION_DISASSEMBLE}
+import core.stack.{block_in_tag}
+import core.state.{block_of, get}
+import core.text.{number}
+import core.types.{Be, Stack}
+import core.values.{add_scroll, scroll}
+import core.world.{BlockClass, ContraptionClass, ControllerClass, FAIL, KindClass, MovementClass, SUCCESS, TRY_EMPTY, Use, World, consumes}
+import data.contraptions.{BEARING, Bearing, CLOCKWORK, CONTROLLED, Con, Mover, STABILIZED, Tried}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{axis_faced, facing_state, mirror, turn, turn_block}
+import kinetics.network.{TURN_ANGLE, angular, full_speed, generated, regenerate, sequence_value, sign, speed}
+
+/// `RotationMode`: `ROTATE_PLACE` and `ROTATE_PLACE_RETURNED`; the third never puts it down.
+const ROTATE_PLACE: i32 = 0
+const ROTATE_PLACE_RETURNED: i32 = 1
+/// `ClockHands`: which hand is the hour's, and whether that goes round once a day.
+const HOUR_FIRST: i32 = 0
+const MINUTE_FIRST: i32 = 1
+
+pub fn register(w: mut World) {
+    for b in [blocks.MECHANICAL_BEARING, blocks.WINDMILL_BEARING, blocks.CLOCKWORK_BEARING] {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(place),
+            use_item: some(use_bearing),
+            wrenchable: true,
+            wrench: some(wrench),
+            turned: some(turn),
+            mirrored: some(mirror),
+            shaft: some(shaft_behind),
+            axis: some(axis_faced),
+            impact: if b == blocks.WINDMILL_BEARING { 0.0 } else { 4.0 },
+            capacity: if b == blocks.WINDMILL_BEARING { 512.0 } else { 0.0 },
+        }
+    }
+    for kind in [ids.BLOCK_ENTITY_MECHANICAL_BEARING, ids.BLOCK_ENTITY_WINDMILL_BEARING] {
+        w.kinds[usize(kind)] = KindClass {
+            known: true,
+            kinetic: true,
+            generator: true,
+            create: some(create),
+            free: some(free),
+            tick: some(tick),
+            lazy_tick: some(lazy_tick),
+            removed: some(take_apart),
+            write: some(write),
+            read: some(read),
+            speed_changed: some(speed_changed),
+            shows_sequence: true,
+        }
+        w.controllers.insert(kind, ControllerClass { holds: holds, attach: attach, stalled: stalled })
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_WINDMILL_BEARING)].generated = some(sail_speed)
+    w.kinds[usize(ids.BLOCK_ENTITY_WINDMILL_BEARING)].regenerated = some(sail_speed_known)
+    w.kinds[usize(ids.BLOCK_ENTITY_WINDMILL_BEARING)].value_changed = some(way_changed)
+    w.kinds[usize(ids.BLOCK_ENTITY_CLOCKWORK_BEARING)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick_clock),
+        lazy_tick: some(lazy_tick),
+        removed: some(take_clock_apart),
+        write: some(write_clock),
+        read: some(read_clock),
+        speed_changed: some(clock_speed_changed),
+    }
+    w.controllers.insert(ids.BLOCK_ENTITY_CLOCKWORK_BEARING, ControllerClass { holds: holds_hand, attach: attach_hand, stalled: stalled })
+    w.contraption_kinds[usize(BEARING)] = ContraptionClass { stabilizes: some(stabilizes), anchors: some(anchors), adding: some(count_sail), write: some(write_con), read: some(read_con) }
+    w.contraption_kinds[usize(STABILIZED)] = ContraptionClass { anchors: some(anchors_nothing), write: some(write_side), read: some(read_side) }
+    w.contraption_kinds[usize(CLOCKWORK)] = ContraptionClass { stabilizes: some(stabilizes_hand), anchors: some(anchors), ignores: some(ignores), write: some(write_hand), read: some(read_hand) }
+    w.movements[usize(blocks.MECHANICAL_BEARING)] = MovementClass { known: true, disabled_by: some(never) }
+    w.links.stop_windmill = some(stop_windmill)
+}
+
+// `StabilizedBearingMovementBehaviour.canBeDisabledVia`.
+fn never(w: mut World, _c: Con, _i: usize) -> Stack? {
+    w.same()
+    return none
+}
+
+// Blocks
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return facing_state(w, u, default_of(u))
+}
+
+fn shaft_behind(_w: World, _l: usize, _p: Pos, s: u32, d: i32) -> bool { return d == opposite(get(s, props.FACING)) }
+
+fn use_bearing(w: mut World, u: Use) -> i32 {
+    if not may_build(w, u.player) or u.sneaking { return FAIL }
+    if not u.stack.is_empty() { return TRY_EMPTY }
+    let be = be_at(w, u.level, u.pos) else return SUCCESS
+    if w.contraptions.bearings.at[w.bes[be].data].running {
+        (if w.bes[be].kind == ids.BLOCK_ENTITY_CLOCKWORK_BEARING { take_clock_apart } else { take_apart })(mut w, be)
+    } else {
+        w.contraptions.bearings.at[w.bes[be].data].assemble = true
+    }
+    return SUCCESS
+}
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    let result = turn_block(mut w, u)
+    if not consumes(result) { return result }
+    if let be = be_at(w, u.level, u.pos) {
+        if w.bes[be].kind == ids.BLOCK_ENTITY_CLOCKWORK_BEARING { take_clock_apart(mut w, be) } else { take_apart(mut w, be) }
+    }
+    return result
+}
+
+// `BearingContraption`
+
+fn stabilizes(w: World, c: Con, d: i32, p: Pos) -> bool {
+    let mine = w.contraptions.all[c].facing
+    return not (opposite(d) == mine and p.is_zero()) and axis_of(d) == axis_of(mine)
+}
+
+// The bearing itself; the hand of a clock can be further out.
+fn anchors(w: World, c: Con, p: Pos) -> bool { return p == w.contraptions.all[c].anchor.toward(w.contraptions.all[c].facing, -w.contraptions.all[c].out - 1) }
+
+fn anchors_nothing(_w: World, _c: Con, _p: Pos) -> bool { return false }
+
+fn count_sail(w: mut World, c: Con, p: Pos, s: u32) {
+    if has_block(w, c, p.minus(w.contraptions.all[c].anchor)) { return }
+    var sail = s
+    if block_of(s) == blocks.COPYCAT_PANEL {
+        if let f = w.links.copycat_material { sail = f(w, w.contraptions.all[c].world, p) }
+    }
+    if block_in_tag(mut w, block_of(sail), "create:windmill_sails") { w.contraptions.all[c].sails += 1 }
+}
+
+fn write_con(w: World, c: Con, n: mut Nbt, _client: bool) {
+    n.put_i32("Sails", w.contraptions.all[c].sails)
+    n.put_i32("Facing", w.contraptions.all[c].facing)
+}
+
+fn read_con(w: mut World, c: Con, n: Nbt, client: bool) {
+    w.contraptions.all[c].sails = n.i32("Sails")
+    read_side(mut w, c, n, client)
+}
+
+// `StabilizedContraption`
+
+fn write_side(w: World, c: Con, n: mut Nbt, _client: bool) { n.put_i32("Facing", w.contraptions.all[c].facing) }
+
+fn read_side(w: mut World, c: Con, n: Nbt, _client: bool) { w.contraptions.all[c].facing = n.i32("Facing").abs() % 6 }
+
+// `ClockworkContraption`
+
+fn stabilizes_hand(w: World, c: Con, d: i32, p: Pos) -> bool { return not p.is_zero() and not p.to(d).is_zero() and axis_of(d) == axis_of(w.contraptions.all[c].facing) }
+
+fn ignores(w: World, c: Con, p: Pos) -> bool { return w.contraptions.all[c].ignored.contains(p) }
+
+fn write_hand(w: World, c: Con, n: mut Nbt, _client: bool) {
+    n.put_direction("facing", w.contraptions.all[c].facing)
+    n.put_text("handType", String(if w.contraptions.all[c].minutes { "minute" } else { "hour" }))
+    n.put_i32("offset", w.contraptions.all[c].out)
+}
+
+fn read_hand(w: mut World, c: Con, n: Nbt, _client: bool) {
+    w.contraptions.all[c].facing = n.find_direction("facing") ?? 0
+    w.contraptions.all[c].minutes = n.text("handType") == "minute"
+    w.contraptions.all[c].out = n.i32("offset")
+}
+
+// All three
+
+fn create(w: mut World, be: Be) {
+    let i = w.contraptions.bearings.add(Bearing {})
+    w.bes[be].data = i
+    set_lazy_rate(mut w, be, 3)
+    let most = if is_windmill(w, be) { 1 } else { 2 }
+    add_scroll(mut w, be, 0, most)
+}
+
+fn free(w: mut World, i: usize) { w.contraptions.bearings.give_back(i) }
+
+fn is_windmill(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_WINDMILL_BEARING }
+
+fn is_bearing(s: u32) -> bool { return [blocks.MECHANICAL_BEARING, blocks.WINDMILL_BEARING, blocks.CLOCKWORK_BEARING].contains(block_of(s)) }
+
+fn lazy_tick(w: mut World, be: Be) {
+    if w.contraptions.bearings.at[w.bes[be].data].mover != none { send(mut w, be) }
+}
+
+fn stalled(w: mut World, be: Be) { send(mut w, be) }
+
+// Lets go of those that are gone.
+fn let_go(w: mut World, i: usize) {
+    if let m = w.contraptions.bearings.at[i].mover {
+        if not moving(w, m) { w.contraptions.bearings.at[i].mover = none }
+    }
+    if let m = w.contraptions.bearings.at[i].minutes {
+        if not moving(w, m) { w.contraptions.bearings.at[i].minutes = none }
+    }
+}
+
+fn is_stalled(w: World, m: Mover?) -> bool { return if let one = m { moving(w, one) and w.contraptions.movers[one].stalled } else { false } }
+
+fn stop_blocks(w: mut World, m: Mover?) {
+    let one = m else return
+    if not moving(w, one) { return }
+    if let c = w.contraptions.movers[one].con { stop(mut w, c) }
+}
+
+// `setAngle` and `setRotationAxis`.
+fn set_angle(w: mut World, be: Be, m: Mover?, angle: f32) {
+    let one = m else return
+    if not moving(w, one) { return }
+    w.contraptions.movers[one].angle = angle
+    w.contraptions.movers[one].axis = axis_faced(w.bes[be].state)
+}
+
+// Puts a contraption where a bearing holds it, `out` blocks from the first.
+fn put_out(w: mut World, be: Be, c: Con, out: i32) -> Mover? {
+    let (l, p) = place_of(w, be)
+    let d = get(w.bes[be].state, props.FACING)
+    take_blocks(mut w, c, l, Pos.zero())
+    let m = new_mover(mut w, CONTROLLED, l, c, p.toward(d, out + 1).corner())
+    w.contraptions.movers[m].controller = some(p)
+    w.contraptions.movers[m].axis = axis_of(d)
+    return if add_to_level(mut w, m) { some(m) } else { none }
+}
+
+// `MechanicalBearingBlockEntity`
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let_go(mut w, i)
+    if w.contraptions.bearings.at[i].assemble {
+        w.contraptions.bearings.at[i].assemble = false
+        if w.contraptions.bearings.at[i].running {
+            if full_speed(w, be) == 0.0 and may_place(w, be) {
+                let m = w.contraptions.bearings.at[i].mover
+                stop_blocks(mut w, m)
+                take_apart(mut w, be)
+                return
+            }
+        } else {
+            if full_speed(w, be) == 0.0 and not is_windmill(w, be) { return }
+            assemble(mut w, be)
+        }
+    }
+    if w.contraptions.bearings.at[i].running {
+        if not is_stalled(w, w.contraptions.bearings.at[i].mover) {
+            let limit = w.contraptions.bearings.at[i].limit
+            let by = limited(turn_speed(w, be), limit)
+            if limit >= 0.0 { w.contraptions.bearings.at[i].limit = (limit - f64(by.abs())).max(0.0) }
+            w.contraptions.bearings.at[i].angle = (w.contraptions.bearings.at[i].angle + by) % 360.0
+        }
+        turn_it(mut w, be)
+    }
+    if w.contraptions.bearings.at[i].queued {
+        w.contraptions.bearings.at[i].queued = false
+        if not w.contraptions.bearings.at[i].running { w.contraptions.bearings.at[i].assemble = true }
+    }
+}
+
+fn may_place(w: World, be: Be) -> bool {
+    let i = w.bes[be].data
+    let m = w.contraptions.bearings.at[i].mover else return true
+    let angle = w.contraptions.bearings.at[i].angle.abs()
+    let mode = if is_windmill(w, be) { ROTATE_PLACE } else { scroll(w, be) }
+    if mode == ROTATE_PLACE or (mode == ROTATE_PLACE_RETURNED and (angle < 22.5 or angle > 337.5)) { return true }
+    return if let c = w.contraptions.movers[m].con { block_count(w, c) == 0 } else { true }
+}
+
+// `getAngularSpeed`.
+fn turn_speed(w: World, be: Be) -> f32 { return if speed(w, be) == 0.0 { 0.0 } else { angular(if is_windmill(w, be) { generated(w, be) } else { speed(w, be) }) } }
+
+// `applyRotation`.
+fn turn_it(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (m, angle) = (w.contraptions.bearings.at[i].mover, w.contraptions.bearings.at[i].angle)
+    set_angle(mut w, be, m, angle)
+}
+
+fn speed_changed(w: mut World, be: Be, was: f32) {
+    let i = w.bes[be].data
+    if not is_windmill(w, be) { w.contraptions.bearings.at[i].assemble = true }
+    w.contraptions.bearings.at[i].limit = -1.0
+    let mover = w.contraptions.bearings.at[i].mover
+    if mover != none and sign(was) != sign(speed(w, be)) and was != 0.0 {
+        if not is_stalled(w, mover) {
+            w.contraptions.bearings.at[i].angle = (w.contraptions.bearings.at[i].angle + 0.5).floor()
+            turn_it(mut w, be)
+        }
+        stop_blocks(mut w, mover)
+    }
+    if is_windmill(w, be) { return }
+    let sequence = w.bes[be].kin.sequence else return
+    if sequence.instruction == TURN_ANGLE { w.contraptions.bearings.at[i].limit = sequence_value(sequence, full_speed(w, be)) }
+}
+
+// `BearingContraption.assemble`.
+fn build(w: mut World, c: Con, l: usize, p: Pos) -> Tried {
+    let d = w.contraptions.all[c].facing
+    match search(mut w, c, l, p.to(d), -1) {
+        Tried.Yes => {},
+        other => return other,
+    }
+    start_moving(mut w, c)
+    round_bounds(mut w, c, axis_of(d))
+    let (sails, least) = (w.contraptions.all[c].sails, w.config.minimum_windmill_sails)
+    if w.contraptions.all[c].windmill and sails < least { return refuse("not_enough_sails", [number(sails), number(least)]) }
+    return if block_count(w, c) > 0 { Tried.Yes } else { Tried.No }
+}
+
+fn assemble(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let i = w.bes[be].data
+    if not is_bearing(state(w, l, p)) { return }
+    let c = new_contraption(mut w, BEARING, l)
+    let windmill = is_windmill(w, be)
+    w.contraptions.all[c].facing = get(w.bes[be].state, props.FACING)
+    w.contraptions.all[c].windmill = windmill
+    let tried = build(mut w, c, l, p)
+    match tried {
+        Tried.Yes => w.contraptions.bearings.at[i].refusal = none,
+        Tried.No => {
+            free_contraption(mut w, c)
+            return
+        },
+        Tried.Refused(why) => {
+            w.contraptions.bearings.at[i].refusal = some(why)
+            free_contraption(mut w, c)
+            send(mut w, be)
+            return
+        },
+    }
+    if windmill { award(mut w, be, "windmill") }
+    if w.contraptions.all[c].sails >= 128 { award(mut w, be, "windmill_maxed") }
+    let m = put_out(mut w, be, c, 0) else return
+    w.contraptions.bearings.at[i].mover = some(m)
+    sound_at(w, l, p, CONTRAPTION_ASSEMBLE)
+    if breaks_blocks(w, c) { award(mut w, be, "contraption_actors") }
+    w.contraptions.bearings.at[i].running = true
+    w.contraptions.bearings.at[i].angle = 0.0
+    send(mut w, be)
+    regenerate(mut w, be)
+}
+
+fn take_apart(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let mover = w.contraptions.bearings.at[i].mover
+    if not w.contraptions.bearings.at[i].running and mover == none { return }
+    w.contraptions.bearings.at[i].angle = 0.0
+    w.contraptions.bearings.at[i].limit = -1.0
+    if is_windmill(w, be) { turn_it(mut w, be) }
+    if let m = mover {
+        disassemble(mut w, m)
+        let (l, p) = place_of(w, be)
+        sound_at(w, l, p, CONTRAPTION_DISASSEMBLE)
+    }
+    w.contraptions.bearings.at[i].mover = none
+    w.contraptions.bearings.at[i].running = false
+    if alive(w, be) { regenerate(mut w, be) }
+    w.contraptions.bearings.at[i].assemble = false
+    send(mut w, be)
+}
+
+fn holds(w: World, be: Be, m: Mover) -> bool { return w.contraptions.bearings.at[w.bes[be].data].mover == some(m) }
+
+fn attach(w: mut World, be: Be, m: Mover) {
+    let c = w.contraptions.movers[m].con else return
+    if w.contraptions.all[c].kind != BEARING { return }
+    w.contraptions.bearings.at[w.bes[be].data].mover = some(m)
+    take_hold(mut w, be, m, 0)
+}
+
+fn take_hold(w: mut World, be: Be, m: Mover, out: i32) {
+    changed(mut w, be)
+    let at = w.bes[be].pos.toward(get(w.bes[be].state, props.FACING), out + 1).corner()
+    move_to(mut w, m, at)
+    w.contraptions.bearings.at[w.bes[be].data].running = true
+    send(mut w, be)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    let i = w.bes[be].data
+    if is_windmill(w, be) {
+        n.put_f32("LastGenerated", w.contraptions.bearings.at[i].last_speed)
+        n.put_bool("QueueAssembly", w.contraptions.bearings.at[i].queued)
+    }
+    n.put_bool("Running", w.contraptions.bearings.at[i].running)
+    n.put_f32("Angle", w.contraptions.bearings.at[i].angle)
+    if w.contraptions.bearings.at[i].limit >= 0.0 { n.put_f64("SequencedAngleLimit", w.contraptions.bearings.at[i].limit) }
+    if let why = w.contraptions.bearings.at[i].refusal { write_refusal(mut n, why) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let i = w.bes[be].data
+    w.contraptions.bearings.at[i].queued = n.bool("QueueAssembly")
+    if w.bes[be].kin.moved { return }
+    w.contraptions.bearings.at[i].last_speed = n.f32("LastGenerated")
+    w.contraptions.bearings.at[i].running = n.bool("Running")
+    w.contraptions.bearings.at[i].angle = n.f32("Angle")
+    w.contraptions.bearings.at[i].limit = n.f64("SequencedAngleLimit", -1.0)
+    w.contraptions.bearings.at[i].refusal = read_refusal(n)
+}
+
+// `WindmillBearingBlockEntity`
+
+// `getGeneratedSpeed`.
+fn sail_speed(w: World, be: Be) -> f32 {
+    let i = w.bes[be].data
+    if not w.contraptions.bearings.at[i].running { return 0.0 }
+    let m = w.contraptions.bearings.at[i].mover else return w.contraptions.bearings.at[i].last_speed
+    if not moving(w, m) { return w.contraptions.bearings.at[i].last_speed }
+    let c = w.contraptions.movers[m].con else return w.contraptions.bearings.at[i].last_speed
+    let turns = f32.nearest((w.contraptions.all[c].sails / w.config.windmill_sails_per_rpm).max(1).min(16))
+    return if scroll(w, be) == 0 { turns } else { -turns }
+}
+
+fn sail_speed_known(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let now = sail_speed(w, be)
+    w.contraptions.bearings.at[i].last_speed = now
+    w.contraptions.bearings.at[i].queued = false
+}
+
+// `onDirectionChanged`.
+fn way_changed(w: mut World, be: Be, _which: u32) {
+    if w.contraptions.bearings.at[w.bes[be].data].running { regenerate(mut w, be) }
+}
+
+// `disassembleForMovement`.
+fn stop_windmill(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if not w.contraptions.bearings.at[i].running { return }
+    take_apart(mut w, be)
+    w.contraptions.bearings.at[i].queued = true
+}
+
+// `ClockworkBearingBlockEntity`
+
+fn tick_clock(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let_go(mut w, i)
+    if w.contraptions.bearings.at[i].assemble {
+        w.contraptions.bearings.at[i].assemble = false
+        if not w.contraptions.bearings.at[i].running {
+            assemble_clock(mut w, be)
+        } else if full_speed(w, be) == 0.0 {
+            let (hours, minutes) = (w.contraptions.bearings.at[i].mover, w.contraptions.bearings.at[i].minutes)
+            stop_blocks(mut w, hours)
+            stop_blocks(mut w, minutes)
+            take_clock_apart(mut w, be)
+        }
+        return
+    }
+    if not w.contraptions.bearings.at[i].running { return }
+    let mode = scroll(w, be)
+    if not is_stalled(w, w.contraptions.bearings.at[i].mover) {
+        let target = if mode == MINUTE_FIRST { minute_target(w, be) } else { hour_target(w, be, if mode == HOUR_FIRST { 12 } else { 24 }) }
+        let angle = w.contraptions.bearings.at[i].angle
+        w.contraptions.bearings.at[i].angle = (angle + arm_speed(-(speed(w, be) * 3.0 / 10.0).abs() / 2.0, angle, target)) % 360.0
+    }
+    if not is_stalled(w, w.contraptions.bearings.at[i].minutes) {
+        let target = if mode == MINUTE_FIRST { hour_target(w, be, 12) } else { minute_target(w, be) }
+        let angle = w.contraptions.bearings.at[i].minute_angle
+        w.contraptions.bearings.at[i].minute_angle = (angle + arm_speed(-(speed(w, be) * 3.0 / 10.0).abs(), angle, target)) % 360.0
+    }
+    turn_hands(mut w, be)
+}
+
+fn turn_hands(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (hours, minutes) = (w.contraptions.bearings.at[i].mover, w.contraptions.bearings.at[i].minutes)
+    let (a, b) = (w.contraptions.bearings.at[i].angle, w.contraptions.bearings.at[i].minute_angle)
+    set_angle(mut w, be, hours, a)
+    set_angle(mut w, be, minutes, b)
+}
+
+// `getHourArmSpeed` and `getMinuteArmSpeed`: the short way to where a hand's to point, `most` being
+// how far it gets in a tick, below zero.
+fn arm_speed(most: f32, from: f32, to: f32) -> f32 {
+    if most == 0.0 { return most }
+    let left = shortest_turn(from, to)
+    return if left < 0.0 { most.max(left) } else { (-most).min(left) }
+}
+
+fn time_of(w: World, be: Be) -> i32 { return i32.wrap(conditions(w, w.bes[be].level).day_time % 24000) }
+
+fn hour_target(w: World, be: Be, hours: i32) -> f32 {
+    let now = (time_of(w, be) / 1000 + 6) % 24
+    return f32.nearest(axis_step(get(w.bes[be].state, props.FACING)) * -360) / f32.nearest(hours) * f32.nearest(now % hours)
+}
+
+fn minute_target(w: World, be: Be) -> f32 {
+    let now = time_of(w, be) % 1000 * 60 / 1000
+    return f32.nearest(axis_step(get(w.bes[be].state, props.FACING)) * -360) / 60.0 * f32.nearest(now)
+}
+
+fn clock_speed_changed(w: mut World, be: Be, _was: f32) { w.contraptions.bearings.at[w.bes[be].data].assemble = true }
+
+fn new_hand(w: mut World, l: usize, d: i32, minutes: bool, out: i32) -> Con {
+    let c = new_contraption(mut w, CLOCKWORK, l)
+    w.contraptions.all[c].facing = d
+    w.contraptions.all[c].minutes = minutes
+    w.contraptions.all[c].out = out
+    return c
+}
+
+// `assembleClockworkAt`: the hour hand is what's right on the bearing, the minute hand what's past the
+// first gap in that. Leaves both in `found`.
+fn build_hands(w: mut World, l: usize, p: Pos, d: i32, found: mut List<Con>) -> Tried {
+    let hours = new_hand(mut w, l, d, false, 0)
+    found.push(hours)
+    match search(mut w, hours, l, p.to(d), -1) {
+        Tried.Yes => {},
+        other => return other,
+    }
+    var gap = 0
+    for i in 0..16 {
+        if has_block(w, hours, Pos.zero().toward(d, i)) { continue }
+        gap = i
+        break
+    }
+    if gap > 0 {
+        let minutes = new_hand(mut w, l, d, true, gap)
+        found.push(minutes)
+        let anchor = w.contraptions.all[hours].anchor
+        for (q, _) in blocks_in(w, hours) { w.contraptions.all[minutes].ignored.insert(q.plus(anchor)) }
+        match search(mut w, minutes, l, p.toward(d, gap + 1), -1) {
+            Tried.Yes => {},
+            other => return other,
+        }
+        if block_count(w, minutes) == 0 {
+            _ = found.pop()
+            free_contraption(mut w, minutes)
+        }
+    }
+    for c in found {
+        start_moving(mut w, c)
+        round_bounds(mut w, c, axis_of(d))
+    }
+    return if block_count(w, hours) > 0 { Tried.Yes } else { Tried.No }
+}
+
+fn assemble_clock(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let i = w.bes[be].data
+    if block_of(state(w, l, p)) != blocks.CLOCKWORK_BEARING { return }
+    var found = List<Con>()
+    let d = get(w.bes[be].state, props.FACING)
+    let tried = build_hands(mut w, l, p, d, mut found)
+    let built = tried == Tried.Yes
+    w.contraptions.bearings.at[i].refusal = none
+    if let Tried.Refused(why) = tried {
+        w.contraptions.bearings.at[i].refusal = some(why)
+        send(mut w, be)
+    }
+    if not built {
+        for c in found { free_contraption(mut w, c) }
+        return
+    }
+    let m = put_out(mut w, be, found[0], 0) else {
+        for c in found[1..] { free_contraption(mut w, c) }
+        return
+    }
+    w.contraptions.bearings.at[i].mover = some(m)
+    if breaks_blocks(w, found[0]) { award(mut w, be, "contraption_actors") }
+    if found.len() > 1 {
+        let out = w.contraptions.all[found[1]].out
+        if let other = put_out(mut w, be, found[1], out) {
+            w.contraptions.bearings.at[i].minutes = some(other)
+            if breaks_blocks(w, found[1]) { award(mut w, be, "contraption_actors") }
+        }
+    }
+    award(mut w, be, "clockwork_bearing")
+    w.contraptions.bearings.at[i].running = true
+    w.contraptions.bearings.at[i].angle = 0.0
+    w.contraptions.bearings.at[i].minute_angle = 0.0
+    send(mut w, be)
+}
+
+fn take_clock_apart(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (hours, minutes) = (w.contraptions.bearings.at[i].mover, w.contraptions.bearings.at[i].minutes)
+    if not w.contraptions.bearings.at[i].running and hours == none and minutes == none { return }
+    w.contraptions.bearings.at[i].angle = 0.0
+    w.contraptions.bearings.at[i].minute_angle = 0.0
+    turn_hands(mut w, be)
+    if let m = hours { disassemble(mut w, m) }
+    if let m = minutes { disassemble(mut w, m) }
+    w.contraptions.bearings.at[i].mover = none
+    w.contraptions.bearings.at[i].minutes = none
+    w.contraptions.bearings.at[i].running = false
+    send(mut w, be)
+}
+
+fn holds_hand(w: World, be: Be, m: Mover) -> bool {
+    let c = w.contraptions.movers[m].con else return false
+    if w.contraptions.all[c].kind != CLOCKWORK { return false }
+    let i = w.bes[be].data
+    return (if w.contraptions.all[c].minutes { w.contraptions.bearings.at[i].minutes } else { w.contraptions.bearings.at[i].mover }) == some(m)
+}
+
+fn attach_hand(w: mut World, be: Be, m: Mover) {
+    let c = w.contraptions.movers[m].con else return
+    if w.contraptions.all[c].kind != CLOCKWORK { return }
+    let i = w.bes[be].data
+    if w.contraptions.all[c].minutes { w.contraptions.bearings.at[i].minutes = some(m) } else { w.contraptions.bearings.at[i].mover = some(m) }
+    let out = w.contraptions.all[c].out
+    take_hold(mut w, be, m, out)
+}
+
+fn write_clock(w: World, be: Be, n: mut Nbt, _client: bool) {
+    let i = w.bes[be].data
+    n.put_bool("Running", w.contraptions.bearings.at[i].running)
+    n.put_f32("HourAngle", w.contraptions.bearings.at[i].angle)
+    n.put_f32("MinuteAngle", w.contraptions.bearings.at[i].minute_angle)
+    if let why = w.contraptions.bearings.at[i].refusal { write_refusal(mut n, why) }
+}
+
+fn read_clock(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let i = w.bes[be].data
+    w.contraptions.bearings.at[i].running = n.bool("Running")
+    w.contraptions.bearings.at[i].angle = n.f32("HourAngle")
+    w.contraptions.bearings.at[i].minute_angle = n.f32("MinuteAngle")
+    w.contraptions.bearings.at[i].refusal = read_refusal(n)
+}
