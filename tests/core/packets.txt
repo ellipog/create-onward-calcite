@@ -1308,29 +1308,29 @@ close
 setblock 2 80 2 minecraft:air
 clear Ada
 tp Ada 1 80 1
-setblock 2 80 2 create:stock_ticker
-payload create:configure_stock_keeper_categories 0000008000002050020105000000
+setblock 2 80 2 create:stock_ticker{Categories:[{id:"create:filter",count:1}]}
+payload create:configure_stock_keeper_categories 0000008000002050020180120100060800044f72657300
 tick 1
 data get block 2 80 2
-expect Categories: [{count: 1
+expect Categories: [{components: {"minecraft:custom_name": "Ores"}, count: 1, id: "create:filter"}]
 payload create:configure_stock_keeper_categories 
 tick 1
-payload create:configure_stock_keeper_categories 00000080000020
+payload create:configure_stock_keeper_categories 0000008000002050020180
 tick 1
 payload create:configure_stock_keeper_categories ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 tick 1
-payload create:configure_stock_keeper_categories 0000000000000000020105000000
+payload create:configure_stock_keeper_categories 0000000000000000020180120100060800044f72657300
 tick 1
-payload create:configure_stock_keeper_categories ffffffffffffffff020105000000
+payload create:configure_stock_keeper_categories ffffffffffffffff020180120100060800044f72657300
 tick 1
-payload create:configure_stock_keeper_categories 7fffffffffffffff020105000000
+payload create:configure_stock_keeper_categories 7fffffffffffffff020180120100060800044f72657300
 tick 1
-payload create:configure_stock_keeper_categories 0000008000002050ffffffff0f0105000000
+payload create:configure_stock_keeper_categories 0000008000002050ffffffff0f0180120100060800044f72657300
 tick 1
-setblock 2 80 2 create:stock_ticker
-payload create:configure_stock_keeper_categories 0000008000002050ffffffff070105000000
+setblock 2 80 2 create:stock_ticker{Categories:[{id:"create:filter",count:1}]}
+payload create:configure_stock_keeper_categories 0000008000002050ffffffff070180120100060800044f72657300
 tick 1
-payload create:configure_stock_keeper_categories 000000800000205080808080080105000000
+payload create:configure_stock_keeper_categories 000000800000205080808080080180120100060800044f72657300
 tick 1
 payload create:configure_stock_keeper_categories 0000008000002050020000
 tick 1
@@ -1338,35 +1338,43 @@ payload create:configure_stock_keeper_categories 000000800000205002ffffffff0f050
 tick 1
 payload create:configure_stock_keeper_categories 000000800000205002ffffffff0705000000
 tick 1
-payload create:configure_stock_keeper_categories 0000008000002050020105000000
+payload create:configure_stock_keeper_categories 0000008000002050020180120100060800044f72657300
 tick 1
-payload create:configure_stock_keeper_categories 00000080000020500201050000ffffffff0f050000
+payload create:configure_stock_keeper_categories 0000008000002050020180120100060800044f726573ffffffff0f050000
 tick 1
-payload create:configure_stock_keeper_categories 00000080000020500201050000ffffffff07050000
+payload create:configure_stock_keeper_categories 0000008000002050020180120100060800044f726573ffffffff07050000
 tick 1
 # refund_stock_keeper_category
 close
 setblock 2 80 2 minecraft:air
 clear Ada
 tp Ada 1 80 1
-setblock 2 80 2 create:stock_ticker
-payload create:refund_stock_keeper_category 000000800000205001050000
+close
+setblock 2 80 2 create:stock_ticker{Categories:[{id:"create:filter",count:1}]}
+setblock 3 80 2 create:blaze_burner[blaze=kindled]
+use 2 80 2 north
+payload create:refund_stock_keeper_category 00000080000020500180120000
 tick 1
+execute if items entity Ada container.* create:filter
+expect passed
 payload create:refund_stock_keeper_category 
 tick 1
 payload create:refund_stock_keeper_category 000000800000
 tick 1
 payload create:refund_stock_keeper_category ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 tick 1
-payload create:refund_stock_keeper_category 000000000000000001050000
+payload create:refund_stock_keeper_category 00000000000000000180120000
 tick 1
-payload create:refund_stock_keeper_category ffffffffffffffff01050000
+payload create:refund_stock_keeper_category ffffffffffffffff0180120000
 tick 1
-payload create:refund_stock_keeper_category 7fffffffffffffff01050000
+payload create:refund_stock_keeper_category 7fffffffffffffff0180120000
 tick 1
 payload create:refund_stock_keeper_category 000000800000205000
 tick 1
-setblock 2 80 2 create:stock_ticker
+close
+setblock 2 80 2 create:stock_ticker{Categories:[{id:"create:filter",count:1}]}
+setblock 3 80 2 create:blaze_burner[blaze=kindled]
+use 2 80 2 north
 payload create:refund_stock_keeper_category 0000008000002050ffffffff0f050000
 tick 1
 payload create:refund_stock_keeper_category 0000008000002050ffffffff07050000

@@ -1,0 +1,115 @@
+# A stock ticker's categories are made of filters it was given, and none is lost as they're edited.
+forceload add -16 -16 16 16
+tick 20
+fill -4 79 -4 8 79 8 minecraft:stone
+join Ada
+gamemode survival Ada
+tp Ada 2 80 4
+setblock 2 80 2 create:stock_ticker[facing=south]{Freq:[I;1,2,3,4],Categories:[{id:"create:filter",count:1,components:{"minecraft:custom_name":"Ores"}},{id:"create:attribute_filter",count:1,components:{"minecraft:custom_name":"Food"}}]}
+setblock 3 80 2 create:blaze_burner[blaze=kindled]
+tick 25
+# Sixty-four filters for a category that isn't there, without its menu and in it.
+payload create:refund_stock_keeper_category 00000080000020504080120000
+use 2 80 2 south
+tick 2
+payload create:refund_stock_keeper_category 00000080000020504080120000
+payload create:refund_stock_keeper_category 00000080000020500182120000
+# One the client makes up doesn't go into the slot.
+payload create:submit_ghost_item 408212000000000000
+tick 1
+click 0 0 1
+close
+tick 1
+execute if items entity Ada container.* *
+expect Test failed
+# Nor into the list, and one that's there isn't there twice.
+payload create:configure_stock_keeper_categories 00000080000020500340821200000180120100060800044f7265730180120100060800044f726573
+tick 1
+data get block 2 80 2 Categories
+expect [{components: {"minecraft:custom_name": "Ores"}, count: 1, id: "create:filter"}, {components: {"minecraft:custom_name": "Food"}, count: 1, id: "create:attribute_filter"}]
+# As its screen does it: the first is edited and gets another name, and they change places.
+use 2 80 2 south
+tick 2
+payload create:submit_ghost_item 0180120100060800044f72657300000000
+tick 1
+data get block 2 80 2 Categories
+expect-not Ores
+payload create:submit_ghost_item 0000000000
+close
+payload create:configure_stock_keeper_categories 000000800000205002018112010006080004466f6f6401801201000608000447656d73
+tick 1
+data get block 2 80 2 Categories
+expect [{components: {"minecraft:custom_name": "Food"}, count: 1, id: "create:attribute_filter"}, {components: {"minecraft:custom_name": "Gems"}, count: 1, id: "create:filter"}]
+# A new one is added.
+item replace entity Ada hotbar.0 with create:package_filter
+use 2 80 2 south
+tick 2
+payload create:submit_ghost_item 0000000000
+click 28 0 1
+payload create:submit_ghost_item 0000000000
+close
+payload create:configure_stock_keeper_categories 000000800000205003018112010006080004466f6f6401801201000608000447656d730182120100060800044d61696c
+tick 1
+data get block 2 80 2 Categories
+expect {components: {"minecraft:custom_name": "Mail"}, count: 1, id: "create:package_filter"}]
+execute if items entity Ada container.* *
+expect Test failed
+# One is thrown out after it got another name, and comes back once.
+use 2 80 2 south
+tick 2
+payload create:submit_ghost_item 01801201000608000447656d7300000000
+payload create:submit_ghost_item 0000000000
+payload create:refund_stock_keeper_category 0000008000002050018012010006080005526f636b73
+payload create:refund_stock_keeper_category 0000008000002050018012010006080005526f636b73
+close
+payload create:configure_stock_keeper_categories 000000800000205002018112010006080004466f6f640182120100060800044d61696c
+tick 1
+execute if items entity Ada container.* create:filter[minecraft:custom_name="Rocks"]
+expect Count: 1
+data get block 2 80 2 Categories
+expect-not create:filter
+expect Mail
+# One that's taken out of the slot isn't a category any more.
+use 2 80 2 south
+tick 2
+payload create:submit_ghost_item 0182120100060800044d61696c00000000
+click 0 0 1
+payload create:submit_ghost_item 0000000000
+close
+payload create:configure_stock_keeper_categories 000000800000205001018112010006080004466f6f64
+tick 1
+data get block 2 80 2 Categories
+expect-not Mail
+execute if items entity Ada container.* create:package_filter
+expect Count: 1
+# Closed with one in the slot for a new category, that's the player's again.
+clear Ada
+item replace entity Ada hotbar.0 with create:package_filter
+use 2 80 2 south
+tick 2
+payload create:submit_ghost_item 0000000000
+click 28 0 1
+close
+tick 1
+execute if items entity Ada container.* create:package_filter
+expect Count: 1
+# Closed while one is edited, that stays a category.
+use 2 80 2 south
+tick 2
+payload create:submit_ghost_item 018112010006080004466f6f6400000000
+tick 1
+close
+tick 1
+data get block 2 80 2 Categories
+expect Food
+execute if items entity Ada container.* create:attribute_filter
+expect Test failed
+# Broken while one is edited, the player has it.
+use 2 80 2 south
+tick 2
+payload create:submit_ghost_item 018112010006080004466f6f6400000000
+tick 1
+setblock 2 80 2 minecraft:air destroy
+tick 2
+execute if items entity Ada container.* create:attribute_filter
+expect Count: 1

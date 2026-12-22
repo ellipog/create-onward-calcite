@@ -183,13 +183,19 @@ fn finish(w: mut World, m: usize) {
     let now = w.menus.position(|other| other.player == p) else return
     let carried = w.menus[now].carried
     w.menus[now].carried = EMPTY
-    // `dropOrPlaceInInventory`: nobody has what a player is given who has left or died.
-    let there = if let one = player(w, p) { one.flags & DEAD == 0 } else { false }
-    if there { give(mut w, p, carried) } else if let (l, at) = w.menus[now].from { _ = spawn_item(w, l, at, carried, Vec3.zero(), 40) }
+    hand_back(mut w, now, carried)
     let i = w.menus.position(|other| other.player == p) else return
     let gone = w.menus.remove(i)
     if let be = gone.be { container_closed(mut w, be, p) }
     if let ghosts = gone.ghosts { w.invs.give_back(ghosts) }
+}
+
+/// `dropOrPlaceInInventory`: gives a menu's player what was in it, or drops it where they were, as nobody has what a player
+/// is given who has left or died.
+pub fn hand_back(w: mut World, m: usize, s: Stack) {
+    let p = w.menus[m].player
+    let there = if let one = player(w, p) { one.flags & DEAD == 0 } else { false }
+    if there { give(mut w, p, s) } else if let (l, at) = w.menus[m].from { _ = spawn_item(w, l, at, s, Vec3.zero(), 40) }
 }
 
 /// What's in a slot, `Slot.getItem`.
@@ -530,8 +536,8 @@ fn drag(w: mut World, m: usize, slot: i32, button: i32) {
     w.menus[m].carried = carried.of_count(remaining)
 }
 
-// `sendAllDataToRemote`.
-fn send_menu(w: mut World, m: usize) {
+/// `sendAllDataToRemote`.
+pub fn send_menu(w: mut World, m: usize) {
     var now: List<Stack> = []
     let who = w.menus[m].player
     let theirs = stacks_of(mut w, who)
@@ -604,9 +610,9 @@ fn on_click(w: mut World, p: u64, slot: i32, button: i32, input: u32) {
     }
 }
 
-// Once they've left it's too late to ask where they were, so it's kept while something is on the cursor.
+// Once they've left it's too late to ask where they were, so it's kept for what's still in the menu.
 fn remember_place(w: mut World, m: usize) {
-    if w.menus[m].carried.is_empty() { return }
+    if w.menus[m].carried.is_empty() and w.menus[m].kind != MENU_STOCK_KEEPER_CATEGORY { return }
     let now = player(w, w.menus[m].player) else return
     let l = level_of(mut w, now.world)
     w.menus[m].from = some((l, Vec3 { x: now.x, y: now.eye_y - 0.3, z: now.z }))

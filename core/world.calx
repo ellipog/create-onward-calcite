@@ -390,7 +390,9 @@ pub struct OpenMenu {
     /// `ghostInventory`, a place in `w.invs`.
     pub ghosts: usize? = none
     pub carried: Stack = EMPTY
-    /// The level and the place they were at as they last had something on the cursor.
+    /// The stock ticker's category that's in the slot: its place in the list, and its filter as it was.
+    pub edited: (usize, Stack)? = none
+    /// The level and the place they were last at.
     pub from: (usize, Vec3)? = none
     /// What the client was last told.
     pub sent: List<Stack>

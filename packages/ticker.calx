@@ -7,12 +7,12 @@ import core.effects.{sound_at, sound_named}
 import core.entity.{IS_LIVING, OWN, block_pos, entities_in, entity, is, kind, riders, scatter, scatter_all}
 import core.inventory.{get, insert_all, load_slots, new_inv, save_filled, stacks}
 import core.level.{be_of, notify, send, state}
-import core.menu.{MENU_STOCK_KEEPER_CATEGORY, MENU_STOCK_KEEPER_REQUEST, add_player_slots, add_slots, close_menu, new_menu, open_menu, quick_between}
+import core.menu.{MENU_STOCK_KEEPER_CATEGORY, MENU_STOCK_KEEPER_REQUEST, add_player_slots, add_slots, close_menu, hand_back, menu_of_kind, new_menu, open_menu, quick_between, send_menu}
 import core.nbt.{Nbt, Uuid}
 import core.player.{feet_of, give, held, hint, hold, is_stand_in, level_with, reaches, send_near, send_payload, set_stack_in, stack_in, uuid}
 import core.pos.{Aabb, HORIZONTALS, Pos, opposite}
 import core.sounds.{CONFIRM, DENY, STOCK_TICKER_REQUEST, STOCK_TICKER_TRADE}
-import core.stack.{load_all, max_count, save_all, unstream}
+import core.stack.{component, load_all, max_count, save_all, unstream, with_component, without_component}
 import core.state.{block_of, default_state, with}
 import core.text.{colored, lang, literal}
 import core.types.{Be, EMPTY, Stack}
@@ -37,6 +37,8 @@ import std.nbt.{Tag}
 /// The row of `w.inv_kinds` for `StockTickerInventory`.
 const KIND_PAYMENTS: u32 = 151
 const PAYMENT_SLOTS: usize = 27
+
+const NAME: str = "minecraft:custom_name"
 
 /// How many kinds of items one packet tells of.
 const PER_PACKET: usize = 100
@@ -389,10 +391,64 @@ fn category_valid(w: mut World, m: usize) -> bool {
     return w.bes.contains(be) and reaches(w, w.menus[m].player, w.bes[be].pos, 4.0)
 }
 
-fn category_closed(w: mut World, m: usize) { w.invs.give_back(w.menus[m].number) }
+// Closed without confirming: a category that wasn't changed stays one, and anything else in the slot is the player's.
+fn category_closed(w: mut World, m: usize) {
+    let slot = w.menus[m].number
+    if let (_, before) = w.menus[m].edited { if w.invs.at[slot].slots[0] == before { stop_editing(mut w, m) } }
+    let left = w.invs.at[slot].slots[0]
+    w.invs.give_back(slot)
+    hand_back(mut w, m, left)
+}
 
+// A client names the category it starts to edit, or nothing once it's done with one or starts a new one. The category's
+// filter goes into the slot, so it's in one place only.
 fn category_submitted(w: mut World, m: usize, slot: i32, s: Stack) {
-    if slot == 0 and (s.is_empty() or is_filter_item(s.item)) { w.invs.at[w.menus[m].number].slots[0] = s }
+    if slot != 0 { return }
+    stop_editing(mut w, m)
+    let be = w.menus[m].be else return
+    if s.is_empty() or not w.bes.contains(be) { return }
+    let at = w.bes[be].data
+    let all = w.packages.tickers.at[at].categories.copy()
+    let i = find_category(mut w, all, s) else {
+        // The client shows it already.
+        send_menu(mut w, m)
+        return
+    }
+    let found = w.packages.tickers.at[at].categories.remove(i)
+    w.menus[m].edited = some((i, found))
+    w.invs.at[w.menus[m].number].slots[0] = found
+    notify(mut w, be)
+}
+
+// What's in the slot becomes the category that was edited, or a new one.
+fn stop_editing(w: mut World, m: usize) {
+    let edited = w.menus[m].edited
+    w.menus[m].edited = none
+    let slot = w.menus[m].number
+    let s = w.invs.at[slot].slots[0]
+    let be = w.menus[m].be else return
+    if s.is_empty() or not w.bes.contains(be) { return }
+    w.invs.at[slot].slots[0] = EMPTY
+    let at = w.bes[be].data
+    let last = w.packages.tickers.at[at].categories.len()
+    let to = if let (i, _) = edited { i.min(last) } else { last }
+    w.packages.tickers.at[at].categories.insert(to, s)
+    notify(mut w, be)
+}
+
+// The category a client means, which it may have given another name.
+fn find_category(w: mut World, all: List<Stack>, wanted: Stack) -> usize? {
+    if wanted.is_empty() { return none }
+    if let i = all.position(|s| s == wanted) { return some(i) }
+    let plain = named_as(mut w, wanted, EMPTY)
+    for i in 0..all.len() { if not all[i].is_empty() and named_as(mut w, all[i], EMPTY) == plain { return some(i) } }
+    return none
+}
+
+// A filter with the name another has.
+fn named_as(w: mut World, s: Stack, other: Stack) -> Stack {
+    let name = component(w, other, NAME) else return without_component(mut w, s, NAME)
+    return with_component(mut w, s, NAME, name)
 }
 
 // `createRequestMenu`.
@@ -468,7 +524,8 @@ fn order_packet(w: mut World, player: u64, data: List<u8>) {
     _ = order_from(mut w, be, FOR_PLAYER, order, address)
 }
 
-// `onStockKeeperCategoryEdit`.
+// `onStockKeeperCategoryEdit`: the order of the categories, and their names. What isn't here is left out, and those the client
+// doesn't mention stay at the end.
 fn categories_packet(w: mut World, player: u64, data: List<u8>) {
     var r = Reader.new(data.copy())
     let p = r.pos()
@@ -479,18 +536,39 @@ fn categories_packet(w: mut World, player: u64, data: List<u8>) {
     }
     if r.short { return }
     let be = ticker_for(mut w, player, p) else return
-    w.packages.tickers.at[w.bes[be].data].categories = all
+    let at = w.bes[be].data
+    var left = w.packages.tickers.at[at].categories.copy()
+    var arranged = List<Stack>()
+    for s in all {
+        if s.is_empty() {
+            if left.any(|o| o.is_empty()) { arranged.push(EMPTY) }
+            left = left.filter(|o| not o.is_empty())
+        } else if let i = find_category(mut w, left, s) {
+            let found = left.remove(i)
+            arranged.push(named_as(mut w, found, s))
+        }
+    }
+    arranged.extend(left.filter(|o| not o.is_empty()))
+    w.packages.tickers.at[at].categories = arranged
     notify(mut w, be)
 }
 
-// `onStockKeeperCategoryRefund`.
+// `onStockKeeperCategoryRefund`: takes a category out, for a player who's editing them.
 fn refund_packet(w: mut World, player: u64, data: List<u8>) {
     var r = Reader.new(data.copy())
     let p = r.pos()
     let s = unstream(mut w, mut r)
     if r.short { return }
     let be = ticker_for(mut w, player, p) else return
-    if not s.is_empty() and is_filter_item(s.item) { give(mut w, player, s) }
+    let m = menu_of_kind(w, player, MENU_STOCK_KEEPER_CATEGORY) else return
+    if w.menus[m].be != some(be) { return }
+    let at = w.bes[be].data
+    let all = w.packages.tickers.at[at].categories.copy()
+    if let i = find_category(mut w, all, s) {
+        let found = w.packages.tickers.at[at].categories.remove(i)
+        let named = named_as(mut w, found, s)
+        give(mut w, player, named)
+    }
     notify(mut w, be)
 }
 
