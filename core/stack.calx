@@ -29,6 +29,7 @@ pub fn patch_of(w: mut World, tags: LinkedMap<String, Tag>) -> u32 {
     encode_any(Tag.Compound(sorted.copy()), mut bytes)
     if let n = w.patches.by_bytes.get(bytes) { return n }
     let n = u32.wrap(w.patches.rows.len())
+    w.patches.size += bytes.len() + 200
     w.patches.by_bytes.insert(bytes.copy(), n)
     w.patches.rows.push(Patch { tags: sorted, bytes: bytes })
     return n

@@ -5,6 +5,7 @@ module schematics.store
 
 import core.files
 import core.nbt.{Nbt}
+import core.packets.{receive}
 import core.player.{name}
 import core.world.{World}
 import data.schematics.{Fetch, Fetched, Later, Template}
@@ -259,9 +260,7 @@ pub fn in_line(w: mut World, p: u64, channel: str, data: List<u8>) -> bool {
 fn tick(w: mut World) {
     let waiting = w.schematics.later.copy()
     w.schematics.later.clear()
-    for one in waiting {
-        if let f = w.packets.get(String(one.channel)) { f(mut w, one.player, one.data) }
-    }
+    for one in waiting { receive(mut w, one.player, String(one.channel), one.data) }
     var old: List<String> = []
     for (path, f) in w.schematics.fetches {
         if f.done and w.ticks - f.tick > KEPT { old.push(path.copy()) }
