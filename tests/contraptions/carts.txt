@@ -39,3 +39,19 @@ execute if block 10 82 0 minecraft:gold_block
 expect passed
 execute if entity @e[type=minecraft:minecart]
 expect passed
+
+# A furnace cart burns what's in the chest it carries, and drives.
+fill -4 79 20 34 79 20 minecraft:stone
+fill -4 80 20 34 80 20 minecraft:rail[shape=east_west]
+setblock 4 80 20 create:cart_assembler[shape=east_west,rail_type=regular]
+setblock 4 79 20 minecraft:redstone_block
+setblock 4 81 20 minecraft:chest{Items:[{Slot:0b,id:"minecraft:coal",count:5},{Slot:1b,id:"minecraft:stone",count:5}]}
+summon minecraft:furnace_minecart 1.5 80.0625 20.5 {Motion:[0.4d,0.0d,0.0d]}
+tick 15
+data get entity @e[type=minecraft:furnace_minecart,limit=1] Fuel
+expect 3600
+setblock 14 80 20 create:cart_assembler[shape=east_west,rail_type=regular]
+tick 60
+data get block 14 81 20
+expect count: 4, Slot: 0b, id: "minecraft:coal"
+expect count: 5, Slot: 1b, id: "minecraft:stone"
