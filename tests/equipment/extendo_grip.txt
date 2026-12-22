@@ -1,0 +1,44 @@
+# The extendo grip lengthens the arm, two of them more, and what's placed with one wears it.
+forceload add -16 -16 16 16
+tick 20
+fill -3 79 -3 8 79 8 minecraft:stone
+setworldspawn 0 80 3
+join Ada
+gamemode survival Ada
+tick 1
+attribute Ada minecraft:block_interaction_range get
+expect 4.5
+item replace entity Ada weapon.offhand with create:extendo_grip
+tick 2
+attribute Ada minecraft:block_interaction_range get
+expect 7.5
+item replace entity Ada weapon.mainhand with create:extendo_grip
+tick 2
+attribute Ada minecraft:block_interaction_range get
+expect 9.5
+data get entity Ada SelectedItem
+expect double_range_attribute_modifier
+item replace entity Ada weapon.offhand with minecraft:air
+tick 2
+data get entity Ada SelectedItem
+expect-not double_range_attribute_modifier
+attribute Ada minecraft:block_interaction_range get
+expect 7.5
+item replace entity Ada weapon.offhand with create:extendo_grip
+item replace entity Ada weapon.mainhand with create:andesite_casing
+use 0 79 0 up
+tick 2
+execute if block 0 80 0 create:andesite_casing
+expect Test passed
+data get entity Ada equipment.offhand
+expect "minecraft:damage": 1
+# With an empty hand it uses blocks while sneaking.
+setblock 1 80 0 minecraft:lever[face=floor]
+item replace entity Ada weapon.mainhand with minecraft:air
+sneak on
+use 1 80 0 up
+tick 1
+execute if block 1 80 0 minecraft:lever[powered=true]
+expect Test passed
+execute if entity @a[advancements={create:extendo_grip_dual=true}]
+expect Test passed

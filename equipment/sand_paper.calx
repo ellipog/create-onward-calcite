@@ -1,0 +1,169 @@
+/// Sandpaper: what's polished with it in hand, and the copper and wax it takes off.
+module equipment.sand_paper
+
+import calcite.{LIVE_CLIP_OUTLINE, Player, SOUND_SOURCE_PLAYERS}
+import core.effects.{clip, game_event, level_event, sound, sound_named}
+import core.entity.{GONE, IS_ITEM, entities_in, feet, item_of, set_item}
+import core.level.{set_block}
+import core.nbt.{Nbt}
+import core.player.{body, eyes_of, facing, feet_of, give, held, hold, is_stand_in, level_with, player, view, wear}
+import core.pos.{Aabb, clockwise, counter_clockwise}
+import core.recipes.{RECIPE_POLISHING, assemble, recipe_for}
+import core.sounds
+import core.stack.{full_component, has_component, load, remainder, save_tag, with_component, without_component}
+import core.state.{block_named, block_of, copied, get}
+import core.types.{EMPTY, Stack}
+import core.world.{CONSUME, FAIL, ItemClass, MAIN_HAND, OFF_HAND, PASS, SUCCESS, Use, Using, World}
+import data.equipment.{Sanding}
+import gen.items
+import gen.props
+import kinetics.blocks.{fitted}
+
+const POLISHING: str = "create:sand_paper_polishing"
+/// `LevelEvent.PARTICLES_SCRAPE` and `PARTICLES_WAX_OFF`.
+const SCRAPE: i32 = 3005
+const WAX_OFF: i32 = 3004
+
+pub fn register(w: mut World) {
+    for item in [items.SAND_PAPER, items.RED_SAND_PAPER] {
+        w.items[usize(item)] = ItemClass { use_on: some(sand), use: some(polish), use_tick: some(rub), finish: some(polished), release: some(let_go) }
+    }
+    w.hooks.started.push(read_sanding)
+    w.hooks.reloaded.push(read_sanding)
+}
+
+/// Whether an item is sandpaper.
+pub fn is_sand_paper(s: Stack) -> bool { return s.is(items.SAND_PAPER) or s.is(items.RED_SAND_PAPER) }
+
+// What an axe does to blocks by `block_transformer/axe.json`.
+fn read_sanding(w: mut World) {
+    w.equipment.sanding = List<Sanding>()
+    let ok(bytes) = w.ctx.live_resource("minecraft:block_transformer/axe.json") else return
+    // The file is a list, which SNBT only has inside a compound.
+    let all = Nbt.parse("\{transforms: {String.from_utf8(bytes) ?? String("[]")}\}")
+    for t in all.compounds("transforms") {
+        let particle = t.text("particle")
+        let event = if particle == "scrape" { SCRAPE } else if particle == "wax_off" { WAX_OFF } else { 0 }
+        for r in t.compound("block_state_provider").compounds("rules") {
+            let from = block_named(r.compound("if_true").text("blocks")) else continue
+            let to = block_named(r.compound("then").compound("source").text("id")) else continue
+            w.equipment.sanding.push(Sanding { from: from, to: to, event: event, fits: t.bool("update_from_neighbors", true), chest: t.text("transform_type") == "copper_chest", wear: t.i32("item_damage_per_use") })
+        }
+    }
+}
+
+// `useOn`: `BlockTransformer.transformBlock` with a sound of its own.
+fn sand(w: mut World, u: Use) -> i32 {
+    if u.hand == MAIN_HAND and not u.sneaking {
+        let other = held(mut w, u.player, OFF_HAND)
+        if full_component(mut w, other, "minecraft:blocks_attacks") != none { return PASS }
+    }
+    let old = u.state
+    let at = w.equipment.sanding.position(|s| s.from == block_of(old)) else return PASS
+    let how = w.equipment.sanding[at]
+    // The server would strip the log, as the item's component says.
+    if how.event == 0 { return CONSUME }
+    let plain = copied(old, how.to)
+    let new = if how.fits { fitted(mut w, u.level, u.pos, plain) } else { plain }
+    wear(mut w, u.player, u.hand, how.wear)
+    _ = set_block(mut w, u.level, u.pos, new, 11)
+    let pitch = 1.0 + (w.random_f32() * 0.5 - 1.0) / 5.0
+    sound(w, u.level, u.pos.center(), sounds.SANDING_LONG, 1.0, pitch, u.player)
+    let who = body(w, u.player)
+    level_event(w, u.level, u.pos, how.event, 0, u.player)
+    game_event(w, u.level, u.pos.center(), "minecraft:block_change", who)
+    if how.chest {
+        let half = get(old, props.TYPE)
+        if half == props.TYPE_LEFT or half == props.TYPE_RIGHT {
+            let faces = get(old, props.FACING)
+            let p = u.pos.to(if half == props.TYPE_LEFT { clockwise(faces) } else { counter_clockwise(faces) })
+            game_event(w, u.level, p.center(), "minecraft:block_change", who)
+            level_event(w, u.level, p, how.event, 0, u.player)
+        }
+    }
+    return SUCCESS
+}
+
+// `use`: what's in the other hand, else an item that lies where they look.
+fn polish(w: mut World, p: u64, hand: i32) -> i32 {
+    let paper = held(mut w, p, hand)
+    if has_component(w, paper, POLISHING) {
+        start(w, p, hand)
+        return PASS
+    }
+    let other = if hand == MAIN_HAND { OFF_HAND } else { MAIN_HAND }
+    let there = held(mut w, p, other)
+    if recipe_for(w, RECIPE_POLISHING, there) != none {
+        hold(mut w, p, other, there.less(1))
+        begin(mut w, p, hand, there.of_count(1))
+        return SUCCESS
+    }
+    let now = player(w, p) else return FAIL
+    let l = level_with(mut w, p)
+    let (yaw, pitch) = facing(w, p)
+    let from = eyes_of(w, p)
+    let hit = clip(w, l, from, from + view(yaw, pitch) * now.block_reach, LIVE_CLIP_OUTLINE)
+    let me = feet_of(w, p)
+    for e in entities_in(w, l, Aabb.new(hit.x - 1.0, hit.y - 1.0, hit.z - 1.0, hit.x + 1.0, hit.y + 1.0, hit.z + 1.0)) {
+        if e.flags & IS_ITEM == 0 or e.flags & GONE != 0 or feet(e).distance_squared(me) > 9.0 { continue }
+        let s = item_of(mut w, e.entity)
+        if recipe_for(w, RECIPE_POLISHING, s) == none { continue }
+        set_item(w, e.entity, s.less(1))
+        begin(mut w, p, hand, s.of_count(1))
+        return SUCCESS
+    }
+    return FAIL
+}
+
+fn begin(w: mut World, p: u64, hand: i32, s: Stack) {
+    var n = Nbt.new()
+    n.put("item", save_tag(w, s))
+    let paper = held(mut w, p, hand)
+    let next = with_component(mut w, paper, POLISHING, n.tag())
+    hold(mut w, p, hand, next)
+    start(w, p, hand)
+}
+
+fn start(w: World, p: u64, hand: i32) {
+    if is_stand_in(p) { return }
+    if let err(e) = w.ctx.live_player_using(Player { raw: p }, u32.wrap(hand), true) { w.failed("live_player_using", e) }
+}
+
+/// What sandpaper is polishing, `SandPaperItemComponent.item`.
+pub fn polishing(w: mut World, s: Stack) -> Stack {
+    let c = full_component(mut w, s, POLISHING) else return EMPTY
+    return load(mut w, Nbt.of(c).compound("item"))
+}
+
+// `onUseTick`: after 6 ticks there's a sound every 7th. Particles come from the client by itself.
+fn rub(w: mut World, u: Using) {
+    if (u.total - u.left - 6) % 7 != 0 { return }
+    let l = level_with(mut w, u.player)
+    let volume = 0.9 + 0.2 * w.random_f32()
+    let pitch = w.random_f32() * 0.2 + 0.9
+    sound_named(w, l, feet_of(w, u.player), "create:sanding_short", SOUND_SOURCE_PLAYERS, volume, pitch, u.player)
+}
+
+// `finishUsingItem`.
+fn polished(w: mut World, u: Using) -> bool {
+    if not has_component(w, u.stack, POLISHING) { return false }
+    let s = polishing(mut w, u.stack)
+    if let i = recipe_for(w, RECIPE_POLISHING, s) {
+        for out in assemble(mut w, i, s) { give(mut w, u.player, out) }
+        give(mut w, u.player, remainder(s))
+    }
+    let paper = without_component(mut w, u.stack, POLISHING)
+    hold(mut w, u.player, u.hand, paper)
+    wear(mut w, u.player, u.hand)
+    return true
+}
+
+// `releaseUsing`.
+fn let_go(w: mut World, u: Using) -> bool {
+    if not has_component(w, u.stack, POLISHING) { return false }
+    let s = polishing(mut w, u.stack)
+    give(mut w, u.player, s)
+    let paper = without_component(mut w, u.stack, POLISHING)
+    hold(mut w, u.player, u.hand, paper)
+    return true
+}

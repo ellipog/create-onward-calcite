@@ -11,6 +11,7 @@ import core.player.{cooling, facing, held}
 import core.pos.{Pos, Vec3}
 import core.stack.{block_of_item}
 import core.state.{block_of, placed_here}
+import core.types.{Stack}
 import core.world.{MAIN_HAND, OFF_HAND, PASS, TRY_EMPTY, Use, World, consumes}
 import std.bytes.{u32_le, u64_le}
 
@@ -162,7 +163,11 @@ fn use_block(w: mut World, c: BlockUseCall) -> bool {
     let mod_block = w.blocks[usize(block_of(u.state))].use_item != none or w.blocks[usize(block_of(u.state))].use_empty != none
     let skips = skips_block(mut w, u)
     if not skips {
-        if not mod_block { return false }
+        if not mod_block {
+            // Answer 2: the server uses its block even though they sneak with something in hand.
+            if u.sneaking { w.answer.push(2) }
+            return false
+        }
         return consumes(use_own_block(mut w, u))
     }
     // It's the item's turn. The server would leave a block out only while they're sneaking.
@@ -210,6 +215,12 @@ pub fn use_item_on(w: mut World, u: Use) -> i32 {
     }
     return PASS
 }
+
+/// After a player broke a block and the tool was worn: the server has no call for it yet.
+pub fn after_mined(w: mut World, player: u64, l: usize, p: Pos, s: u32, tool: Stack) { for f in w.hooks.mined.copy() { f(mut w, player, l, p, s, tool) } }
+
+/// After a player's attack hurt a living entity: the server has no call for it yet.
+pub fn after_hit(w: mut World, player: u64, entity: u64) { for f in w.hooks.player_hit.copy() { f(mut w, player, entity) } }
 
 fn entity_callback(w: mut World, kind: u32, input: List<u8>) -> bool {
     let bit = u32_le(input, 0)

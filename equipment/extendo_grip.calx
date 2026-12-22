@@ -1,0 +1,137 @@
+/// The extendo grip: how far it lets a player reach, and what wears it.
+module equipment.extendo_grip
+
+import core.awards.{award_player}
+import core.nbt.{Nbt}
+import core.player.{OFFHAND_SLOT, hand_slot, held, hold, players, set_stack_in, stack_in, wear}
+import core.pos.{Pos}
+import core.stack.{component_nbt, has_component, with_component, without_component}
+import core.types.{Stack}
+import core.world.{MAIN_HAND, OFF_HAND, Use, World}
+import data.equipment.{Grips}
+import equipment.backtank.{absorbs}
+import gen.items
+import std.nbt.{Tag}
+
+const MODIFIERS: str = "minecraft:attribute_modifiers"
+const CUSTOM: str = "minecraft:custom_data"
+const MARK: str = "create:changed"
+
+pub fn register(w: mut World) {
+    w.hooks.server_tick.push(tick)
+    w.hooks.left.push(gone)
+    w.hooks.block_first.push(uses_block)
+    w.hooks.item_placed.push(placed)
+    w.hooks.wrenched_up.push(taken_up)
+    w.hooks.mined.push(mined)
+    w.hooks.player_hit.push(hit)
+    w.links.hit_reached = some(reached)
+}
+
+fn is_grip(s: Stack) -> bool { return s.is(items.EXTENDO_GRIP) }
+
+fn gone(w: mut World, p: u64) { _ = w.equipment.two_grips.remove(p) }
+
+// `inventoryTick`. A grip has `rangeModifier` by itself; the one in the main hand has
+// `doubleRangeModifier` while there's another in the offhand.
+fn tick(w: mut World) {
+    for p in players(w) {
+        let at = hand_slot(w, p, MAIN_HAND)
+        let (main, off) = (stack_in(mut w, p, at), stack_in(mut w, p, OFFHAND_SLOT))
+        let two = is_grip(main) and is_grip(off)
+        if let last = w.equipment.two_grips.get(p) {
+            if last.marked { mark(mut w, p, false) }
+            if not two or last.slot != at { reset(mut w, p, last.slot) }
+        }
+        if two {
+            let new = not has_component(w, main, MODIFIERS)
+            w.equipment.two_grips.insert(p, Grips { slot: at, marked: new })
+            if new {
+                let next = with_component(mut w, main, MODIFIERS, double_range())
+                set_stack_in(mut w, p, at, next)
+                mark(mut w, p, true)
+                award_player(w, p, "extendo_grip_dual")
+            }
+        } else if is_grip(main) {
+            _ = single_range(mut w, p, at)
+            award_player(w, p, "extendo_grip")
+        }
+        if is_grip(off) { _ = single_range(mut w, p, OFFHAND_SLOT) }
+    }
+}
+
+// As the grip in the main hand changes, the server takes the modifiers it had away, and with them
+// those of the other one, which have the same IDs. Java makes it forget what the first had
+// (`lastEquipmentItems`). Here the other one changes too for a tick, so that it gives its own again.
+fn mark(w: mut World, p: u64, on: bool) {
+    let off = held(mut w, p, OFF_HAND)
+    if not is_grip(off) { return }
+    var data = component_nbt(w, off, CUSTOM)
+    if on { data.put_bool(MARK, true) } else { data.remove(MARK) }
+    let next = if data.is_empty() { without_component(mut w, off, CUSTOM) } else { with_component(mut w, off, CUSTOM, data.tag()) }
+    hold(mut w, p, OFF_HAND, next)
+}
+
+// The grip that had the double range isn't in the main hand with another beside it any more: it's
+// in the slot it was in, or was moved.
+fn reset(w: mut World, p: u64, last: u32) {
+    _ = w.equipment.two_grips.remove(p)
+    if single_range(mut w, p, last) { return }
+    for i in 0..OFFHAND_SLOT + 1 { _ = single_range(mut w, p, i) }
+}
+
+// `applyAttributeModifiers`. True where a grip with the double range was in the slot.
+fn single_range(w: mut World, p: u64, slot: u32) -> bool {
+    let s = stack_in(mut w, p, slot)
+    if not is_grip(s) or not has_component(w, s, MODIFIERS) { return false }
+    let next = without_component(mut w, s, MODIFIERS)
+    set_stack_in(mut w, p, slot, next)
+    return true
+}
+
+fn double_range() -> Tag {
+    var out = List<Tag>()
+    for kind in ["minecraft:block_interaction_range", "minecraft:entity_interaction_range"] {
+        var n = Nbt.new()
+        n.put_f64("amount", 2.0)
+        n.put_text("id", "create:double_range_attribute_modifier")
+        n.put_text("operation", "add_value")
+        n.put_text("slot", "mainhand")
+        n.put_text("type", String(kind))
+        out.push(n.tag())
+    }
+    return Tag.List(out)
+}
+
+// `shouldInteraction`: with an empty hand and a grip, a block is used even while sneaking.
+fn uses_block(w: mut World, u: Use) -> bool {
+    let other = held(mut w, u.player, if u.hand == MAIN_HAND { OFF_HAND } else { MAIN_HAND })
+    if u.stack.is_empty() { return is_grip(other) }
+    return is_grip(u.stack) and (other.is_empty() or is_grip(other))
+}
+
+// `postPlace`, `postMine` and `postDamageEntity`.
+fn placed(w: mut World, u: Use) { wear_off_hand(mut w, u.player) }
+
+fn mined(w: mut World, p: u64, _: usize, _at: Pos, _state: u32, tool: Stack) { wear_one(mut w, p, tool) }
+
+fn taken_up(w: mut World, u: Use) {
+    let tool = held(mut w, u.player)
+    wear_one(mut w, u.player, tool)
+}
+
+fn hit(w: mut World, p: u64, _: u64) { reached(mut w, p) }
+
+fn reached(w: mut World, p: u64) {
+    let tool = held(mut w, p)
+    wear_one(mut w, p, tool)
+}
+
+fn wear_one(w: mut World, p: u64, tool: Stack) { if is_grip(tool) { wear_grip(mut w, p, MAIN_HAND) } else { wear_off_hand(mut w, p) } }
+
+fn wear_off_hand(w: mut World, p: u64) { if is_grip(held(mut w, p, OFF_HAND)) { wear_grip(mut w, p, OFF_HAND) } }
+
+fn wear_grip(w: mut World, p: u64, hand: i32) {
+    let uses = w.config.max_extendo_grip_actions
+    if not absorbs(mut w, p, uses) { wear(mut w, p, hand) }
+}

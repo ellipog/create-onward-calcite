@@ -4,6 +4,8 @@ module equipment.area
 import core.world.{World}
 import equipment.backtank
 import equipment.bells
+import equipment.extendo_grip
+import equipment.sand_paper
 import equipment.small
 import equipment.sword
 import equipment.worn
@@ -16,4 +18,6 @@ pub fn register(w: mut World) {
     worn.register(mut w)
     small.register(mut w)
     sword.register(mut w)
+    sand_paper.register(mut w)
+    extendo_grip.register(mut w)
 }

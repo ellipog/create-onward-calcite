@@ -46,6 +46,28 @@ pub struct Worn {
     pub air: i32 = -1
 }
 
+/// A block that an axe makes another of. Sandpaper does so where copper weathered or was waxed.
+pub struct Sanding {
+    pub from: u32
+    pub to: u32
+    /// `TransformParticle.getLevelEvent`: 0 for logs, which sandpaper doesn't strip.
+    pub event: i32
+    /// Whether it's fitted to the blocks around it.
+    pub fits: bool
+    /// `COPPER_CHEST`: the other half of a chest has particles too.
+    pub chest: bool
+    /// What it takes off the sandpaper.
+    pub wear: i32
+}
+
+/// A player with an extendo grip in each hand.
+pub struct Grips {
+    /// The slot of the one with the double range.
+    pub slot: u32
+    /// The other one is marked as changed.
+    pub marked: bool
+}
+
 pub struct Equipment {
     pub bells: Slab<Bell>
     pub backtanks: Slab<Backtank>
@@ -56,6 +78,9 @@ pub struct Equipment {
     pub struck: Map<u64, i64>
     /// Those who drank a builder's tea in this tick, and their hands: they get the bottle once it's gone.
     pub bottles: List<(u64, i32)>
+    pub sanding: List<Sanding>
+    /// By player.
+    pub two_grips: Map<u64, Grips>
 }
 
 impl Equipment {
@@ -67,6 +92,8 @@ impl Equipment {
             worn: Map<u64, Worn>(),
             struck: Map<u64, i64>(),
             bottles: [],
+            sanding: [],
+            two_grips: Map<u64, Grips>(),
         }
     }
 }
