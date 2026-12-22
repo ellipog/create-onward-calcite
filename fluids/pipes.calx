@@ -10,7 +10,7 @@ import core.nbt.{Nbt}
 import core.pos.{DIRECTION_NAMES, Pos, X, Y, Z, axis_of, direction_on, opposite}
 import core.stack.{block_in_tag}
 import core.state.{block_of, get, hardness, has, on, replaceable}
-import core.tanks.{capacity, fill, fluid_in, load_fluid, mark_tanks, may_drain, may_fill, no_tanks, save_fluid, set_fluid, tank_count, tanks_at}
+import core.tanks.{drain_like, fill, fluid_in, load_fluid, mark_tanks, may_drain, no_tanks, save_fluid, tank_count, tanks_at}
 import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_PIPE, Be, Fluid, NO_FLUID}
 import core.values.{passes_fluid}
 import core.world.{BehaviourClass, Tanks, World}
@@ -424,7 +424,7 @@ fn run(w: mut World, n: usize) {
     let ends = w.fluids.networks.at[n].targets.copy()
     let moved = most - hand_out(mut w, l, fluid, most, ends)
     if moved == 0 { return }
-    _ = if from == SOURCE_OPEN { end_take(mut w, at, l, start, fluid, moved) } else { take(mut w, tanks, fluid, moved) }
+    _ = if from == SOURCE_OPEN { end_take(mut w, at, l, start, fluid, moved) } else { drain_like(mut w, tanks, fluid, moved) }
 }
 
 fn is_interface(w: World, t: Tanks) -> bool {
@@ -536,10 +536,10 @@ fn give_end(w: mut World, l: usize, end: FaceSource, fluid: Fluid, n: i32) -> i3
     let at = side_at(w, l, end.face) else return 0
     if end.source == SOURCE_OPEN { return end_give(mut w, at, l, end.face, fluid, n) }
     let tanks = tanks_at(mut w, l, end.face.pos.to(end.face.side), opposite(end.face.side))
-    return give(mut w, tanks, fluid, n)
+    return fill(mut w, tanks, fluid.of_amount(n))
 }
 
-// `count`, `insert` and `extract` of a `FluidInventory`, which look at a tank only once it's its turn.
+// `count` of a `FluidInventory`, which looks at a tank only once it's its turn.
 
 fn count(w: mut World, t: Tanks, what: Fluid, most: i32) -> i32 {
     var n = 0
@@ -551,39 +551,6 @@ fn count(w: mut World, t: Tanks, what: Fluid, most: i32) -> i32 {
         if n >= most { return most }
     }
     return n
-}
-
-fn give(w: mut World, t: Tanks, what: Fluid, most: i32) -> i32 {
-    if let Tanks.Own(i) = t { if w.tank_kinds[usize(w.tanks.at[i].kind)].endless { return fill(mut w, t, what.of_amount(most)) } }
-    var left = most
-    for i in 0..tank_count(mut w, t) {
-        if not may_fill(mut w, t, i, what) { continue }
-        let f = fluid_in(mut w, t, i)
-        if not f.is_empty() and not f.mixes_with(what) { continue }
-        let n = left.min(capacity(mut w, t, i) - f.amount)
-        if n <= 0 { continue }
-        set_fluid(mut w, t, i, what.of_amount(f.amount + n))
-        left -= n
-        if left == 0 { break }
-    }
-    if left != most { mark_tanks(mut w, t) }
-    return most - left
-}
-
-fn take(w: mut World, t: Tanks, what: Fluid, most: i32) -> i32 {
-    if let Tanks.Own(i) = t { if w.tank_kinds[usize(w.tanks.at[i].kind)].endless { return most } }
-    var left = most
-    for i in 0..tank_count(mut w, t) {
-        if not may_drain(mut w, t, i, what) { continue }
-        let f = fluid_in(mut w, t, i)
-        if f.is_empty() or not f.mixes_with(what) { continue }
-        let n = left.min(f.amount)
-        set_fluid(mut w, t, i, f.of_amount(f.amount - n))
-        left -= n
-        if left == 0 { break }
-    }
-    if left != most { mark_tanks(mut w, t) }
-    return most - left
 }
 
 // As pipes change

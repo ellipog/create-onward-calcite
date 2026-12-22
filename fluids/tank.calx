@@ -74,6 +74,7 @@ pub fn register(w: mut World) {
                 updated: updated,
                 tank: some(inside),
                 resize: some(resize),
+                send: some(send_tank),
             }),
         }
     }

@@ -241,8 +241,40 @@ pub fn picks_fluid(w: mut World, pick: PickFluid, fluid: Fluid) -> bool {
     }
 }
 
+/// `extract` of a fluid and an amount: takes up to `most` of it, tank by tank, and tells how much came
+/// out. A creative tank gives any fluid that's asked for, also among others.
+pub fn drain_like(w: mut World, t: Tanks, fluid: Fluid, most: i32) -> i32 {
+    if most <= 0 or fluid.is_empty() { return 0 }
+    if endless(w, t) { return most }
+    var left = most
+    if let Tanks.Joined(j) = t {
+        for each in w.joined_tanks.at[j].copy() {
+            if left == 0 { break }
+            left -= drain_like(mut w, each, fluid, left)
+        }
+        return most - left
+    }
+    for i in 0..tank_count(mut w, t) {
+        if left == 0 { break }
+        if not may_drain(mut w, t, i, fluid) { continue }
+        let there = fluid_in(mut w, t, i)
+        if there.is_empty() or not there.mixes_with(fluid) { continue }
+        let n = left.min(there.amount)
+        set_fluid(mut w, t, i, there.of_amount(there.amount - n))
+        left -= n
+    }
+    if left != most { mark_tanks(mut w, t) }
+    return most - left
+}
+
 fn take(w: mut World, t: Tanks, most: i32, pick: PickFluid, really: bool, exact: bool, also: Be?) -> Fluid {
     if most <= 0 { return NO_FLUID }
+    if let PickFluid.Like(asked) = pick {
+        if really and also == none and (not exact or endless(w, t)) {
+            let n = drain_like(mut w, t, asked, most)
+            return if n == 0 { NO_FLUID } else { asked.of_amount(n) }
+        }
+    }
     let count = tank_count(mut w, t)
     var tried = List<Fluid>()
     for at in 0..count {

@@ -487,6 +487,8 @@ pub struct MultiClass {
     /// `getTank`, a place in `w.tanks`, and `setTankSize` in blocks.
     pub tank: (fn(World, Be) -> usize)? = none
     pub resize: fn(mut World, Be, i32)? = none
+    /// Its own `sendData`, where it sends less often than it's asked to.
+    pub send: fn(mut World, Be)? = none
 }
 
 /// What each block entity `core.multi` joins to others keeps.

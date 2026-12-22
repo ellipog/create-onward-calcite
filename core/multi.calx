@@ -115,7 +115,11 @@ pub fn leave(w: mut World, be: Be, keep: bool) {
     f(mut w, be, keep)
     if not w.bes.contains(be) { return }
     changed(mut w, be)
-    send(mut w, be)
+    tell(mut w, be)
+}
+
+fn tell(w: mut World, be: Be) {
+    if let f = class_of(w, be).send { f(mut w, be) } else { send(mut w, be) }
 }
 
 fn set_controller(w: mut World, be: Be, p: Pos) {
@@ -125,7 +129,7 @@ fn set_controller(w: mut World, be: Be, p: Pos) {
     let f = class_of(w, be).joined
     f(mut w, be)
     changed(mut w, be)
-    send(mut w, be)
+    tell(mut w, be)
 }
 
 fn set_size(w: mut World, be: Be, width: i32, length: i32) {
