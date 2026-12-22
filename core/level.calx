@@ -75,7 +75,7 @@ pub fn blocks_tick(w: World, l: usize, p: Pos) -> bool { return chunk(w, l, p) &
 pub fn entities_tick(w: World, l: usize, p: Pos) -> bool { return chunk(w, l, p) & 4 != 0 }
 
 /// The mod's block entity at a position.
-pub fn be_at(w: World, l: usize, p: Pos) -> Be? { return if l >= VIRTUAL { none } else { w.levels[l].at.get(p) } }
+pub fn be_at(w: World, l: usize, p: Pos) -> Be? { return if l >= VIRTUAL { w.virtuals.at[l - VIRTUAL].bes.get(p) } else { w.levels[l].at.get(p) } }
 
 /// The one there where it's of that type.
 pub fn be_of(w: World, l: usize, p: Pos, kind: u32) -> Be? {

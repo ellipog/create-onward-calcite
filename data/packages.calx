@@ -1,9 +1,11 @@
 /// What packagers, stock links, factory gauges, frogports and chain conveyors keep.
 module data.packages
 
+import core.lerp.{Lerped}
 import core.nbt.{Uuid}
-import core.pos.{Pos}
+import core.pos.{Pos, Vec3}
 import core.types.{Be, EMPTY, Slab, Stack}
+import data.trains.{PointH}
 
 /// `BigItemStack`: a stack with a count of its own, which may be far more than fits in a slot.
 pub struct Big {
@@ -259,6 +261,103 @@ pub struct Parcel {
     pub health: f32 = 5.0
 }
 
+/// `PackagePortTarget`: a chain conveyor, or with `station` a train station.
+pub struct PortTarget {
+    pub station: bool
+    /// `relativePos`, from the port.
+    pub at: Pos
+    /// `chainPos`, `connection` and `flipped` of a `ChainConveyorFrogportTarget`.
+    pub place: f32 = 0.0
+    pub connection: Pos? = none
+    pub flipped: bool = false
+}
+
+/// `PackagePortBlockEntity`: a frogport or a postbox.
+pub struct Port {
+    /// `acceptsPackages` and `addressFilter`.
+    pub accepts: bool = true
+    pub address: String
+    pub target: PortTarget? = none
+    /// `inventory`, a place in `w.invs`, and its `receive`.
+    pub inv: usize
+    pub receives: bool = true
+    /// From here a `FrogportBlockEntity`'s: `passiveYaw`, `animatedPackage`, `animationProgress` and
+    /// `currentlyDepositing`.
+    pub yaw: f32 = 0.0
+    pub box: Stack = EMPTY
+    pub progress: Lerped
+    pub depositing: bool = false
+    /// `deferAnimationStart` and `deferAnimationInward`.
+    pub waiting: Stack = EMPTY
+    pub waiting_deposit: bool = false
+    pub goggles: bool = false
+    /// `failedLastExport`.
+    pub failed: bool = false
+    /// `sendAnticipate`, and `sendParticles` of a `PostboxBlockEntity`: what clients are told once.
+    pub signal: bool = false
+    /// `trackedGlobalStation` of a `PostboxBlockEntity`.
+    pub tracked: PointH? = none
+}
+
+/// `ChainConveyorPackage`.
+pub struct Hung {
+    /// `chainPosition`: in degrees on a wheel, and in blocks along a chain.
+    pub at: f32
+    pub box: Stack
+    pub id: i32
+    /// `justFlipped`.
+    pub flipped: bool = false
+}
+
+/// `ConnectionStats` of `ChainConveyorBlockEntity`.
+pub struct ChainStats {
+    /// `tangentAngle` and `chainLength`.
+    pub angle: f32
+    pub length: f32
+    pub start: Vec3
+    pub end: Vec3
+}
+
+/// `ConnectedPort` of `ChainConveyorBlockEntity`.
+pub struct ChainPort {
+    pub at: f32
+    pub connection: Pos?
+    pub filter: String
+}
+
+/// `RoutingTableEntry` of `ChainConveyorRoutingTable`.
+pub struct Route {
+    pub port: String
+    pub distance: i32
+    /// `nextConnection`.
+    pub next: Pos
+    pub timeout: i32
+    /// `endOfRoute`.
+    pub last: bool
+}
+
+/// `ChainConveyorBlockEntity`. Connections are positions from its own.
+pub struct Conveyor {
+    pub connections: LinkedSet<Pos>
+    /// `connectionStats`, none until they're worked out.
+    pub stats: LinkedMap<Pos, ChainStats>? = none
+    /// By where they are from here.
+    pub loop_ports: LinkedMap<Pos, ChainPort>
+    pub travel_ports: LinkedMap<Pos, ChainPort>
+    /// `routingTable`: its `entriesByDistance`, `lastUpdate` and `changed`.
+    pub routes: List<Route>
+    pub updated: i32 = 0
+    pub changed: bool = false
+    pub looping: List<Hung>
+    pub travelling: LinkedMap<Pos, List<Hung>>
+    pub reversed: bool = false
+    /// `cancelDrops` and `checkInvalid`.
+    pub no_drops: bool = false
+    pub check: bool = true
+    /// `chainDestroyedEffectToSend`.
+    pub gone: Pos? = none
+}
+
 pub struct Packages {
     /// By the entity's handle.
     pub parcels: Map<u64, Parcel>
@@ -268,6 +367,13 @@ pub struct Packages {
     pub tickers: Slab<Ticker>
     pub requesters: Slab<Requester>
     pub cloths: Slab<Cloth>
+    pub ports: Slab<Port>
+    pub conveyors: Slab<Conveyor>
+    /// `ChainConveyorPackage.netIdGenerator`.
+    pub hung: i32
+    /// `ServerChainConveyorHandler.hangingPlayers`, for how many ticks more, and `ticks`.
+    pub riders: LinkedMap<Uuid, i32>
+    pub ride_ticks: i32
     /// `LogisticallyLinkedBehaviour.LINKS`.
     pub present: Map<Uuid, Present>
     /// `GlobalLogisticsManager.logisticsNetworks`, whether they were read, and whether they differ from what's saved.
@@ -289,6 +395,11 @@ impl Packages {
             tickers: Slab.new(),
             requesters: Slab.new(),
             cloths: Slab.new(),
+            ports: Slab.new(),
+            conveyors: Slab.new(),
+            hung: 0,
+            riders: LinkedMap<Uuid, i32>(),
+            ride_ticks: 0,
             present: Map<Uuid, Present>(),
             networks: LinkedMap<Uuid, Network>(),
             loaded: false,

@@ -1,0 +1,103 @@
+# A postbox is put down, told which station it's for, opened, given an address and packages.
+forceload add -16 -16 16 16
+tick 20
+join Bob
+tp Bob 0 -60 2
+payload minecraft:register 6372656174653a735f706c6163655f7061636b6167655f706f7274006372656174653a6f70656e5f73637265656e
+look 180 60
+setblock 0 -60 6 create:track[shape=zo]
+setblock 2 -60 6 create:track_station{TargetTrack:[I;-2,0,0],TargetDirection:1b}
+tick 45
+item replace entity Bob weapon.mainhand with create:red_postbox
+sneak on
+got custom_payload
+use 0 -61 0 up
+sneak off
+tick 1
+execute if block 0 -60 0 create:red_postbox[facing=south,open=false]
+expect Test passed
+got custom_payload
+expect 6372656174653a735f706c6163655f7061636b6167655f706f72740000000000000fc4
+# Not for what's on a chain conveyor, and not for what's too far away.
+payload create:place_package_port 0000000000000060000000000000000000000000000fc4
+tick 1
+data get block 0 -60 0
+expect-not Target
+got custom_payload
+payload create:place_package_port 01000000000000f0000000000000000fc4
+tick 1
+data get block 0 -60 0
+expect-not Target
+payload create:place_package_port 0100000080000060000000000000000fc4
+tick 1
+data get block 0 -60 0
+expect Target: {type: "create:train_station", relative_pos: [I; 2, 0, 6]}
+expect AcceptsPackages: 1b
+# Open while someone looks into it.
+got custom_payload
+expect 6372656174653a6f70656e5f73637265656e
+execute if block 0 -60 0 create:red_postbox[open=true]
+expect Test passed
+# Only packages go in.
+item replace entity Bob hotbar.0 with minecraft:diamond 5
+item replace entity Bob hotbar.1 with create:cardboard_package_12x12[create:package_address="away",create:package_contents=[{slot:0,item:{id:"minecraft:apple",count:3}}]]
+click 45 0 1
+click 46 0 1
+tick 1
+data get block 0 -60 0 Inventory
+expect-not minecraft:diamond
+expect minecraft:apple
+close
+payload create:package_port_configuration 0000000000000fc404686f6d6501
+tick 6
+execute if block 0 -60 0 create:red_postbox[open=false]
+expect Test passed
+data get block 0 -60 0
+expect AddressFilter: "home"
+# Its address goes on a clipboard, once.
+item replace entity Bob weapon.mainhand with create:clipboard
+use 0 -60 0 south
+tick 1
+data get entity Bob SelectedItem
+expect #home
+use 0 -60 0 south
+tick 1
+data get entity Bob SelectedItem.components."create:clipboard_content".pages[0][1]
+expect-not #home
+# Hoppers put in what's for elsewhere and take what's for here.
+setblock 6 -60 0 minecraft:hopper[facing=down]
+setblock 6 -59 0 create:white_postbox[facing=south]{AddressFilter:"home",AcceptsPackages:1b,Inventory:[{Slot:0b,id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"home"}},{Slot:1b,id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"far"}}]}
+setblock 6 -58 0 minecraft:hopper[facing=down]
+item replace block 6 -58 0 container.0 with create:cardboard_package_12x12[create:package_address="home",create:package_contents=[{slot:0,item:{id:"minecraft:stick",count:1}}]]
+item replace block 6 -58 0 container.1 with create:cardboard_package_12x12[create:package_address="away",create:package_contents=[{slot:0,item:{id:"minecraft:flint",count:1}}]]
+setblock 6 -60 1 minecraft:stone
+setblock 6 -59 1 minecraft:comparator[facing=north]
+tick 40
+data get block 6 -60 0 Items
+expect "create:package_address": "home"
+expect-not minecraft:stick
+expect-not "far"
+data get block 6 -59 0 Inventory
+expect "far"
+expect minecraft:flint
+expect-not "home"
+data get block 6 -58 0 Items
+expect minecraft:stick
+data get block 6 -59 1 OutputSignal
+expect 2
+# One that takes nothing keeps all of it.
+setblock 10 -60 0 minecraft:hopper[facing=down]
+setblock 10 -59 0 create:white_postbox[facing=south]{AddressFilter:"home",AcceptsPackages:0b,Inventory:[{Slot:0b,id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"home"}}]}
+tick 20
+data get block 10 -59 0 Inventory
+expect "home"
+# Broken, it drops what it holds.
+kill @e[type=item]
+setblock 6 -60 0 minecraft:air
+setblock 6 -59 0 minecraft:air destroy
+tick 1
+execute if entity @e[type=create:package]
+expect Count: 2
+execute if entity @e[type=item,nbt={Item:{id:"create:white_postbox"}}]
+expect Count: 1
+stop

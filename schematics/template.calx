@@ -7,10 +7,11 @@ import contraptions.transform.{apply_entity, by_quarters}
 import core.entity.{EVERY, IS_PLAYER, entities_in, feet, is, kept, read}
 import core.level.{free_loose, host, loose_entity, saved, set_block, shaped, state, write}
 import core.nbt.{Nbt}
-import core.pos.{Aabb, DOWN, EAST, NORTH, Pos, SOUTH, UP, Vec3, WEST, Y, axis_of, data_2d, from_2d, opposite}
+import core.pos.{Aabb, DOWN, EAST, NORTH, Pos, SOUTH, UP, Vec3, WEST, X, Y, Z, axis_of, data_2d, from_2d, opposite}
 import core.stack.{load, save_tag}
 import core.state.{block_of, collision, kind_of, state_tag, tag_state, with_flag}
 import core.turning.{mirrored, rotated, turned_side}
+import core.types.{Be}
 import core.world.{VIRTUAL, Virtual, World}
 import data.contraptions.{Transform}
 import data.schematics.{Printer, SavedBlock, SavedEntity, Template}
@@ -256,20 +257,73 @@ fn unlit(s: u32) -> u32 {
     return if b == vanilla_blocks.FURNACE or b == vanilla_blocks.BLAST_FURNACE or b == vanilla_blocks.SMOKER { with_flag(s, props.LIT, false) } else { s }
 }
 
-// `updateShapeAtEdge` and `updateFromNeighbourShapes`.
+// `updateShapeAtEdge` and `updateFromNeighbourShapes`, with the blocks' block entities there, as what
+// pipes, tunnels and funnels join to goes by them.
 fn fit(w: mut World, l: usize, places: List<Pos>) {
     let row = l - VIRTUAL
-    for edges in [true, false] {
-        for p in places {
-            let before = state(w, l, p)
-            var s = before
-            for side in SHAPE_ORDER {
-                if edges and w.virtuals.at[row].blocks.contains(p.to(side)) { continue }
-                s = shaped(mut w, l, p, s, side)
-            }
-            if s != before { _ = set_block(mut w, l, p, unlit(s)) }
+    var before: List<(Pos, Be, String)> = []
+    for p in places {
+        let data = if let n = w.virtuals.at[row].data.find(p) { some(n.copy()) } else { none }
+        let has_data = data != none
+        let s = state(w, l, p)
+        let be = loose_entity(mut w, l, p, s, data) else continue
+        w.virtuals.at[row].bes.insert(p, be)
+        if has_data and w.blocks[usize(block_of(s))].shape != none { before.push((p, be, "{Tag.Compound(write(w, be, false).tags)}")) }
+    }
+    for axis in [Z, Y, X] {
+        for (p, side) in edges(w, row, places, axis) {
+            let s = state(w, l, p)
+            let next = shaped(mut w, l, p, s, side)
+            if next != s { set_fitted(mut w, l, p, next) }
         }
     }
+    for p in places {
+        let s = state(w, l, p)
+        var next = s
+        for side in SHAPE_ORDER { next = shaped(mut w, l, p, next, side) }
+        if next != s { set_fitted(mut w, l, p, next) }
+    }
+    // What a block entity took in as its block was fitted stays.
+    for (p, be, was) in before {
+        if w.virtuals.at[row].bes.get(p) != some(be) { continue }
+        var now = write(w, be, false)
+        if "{Tag.Compound(now.tags.copy())}" == was { continue }
+        if let data = w.virtuals.at[row].data.find(p) {
+            for key in ["id", "components"] {
+                if let t = data.get(key) { now.put(key, t) }
+            }
+        }
+        w.virtuals.at[row].data.insert(p, now)
+    }
+    var all: List<Be> = []
+    for (_, be) in w.virtuals.at[row].bes { all.push(be) }
+    w.virtuals.at[row].bes.clear()
+    for be in all { free_loose(mut w, be) }
+}
+
+// `SchematicLevel.setBlock` of a block that's there: another type of block entity takes the old one's place.
+fn set_fitted(w: mut World, l: usize, p: Pos, s: u32) {
+    let row = l - VIRTUAL
+    _ = set_block(mut w, l, p, unlit(s))
+    let be = w.virtuals.at[row].bes.get(p) else return
+    if kind_of(block_of(s)) == some(w.bes[be].kind) { return }
+    _ = w.virtuals.at[row].bes.remove(p)
+    _ = w.virtuals.at[row].data.remove(p)
+    free_loose(mut w, be)
+    if let new = loose_entity(mut w, l, p, s, none) { w.virtuals.at[row].bes.insert(p, new) }
+}
+
+// `DiscreteVoxelShape.forAllFaces` along an axis: the sides of blocks that have none beside them.
+fn edges(w: World, row: usize, places: List<Pos>, axis: i32) -> List<(Pos, i32)> {
+    let (down, up) = if axis == X { (WEST, EAST) } else if axis == Y { (DOWN, UP) } else { (NORTH, SOUTH) }
+    var out: List<(i32, i32, i32, Pos, i32)> = []
+    for p in places {
+        let (a, b, c) = if axis == X { (p.y, p.z, p.x) } else if axis == Y { (p.z, p.x, p.y) } else { (p.x, p.y, p.z) }
+        if not w.virtuals.at[row].blocks.contains(p.to(down)) { out.push((a, b, c, p, down)) }
+        if not w.virtuals.at[row].blocks.contains(p.to(up)) { out.push((a, b, c + 1, p, up)) }
+    }
+    out.sort_by_key(|e| (e.0, e.1, e.2))
+    return out.map(|e| (e.3, e.4))
 }
 
 // `StructureTransform.apply` of the block entities.

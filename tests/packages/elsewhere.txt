@@ -1,0 +1,81 @@
+# What chutes, depots, funnels, ejectors, saws and smart observers do with packages.
+forceload add -16 -16 16 16
+tick 20
+# One that a funnel throws out falls on a chute and goes into it once it's at its middle.
+setblock 0 -60 0 minecraft:barrel
+setblock 0 -59 0 create:chute
+tick 2
+setblock 0 -55 0 minecraft:barrel{Items:[{Slot:0b,id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"home","create:package_contents":[{slot:0,item:{id:"minecraft:apple",count:3}}]}}]}
+setblock 0 -56 0 create:andesite_funnel[facing=down,extracting=true]
+tick 1
+execute if entity @e[type=create:package]
+expect Count: 1
+tick 60
+execute if entity @e[type=create:package]
+expect Test failed
+data get block 0 -60 0 Items
+expect create:cardboard_package_12x12
+expect minecraft:apple
+# On a depot too.
+setblock 3 -60 0 create:depot
+tick 2
+setblock 3 -56 0 minecraft:barrel{Items:[{Slot:0b,id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"home","create:package_contents":[{slot:0,item:{id:"minecraft:stick",count:3}}]}}]}
+setblock 3 -57 0 create:andesite_funnel[facing=down,extracting=true]
+tick 60
+execute if entity @e[type=create:package]
+expect Test failed
+data get block 3 -60 0 HeldItem
+expect create:cardboard_package_12x12
+expect minecraft:stick
+# And into a funnel, which another one throws out of the barrel again, as a package.
+setblock 6 -58 0 minecraft:barrel
+setblock 6 -57 0 create:andesite_funnel[facing=up]
+tick 2
+setblock 6 -53 0 minecraft:barrel{Items:[{Slot:0b,id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"home","create:package_contents":[{slot:0,item:{id:"minecraft:flint",count:3}}]}}]}
+setblock 6 -54 0 create:andesite_funnel[facing=down,extracting=true]
+tick 60
+data get block 6 -58 0 Items
+expect minecraft:flint
+execute if entity @e[type=create:package]
+expect Test failed
+setblock 6 -58 -1 create:andesite_funnel[facing=north,extracting=true]
+tick 20
+data get entity @e[type=create:package,limit=1] Box
+expect minecraft:flint
+data get block 6 -58 0 Items
+expect []
+kill @e[type=create:package]
+# An ejector throws it as it is.
+setblock -4 80 -4 create:weighted_ejector[facing=north]{HorizontalDistance:5,ScrollValue:1}
+setblock -3 80 -4 create:creative_motor[facing=west]
+setblock -4 81 -4 create:chute
+tick 100
+data merge block -4 81 -4 {Item:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"home"}},ItemPosition:0.5f}
+tick 80
+data get block -4 80 -4
+expect-not cardboard_package
+execute if entity @e[type=create:package]
+expect Count: 1
+kill @e[type=create:package]
+# A saw cuts it open.
+setblock 0 80 8 create:mechanical_saw[facing=up,axis_along_first=true]
+setblock 1 80 8 create:creative_motor[facing=west]{ScrollValue:128}
+setblock 0 81 8 create:chute
+tick 5
+data merge block 0 81 8 {Item:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:coal",count:7}},{slot:1,item:{id:"minecraft:bone",count:2}}]}},ItemPosition:0.5f}
+tick 80
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:coal",count:7}}]
+expect Count: 1
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:bone",count:2}}]
+expect Count: 1
+# An observer sees the packages that go round a chain conveyor, and a display link reads their address.
+setblock 11 -60 0 create:chain_conveyor{LoopingPackages:[{Position:10.0f,Item:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"nowhere"}}}]}
+setblock 12 -60 0 create:content_observer[facing=west,target=wall]
+setblock 12 -60 4 minecraft:oak_sign
+setblock 12 -59 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"create:read_package_address"}}
+tick 101
+execute if block 12 -60 0 create:content_observer[powered=true]
+expect Test passed
+data get block 12 -60 4 front_text
+expect nowhere
+stop

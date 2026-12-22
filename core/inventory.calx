@@ -24,11 +24,11 @@ pub fn new_inv(w: mut World, slots: usize, kind: u32 = 0, owner: Be? = none, mos
 
 /// What holds items at a position, reached through a side, or -1 for none: `ItemHelper.getInventory`.
 pub fn container_at(w: mut World, l: usize, p: Pos, side: i32 = -1) -> Inv {
-    if l >= VIRTUAL { return Inv.Nothing }
     if let be = be_at(w, l, p) {
         let f = w.kinds[usize(w.bes[be].kind)].items else return Inv.Nothing
         return f(mut w, be, side)
     }
+    if l >= VIRTUAL { return Inv.Nothing }
     return match w.ctx.live_container(host(w, l), p.x, p.y, p.z) {
         ok(_) => Inv.Block(l, p, side),
         err(_) => Inv.Nothing,

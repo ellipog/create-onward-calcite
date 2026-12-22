@@ -118,4 +118,13 @@ data get block -8 -59 0 HeldBox
 expect gold_ingot
 expect count: 4
 expect "create:package_address": "shop"
+# A display link shows what a gauge it's linked to watches: how much there is, whether more is coming, what it is.
+setblock 14 -60 4 minecraft:oak_sign
+setblock 14 -60 0 create:display_link[facing=up]{TargetOffset:[I;0,0,4],TargetLine:0,Source:{Id:"create:factory_gauge"},LinkedGauges:[{pos:[I;12,-58,0],slot:"top_left"}]}
+tick 101
+data get block 14 -60 4 front_text
+expect "2"
+expect ↑
+expect "#22AFAF"
+expect gold_ingot
 stop

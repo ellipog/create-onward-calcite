@@ -38,7 +38,7 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | equipment | wrench, toolbox, armor, potato cannon, blueprint, clipboard, symmetry wand, bells, zappers | all of it but the toolbox and the blueprint; fertilizer, fire immunity, hiding from mobs, and potatoes that hit bells and the like wait for the server |
 | schematics | table, cannon, uploads, quill, printing | all of it; vanilla blocks that were renamed since an old schematic was saved wait for the server's data fixers |
 | decoration | copycats, doors, girders, placards, ladders, slabs, encasing | all of it; doors on contraptions and in elevators not run yet; what a copycat counts as, burning cardboard, girder supports, scaffolding by who climbs it and mobs at doors wait for the server |
-| worlds | world generation; the port has no commands of its own | zinc, from the pack alone; the layered ores (striated overworld and nether ores) are written and wait for feature types of plugins in the server |
+| worlds | world generation; the port has no commands of its own | zinc, from the pack alone, the same as in a Fabric world of the same seed; the layered ores (striated overworld and nether ores) are written and right by that world, and wait for feature types of plugins in the server |
 
 Behaviour is checked with test scripts in `tests/`, with what the port's own game tests expect, and with the Fabric client joining the
 server.

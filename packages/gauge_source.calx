@@ -1,0 +1,81 @@
+/// `FactoryGaugeDisplaySource`: what the gauges a display link is linked to watch, and how much of it there is.
+module packages.gauge_source
+
+import core.nbt.{Nbt}
+import core.stack.{hover_name}
+import core.text.{colored, joined, literal}
+import core.types.{Be}
+import core.world.{DisplaySource, FlapLayout, World}
+import gen.blocks
+import packages.gauges.{count_promised, count_stored, gauge_at}
+import redstone.lines.{list_layout, listed, listed_flaps, shortens, values_wanted}
+import redstone.panels.{linked_panels}
+
+/// What a text component says by itself, without its style and what's appended.
+const CONTENTS: [str; 12] = ["text", "translate", "fallback", "with", "keybind", "score", "selector", "separator", "nbt", "interpret", "storage", "block"]
+
+pub fn register(w: mut World) {
+    w.display_sources.push(DisplaySource { id: "create:factory_gauge", blocks: [blocks.FACTORY_GAUGE], text: text, flaps: some(flaps), layout: some(layout) })
+}
+
+// `provideEntries`.
+fn entries(w: mut World, link: Be, most: usize) -> List<(i32, Nbt)> {
+    let l = w.bes[link].level
+    var out = List<(i32, Nbt)>()
+    for (p, slot) in linked_panels(w, link) {
+        if out.len() == most { break }
+        let be = gauge_at(w, l, p, slot) else continue
+        out.push(entry(mut w, be, usize.wrap(slot)))
+    }
+    return out
+}
+
+// `createEntry`.
+fn entry(w: mut World, be: Be, slot: usize) -> (i32, Nbt) {
+    let board = w.bes[be].data
+    var mark = " "
+    if w.packages.boards.at[board].panels[slot].count != 0 {
+        let coming = count_promised(mut w, be, slot)
+        mark = if w.packages.boards.at[board].panels[slot].satisfied { "✔" } else if coming != 0 { "↑" } else { "▪" }
+    }
+    let stored = count_stored(mut w, be, slot)
+    let color = status_color(w, be, slot)
+    let filter = w.packages.boards.at[board].panels[slot].filter
+    let name = hover_name(mut w, filter)
+    return (stored, joined(colored(literal("{mark} "), color), plain(name)))
+}
+
+// `getIngredientStatusColor`.
+fn status_color(w: World, be: Be, slot: usize) -> str {
+    let i = w.bes[be].data
+    let e = w.packages.boards.at[i].panels[slot].copy()
+    let lost = (not e.feeds.is_empty() or w.packages.boards.at[i].restocker) and e.address.trim().is_empty()
+    if e.count == 0 or lost or e.powered { return "#888898" }
+    return if e.waiting { "#5B3B3B" } else if e.satisfied { "#9EFF7F" } else if e.promised_satisfied { "#22AFAF" } else { "#3D6EBD" }
+}
+
+// `plainCopy`.
+fn plain(t: Nbt) -> Nbt {
+    var n = Nbt.new()
+    for key in CONTENTS {
+        if let v = t.get(key) { n.put(key, v) }
+    }
+    return n
+}
+
+fn text(w: mut World, link: Be, rows: i32, _columns: i32) -> List<Nbt> {
+    let most = values_wanted(w, link, rows)
+    let all = entries(mut w, link, most)
+    return listed(w, link, all, true, shortens(w, link))
+}
+
+fn flaps(w: mut World, link: Be, rows: i32, _columns: i32) -> List<List<Nbt>> {
+    let all = entries(mut w, link, usize.wrap(rows))
+    let short = shortens(w, link)
+    return listed_flaps(mut w, link, all, true, short)
+}
+
+fn layout(w: mut World, link: Be, _line: i32, _columns: i32, with_gap: i32) -> FlapLayout {
+    w.same()
+    return list_layout(w, link, with_gap, true, shortens(w, link))
+}

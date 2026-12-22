@@ -8,7 +8,7 @@ import core.pos.{Pos}
 import core.stack.{full_id, patch_of}
 import core.text.{translate}
 import core.types.{Be, Fluid, NO_FLUID}
-import core.world.{PickFluid, TankInv, Tanks, VIRTUAL, World}
+import core.world.{PickFluid, TankInv, Tanks, World}
 import gen.fluids.{FLUIDS}
 import std.nbt.{Tag}
 
@@ -29,7 +29,6 @@ pub fn new_tanks(w: mut World, count: usize, most: i32, kind: u32 = 0, owner: Be
 
 /// What holds fluids at a position, reached through a side, or -1 for none: `FluidHelper.getFluidInventory`.
 pub fn tanks_at(w: mut World, l: usize, p: Pos, side: i32 = -1) -> Tanks {
-    if l >= VIRTUAL { return Tanks.Nothing }
     let be = be_at(w, l, p) else return Tanks.Nothing
     let f = w.kinds[usize(w.bes[be].kind)].fluids else return Tanks.Nothing
     return f(mut w, be, side)
