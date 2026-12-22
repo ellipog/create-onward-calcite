@@ -299,6 +299,7 @@ fn deposit(w: mut World, be: Be) {
             } else {
                 w.crafting.arms.at[at].held = s.less(n)
                 scatter(mut w, l, p.pos, p.rest)
+                p.rest = EMPTY
             }
             if i < w.crafting.arms.at[at].outputs.len() { w.crafting.arms.at[at].outputs[i] = p }
             if p.kind == ids.ARM_INTERACTION_POINT_JUKEBOX and n == s.count { award(mut w, be, "musical_arm") }

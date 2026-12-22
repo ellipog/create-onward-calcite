@@ -85,6 +85,8 @@ pub fn read(text: String) -> LayeredOre ! String {
     for pattern in try list_of(given, "layer_patterns") {
         var layers = List<Layer>()
         for l in try items_of(pattern) { layers.push(try read_layer(l)) }
+        // `place` would never have enough of them.
+        if not layers.is_empty() and layers.all(|l| l.most == 0) { fail "all layers of a pattern have no size" }
         patterns.push(layers)
     }
     let size = try int_of(given, "size", 0, 64)
@@ -104,10 +106,13 @@ fn read_layer(l: Json) -> Layer ! String {
         }
         targets.push(choices)
     }
+    if targets.is_empty() { fail "a layer has no targets" }
+    let (least, most) = (try int_of(l, "min_size", 0, i32.MAX), try int_of(l, "max_size", 0, i32.MAX))
+    if most < least { fail "a layer's max_size {most} is less than its min_size {least}" }
     return Layer {
         targets: targets,
-        least: try int_of(l, "min_size", 0, i32.MAX),
-        most: try int_of(l, "max_size", 0, i32.MAX),
+        least: least,
+        most: most,
         weight: try int_of(l, "weight", 0, i32.MAX),
     }
 }

@@ -66,6 +66,8 @@ pub fn read_recipes(w: mut World) {
             ok(bytes) => text_in(bytes),
             err(e) => {
                 w.failed("live_resources", e)
+                // Without any, but still sorted: what's looked up goes by that.
+                order(mut w)
                 return
             },
         }

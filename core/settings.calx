@@ -46,11 +46,14 @@ pub fn read(w: mut World) {
     each(all, String(), mut c, mut wrong, mut stress)
     w.config = c
     for (path, value) in stress {
-        let block = BLOCKS.position(|n| n == "create:{path[path.find(".")! + 1..]}") else {
+        let (is_impact, is_capacity) = (path.starts_with("impact."), path.starts_with("capacity."))
+        let name = path.trim_prefix("impact.").trim_prefix("capacity.")
+        let block = BLOCKS.position(|n| n == "create:{name}")
+        if (not is_impact and not is_capacity) or block == none {
             wrong.push("{STRESS}{path}")
             continue
         }
-        if path.starts_with("impact.") { w.blocks[block].impact = value } else { w.blocks[block].capacity = value }
+        if let b = block { if is_impact { w.blocks[b].impact = value } else { w.blocks[b].capacity = value } }
     }
     for path in wrong { w.say("config.toml: {path} isn't a setting, or can't be that") }
 }

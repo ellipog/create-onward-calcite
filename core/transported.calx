@@ -117,7 +117,8 @@ pub fn load_transported(w: mut World, n: Nbt) -> Transported {
         was_side: n.f32("PrevOffset"),
         segment: n.i32("InSegment"),
         angle: n.i32("Angle"),
-        from: n.find_direction("InDirection") ?? n.i32("InDirection"),
+        // `from3DDataValue`.
+        from: n.find_direction("InDirection") ?? (n.i32("InDirection") % 6).abs(),
         fan: fan_named(n.text("FanProcessingType")),
         fan_time: n.i32("FanProcessingTime"),
         locked: n.bool("Locked"),

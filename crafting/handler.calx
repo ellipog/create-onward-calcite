@@ -7,20 +7,20 @@ import core.breaking.{after_break, fluid_block, harvests, tool_on}
 import core.calls.{use_item_on, use_own_block}
 import core.effects.{break_effects, clip, destroy_progress, drops, game_event, level_event, loot, sound_at, sound_named, survives}
 import core.entity.{ITEMS, IS_PLAYER, OTHERS, SPECTATOR, bounds, entities_in, feet, is, item_of, kind, remove, set_item}
+import core.flow.{is_full_source}
 import core.level.{UPDATE_ALL, be_at, host, remove_block, set_block, state}
 import core.nbt.{NIL, Nbt}
 import core.placing.{sounds_of}
-import core.player.{drop_stand_in, give, give_in_hand, hold, is_stand_in, level_with, new_stand_in, stand_in, wear}
+import core.player.{drop_stand_in, give, give_in_hand, hold, is_gone, is_stand_in, level_with, new_stand_in, stand_in, wear}
 import core.pos.{Aabb, Pos, UP, Vec3, nearest_direction, opposite}
 import core.recipes.{RECIPE_POLISHING, assemble, recipe_for}
 import core.sounds
 import core.stack.{block_in_tag, block_of_item, enchantment, full_component, in_tag, load_tag, pack, remainder, unpack_all}
-import core.state.{AIR, block_of, default_state, get, hardness, has, is_air, outline, placed_here, replaceable, with}
+import core.state.{AIR, block_of, default_state, fluid, get, hardness, has, is_air, outline, placed_here, replaceable, with}
 import core.transported.{holds_transported}
 import core.types.{EMPTY, Stack}
 import core.world.{MAIN_HAND, PASS, Use, World, consumes}
 import crafting.buckets.{bucket_holds, is_bucket, use_bucket}
-import fluids.liquids.{liquid}
 import gen.entity_types
 import gen.items
 import gen.props
@@ -48,7 +48,7 @@ pub fn should_activate(w: World, s: Stack, l: usize, at: Pos, facing: i32) -> bo
     let there = state(w, l, at)
     let block = block_of_item(s.item)
     if block != 0 and block == block_of(there) { return false }
-    if let id = bucket_holds(s) { if id != 0 and there == liquid(id) { return false } }
+    if let id = bucket_holds(s) { if id != 0 and fluid(there) == id and is_full_source(there) { return false } }
     if facing != 0 { return true }
     let be = be_at(w, l, at) else return true
     return not holds_transported(w, be)
@@ -100,7 +100,7 @@ fn act(w: mut World, p: u64, d: Deed) -> bool {
         },
     }
     let all = unpack_all(mut w, bytes, 4)
-    if not all.is_empty() { w.stand_ins.at[i].main = all[0] }
+    if not all.is_empty() { hold(mut w, p, MAIN_HAND, all[0]) }
     for k in 1..all.len() { give(mut w, p, all[k]) }
     return u32_le(bytes, 0) != 0
 }
@@ -122,8 +122,9 @@ fn lying(w: World, l: usize, box: Aabb, what: u32 = ITEMS) -> Set<u64> {
     return out
 }
 
-// Takes up what came to lie there since.
+// Takes up what came to lie there since, unless that's what became of itself.
 fn gather(w: mut World, p: u64, l: usize, box: Aabb, before: Set<u64>) {
+    if is_gone(w, p) { return }
     for e in entities_in(w, l, box, ITEMS) {
         if before.contains(e.entity) { continue }
         let s = item_of(mut w, e.entity)
@@ -145,7 +146,7 @@ pub fn activate(w: mut World, p: u64, from: Vec3, at: Pos, ahead: Vec3, punch: b
         for e in there { strike(mut w, p, l, e) }
         if not there.is_empty() { return }
     } else {
-        let there = entities_in(w, l, Aabb.block(at)).filter(|e| not CONTRAPTIONS.contains(kind(e)))
+        let there = entities_in(w, l, Aabb.block(at)).filter(|e| not CONTRAPTIONS.contains(kind(e)) and not is(e, SPECTATOR))
         if not there.is_empty() {
             let e = there[usize.wrap(w.random(i32.wrap(there.len())))]
             if punch {

@@ -976,7 +976,7 @@ pub struct StandIn {
     pub creative: bool = false
     /// What's in its inventory beside those.
     pub got: List<Stack>
-    /// `getId`: whose cracks they are in a block it's breaking.
+    /// `getId`: whose cracks they are in a block it's breaking. 0 once it's gone.
     pub number: i32 = 0
     /// `DeployerPlayer`: the block it's breaking and how far it is, what clients are shown it used up,
     /// whether it laid tracks, and whether it's on a contraption in a cart.

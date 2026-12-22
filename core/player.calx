@@ -1,5 +1,5 @@
 /// Players, by the server's handles for them, and stand-ins: those who use and hit things without
-/// being a player, such as a deployer. A stand-in's handle is `STAND_IN` and its number.
+/// being a player, such as a deployer. A stand-in's handle is `STAND_IN`, its number and its place.
 module core.player
 
 import calcite.{Connection, LivePlayer, Player, REGISTRY_SOUND_EVENT, SOUND_SOURCE_PLAYERS, STATUS_WRONG_SCOPE, Uuid as HostUuid, Vec3 as HostVec}
@@ -36,13 +36,16 @@ pub const OFFHAND_SLOT: u32 = 40
 pub fn is_stand_in(p: u64) -> bool { return p & STAND_IN != 0 }
 
 /// Its place in `w.stand_ins`.
-pub fn stand_in(p: u64) -> usize { return usize.wrap(p & ~STAND_IN) }
+pub fn stand_in(p: u64) -> usize { return usize.wrap(p & 0xFFFFFFFF) }
+
+/// Whether what a stand-in stood in for went away, maybe by what it's doing now. Its place can be another's.
+pub fn is_gone(w: World, p: u64) -> bool { return w.stand_ins.at[stand_in(p)].number != -i32.wrap(p >> 32 & 0x7FFFFFFF) }
 
 /// A new stand-in's handle: `FakePlayer`.
 pub fn new_stand_in(w: mut World, id: Uuid, l: usize, at: Vec3, yaw: f32, pitch: f32) -> u64 {
     w.next_id += 1
-    let number = -i32.wrap(w.next_id)
-    return STAND_IN | u64(w.stand_ins.add(StandIn { uuid: id, level: l, at: at, yaw: yaw, pitch: pitch, main: EMPTY, off: EMPTY, got: [], number: number }))
+    let number = w.next_id & 0x7FFFFFFF
+    return STAND_IN | (number << 32) | u64(w.stand_ins.add(StandIn { uuid: id, level: l, at: at, yaw: yaw, pitch: pitch, main: EMPTY, off: EMPTY, got: [], number: -i32.wrap(number) }))
 }
 
 // `placeItemBackInInventory` of a stand-in: onto stacks like it, the one in hand first, then into the
@@ -74,7 +77,10 @@ fn stash(w: mut World, p: u64, s: Stack) {
     if w.stand_ins.at[i].main.is_empty() { w.stand_ins.at[i].main = left } else { w.stand_ins.at[i].got.push(left) }
 }
 
-pub fn drop_stand_in(w: mut World, p: u64) { w.stand_ins.give_back(stand_in(p)) }
+pub fn drop_stand_in(w: mut World, p: u64) {
+    w.stand_ins.at[stand_in(p)].number = 0
+    w.stand_ins.give_back(stand_in(p))
+}
 
 /// The player as they are now, or none once they've left. Not for stand-ins.
 pub fn player(w: World, p: u64) -> LivePlayer? {
@@ -215,6 +221,7 @@ pub fn stacks_of(w: mut World, p: u64) -> List<Stack> {
 
 pub fn set_stack_in(w: mut World, p: u64, slot: u32, s: Stack) {
     if is_stand_in(p) {
+        if is_gone(w, p) { return }
         if slot == OFFHAND_SLOT { w.stand_ins.at[stand_in(p)].off = s } else if slot == 0 { w.stand_ins.at[stand_in(p)].main = s }
         return
     }
@@ -277,7 +284,9 @@ pub fn use_up(w: mut World, p: u64, hand: i32, count: i32 = 1) {
 pub fn give(w: mut World, p: u64, s: Stack) {
     if p == 0 or s.is_empty() { return }
     if is_stand_in(p) {
-        stash(mut w, p, s)
+        let i = stand_in(p)
+        // Nobody has what it's given once it's gone.
+        if is_gone(w, p) { _ = spawn_item(w, w.stand_ins.at[i].level, w.stand_ins.at[i].at, s) } else { stash(mut w, p, s) }
         return
     }
     if let err(e) = w.ctx.live_player_give(Player { raw: p }, pack(w, s), true) { w.failed("live_player_give", e) }

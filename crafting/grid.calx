@@ -11,6 +11,9 @@ import gen.props
 import gen.vanilla_items
 import std.nbt.{Tag}
 
+/// No crafters joined up are as wide or high.
+const WIDEST: i64 = 1024
+
 /// The cells in the order Java's `HashMap` goes through them.
 pub fn in_order(g: Grid) -> List<((i32, i32), Stack)> {
     var room = 16u32
@@ -69,7 +72,10 @@ pub fn crafting_input(g: Grid) -> (List<Stack>, usize, usize) {
         y0 = y0.min(at.1)
         y1 = y1.max(at.1)
     }
-    let (width, height) = (usize.wrap(x1 - x0 + 1), usize.wrap(y1 - y0 + 1))
+    // One that a command wrote may have its cells anywhere.
+    let (wide, high) = (i64(x1) - i64(x0) + 1, i64(y1) - i64(y0) + 1)
+    if wide > WIDEST or high > WIDEST { return ([], 0, 0) }
+    let (width, height) = (usize.wrap(wide), usize.wrap(high))
     var out: List<Stack> = [EMPTY; width * height]
     for (at, s) in there { out[usize.wrap(y1 - at.1) * width + usize.wrap(at.0 - x0)] = s }
     return (out, width, height)
@@ -95,7 +101,7 @@ pub fn craft(w: mut World, l: usize, g: Grid) -> Stack? {
 
 // `isRecipeAllowed` for a recipe whose rules are in the server's code.
 fn by_rules(w: World, c: Crafted, input: List<Stack>) -> bool {
-    let i = w.recipes.all.position(|r| r.id == c.recipe) else return false
+    let i = w.recipes.by_id.get(c.recipe) else return false
     if w.recipes.all[i].kind != RECIPE_SPECIAL or w.recipes.all[i].ignored { return false }
     let there = input.filter(|s| not s.is_empty()).len()
     return not c.result.is(vanilla_items.FIREWORK_ROCKET) or there <= usize.wrap(w.config.max_firework_ingredients_in_crafter)

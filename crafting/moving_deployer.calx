@@ -8,7 +8,7 @@ import contraptions.storage.{all_items, store_of}
 import core.awards.{award_player}
 import core.inventory.{extract}
 import core.nbt.{Nbt}
-import core.player.{drop_stand_in, held, hold, level_with, new_stand_in, players, stand_in, uuid}
+import core.player.{drop_stand_in, held, hold, is_gone, level_with, new_stand_in, players, stand_in, uuid}
 import core.pos.{Pos, SOUTH, Vec3, Y}
 import core.stack.{load_tag, save_tag}
 import core.state.{get}
@@ -42,7 +42,7 @@ fn reach(w: mut World, c: Con, i: usize) -> Vec3 {
 }
 
 /// `getPlayer`: its stand-in, made of the block entity's data the first time.
-fn who_acts(w: mut World, c: Con, i: usize, held_too: bool = true) -> u64 {
+fn who_acts(w: mut World, c: Con, i: usize) -> u64 {
     if let Extra.Player(p) = w.contraptions.all[c].actors[i].extra { return p }
     var n = data_of(w, c, i)
     let owner = n.find_uuid("Owner") ?? NOBODY
@@ -50,11 +50,11 @@ fn who_acts(w: mut World, c: Con, i: usize, held_too: bool = true) -> u64 {
     let p = new_stand_in(mut w, owner, world, Vec3.zero(), 0.0, 0.0)
     w.stand_ins.at[stand_in(p)].on_cart = w.contraptions.all[c].kind == MOUNTED
     load_player(mut w, p, n.compound("Inventory"))
-    if held_too {
-        if let t = w.contraptions.all[c].actors[i].data.get("HeldItem") {
-            let s = load_tag(mut w, t.copy())
-            hold(mut w, p, MAIN_HAND, s)
-        }
+    if let t = w.contraptions.all[c].actors[i].data.get("HeldItem") {
+        let s = load_tag(mut w, t.copy())
+        hold(mut w, p, MAIN_HAND, s)
+        // From here on its hand has it. The port leaves it here, so it comes back once it's used up.
+        w.contraptions.all[c].actors[i].data.remove("HeldItem")
     }
     n.remove("Inventory")
     let there = w.contraptions.all[c].actors[i].pos
@@ -65,6 +65,9 @@ fn who_acts(w: mut World, c: Con, i: usize, held_too: bool = true) -> u64 {
 
 fn punches(n: Nbt) -> bool { return n.text("Mode") != "use" }
 
+// Whether it's still on its contraption, which stops where a deployer breaks what moves it.
+fn still_there(w: World, c: Con, p: u64) -> bool { return w.contraptions.all.contains(c) and not is_gone(w, p) }
+
 fn visit(w: mut World, c: Con, i: usize, at: Pos) {
     let p = who_acts(mut w, c, i)
     grab(mut w, c, i, p)
@@ -72,6 +75,7 @@ fn visit(w: mut World, c: Con, i: usize, at: Pos) {
     let s = w.stand_ins.at[stand_in(p)].main
     if not punch and not should_activate(w, s, w.contraptions.all[c].world, at, -1) { return }
     act(mut w, c, i, at, p, punch)
+    if not still_there(w, c, p) { return }
     award_tracks(mut w, c, i, p)
     dispose(mut w, c, i, p)
     w.contraptions.all[c].actors[i].stall = w.stand_ins.at[stand_in(p)].breaking != none
@@ -124,6 +128,7 @@ fn tick(w: mut World, c: Con, i: usize) {
         w.contraptions.all[c].actors[i].data.remove("Timer")
         let punch = punches(data_of(w, c, i))
         act(mut w, c, i, at, p, punch)
+        if not still_there(w, c, p) { return }
         dispose(mut w, c, i, p)
     }
     w.contraptions.all[c].actors[i].stall = w.stand_ins.at[stand_in(p)].breaking != none
@@ -144,6 +149,7 @@ fn stop(w: mut World, c: Con, i: usize) {
     set_data(mut w, c, there, n)
     drop_stand_in(mut w, p)
     w.contraptions.all[c].actors[i].extra = Extra.Nothing
+    w.contraptions.all[c].actors[i].data.remove("HeldItem")
 }
 
 // `tryGrabbingItem`.
@@ -176,7 +182,10 @@ fn dispose(w: mut World, c: Con, i: usize, p: u64) {
 fn write(w: mut World, c: Con, i: usize) {
     let p = who_acts(mut w, c, i)
     let s = w.stand_ins.at[stand_in(p)].main
-    if s.is_empty() { return }
+    if s.is_empty() {
+        w.contraptions.all[c].actors[i].data.remove("HeldItem")
+        return
+    }
     let t = save_tag(w, s)
     w.contraptions.all[c].actors[i].data.put("HeldItem", t)
 }
@@ -193,15 +202,9 @@ fn used(w: mut World, player: u64, hand: i32, at: Pos, mover: Mover) -> bool {
         set_data(mut w, c, at, n)
         return true
     }
-    let p = who_acts(mut w, c, i, false)
+    let p = who_acts(mut w, c, i)
     let mine = w.stand_ins.at[stand_in(p)].main
     hold(mut w, player, hand, mine)
     hold(mut w, p, MAIN_HAND, s)
-    if s.is_empty() { return true }
-    let t = save_tag(w, s)
-    var n = data_of(w, c, i)
-    n.put("HeldItem", t.copy())
-    set_data(mut w, c, at, n)
-    w.contraptions.all[c].actors[i].data.put("HeldItem", t)
     return true
 }

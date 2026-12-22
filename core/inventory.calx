@@ -322,9 +322,14 @@ fn planned(w: mut World, inv: Inv, given: List<Stack>, from: usize, to: usize) -
     var there = stacks(mut w, inv)
     let slots = reach(w, inv, there.len())
     var over = List<Stack>()
+    // Those alike are put in together.
+    var kinds = List<Stack>()
     for s in given {
-        var left = s.count
         if s.is_empty() { continue }
+        if let k = kinds.position(|one| one.stacks_with(s)) { kinds[k] = kinds[k].more(s.count) } else { kinds.push(s) }
+    }
+    for s in kinds {
+        var left = s.count
         for i in slots {
             if left == 0 { break }
             if i < from or i >= to or i >= there.len() { continue }
@@ -336,7 +341,11 @@ fn planned(w: mut World, inv: Inv, given: List<Stack>, from: usize, to: usize) -
             there[i] = s.of_count(has + n)
             left -= n
         }
-        if left > 0 { over.push(s.of_count(left)) }
+        let most = max_count(w, s)
+        while left > 0 {
+            over.push(s.of_count(left.min(most)))
+            left -= most
+        }
     }
     return (there, over)
 }

@@ -132,7 +132,8 @@ pub fn full_component(w: mut World, s: Stack, id: str) -> Tag? {
 /// `getMaxStackSize`.
 pub fn max_count(w: World, s: Stack) -> i32 {
     if s.is_empty() { return 64 }
-    return component_int(w, s, "minecraft:max_stack_size") ?? i32(ITEM_STACK[usize(s.item)])
+    if let most = component_int(w, s, "minecraft:max_stack_size") { return most.max(1).min(99) }
+    return i32(ITEM_STACK[usize(s.item)])
 }
 
 pub fn damage(w: World, s: Stack) -> i32 { return component_int(w, s, "minecraft:damage") ?? 0 }
@@ -216,8 +217,10 @@ pub fn load(w: mut World, n: Nbt) -> Stack {
     let id = n.find_text("id") else return EMPTY
     let item = item_named(full_id(id)) else return EMPTY
     if item == 0 { return EMPTY }
+    let count = n.i32("count", 1)
+    if count < 1 or count > 99 { return EMPTY }
     let patch = if n.has("components") { patch_of(mut w, n.compound("components").tags) } else { 0 }
-    return Stack { item: item, count: n.i32("count", 1), patch: patch }
+    return Stack { item: item, count: count, patch: patch }
 }
 
 pub fn save_tag(w: World, s: Stack) -> Tag { return save(w, s).tag() }

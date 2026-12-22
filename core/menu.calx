@@ -176,10 +176,11 @@ pub fn close_menus_of(w: mut World, be: Be) {
 fn finish(w: mut World, m: usize) {
     let p = w.menus[m].player
     if let f = w.menu_kinds[usize(w.menus[m].kind)].closed { f(mut w, m) }
-    let carried = w.menus[m].carried
-    w.menus[m].carried = EMPTY
+    // What it did may have closed others.
+    let now = w.menus.position(|other| other.player == p) else return
+    let carried = w.menus[now].carried
+    w.menus[now].carried = EMPTY
     give(mut w, p, carried)
-    // What it did may have closed or opened others.
     let i = w.menus.position(|other| other.player == p) else return
     let gone = w.menus.remove(i)
     if let be = gone.be { container_closed(mut w, be, p) }

@@ -11,7 +11,7 @@ import core.level.{state}
 import core.menu.{MENU_CRAFTING_BLUEPRINT, add_ghosts, add_player_slots, menu_of_kind, new_menu, open_menu}
 import core.nbt.{Nbt}
 import core.player.{count_stat, creative, eyes_of, facing, feet_of, give, held, is_stand_in, level_with, may_build, may_change, player, player_of, send_payload, set_stack_in, sneaking, stacks_of, use_up, view}
-import core.pos.{Aabb, DOWN, Pos, UP, Vec3, X, Y, axis_of, clockwise, counter_clockwise, data_2d, direction_named, from_2d, from_y_rot, is_horizontal, opposite, to_y_rot}
+import core.pos.{Aabb, DOWN, NORTH, Pos, UP, Vec3, X, Y, axis_of, clockwise, counter_clockwise, data_2d, direction_named, from_2d, from_y_rot, is_horizontal, opposite, to_y_rot}
 import core.recipes.{Crafted, crafted}
 import core.stack.{component_nbt, item_name, load_all, max_count, save_all, stream, unstream}
 import core.state.{block_of, center_face, is_solid}
@@ -159,10 +159,12 @@ fn saved(h: Hung, recipes: Nbt) -> Nbt {
 // `readAdditionalSaveData` of one at `there`.
 fn hung(n: Nbt, there: Pos) -> Hung {
     let at = n.find_pos("block_pos") ?? there
+    let (faces, turned_to) = (side_in(n, "Facing"), side_in(n, "Orientation"))
     return Hung {
         pos: if at.closer_than(there, 16.0) { at } else { there },
-        facing: side_in(n, "Facing"),
-        orientation: side_in(n, "Orientation"),
+        facing: faces,
+        // On a floor or a ceiling it has to be turned to a side, which `/summon` doesn't give it.
+        orientation: if is_horizontal(faces) or is_horizontal(turned_to) { turned_to } else { NORTH },
         size: n.i32("Size", 1),
     }
 }
