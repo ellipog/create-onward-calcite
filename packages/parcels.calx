@@ -32,7 +32,10 @@ const HEALTH: f32 = 5.0
 const CRAMMING: usize = 24
 
 pub fn register(w: mut World) {
-    w.entities[usize(entity_types.PACKAGE)] = EntityClass { loaded: some(loaded), unloaded: some(unloaded), tick: some(tick), interact: some(interact), hurt: some(hurt), shown: some(shown), channel: "create:package_spawn" }
+    w.entities[usize(entity_types.PACKAGE)] = EntityClass {
+        loaded: some(loaded), unloaded: some(unloaded), rewritten: some(rewritten), tick: some(tick), interact: some(interact), hurt: some(hurt), shown: some(shown),
+        channel: "create:package_spawn",
+    }
     w.entities[usize(entity_types.ITEM)].loaded = some(item_loaded)
     for i in items.CARDBOARD_PACKAGE_12X12..items.RARE_VECTOR_PACKAGE + 1 { w.items[usize(i)] = ItemClass { use_on: some(put_down), use: some(use_package), release: some(throw) } }
     w.links.package_box = some(box_in)
@@ -532,3 +535,6 @@ fn destroy(w: mut World, l: usize, e: u64) {
 
 // How `new ItemEntity` moves.
 fn dropped_motion(w: mut World) -> Vec3 { return Vec3 { x: w.random_f64() * 0.2 - 0.1, y: 0.2, z: w.random_f64() * 0.2 - 0.1 } }
+
+// `readAdditionalSaveData` of one that was there already.
+fn rewritten(w: mut World, e: u64) { _ = w.packages.parcels.remove(e) }

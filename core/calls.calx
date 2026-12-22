@@ -110,6 +110,8 @@ pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
         let l = level_of(mut w, c.world)
         let row = usize(u32.wrap(c.kind))
         if what == LIVE_CALL_ENTITY_LOAD {
+            // Its NBT was written from outside while it was there: it's read again.
+            if input.len() >= 36 and u32_le(input, 32) != 0 { if let f = w.entities[row].rewritten { f(mut w, c.entity) } }
             if let f = w.entities[row].loaded { f(mut w, l, c.entity) }
             announce(mut w, l, c.entity)
         } else if let f = w.entities[row].unloaded {

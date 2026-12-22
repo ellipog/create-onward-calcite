@@ -302,6 +302,8 @@ pub struct EntityClass {
     pub loaded: fn(mut World, usize, u64)? = none
     /// It left: the last tells whether it's gone for good.
     pub unloaded: fn(mut World, usize, u64, bool)? = none
+    /// A command wrote its NBT while it was there: forgets what's known of it, before `loaded` reads it.
+    pub rewritten: fn(mut World, u64)? = none
     pub tick: fn(mut World, usize, u64)? = none
     /// `interact`: player, hand, entity, where it hit.
     pub interact: (fn(mut World, u64, i32, u64, Vec3) -> i32)? = none
