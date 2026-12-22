@@ -28,8 +28,8 @@ pub fn register(w: mut World) {
     w.entities[usize(entity_types.SUPER_GLUE)] = EntityClass { loaded: some(loaded), unloaded: some(unloaded) }
     w.hooks.item_first.push(places_always)
     w.hooks.item_placed.push(block_placed)
-    w.packets["create:glue_in_area"] = selected
-    w.packets["create:glue_removed"] = taken_off
+    w.packets.insert("create:glue_in_area", selected)
+    w.packets.insert("create:glue_removed", taken_off)
 }
 
 // The entity

@@ -46,7 +46,7 @@ isn't ported yet, add the `Links` entry with a comment on what it has to do, and
   are in `core/values.calx`, tanks in `core/smart_tanks.calx`.
 - **An entity type**: `w.entities[usize(entity_types.NAME)]`, an `EntityClass`. The handle is a `u64`; `core/entity.calx`.
 - **A menu**: `w.menu_kinds[usize(MENU_...)]`, `core/menu.calx`.
-- **A packet from the client**: `w.packets["create:name"] = fn(w, player, bytes)`, read with `core.bytes.Reader` in the order of the
+- **A packet from the client**: `w.packets.insert("create:name", f)` with `f(w, player, bytes)`, read with `core.bytes.Reader` in the order of the
   packet's `StreamCodec`. `AllHandle.java` in the port has what each does. Packets to the client go out with `send_payload`.
 - **Client NBT**: `write` with `client: true` has to give what the port's `read(view, true)` expects. Call `send(w, be)` for
   `sendData()`, `changed(w, be)` for `setChanged()` and `notify(w, be)` for `notifyUpdate()`. It's written once, when the tick ends.
