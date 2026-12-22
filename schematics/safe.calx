@@ -40,7 +40,10 @@ pub fn safe_data(w: mut World, s: u32, n: Nbt) -> Nbt? {
     if kind == some(ids.BLOCK_ENTITY_CREATIVE_CRATE) { return some(safe_item(n, "Filter")) }
     if block_in_tag(mut w, block_of(s), "minecraft:all_signs") {
         for side in ["front_text", "back_text"] {
-            for line in n.compound(side).list("messages") { if clicks(line) { return none } }
+            // Java only looks at the first of these, and a filtered line runs its command as well.
+            for key in ["messages", "filtered_messages"] {
+                for line in n.compound(side).list(key) { if clicks(line) { return none } }
+            }
         }
         if n.has("front_item") or n.has("back_item") { return none }
     }

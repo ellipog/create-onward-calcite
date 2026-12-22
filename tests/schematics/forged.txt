@@ -1,0 +1,63 @@
+# Schematics whose data says what can't be: belts of any length, and more in an item frame than fits.
+forceload add -16 -16 47 47
+tick 20
+setblock 8 80 6 create:schematic_table
+setblock 8 80 10 create:schematicannon
+setblock 9 80 10 create:creative_crate
+join Ann
+tp Ann 8 82 8
+give Ann create:empty_schematic
+tick 5
+use 8 80 6 up
+click 29 0 1
+tick 2
+payload create:upload_schematic 00d70101086c6f6e672e6e627400
+payload create:upload_schematic 01d70101086c6f6e672e6e627401d7011f8b08000000000000ff658fc14ac4400c86ff3a6d9d9d7ad447f1e2552f8267ef699bed0e0e33431258d8e7f081edb0ae170381fc10be7c09c001bdc60b3b00adbb5b1f705f29b11987163deee28a691126e397999305842aa5b25864f5188fb4c4bca16752f3e82b89c1715e3d064dfb1ec2a948bc946c943ca6f3ce9154b68d570c474aca3b63216d8c6b6e6ee39ccaf2a5e16ae46ad19be85f390c6a3baccd012ecff6dfd561fce0bcd9e9fcfc8d0e0feffa5ab2494989a56b773c678bed915fe4f446469f2c1a4b061e9ff00339d5b0ca2a010000
+payload create:upload_schematic 020001086c6f6e672e6e627400
+payload create:upload_schematic 00d20101086e6f6e652e6e627400
+payload create:upload_schematic 01d20101086e6f6e652e6e627401d2011f8b08000000000000ff658fcd6ac4300c842775927a9d1edb97e9b5bd147aee5d49b45953631b4950d8a76fccfe5c5630a081e1d3280007f41acfec003475371df05c29b11987663d9ee28a691126e3f7999305842aa5b25864f5188fb4c4bca16752f3e82b89c1715e3d064d7b0ee154249e4b364a1ed3dfce9154b68d570c474aca3b63216d8c8b6fddc63995e557c3a591ab456f45efe330a8edb0b607b83cdb635787f19bf366a716eaf0f2a51f259b949458ba76c773b6d81eb922a74f32fa61d15832f0fa867fc33e54472a010000
+payload create:upload_schematic 020001086e6f6e652e6e627400
+payload create:upload_schematic 00da0101096672616d652e6e627400
+payload create:upload_schematic 01da0101096672616d652e6e627401da011f8b08000000000000ff658f3d8ec23010855f089b8d43b15a295c86060a04a2a3a2452619d00862a37868e04e9c096ec011701cf1272c8dadb1def7799c010a5dc7478a013415f9ea34a7c2ef5eef4884d270fd57b1a1a2d66b1938b1861492d5ce165b97b5e9786fdd43f25c317e9c68a1d028a4648485e99d499ad8f0d2e687b7e3757ace4f8fde23e191f9a73b6ab60cb159498a0e97c85fc3b150b55cd7baa208c944176c36510f2a68967ec66f4d77e691d6f3fff294ac2b6b4aff83c21e8c786c14d0de588b5e50edd81a20efe30ea1bbcef844010000
+payload create:upload_schematic 020001096672616d652e6e627400
+close
+# Ticks go by faster here than files are written.
+tick 5
+item replace entity Ann hotbar.0 with create:schematic[create:schematic_deployed=true,create:schematic_owner="Ann",create:schematic_file="long.nbt",create:schematic_anchor=[I;2,80,30]]
+use 8 80 10 up
+click 32 0 1
+tick 5
+payload create:configure_schematicannon 0601
+tick 1000
+data get block 8 80 10
+expect Status: "finished"
+click 1 0 1
+click 0 0 1
+item replace entity Ann hotbar.0 with create:schematic[create:schematic_deployed=true,create:schematic_owner="Ann",create:schematic_file="none.nbt",create:schematic_anchor=[I;2,84,30]]
+click 32 0 1
+tick 5
+payload create:configure_schematicannon 0601
+tick 1000
+data get block 8 80 10
+expect Status: "finished"
+execute if block 2 84 30 create:shaft
+expect passed
+execute if block 7 84 30 create:belt
+expect-not passed
+execute if block -5 84 30 create:belt
+expect-not passed
+# One diamond is asked for, and one is in the frame.
+setblock 9 80 10 chest{Items:[{Slot:0b,id:"minecraft:stone",count:1},{Slot:1b,id:"minecraft:item_frame",count:1},{Slot:2b,id:"minecraft:diamond",count:5},{Slot:3b,id:"minecraft:gunpowder",count:5}]}
+click 1 0 1
+item replace entity Ann hotbar.0 with create:schematic[create:schematic_deployed=true,create:schematic_owner="Ann",create:schematic_file="frame.nbt",create:schematic_anchor=[I;2,88,30]]
+click 32 0 1
+tick 5
+payload create:configure_schematicannon 0601
+tick 1000
+data get block 8 80 10
+expect Status: "finished"
+data get block 9 80 10
+expect count: 4, 
+data get entity @e[type=item_frame,limit=1] Item
+expect diamond
+expect-not 64

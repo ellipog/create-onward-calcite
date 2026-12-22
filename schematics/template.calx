@@ -423,7 +423,8 @@ fn clean_entity(w: mut World, kind: u32, n: mut Nbt) {
     if kind == entity_types.ITEM_FRAME or kind == entity_types.GLOW_ITEM_FRAME {
         if let item = n.find_compound("Item") {
             let s = load(mut w, item)
-            let safe = safe_stack(mut w, s)
+            // `ItemFrame.setItem` keeps one.
+            let safe = safe_stack(mut w, s).of_count(1)
             n.put("Item", save_tag(w, safe))
         }
     } else if kind == entity_types.ARMOR_STAND {

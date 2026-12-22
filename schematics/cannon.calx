@@ -429,7 +429,8 @@ fn grab(w: mut World, be: Be, need: Need, simulate: bool) -> bool {
     if need.damages {
         for inv in all {
             for (slot, s) in stacks(mut w, inv).enumerate() {
-                if s.is_empty() or not fits(mut w, need, s) or max_damage(mut w, s) <= 0 { continue }
+                // `isDamageableItem`.
+                if s.is_empty() or not fits(mut w, need, s) or max_damage(mut w, s) <= 0 or component(w, s, "minecraft:unbreakable") != none { continue }
                 if not simulate {
                     let worn = damaged(mut w, s, 1)
                     set(mut w, inv, slot, worn)
@@ -440,6 +441,13 @@ fn grab(w: mut World, be: Be, need: Need, simulate: bool) -> bool {
         }
         return false
     }
+    // All of it or nothing: where two of a block's needs are the same item, there may be enough for one.
+    if take(mut w, all, need, true) != need.stack.count { return false }
+    if not simulate { _ = take(mut w, all, need, false) }
+    return true
+}
+
+fn take(w: mut World, all: List<Inv>, need: Need, simulate: bool) -> i32 {
     var left = need.stack.count
     for inv in all {
         if left == 0 { break }
@@ -449,7 +457,7 @@ fn grab(w: mut World, be: Be, need: Need, simulate: bool) -> bool {
             left -= if simulate { s.count.min(left) } else { extract_slot(mut w, inv, slot, left, false).count }
         }
     }
-    return left == 0
+    return need.stack.count - left
 }
 
 /// `shouldPlace`.
