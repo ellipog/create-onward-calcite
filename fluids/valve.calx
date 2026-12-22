@@ -1,0 +1,75 @@
+/// The fluid valve, which lets fluid through while it's turned open: `FluidValveBlock`.
+module fluids.valve
+
+import core.assist.{with_water}
+import core.lerp.{CHASE_LINEAR, Lerped}
+import core.level.{place_of, send}
+import core.nbt.{Nbt}
+import core.state.{default_state, on, with_flag}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, Use, World}
+import data.fluids.{Valve}
+import fluids.pipe_blocks.{connecting, pipe_class}
+import fluids.pipes.{add_pipe}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{axis_across, facing_axis_side, facing_axis_state, heading, mirror, shaft_across, turn}
+import kinetics.network.{speed, switch_state}
+import core.pos.{X, axis_of}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.FLUID_VALVE)] = pipe_class(BlockClass {
+        placement: some(place),
+        turned: some(turn),
+        mirrored: some(mirror),
+        axis: some(axis_across),
+        shaft: some(shaft_across),
+    })
+    w.kinds[usize(ids.BLOCK_ENTITY_FLUID_VALVE)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        write: some(write),
+        read: some(read),
+        speed_changed: some(speed_changed),
+    }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    let beside = connecting(mut w, u.level, u.pos)
+    let s = facing_axis_state(w, u, default_state(blocks.FLUID_VALVE), facing_axis_side(u), axis_of(heading(u)) == X, beside)
+    return with_water(w, u.level, u.pos, s)
+}
+
+fn create(w: mut World, be: Be) {
+    let i = w.fluids.valves.add(Valve { pointer: Lerped { chaser: CHASE_LINEAR } })
+    w.bes[be].data = i
+    add_pipe(mut w, be)
+}
+
+fn free(w: mut World, i: usize) { w.fluids.valves.give_back(i) }
+
+fn speed_changed(w: mut World, be: Be, _: f32) {
+    let now = speed(w, be)
+    w.fluids.valves.at[w.bes[be].data].pointer.chase(if now > 0.0 { 1.0 } else { 0.0 }, (now.abs() / 16.0 / 20.0).max(0.0).min(1.0), CHASE_LINEAR)
+    send(mut w, be)
+}
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    w.fluids.valves.at[i].pointer.tick()
+    let at = w.fluids.valves.at[i].pointer.value
+    let s = w.bes[be].state
+    let open = on(s, props.ENABLED)
+    if (open and at == 0.0) or (not open and at == 1.0) {
+        let (l, p) = place_of(w, be)
+        switch_state(mut w, l, p, with_flag(s, props.ENABLED, not open))
+    }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) { n.put_compound("Pointer", w.fluids.valves.at[w.bes[be].data].pointer.nbt()) }
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) { w.fluids.valves.at[w.bes[be].data].pointer.read(n.compound("Pointer")) }

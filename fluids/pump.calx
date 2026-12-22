@@ -1,0 +1,239 @@
+/// The mechanical pump: `PumpBlock` and `PumpBlockEntity`.
+module fluids.pump
+
+import core.assist.{with_water}
+import core.awards.{award}
+import core.level.{UPDATE_ALL, be_at, loaded, place_of, set_block, state}
+import core.nbt.{Nbt}
+import core.pos.{Pos, Vec3, axis_of, opposite}
+import core.state.{block_of, default_state, get, with}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, Use, World}
+import data.fluids.{Face, Pump}
+import fluids.pipe_blocks.{connecting, pipe_class}
+import fluids.pipes.{add_pipe, add_pressure, flows, has_tanks, is_open, pipe_at, propagate, pump_range, reset_affected, wipe_pressure}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{axis_faced, facing_state, looking, mirror, turn}
+import kinetics.network.{full_speed, speed}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.MECHANICAL_PUMP)] = pipe_class(BlockClass {
+        placement: some(place),
+        rotated: some(flipped),
+        turned: some(turn),
+        mirrored: some(mirror),
+        axis: some(axis_faced),
+        cog: 1,
+        impact: 4.0,
+    })
+    w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_PUMP)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        read: some(read),
+        speed_changed: some(speed_changed),
+    }
+}
+
+fn flipped(s: u32, _: i32) -> u32 { return with(s, props.FACING, opposite(get(s, props.FACING))) }
+
+// It faces along what it can join to, if that isn't along where they look.
+fn place(w: mut World, u: Use) -> u32 {
+    let s = with_water(w, u.level, u.pos, facing_state(w, u, default_state(blocks.MECHANICAL_PUMP)))
+    let target = if u.sneaking { looking(u) } else { opposite(looking(u)) }
+    let sides = connecting(mut w, u.level, u.pos)
+    var (best, nearest) = (-1, f64.MAX)
+    for d in 0..6 {
+        if not sides[usize.wrap(d)] { continue }
+        let far = Vec3.unit(d).distance_squared(Vec3.unit(target))
+        if far > nearest { continue }
+        nearest = far
+        best = d
+    }
+    return if best >= 0 and axis_of(best) != axis_of(target) and not u.sneaking { with(s, props.FACING, best) } else { s }
+}
+
+fn create(w: mut World, be: Be) {
+    let i = w.fluids.pumps.add(Pump {})
+    w.bes[be].data = i
+    add_pipe(mut w, be)
+}
+
+fn free(w: mut World, i: usize) { w.fluids.pumps.give_back(i) }
+
+fn front(w: World, be: Be) -> i32 { return get(w.bes[be].state, props.FACING) }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    // `PumpFluidTransferBehaviour`: its own sides have its pressure, whatever they lead to.
+    if let at = pipe_at(w, l, p) {
+        let by = speed(w, be).abs()
+        for d in 0usize..6 {
+            if not w.fluids.pipes.at[at].sides[d].has { continue }
+            let pull = i32.wrap(d) != front(w, be)
+            w.fluids.pipes.at[at].sides[d].inward = if pull { by } else { 0.0 }
+            w.fluids.pipes.at[at].sides[d].outward = if pull { 0.0 } else { by }
+        }
+    }
+    if w.fluids.pumps.at[i].flip {
+        let s = flipped(w.bes[be].state, 0)
+        _ = set_block(mut w, l, p, s, UPDATE_ALL)
+        w.fluids.pumps.at[i].flip = false
+    }
+    if w.fluids.pumps.at[i].front {
+        w.fluids.pumps.at[i].front = false
+        let d = front(w, be)
+        spread_pressure(mut w, be, d)
+    }
+    if w.fluids.pumps.at[i].back {
+        w.fluids.pumps.at[i].back = false
+        let d = front(w, be)
+        spread_pressure(mut w, be, opposite(d))
+    }
+}
+
+fn speed_changed(w: mut World, be: Be, was: f32) {
+    if was.abs() == speed(w, be).abs() { return }
+    if full_speed(w, be) != 0.0 { award(mut w, be, "pump") }
+    // `updatePressureChange`.
+    let (l, p) = place_of(w, be)
+    let d = front(w, be)
+    for there in [p.to(d), p.to(opposite(d))] {
+        let s = state(w, l, there)
+        propagate(mut w, l, there, s)
+    }
+    wipe_pressure(mut w, be)
+    let i = w.bes[be].data
+    w.fluids.pumps.at[i].front = true
+    w.fluids.pumps.at[i].back = true
+}
+
+// Pumps from before they had a side for each way.
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) { if n.bool("Reversed") { w.fluids.pumps.at[w.bes[be].data].flip = true } }
+
+// What's known of a pipe the pressure may go through: how far off it is, and for each side whether
+// fluid would come in there.
+struct Reach {
+    distance: i32
+    sides: [bool?; 6] = [none; 6]
+}
+
+struct Spread {
+    level: usize
+    pull: bool
+    reach: Map<Pos, Reach>
+    /// Where it ends, and the sides that lead there, those of a distance together.
+    ends: List<Face>
+    good: List<List<Face>>
+}
+
+impl Spread {
+    fn set(mut self, p: Pos, distance: i32, side: i32, inbound: bool) {
+        var r = self.reach.get(p) ?? Reach { distance: distance }
+        r.sides[usize.wrap(side)] = some(inbound)
+        self.reach.insert(p, r)
+    }
+
+    fn keep(mut self, distance: i32, f: Face) {
+        let i = usize.wrap(distance)
+        while self.good.len() <= i { self.good.push([]) }
+        if not self.good[i].any(|g| g.pos == f.pos and g.side == f.side) { self.good[i].push(f) }
+    }
+}
+
+struct Step {
+    distance: i32
+    pos: Pos
+}
+
+// `distributePressureTo`: gives the pipes on a side pressure, as far as it reaches, along the ways
+// that lead somewhere. Pipes side by side share it.
+fn spread_pressure(w: mut World, be: Be, side: i32) {
+    if speed(w, be) == 0.0 { return }
+    let (l, p) = place_of(w, be)
+    let pull = side != front(w, be)
+    var s = Spread { level: l, pull: pull, reach: Map<Pos, Reach>(), ends: [], good: [] }
+    if not pull { reset_affected(mut w, l, p, opposite(side)) }
+    let first = p.to(side)
+    if not is_end(mut w, l, p, side, pull) {
+        s.set(p, 0, side, pull)
+        s.set(first, 1, opposite(side), not pull)
+        let most = pump_range(w)
+        var frontier = Deque<Step>()
+        var visited = Set<Pos>()
+        frontier.push_last(Step { distance: 1, pos: first })
+        while let step = frontier.pop_first() {
+            let (now, distance) = (step.pos, step.distance)
+            if not loaded(w, l, now) or visited.contains(now) { continue }
+            visited.insert(now)
+            let there = state(w, l, now)
+            if pipe_at(w, l, now) == none { continue }
+            for d in 0..6 {
+                if not flows(there, d) { continue }
+                let next = now.to(d)
+                if not loaded(w, l, next) or (now == first and d == opposite(side)) { continue }
+                if is_end(mut w, l, now, d, pull) {
+                    s.set(now, distance, d, pull)
+                    s.ends.push(Face { pos: now, side: d })
+                    continue
+                }
+                if pipe_at(w, l, next) == none or block_of(state(w, l, next)) == blocks.MECHANICAL_PUMP or visited.contains(next) { continue }
+                s.set(now, distance, d, pull)
+                if distance + 1 >= most {
+                    s.ends.push(Face { pos: now, side: d })
+                    continue
+                }
+                s.set(next, distance + 1, opposite(d), not pull)
+                frontier.push_last(Step { distance: distance + 1, pos: next })
+            }
+        }
+    }
+    _ = leads(mut s, Face { pos: p, side: opposite(side) })
+    let by = speed(w, be).abs()
+    for faces in s.good {
+        if faces.is_empty() { continue }
+        let share = by / f32.nearest(i32.wrap(faces.len()) - 1).max(1.0)
+        for f in faces {
+            if f.pos == p { continue }
+            let r = s.reach.get(f.pos) else continue
+            add_pressure(mut w, l, f, r.sides[usize.wrap(f.side)] ?? false, share)
+        }
+    }
+}
+
+// `searchForEndpointRecursively`: whether going on from a side of a pipe comes to an end. Keeps the
+// sides on the way.
+fn leads(s: mut Spread, from: Face) -> bool {
+    let r = s.reach.get(from.pos) else return false
+    var found = false
+    for d in 0..6 {
+        if d == from.side { continue }
+        let way = r.sides[usize.wrap(d)] else continue
+        let f = Face { pos: from.pos, side: d }
+        if not s.ends.any(|g| g.pos == f.pos and g.side == f.side) {
+            if way != s.pull or not leads(mut s, Face { pos: from.pos.to(d), side: opposite(d) }) { continue }
+        }
+        s.keep(r.distance, f)
+        found = true
+    }
+    if found { s.keep(r.distance, from) }
+    return found
+}
+
+// `hasReachedValidEndpoint`: whether a pipe's side is where the fluid comes from or goes to.
+fn is_end(w: mut World, l: usize, p: Pos, d: i32, pull: bool) -> bool {
+    let there = p.to(d)
+    let s = state(w, l, there)
+    let other = be_at(w, l, there)
+    if block_of(s) == blocks.MECHANICAL_PUMP and axis_of(get(s, props.FACING)) == axis_of(d) and other != none {
+        return (get(s, props.FACING) != opposite(d)) != pull
+    }
+    if pipe_at(w, l, there) != none and flows(s, opposite(d)) { return false }
+    if other != none and has_tanks(mut w, l, there, opposite(d)) { return true }
+    return is_open(mut w, l, p, d)
+}

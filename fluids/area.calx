@@ -2,7 +2,16 @@
 module fluids.area
 
 import core.world.{World}
+import fluids.items
+import fluids.pipe_blocks
+import fluids.pipes
+import fluids.pump
+import fluids.valve
 
 pub fn register(w: mut World) {
-    w.same()
+    items.register(mut w)
+    pipes.register(mut w)
+    pipe_blocks.register(mut w)
+    pump.register(mut w)
+    valve.register(mut w)
 }

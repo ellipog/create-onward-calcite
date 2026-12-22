@@ -1,0 +1,292 @@
+/// Pipes as blocks: the plain one, with a window, in a casing and the smart one.
+module fluids.pipe_blocks
+
+import core.assist.{with_water}
+import core.awards.{award_player}
+import core.effects.{break_effects}
+import core.level.{be_at, place_of, schedule, set_block, state}
+import core.placing.{place_sound}
+import core.player.{looking_order}
+import core.pos.{Pos, UP, Vec3, Y, axis_of, clockwise_about, direction_on, opposite}
+import core.state.{block_of, default_state, get, has, on, with, with_flag}
+import core.turning.{mirrored_side, turned_side}
+import core.types.{Be, Stack}
+import core.values.{add_filter}
+import core.world.{BlockClass, Filter, KindClass, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import decoration.brackets.{add_bracket, bracket, wrench_bracket}
+import fluids.liquids.{gives_by_hand}
+import fluids.pipes.{SIDE_PROPS, add_pipe, changed_side, flows, has_flow, has_tanks, pipe_at, propagate, straight_axis, swap_pipe}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{heading, looking}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.FLUID_PIPE)] = pipe_class(BlockClass {
+        placement: some(place_pipe),
+        shape: some(shape_pipe),
+        use_item: some(use_pipe),
+        wrench: some(wrench_pipe),
+        transform: some(transform_sides),
+    })
+    w.blocks[usize(blocks.GLASS_FLUID_PIPE)] = pipe_class(BlockClass {
+        placement: some(place_glass),
+        use_item: some(use_glass),
+        wrench: some(wrench_glass),
+
+        needs: some(needs_pipe),
+    })
+    w.blocks[usize(blocks.ENCASED_FLUID_PIPE)] = pipe_class(BlockClass {
+        wrench: some(wrench_encased),
+        transform: some(transform_sides),
+        needs: some(needs_pipe),
+    })
+    w.blocks[usize(blocks.SMART_FLUID_PIPE)] = pipe_class(BlockClass { placement: some(place_smart) })
+    w.kinds[usize(ids.BLOCK_ENTITY_FLUID_PIPE)] = KindClass { known: true, create: some(create_bracketed) }
+    w.kinds[usize(ids.BLOCK_ENTITY_GLASS_FLUID_PIPE)] = KindClass { known: true, create: some(create_bracketed) }
+    w.kinds[usize(ids.BLOCK_ENTITY_ENCASED_FLUID_PIPE)] = KindClass { known: true, create: some(add_pipe) }
+    w.kinds[usize(ids.BLOCK_ENTITY_SMART_FLUID_PIPE)] = KindClass { known: true, create: some(create_smart), value_changed: some(filter_changed) }
+}
+
+/// What every block that's a pipe does as the blocks around it change.
+pub fn pipe_class(class: own BlockClass) -> BlockClass {
+    var c = class
+    c.wrenchable = true
+    c.placed = some(placed)
+    c.removed = some(removed)
+    c.neighbor = some(neighbor)
+    c.tick = some(propagate)
+    return c
+}
+
+/// `onPlace` of a pipe: soon it has the pumps around it look again.
+pub fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
+    w.same()
+    if s != old { schedule(w, l, p, 1, -1) }
+}
+
+fn removed(w: mut World, l: usize, p: Pos, s: u32, _: u32) { propagate(mut w, l, p, s) }
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, from: Pos) {
+    w.same()
+    let d = changed_side(w, l, p, s, from)
+    if d >= 0 and flows(s, d) { schedule(w, l, p, 1, -1) }
+}
+
+fn create_bracketed(w: mut World, be: Be) {
+    add_pipe(mut w, be)
+    add_bracket(mut w, be)
+}
+
+fn create_smart(w: mut World, be: Be) {
+    add_pipe(mut w, be)
+    add_filter(mut w, be, Filter { for_fluids: true })
+}
+
+fn filter_changed(w: mut World, be: Be, _: u32) {
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    propagate(mut w, l, p, s)
+}
+
+fn needs_pipe(w: mut World, _state: u32, _: Be?) -> List<Need>? {
+    w.same()
+    return some([Need { stack: Stack.new(items.FLUID_PIPE) }])
+}
+
+/// `canConnectTo`: whether a pipe joins to what's at a position, `d` from it.
+pub fn can_connect(w: mut World, l: usize, there: Pos, d: i32) -> bool {
+    let s = state(w, l, there)
+    if has_tanks(mut w, l, there, opposite(d)) or gives_by_hand(s) { return true }
+    if block_of(s) == blocks.FLUID_PIPE {
+        let be = be_at(w, l, there) else return true
+        return bracket(w, be) == 0 or straight_axis(s) == axis_of(d)
+    }
+    return pipe_at(w, l, there) != none and flows(s, opposite(d))
+}
+
+/// `canConnectTo` for each side of a position.
+pub fn connecting(w: mut World, l: usize, p: Pos) -> [bool; 6] {
+    var out = [false; 6]
+    for d in 0usize..6 { out[d] = can_connect(mut w, l, p.to(i32.wrap(d)), i32.wrap(d)) }
+    return out
+}
+
+// FluidPipeBlock
+
+fn with_side(s: u32, d: i32, open: bool) -> u32 { return with_flag(s, SIDE_PROPS[usize.wrap(d)], open) }
+
+// `updateBlockState`: open toward what it can join to, all sides but `ignore` looked at anew. It
+// has two open sides at least, along `preferred` where there's nothing.
+fn joined(w: mut World, l: usize, p: Pos, s: u32, preferred: i32, ignore: i32) -> u32 {
+    if let be = be_at(w, l, p) { if bracket(w, be) != 0 { return s } }
+    var before = 0
+    for d in 0..6 { if flows(s, d) { before += 1 } }
+    var out = s
+    for d in 0..6 {
+        if d == ignore { continue }
+        let open = can_connect(mut w, l, p.to(d), d)
+        out = with_side(out, d, open)
+    }
+    var only = -1
+    for d in 0..6 {
+        if not flows(out, d) { continue }
+        if only >= 0 { return out }
+        only = d
+    }
+    if only >= 0 { return with_side(out, opposite(only), true) }
+    if before == 2 { return s }
+    return with_side(with_side(out, preferred, true), opposite(preferred), true)
+}
+
+fn place_pipe(w: mut World, u: Use) -> u32 {
+    let s = joined(mut w, u.level, u.pos, default_state(blocks.FLUID_PIPE), looking(u), -1)
+    return with_water(w, u.level, u.pos, s)
+}
+
+fn shape_pipe(w: mut World, l: usize, p: Pos, s: u32, side: i32, there: u32) -> u32 {
+    if flows(s, side) and has(there, props.WATERLOGGED) { schedule(w, l, p, 1, -1) }
+    return joined(mut w, l, p, s, side, opposite(side))
+}
+
+// `tryRemoveBracket` of a plain pipe, which joins to more without it.
+fn unbracket(w: mut World, u: Use) -> bool {
+    if not wrench_bracket(mut w, u) { return false }
+    let axis = straight_axis(u.state)
+    let now = joined(mut w, u.level, u.pos, u.state, if axis < 0 { UP } else { direction_on(axis, true) }, -1)
+    if now != u.state { _ = set_block(mut w, u.level, u.pos, now) }
+    return true
+}
+
+// Turns it into one with a window, along its axis or the one nearest to the click.
+fn wrench_pipe(w: mut World, u: Use) -> i32 {
+    if unbracket(mut w, u) { return SUCCESS }
+    var axis = straight_axis(u.state)
+    if axis < 0 {
+        let hit = u.hit - u.pos.corner()
+        var (nearest, best) = (f64(f32.MAX), UP)
+        for d in 0..6 {
+            if axis_of(d) == axis_of(u.face) { continue }
+            let far = (Vec3.unit(d) + Vec3.new(0.5, 0.5, 0.5)).distance_squared(hit)
+            if far < nearest {
+                nearest = far
+                best = d
+            }
+        }
+        axis = axis_of(best)
+    }
+    if axis_of(u.face) == axis { return PASS }
+    if has_flow(w, u.level, u.pos) { award_player(w, u.player, "glass_pipe") }
+    let s = with(default_state(blocks.GLASS_FLUID_PIPE), props.AXIS, axis)
+    swap_pipe(mut w, u.level, u.pos, with_flag(s, props.WATERLOGGED, on(u.state, props.WATERLOGGED)))
+    return SUCCESS
+}
+
+fn use_pipe(w: mut World, u: Use) -> i32 {
+    if u.stack.item != items.COPPER_CASING { return TRY_EMPTY }
+    swap_pipe(mut w, u.level, u.pos, same_sides(u.state, blocks.ENCASED_FLUID_PIPE))
+    let now = state(w, u.level, u.pos)
+    place_sound(mut w, u.level, u.pos, block_of(now))
+    return SUCCESS
+}
+
+// `transferSixWayProperties`.
+fn same_sides(from: u32, to: u32) -> u32 {
+    var out = default_state(to)
+    for d in 0..6 { out = with_side(out, d, flows(from, d)) }
+    return out
+}
+
+// `FluidPipeBlockRotation.transform`.
+fn transform_sides(s: u32, quarters: i32, axis: i32, mirror: i32) -> u32 {
+    let from = moved_sides(s, sides_as(|d| mirrored_side(d, mirror)))
+    if axis == Y { return moved_sides(from, sides_as(|d| turned_side(d, quarters))) }
+    var to = List<i32>()
+    for d in 0..6 {
+        var side = d
+        for _ in 0..quarters & 3 { side = clockwise_about(side, axis) }
+        to.push(side)
+    }
+    return moved_sides(from, to)
+}
+
+fn sides_as<F: Fn(i32) -> i32>(by: F) -> List<i32> {
+    var out = List<i32>()
+    for d in 0..6 { out.push(by(d)) }
+    return out
+}
+
+fn moved_sides(s: u32, to: own List<i32>) -> u32 {
+    var out = s
+    for d in 0..6 { out = with_side(out, to[usize.wrap(d)], flows(s, d)) }
+    return out
+}
+
+// GlassFluidPipeBlock
+
+fn place_glass(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, with(default_state(blocks.GLASS_FLUID_PIPE), props.AXIS, axis_of(u.face)))
+}
+
+fn use_glass(w: mut World, u: Use) -> i32 {
+    if u.stack.item != items.COPPER_CASING { return TRY_EMPTY }
+    swap_pipe(mut w, u.level, u.pos, same_sides(u.state, blocks.ENCASED_FLUID_PIPE))
+    return SUCCESS
+}
+
+fn wrench_glass(w: mut World, u: Use) -> i32 {
+    if wrench_bracket(mut w, u) { return SUCCESS }
+    // `toRegularPipe`.
+    let both = same_sides(u.state, blocks.FLUID_PIPE)
+    let s = joined(mut w, u.level, u.pos, both, direction_on(get(u.state, props.AXIS), true), -1)
+    swap_pipe(mut w, u.level, u.pos, with_flag(s, props.WATERLOGGED, on(u.state, props.WATERLOGGED)))
+    return SUCCESS
+}
+
+// EncasedPipeBlock
+
+fn wrench_encased(w: mut World, u: Use) -> i32 {
+    break_effects(w, u.level, u.pos, u.state)
+    var first = UP
+    for d in 0..6 {
+        if flows(u.state, d) {
+            first = d
+            break
+        }
+    }
+    let s = joined(mut w, u.level, u.pos, same_sides(u.state, blocks.FLUID_PIPE), first, -1)
+    swap_pipe(mut w, u.level, u.pos, s)
+    return SUCCESS
+}
+
+// SmartFluidPipeBlock
+
+fn place_smart(w: mut World, u: Use) -> u32 {
+    var s = default_state(blocks.SMART_FLUID_PIPE)
+    let order = looking_order(u.yaw, u.pitch)
+    let first = order[0]
+    if axis_of(first) == Y {
+        s = with(with(s, props.FACE, if first == UP { props.FACE_CEILING } else { props.FACE_FLOOR }), props.FACING, heading(u))
+    } else {
+        s = with(with(s, props.FACE, props.FACE_WALL), props.FACING, opposite(first))
+    }
+    let sides = connecting(mut w, u.level, u.pos)
+    var axis = -1
+    for d in 0..6 {
+        if not sides[usize.wrap(d)] { continue }
+        if axis >= 0 and axis != axis_of(d) {
+            axis = -1
+            break
+        }
+        axis = axis_of(d)
+    }
+    if axis == Y {
+        s = with(with(s, props.FACE, props.FACE_WALL), props.FACING, opposite(get(s, props.FACING)))
+    } else if axis >= 0 {
+        if get(s, props.FACE) == props.FACE_WALL { s = with(s, props.FACE, props.FACE_FLOOR) }
+        for d in order { if axis_of(d) == axis { s = with(s, props.FACING, opposite(d)) } }
+    }
+    return with_water(w, u.level, u.pos, s)
+}

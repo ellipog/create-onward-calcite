@@ -7,7 +7,7 @@ import core.effects.{break_effects, drops, sound_at}
 import core.level.{break_block, powered, set_block, state}
 import core.placing.{can_stay}
 import core.player.{body, creative, give, looking_order}
-import core.pos.{HORIZONTALS, NORTH, Pos, X, Y, Z, axis_of, clockwise, clockwise_about, counter_clockwise, direction_on, from_y_rot, opposite}
+import core.pos.{EAST, HORIZONTALS, NORTH, Pos, SOUTH, X, Y, Z, axis_of, clockwise, clockwise_about, counter_clockwise, direction_on, from_y_rot, opposite}
 import core.sounds
 import core.state.{block_of, cycled, default_state, get, has, with, with_flag}
 import core.world.{BlockClass, PASS, SUCCESS, Use, World}
@@ -75,17 +75,19 @@ pub fn horizontal_axis_state(w: World, u: Use, s: u32) -> u32 {
 }
 
 /// `DirectionalAxisKineticBlock`, facing `d`; `along` is `getAxisAlignmentForPlacement`, for one
-/// that faces up or down.
-pub fn facing_axis_state(w: World, u: Use, s: u32, d: i32, along: bool) -> u32 {
+/// that faces up or down. `beside` is for each side whether it likes to join to what's there with
+/// the axis its shaft isn't on, `prefersConnectionTo`.
+pub fn facing_axis_state(w: World, u: Use, s: u32, d: i32, along: bool, beside: [bool; 6] = [false; 6]) -> u32 {
     var first = along
     let a = axis_of(d)
     if a != Y {
         first = a == Z
-        if shaft_beside(w, u, 0) or shaft_beside(w, u, 1) { first = a == X }
+        let right = if a == X { SOUTH } else { EAST }
+        if shaft_beside(w, u, 0) or shaft_beside(w, u, 1) or beside[usize.wrap(right)] or beside[usize.wrap(opposite(right))] { first = a == X }
     } else {
         var side: i32? = none
         for h in HORIZONTALS {
-            if not shaft_beside(w, u, h) { continue }
+            if not shaft_beside(w, u, h) and not beside[usize.wrap(clockwise(h))] { continue }
             if let other = side {
                 if axis_of(other) != axis_of(h) {
                     side = none

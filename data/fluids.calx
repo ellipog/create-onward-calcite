@@ -92,6 +92,11 @@ pub struct Pump {
     pub flip: bool = false
 }
 
+/// `FluidValveBlockEntity`.
+pub struct Valve {
+    pub pointer: Lerped
+}
+
 /// `FluidTankBlockEntity`, its boiler too.
 pub struct Vessel {
     /// `tankInventory`, a place in `w.tanks`.
@@ -162,10 +167,16 @@ pub struct Fluids {
     pub pipes: Slab<Pipe>
     pub networks: Slab<FluidNetwork>
     pub pumps: Slab<Pump>
+    pub valves: Slab<Valve>
 }
 
 impl Fluids {
     pub fn new() -> Fluids {
-        return Fluids { pipes: Slab<Pipe>.new(), networks: Slab<FluidNetwork>.new(), pumps: Slab<Pump>.new() }
+        return Fluids {
+            pipes: Slab<Pipe>.new(),
+            networks: Slab<FluidNetwork>.new(),
+            pumps: Slab<Pump>.new(),
+            valves: Slab<Valve>.new(),
+        }
     }
 }

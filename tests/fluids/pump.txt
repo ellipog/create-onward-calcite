@@ -1,0 +1,30 @@
+# A pump draws a water source up at one open end of its pipes and lets it out at the other.
+forceload add -16 -16 16 16
+tick 20
+fill -2 78 -2 12 79 2 minecraft:stone
+fill -1 80 -1 1 80 1 minecraft:glass
+setblock 0 80 0 minecraft:water
+setblock 1 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 2 80 0 create:mechanical_pump[facing=east]
+setblock 3 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 2 81 0 create:cogwheel[axis=x]
+setblock 1 81 0 create:creative_motor[facing=east]
+tick 2
+data get block 2 80 0
+expect Speed: -16.0f
+data get block 1 80 0
+expect Pressure: [16.0f, 0.0f]
+data get block 3 80 0
+expect Pressure: [0.0f, 16.0f]
+tick 200
+execute if block 0 80 0 minecraft:air
+expect Test passed
+execute if block 4 80 0 minecraft:water[level=0]
+expect Test passed
+# Turned round, it takes it back.
+setblock 2 80 0 create:mechanical_pump[facing=west]
+tick 200
+execute if block 0 80 0 minecraft:water[level=0]
+expect Test passed
+execute if block 4 80 0 minecraft:water[level=0]
+expect Test failed
