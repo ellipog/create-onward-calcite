@@ -215,7 +215,8 @@ fn shop(w: mut World, be: Be, player: u64) {
         }
     }
     if picked_at(list, p) >= there {
-        if let i = list.picked.position(|x| x.0 == p) { list.picked[i].1 = list.picked[i].1.min(there) }
+        // Never less than none, or the rest of the list would get cheaper.
+        if let i = list.picked.position(|x| x.0 == p) { list.picked[i].1 = list.picked[i].1.min(there.max(0)) }
         hint(w, player, colored(lang("stock_keeper.limited_stock"), "red"))
     } else {
         sound_at(w, l, p, CONFIRM_2, 0.5)
