@@ -28,6 +28,10 @@ import std.math.{PI, atan2}
 /// `noPhysics` in `LiveEntity.flags`.
 const GOES_THROUGH: u32 = 524288
 
+/// How far one goes in a tick at most, for types in data packs that would have it cross the world: further
+/// than what's loaded around anyone.
+const MOST_SPEED: f64 = 1024.0
+
 /// `isPickable` of those that aren't living.
 const PICKED: [u32; 37] = [
     entity_types.ACACIA_BOAT, entity_types.ACACIA_CHEST_BOAT, entity_types.BAMBOO_CHEST_RAFT, entity_types.BAMBOO_RAFT, entity_types.BIRCH_BOAT, entity_types.BIRCH_CHEST_BOAT,
@@ -49,11 +53,27 @@ pub fn register(w: mut World) {
 pub fn shoot(w: mut World, l: usize, at: Vec3, going: Vec3, s: Shot) {
     let n = data(w, s)
     var with_motion = n.copy()
-    with_motion.put_vec("Motion", going)
+    let motion_then = no_faster(going)
+    with_motion.put_vec("Motion", motion_then)
     let e = spawn(w, l, entity_types.POTATO_PROJECTILE, at, 0.0, 0.0, with_motion.bytes())
     if e == 0 { return }
     keep(w, e, n)
+    // What's read from NBT is 0 where it's over 10.
+    if motion_then.x.abs().max(motion_then.y.abs()).max(motion_then.z.abs()) > 10.0 { set_motion(w, e, motion_then) }
     w.equipment.shots.insert(e, s)
+}
+
+fn no_faster(v: Vec3) -> Vec3 {
+    let far = v.length_squared()
+    if far <= MOST_SPEED * MOST_SPEED { return v }
+    // Neither for one that's infinite, or no number.
+    return if far < f64.MAX { v * (MOST_SPEED / far.sqrt()) } else { Vec3.zero() }
+}
+
+// `getStuckEntity`.
+fn stuck_to(w: World, s: Shot) -> LiveEntity? {
+    let on_it = entity(w, s.stuck) else return none
+    return if is(on_it, IS_LIVING) and on_it.health <= 0.0 { none } else { some(on_it) }
 }
 
 // `addAdditionalSaveData`.
@@ -112,7 +132,7 @@ fn tick(w: mut World, l: usize, e: u64) {
     s.ticks += 1
     var from = feet(now)
     var going = motion(now)
-    if let held = entity(w, s.stuck) {
+    if let held = stuck_to(w, s) {
         if from.y < held.y - 0.1 {
             burst(w, l, from)
             finish(mut w, e)
@@ -127,7 +147,7 @@ fn tick(w: mut World, l: usize, e: u64) {
     // `applyInertia`. It knows of water from the end of its last tick.
     let box = bounds(now).moved(from - feet(now))
     let wet = s.ticks > 1 and fluid_over(w, l, bounds(now), fluids.WATER) > 0.0
-    going = (going + going.normalized() * s.power) * if wet { 0.800000011920929 } else { 1.0 }
+    going = no_faster((going + going.normalized() * s.power) * if wet { 0.800000011920929 } else { 1.0 })
     let world = conditions(w, l)
     if not is_loaded(w, l, from.block()) or from.block().y > world.min_y + world.height - 1 + 30 {
         leave(mut w, e)
@@ -235,7 +255,7 @@ fn blocks_do(w: mut World, l: usize, e: u64, s: mut Shot, box: Aabb, by: Vec3, g
     let start = box.grown(-0.00001)
     var (lights, soaks) = (0, false)
     var after = going
-    for p in start.expanded(by).blocks() {
+    for p in on_its_way(start, by) {
         let now = state(w, l, p)
         if is_air(now) { continue }
         let block = block_of(now)
@@ -265,6 +285,23 @@ fn blocks_do(w: mut World, l: usize, e: u64, s: mut Shot, box: Aabb, by: Vec3, g
     }
     if after != going { set_motion(w, e, after) }
     return after
+}
+
+// The blocks its box goes through, and those beside them, a block of the way at a time.
+fn on_its_way(start: Aabb, by: Vec3) -> List<Pos> {
+    let steps = i32.saturate(by.length().ceil()).max(1)
+    let one = by * (1.0 / f64(steps))
+    var out = List<Pos>()
+    var (from, to) = (Pos.new(0, 0, 0), Pos.new(-1, -1, -1))
+    for i in 0..steps {
+        let part = start.moved(one * f64(i)).expanded(one)
+        for p in part.blocks() {
+            if p.x < from.x or p.y < from.y or p.z < from.z or p.x > to.x or p.y > to.y or p.z > to.z { out.push(p) }
+        }
+        from = part.min.block()
+        to = part.max.block()
+    }
+    return out
 }
 
 // What it hits
@@ -317,7 +354,7 @@ fn meet(w: mut World, l: usize, e: u64, who: u64, at: Vec3) {
 
 // `onHitEntity`.
 fn strike(w: mut World, l: usize, e: u64, s: Shot, who: u64, owner: u64) {
-    if entity(w, s.stuck) != none { return }
+    if stuck_to(w, s) != none { return }
     let target = entity(w, who) else return
     let shooter = if owner == 0 { 0u64 } else { player_of(w, owner) }
     let living = is(target, IS_LIVING) or kind(target) == entity_types.PACKAGE

@@ -18,6 +18,9 @@ import gen.vanilla_items
 /// `Inventory.getContainerSize`, as far as a player has slots of their own.
 const SLOTS: u32 = 41
 
+/// The most one shot makes, for types in data packs that ask for more than there's room for.
+const MOST_SPLIT: i32 = 256
+
 pub fn register(w: mut World) { w.items[usize(items.POTATO_CANNON)] = ItemClass { use_on: some(fire_at), use: some(fire) } }
 
 fn fire_at(w: mut World, u: Use) -> i32 { return if u.player == 0 { PASS } else { fire(mut w, u.player, u.hand) } }
@@ -47,7 +50,7 @@ fn fire(w: mut World, p: u64, hand: i32) -> i32 {
     let look = view(yaw, pitch)
     let going = (look + aside).normalized() * 2.0 * f64(w.equipment.potato_types[kind].velocity)
     let sound = w.equipment.potato_types[kind].pitch + (w.random_f32() - 0.5) / 4.0
-    let split = w.equipment.potato_types[kind].split
+    let split = w.equipment.potato_types[kind].split.min(MOST_SPLIT)
     let turn = Vec3 { x: 0.0, y: 0.1, z: 0.0 }.rotated(f64(360.0 * w.random_f32()), Z)
     let l = level_with(mut w, p)
     let level = enchantment(w, held(mut w, p, hand), "create:potato_recovery")
