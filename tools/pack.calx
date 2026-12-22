@@ -1,0 +1,124 @@
+/// Writes `pack/`, the plugin's data pack, from the Fabric port's data folder:
+/// `calx tools/pack.calx <port>/src/main/resources/data`.
+///
+/// Left out are the recipes only the plugin runs (`gen/recipes.bin` has them) with the
+/// advancements that unlock them, world generation, and what names types a server without the mod
+/// doesn't have. The mod's own advancements wait for `minecraft:impossible`: the plugin grants them.
+module pack
+
+import std.env
+import std.fs
+import std.json.{Json, parse}
+
+// The mod's folders under `create/`, and the tags of the registries a server has.
+const FOLDERS: [str; 7] = ["context_int_provider", "damage_type", "enchantment", "loot_table", "tags/block", "tags/item", "trim_pattern"]
+const MORE_TAGS: [str; 2] = ["tags/entity_type", "tags/fluid"]
+
+struct Pack {
+    from: String
+    files: Map<String, Json>
+}
+
+impl Pack {
+    fn add(mut self, folder: String, to: String) ! Error {
+        let root = "{self.from}/{folder}"
+        if not fs.is_dir(root) { panic("{root} isn't there") }
+        for path in try files_in(root) {
+            if not path.ends_with(".json") { continue }
+            let given = match parse((try fs.read_text(path))!) {
+                ok(json) => json,
+                err(e) => panic("{path}: {e}"),
+            }
+            let name = "{to}{path[root.len()..]}"
+            // Two files of one tag are one tag with both's entries.
+            if name.contains("/tags/") and self.files.contains(name) {
+                let Json.Object(had) = self.files[name].copy() else panic("{name} isn't an object")
+                let Json.Array(first) = had["values"] else panic("{name} has no values")
+                let Json.Array(second) = given.get("values")! else panic("{path} has no values")
+                var values = first.copy()
+                for v in second {
+                    if values.position(|x| "{x}" == "{v}") == none { values.push(v.copy()) }
+                }
+                self.files.insert(name, object("values", Json.Array(values)))
+                continue
+            }
+            self.files.insert(name, given)
+        }
+    }
+}
+
+fn main() ! Error {
+    let args = env.args()
+    if args.len() != 1 { panic("usage: calx tools/pack.calx <the port's data folder>") }
+    var p = Pack { from: args[0].copy(), files: Map<String, Json>() }
+    for folder in FOLDERS { try p.add("create/{folder}", "create/{folder}") }
+    for folder in MORE_TAGS { try p.add("create/{folder}", "create/{folder}") }
+    try p.add(String("minecraft/tags"), String("minecraft/tags"))
+    try p.add(String("fabric/c/tags"), String("c/tags"))
+    try p.add(String("c/tags"), String("c/tags"))
+    try p.add(String("create/recipe"), String("create/recipe"))
+    var recipes = 0
+    var gone = List<String>()
+    for (name, file) in p.files {
+        if not name.starts_with("create/recipe/") { continue }
+        if (file.get("type")!.as_str()!).starts_with("minecraft:") { recipes += 1 } else { gone.push(name.copy()) }
+    }
+    for name in gone { _ = p.files.remove(name) }
+    try p.add(String("create/advancement"), String("create/advancement"))
+    var unlocks = 0
+    var shown = 0
+    gone = List<String>()
+    var changed = List<(String, Json)>()
+    for (name, file) in p.files {
+        if not name.starts_with("create/advancement/") { continue }
+        if name.starts_with("create/advancement/recipes/") {
+            let Json.Array(rewards) = file.get("rewards")!.get("recipes")! else panic("{name} unlocks nothing")
+            let recipe = rewards[0].as_str()!
+            let path = "create/recipe/{recipe[recipe.find(":")! + 1..]}.json"
+            if p.files.contains(path) { unlocks += 1 } else { gone.push(name.copy()) }
+            continue
+        }
+        shown += 1
+        changed.push((name.copy(), granted(file)))
+    }
+    for name in gone { _ = p.files.remove(name) }
+    for (name, file) in changed { p.files.insert(name.copy(), file.copy()) }
+
+    if fs.is_dir("pack") { panic("pack/ is there already: remove it first") }
+    for (name, file) in p.files {
+        let path = "pack/{name}"
+        try fs.make_dir_all(path[..path.find_last("/")!])
+        try fs.write_text(path, "{file}\n")
+    }
+    println("{p.files.len()} files: {recipes} recipes with {unlocks} unlocks, {shown} advancements")
+}
+
+fn object(key: str, value: own Json) -> Json {
+    var m = LinkedMap<String, Json>()
+    m.insert(String(key), value)
+    return Json.Object(m)
+}
+
+// The advancement with the triggers only the mod has replaced by one that never fires.
+fn granted(file: Json) -> Json {
+    let Json.Object(m) = file else panic("an advancement isn't an object")
+    let Json.Object(criteria) = m["criteria"] else panic("an advancement has no criteria")
+    var out = m.copy()
+    var kept = LinkedMap<String, Json>()
+    for (name, c) in criteria {
+        let custom = (c.get("trigger")!.as_str()!).starts_with("create:")
+        kept.insert(name.copy(), if custom { object("trigger", Json.Str(String("minecraft:impossible"))) } else { c.copy() })
+    }
+    out.insert("criteria", Json.Object(kept))
+    return Json.Object(out)
+}
+
+fn files_in(folder: String) -> List<String> ! Error {
+    var out = List<String>()
+    for name in try fs.list(folder) {
+        let path = "{folder}/{name}"
+        if fs.is_dir(path) { out.extend(try files_in(path)) } else { out.push(path) }
+    }
+    out.sort()
+    return out
+}
