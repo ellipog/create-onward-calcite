@@ -1,0 +1,731 @@
+/// `content/logistics/tunnel`: the andesite tunnel, and the brass one that shares out what comes in.
+module items.tunnels
+
+import calcite.{SOUND_SOURCE_PLAYERS}
+import belts.entity.{set_casing}
+import belts.segments.{belt_at, controller_of, forward_speed, index, moving_to, place_on}
+import belts.shape.{is_belt}
+import core.assist.{solid_side}
+import core.bytes.{Writer}
+import core.effects.{sound_named}
+import core.entity.{pop, spawn_item}
+import core.inventory.{container_at, get as slot_of, is_nothing, may_put as may_put_in, set as put_in}
+import core.level.{UPDATE_CLIENTS, alive, be_at, be_of, break_block, changed, loaded, notify, place_of, send, set_block, state}
+import core.nbt.{Nbt, text_tag}
+import core.player.{give, send_watching}
+import core.pos.{HORIZONTALS, DIRECTION_NAMES, DOWN, Pos, UP, Vec3, Z, axis_of, clockwise, counter_clockwise, direction_named, direction_on, is_horizontal, is_positive, opposite}
+import core.stack.{block_of_item, load_tag, save_tag}
+import core.state.{block_of, default_state, get, on, with}
+import core.transported.{belt_insert_stack, takes_belts, takes_from}
+import core.types.{BEHAVIOUR_SCROLL, Be, EMPTY, Stack}
+import core.values.{add_filter, add_scroll, filter_item, passes, read_side_filters, scroll, set_filter_sides, set_scroll}
+import core.world.{BlockClass, Filter, Inv, InvKind, KindClass, PASS, SUCCESS, TunnelClass, Use, World}
+import data.belts.{ANDESITE, BRASS, NO_CASING}
+import data.items.{Tunnel}
+import gen.blocks
+import gen.ids
+import gen.props
+import items.funnel_states.{funnel_facing, is_belt_funnel}
+import kinetics.blocks.{turn}
+import kinetics.network.{speed}
+import std.nbt.{Tag}
+
+/// The row of `w.inv_kinds` for `BrassTunnelItemHandler`.
+const KIND_TUNNEL: u32 = 103
+
+// `BrassTunnelBlockEntity.SelectionMode`
+const SPLIT: i32 = 0
+const FORCED_SPLIT: i32 = 1
+const ROUND_ROBIN: i32 = 2
+const FORCED_ROUND_ROBIN: i32 = 3
+const PREFER_NEAREST: i32 = 4
+const RANDOMIZE: i32 = 5
+const SYNCHRONIZE: i32 = 6
+
+pub fn register(w: mut World) {
+    let plain = BlockClass {
+        placement: some(place),
+        placed_by: some(placed_by),
+        placed: some(on_place),
+        neighbor: some(neighbor),
+        shape: some(shape),
+        survives: some(survives),
+        may_place: some(over_belt),
+        wrenchable: true,
+        wrench: some(wrench),
+        turned: some(turn),
+    }
+    w.blocks[usize(blocks.ANDESITE_TUNNEL)] = plain
+    var brass = plain
+    brass.use_empty = some(take_all)
+    w.blocks[usize(blocks.BRASS_TUNNEL)] = brass
+    let kind = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        ready: some(connect),
+        tick: some(send_flaps),
+        write: some(write),
+        read: some(read),
+        safe: some(write_sides),
+        items: some(belt_items),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_ANDESITE_TUNNEL)] = kind
+    var brass_kind = kind
+    brass_kind.create = some(create_brass)
+    brass_kind.tick = some(tick_brass)
+    brass_kind.destroyed = some(destroyed)
+    brass_kind.write = some(write_brass)
+    brass_kind.read = some(read_brass)
+    brass_kind.items = some(brass_items)
+    brass_kind.value_changed = some(mode_changed)
+    w.kinds[usize(ids.BLOCK_ENTITY_BRASS_TUNNEL)] = brass_kind
+    w.inv_kinds[usize(KIND_TUNNEL)] = InvKind { size: some(one_slot), get: some(get_item), set: some(put_item), may_put: some(may_put), limit: some(slot_limit) }
+    w.links.tunnel = some(TunnelClass {
+        flap: flap,
+        update: update,
+        has_flap: has_flap,
+        can_insert: can_insert,
+        distributes: distributes,
+        can_take: can_take,
+        held: held_by,
+        give: give_to,
+        passes: passes_side,
+    })
+}
+
+// The blocks
+
+fn is_tunnel(s: u32) -> bool { return block_of(s) == blocks.ANDESITE_TUNNEL or block_of(s) == blocks.BRASS_TUNNEL }
+
+fn is_brass(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_BRASS_TUNNEL }
+
+fn tunnel_at(w: World, l: usize, p: Pos) -> Be? {
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_BRASS_TUNNEL) { return some(be) }
+    return be_of(w, l, p, ids.BLOCK_ENTITY_ANDESITE_TUNNEL)
+}
+
+fn has_window(s: u32) -> bool { return get(s, props.SHAPE) == props.SHAPE_WINDOW or get(s, props.SHAPE) == props.SHAPE_CLOSED }
+
+fn is_straight(s: u32) -> bool { return has_window(s) or get(s, props.SHAPE) == props.SHAPE_STRAIGHT }
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return tunnel_state(w, u.level, u.pos, block_of_item(u.stack.item))
+}
+
+
+fn placed_by(w: mut World, u: Use) {
+    let belt = belt_at(w, u.level, u.pos.below()) else return
+    if w.belts.all.at[w.bes[belt].data].casing != NO_CASING { return }
+    set_casing(mut w, belt, if block_of(u.state) == blocks.ANDESITE_TUNNEL { ANDESITE } else { BRASS })
+}
+
+// `isValidPositionForPlacement`.
+fn over_belt(w: mut World, l: usize, p: Pos, _s: u32) -> bool {
+    w.same()
+    let below = state(w, l, p.below())
+    return is_belt(below) and get(below, props.SLOPE) == props.SLOPE_HORIZONTAL
+}
+
+fn survives(w: mut World, l: usize, p: Pos, s: u32) -> bool { return over_belt(mut w, l, p, s) and on(state(w, l, p.below()), props.CASING) }
+
+fn on_place(w: mut World, l: usize, p: Pos, _s: u32, _before: u32) {
+    if let be = tunnel_at(w, l, p) { connect(mut w, be) }
+}
+
+fn shape(w: mut World, l: usize, p: Pos, s: u32, side: i32, _there: u32) -> u32 {
+    if not is_horizontal(side) { return s }
+    if let be = tunnel_at(w, l, p) { connect(mut w, be) }
+    let next = tunnel_state(w, l, p, block_of(s))
+    return if get(next, props.AXIS) == get(s, props.AXIS) and has_window(next) == has_window(s) { s } else { next }
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, from: Pos) {
+    if from == p.below() and not survives(mut w, l, p, s) { _ = break_block(mut w, l, p, true) }
+}
+
+/// `updateTunnel`: fits it to what's beside its belt.
+fn update(w: mut World, l: usize, p: Pos) {
+    let s = state(w, l, p)
+    if not is_tunnel(s) { return }
+    let next = tunnel_state(w, l, p, block_of(s))
+    if next == s { return }
+    _ = set_block(mut w, l, p, next)
+    if let be = tunnel_at(w, l, p) { connect(mut w, be) }
+}
+
+// `getTunnelState`.
+fn tunnel_state(w: World, l: usize, p: Pos, block: u32) -> u32 {
+    var s = default_state(block)
+    let below = state(w, l, p.below())
+    if is_belt(below) { s = with(s, props.AXIS, axis_of(get(below, props.FACING))) }
+    let axis = get(s, props.AXIS)
+    let left = clockwise(direction_on(axis, true))
+    let (on_left, on_right) = (leads_out(w, l, p.below(), left), leads_out(w, l, p.below(), opposite(left)))
+    if on_left and on_right { return with(s, props.SHAPE, props.SHAPE_CROSS) }
+    if on_left { return with(s, props.SHAPE, props.SHAPE_T_LEFT) }
+    if on_right { return with(s, props.SHAPE, props.SHAPE_T_RIGHT) }
+    return if fits_window(w, l, p, axis) { with(s, props.SHAPE, props.SHAPE_WINDOW) } else { s }
+}
+
+// `canHaveWindow`: between two tunnels, or one and a funnel that reaches to it.
+fn fits_window(w: World, l: usize, p: Pos, axis: i32) -> bool {
+    let to = direction_on(axis, true)
+    let (a, b) = (state(w, l, p.to(to)), state(w, l, p.to(opposite(to))))
+    let (one, two) = (reaches_in(a, opposite(to)), reaches_in(b, to))
+    return (is_tunnel(a) or one) and (is_tunnel(b) or two) and not (one and two)
+}
+
+// A funnel on a belt that's drawn out, and opens to a side.
+fn reaches_in(s: u32, side: i32) -> bool { return is_belt_funnel(s) and get(s, props.SHAPE) == props.SHAPE_EXTENDED and get(s, props.FACING) == side }
+
+// `hasValidOutput`.
+fn leads_out(w: World, l: usize, belt: Pos, side: i32) -> bool {
+    let p = belt.to(side)
+    let there = state(w, l, p)
+    if is_belt(there) { return axis_of(get(there, props.FACING)) == axis_of(side) }
+    return if let be = be_at(w, l, p) { takes_belts(w, be) and takes_from(w, be, side) } else { false }
+}
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    if not has_window(u.state) { return PASS }
+    let next = if get(u.state, props.SHAPE) == props.SHAPE_CLOSED { props.SHAPE_WINDOW } else { props.SHAPE_CLOSED }
+    _ = set_block(mut w, u.level, u.pos, with(u.state, props.SHAPE, next), UPDATE_CLIENTS)
+    return SUCCESS
+}
+
+// `BrassTunnelBlock.useWithoutItem`: takes what it and those beside it hold.
+fn take_all(w: mut World, u: Use) -> i32 {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_BRASS_TUNNEL) else return PASS
+    var got = List<Stack>()
+    // `grabAllStacksOfGroup`.
+    for one in row_of(w, be) ?? List<Be>() {
+        let s = held_by(w, one)
+        if s.is_empty() { continue }
+        got.push(s)
+        give_to(mut w, one, EMPTY, -1)
+    }
+    if got.is_empty() { return PASS }
+    for s in got { give(mut w, u.player, s) }
+    let pitch = 1.0 + w.random_f32()
+    sound_named(w, u.level, u.pos.center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
+    return SUCCESS
+}
+
+// What both keep
+
+fn create(w: mut World, be: Be) { w.bes[be].data = w.goods.tunnels.add(Tunnel { swings: [], filtered: [], plain: [] }) }
+
+fn create_brass(w: mut World, be: Be) {
+    create(mut w, be)
+    add_scroll(mut w, be, SPLIT, SYNCHRONIZE, key: "SelectionMode")
+    add_filter(mut w, be, Filter { sided: true })
+}
+
+fn free(w: mut World, at: usize) { w.goods.tunnels.give_back(at) }
+
+fn names(sides: u32) -> List<Tag> {
+    var out = List<Tag>()
+    for d in 0..6 { if sides >> u32.wrap(d) & 1 == 1 { out.push(text_tag(DIRECTION_NAMES[usize.wrap(d)])) } }
+    return out
+}
+
+fn named(all: List<Tag>) -> u32 {
+    var out = 0u32
+    for t in all {
+        if let Tag.String(name) = t { if let d = direction_named(name) { out |= 1u32 << u32.wrap(d) } }
+    }
+    return out
+}
+
+fn write_sides(w: World, be: Be, n: mut Nbt) {
+    let at = w.bes[be].data
+    n.put_list("Flaps", names(w.goods.tunnels.at[at].flaps))
+    n.put_list("Sides", names(w.goods.tunnels.at[at].sides))
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) { write_sides(w, be, mut n) }
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let at = w.bes[be].data
+    w.goods.tunnels.at[at].flaps = named(n.list("Flaps"))
+    w.goods.tunnels.at[at].sides = named(n.list("Sides"))
+}
+
+fn has_side(w: World, be: Be, side: i32) -> bool { return w.goods.tunnels.at[w.bes[be].data].sides >> u32.wrap(side) & 1 == 1 }
+
+fn has_flap(w: World, be: Be, side: i32) -> bool { return w.goods.tunnels.at[w.bes[be].data].flaps >> u32.wrap(side) & 1 == 1 }
+
+/// `updateTunnelConnections`: finds the sides it's open at, and where flaps hang.
+fn connect(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let (at, s) = (w.bes[be].data, w.bes[be].state)
+    let (axis, shape_now) = (get(s, props.AXIS), get(s, props.SHAPE))
+    var (flaps, sides) = (0u32, 0u32)
+    for d in HORIZONTALS {
+        if axis_of(d) != axis {
+            let positive = is_positive(d) != (axis_of(d) == Z)
+            if is_straight(s) or (positive and shape_now == props.SHAPE_T_LEFT) or (not positive and shape_now == props.SHAPE_T_RIGHT) { continue }
+        }
+        sides |= 1u32 << u32.wrap(d)
+        // Something else may hang there.
+        let next = state(w, l, p.to(d))
+        if is_tunnel(next) or reaches_in(next, opposite(d)) { continue }
+        flaps |= 1u32 << u32.wrap(d)
+    }
+    w.goods.tunnels.at[at].flaps = flaps
+    w.goods.tunnels.at[at].sides = sides
+    send(mut w, be)
+    if not is_brass(w, be) { return }
+    var switched = false
+    for left in [true, false] {
+        let other = beside(w, be, left)
+        let now = flaps != 0 and (if let o = other { w.goods.tunnels.at[w.bes[o].data].flaps != 0 } else { false })
+        if joined(w, be, left) == now { continue }
+        if left { w.goods.tunnels.at[at].left = now } else { w.goods.tunnels.at[at].right = now }
+        switched = true
+        if let o = other {
+            connect(mut w, o)
+            let mode = scroll(w, be)
+            set_scroll(mut w, o, mode)
+        }
+    }
+    set_filter_sides(mut w, be, has_side)
+    if switched { send(mut w, be) }
+}
+
+fn flap(w: mut World, be: Be, side: i32, inward: bool) { w.goods.tunnels.at[w.bes[be].data].swings.push((side, inward)) }
+
+// `sendFlaps`.
+fn send_flaps(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if w.goods.tunnels.at[at].swings.is_empty() { return }
+    let (l, p) = place_of(w, be)
+    var out = Writer.new()
+    out.pos(p)
+    out.varint(i32.wrap(w.goods.tunnels.at[at].swings.len()))
+    for (side, inward) in w.goods.tunnels.at[at].swings {
+        out.varint(side)
+        out.bool(inward)
+    }
+    w.goods.tunnels.at[at].swings.clear()
+    send_watching(w, l, p, "create:tunnel_flap", out.bytes)
+}
+
+// The belt's items below: `BeltTunnelBlock.getInventory`.
+fn belt_items(w: mut World, be: Be, _side: i32) -> Inv {
+    let (l, p) = place_of(w, be)
+    return if belt_at(w, l, p.below()) != none { container_at(mut w, l, p.below(), UP) } else { Inv.Nothing }
+}
+
+// The brass one
+
+fn write_brass(w: World, be: Be, n: mut Nbt, _client: bool) {
+    write_sides(w, be, mut n)
+    let t = w.goods.tunnels.at[w.bes[be].data].copy()
+    n.put_bool("SyncedOutput", t.synced)
+    n.put_bool("ConnectedLeft", t.left)
+    n.put_bool("ConnectedRight", t.right)
+    if not t.held.is_empty() { n.put("StackToDistribute", save_tag(w, t.held)) }
+    if t.from >= 0 { n.put_direction("StackEnteredFrom", t.from) }
+    n.put_f32("DistributionProgress", t.wait)
+    n.put_i32("PreviousIndex", t.last)
+    n.put_i32("DistanceLeft", t.far_left)
+    n.put_i32("DistanceRight", t.far_right)
+    n.put_compounds("FilteredTargets", save_targets(t.filtered))
+    n.put_compounds("Targets", save_targets(t.plain))
+}
+
+fn read_brass(w: mut World, be: Be, n: Nbt, client: bool) {
+    read(mut w, be, n, client)
+    let s = if let t = n.get("StackToDistribute") { load_tag(mut w, t) } else { EMPTY }
+    let at = w.bes[be].data
+    w.goods.tunnels.at[at].synced = n.bool("SyncedOutput")
+    w.goods.tunnels.at[at].left = n.bool("ConnectedLeft")
+    w.goods.tunnels.at[at].right = n.bool("ConnectedRight")
+    w.goods.tunnels.at[at].held = s
+    w.goods.tunnels.at[at].from = n.find_direction("StackEnteredFrom") ?? -1
+    w.goods.tunnels.at[at].wait = n.f32("DistributionProgress")
+    w.goods.tunnels.at[at].last = n.i32("PreviousIndex")
+    w.goods.tunnels.at[at].far_left = n.i32("DistanceLeft")
+    w.goods.tunnels.at[at].far_right = n.i32("DistanceRight")
+    w.goods.tunnels.at[at].filtered = load_targets(n.compounds("FilteredTargets"))
+    w.goods.tunnels.at[at].plain = load_targets(n.compounds("Targets"))
+    set_filter_sides(mut w, be, has_side)
+    read_side_filters(mut w, be, n)
+}
+
+fn save_targets(all: List<(Pos, i32)>) -> List<Nbt> {
+    var out = List<Nbt>()
+    for (p, d) in all {
+        var n = Nbt.new()
+        n.put_pos("first", p)
+        n.put_direction("second", d)
+        out.push(n)
+    }
+    return out
+}
+
+fn load_targets(all: List<Nbt>) -> List<(Pos, i32)> {
+    var out = List<(Pos, i32)>()
+    for n in all { if let p = n.find_pos("first") { out.push((p, n.find_direction("second") ?? DOWN)) } }
+    return out
+}
+
+fn mode_changed(w: mut World, be: Be, what: u32) {
+    if what != BEHAVIOUR_SCROLL { return }
+    let mode = scroll(w, be)
+    for left in [true, false] {
+        if not joined(w, be, left) { continue }
+        if let o = beside(w, be, left) { set_scroll(mut w, o, mode) }
+    }
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    let s = w.goods.tunnels.at[at].held
+    pop(mut w, l, p, s)
+    w.goods.tunnels.at[at].from = -1
+}
+
+fn joined(w: World, be: Be, left: bool) -> bool { return if left { w.goods.tunnels.at[w.bes[be].data].left } else { w.goods.tunnels.at[w.bes[be].data].right } }
+
+// `getAdjacent`: the brass tunnel beside it that runs the same way.
+fn beside(w: World, be: Be, left: bool) -> Be? {
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    if block_of(s) != blocks.BRASS_TUNNEL { return none }
+    let ahead = direction_on(get(s, props.AXIS), true)
+    let at = p.to(if left { counter_clockwise(ahead) } else { clockwise(ahead) })
+    let there = state(w, l, at)
+    if block_of(there) != blocks.BRASS_TUNNEL or get(there, props.AXIS) != get(s, props.AXIS) { return none }
+    return be_of(w, l, at, ids.BLOCK_ENTITY_BRASS_TUNNEL)
+}
+
+// It, then all to its left and all to its right; none where one of them isn't loaded.
+fn row_of(w: World, be: Be) -> List<Be>? {
+    var out: List<Be> = [be]
+    for left in [true, false] {
+        var at = be
+        loop {
+            if not loaded(w, w.bes[at].level, w.bes[at].pos) { return none }
+            let next = beside(w, at, left) else break
+            at = next
+            out.push(next)
+        }
+    }
+    return some(out)
+}
+
+fn held_by(w: World, be: Be) -> Stack { return if is_brass(w, be) { w.goods.tunnels.at[w.bes[be].data].held } else { EMPTY } }
+
+fn give_to(w: mut World, be: Be, s: Stack, from: i32) {
+    let at = w.bes[be].data
+    w.goods.tunnels.at[at].held = s
+    w.goods.tunnels.at[at].from = from
+    w.goods.tunnels.at[at].wait = -1.0
+    if not s.is_empty() { w.goods.tunnels.at[at].arrived = true }
+    send(mut w, be)
+    changed(mut w, be)
+}
+
+fn can_take(w: World, be: Be) -> bool {
+    let at = w.bes[be].data
+    return w.goods.tunnels.at[at].held.is_empty() and not w.goods.tunnels.at[at].synced
+}
+
+fn can_insert(w: mut World, be: Be, side: i32, s: Stack) -> bool {
+    if not passes(mut w, be, s, side) { return false }
+    return not distributes(w, be) or w.goods.tunnels.at[w.bes[be].data].held.is_empty()
+}
+
+// `hasDistributionBehaviour`: beside another, or open to more than two sides.
+fn distributes(w: World, be: Be) -> bool {
+    let at = w.bes[be].data
+    if not is_brass(w, be) or w.goods.tunnels.at[at].flaps == 0 { return false }
+    if joined(w, be, true) or joined(w, be, false) { return true }
+    let s = w.bes[be].state
+    if block_of(s) != blocks.BRASS_TUNNEL { return false }
+    for d in 0..6 { if has_flap(w, be, d) and axis_of(d) != get(s, props.AXIS) { return true } }
+    return false
+}
+
+// `testFlapFilter`: where it has no filter at a side, what's beside it there may.
+fn passes_side(w: mut World, be: Be, side: i32, s: Stack) -> bool {
+    if has_side(w, be, side) { return passes(mut w, be, s, side) }
+    let (l, p) = place_of(w, be)
+    return if let other = be_at(w, l, p.to(side)) { passes(mut w, other, s) } else { true }
+}
+
+// `flapFilterEmpty`.
+fn takes_all(w: World, be: Be, side: i32) -> bool {
+    if has_side(w, be, side) { return filter_item(w, be, side).is_empty() }
+    let (l, p) = place_of(w, be)
+    return if let other = be_at(w, l, p.to(side)) { filter_item(w, other).is_empty() } else { true }
+}
+
+// Sharing out
+
+fn tick_brass(w: mut World, be: Be) {
+    send_flaps(mut w, be)
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    if w.goods.tunnels.at[at].wait > 0.0 { w.goods.tunnels.at[at].wait -= 1.0 }
+    let belt = belt_at(w, l, p.below()) else return
+    if speed(w, belt) == 0.0 or (w.goods.tunnels.at[at].held.is_empty() and not w.goods.tunnels.at[at].synced) { return }
+    if w.goods.tunnels.at[at].wait == -1.0 and not find_targets(mut w, be) { return }
+    if w.goods.tunnels.at[at].wait != 0.0 { return }
+    for which in 0..2 {
+        if not alive(w, be) { return }
+        if w.goods.tunnels.at[at].held.is_empty() { continue }
+        let from = w.goods.tunnels.at[at].from
+        var targets = List<(Be, i32)>()
+        for (there, side) in (if which == 0 { w.goods.tunnels.at[at].filtered.copy() } else { w.goods.tunnels.at[at].plain.copy() }) {
+            if there == p and side == from { continue }
+            if let other = be_of(w, l, there, ids.BLOCK_ENTITY_BRASS_TUNNEL) { targets.push((other, side)) }
+        }
+        share_out(mut w, be, targets)
+        if alive(w, be) { w.goods.tunnels.at[at].wait = -1.0 }
+    }
+}
+
+// Looks for where things can go. Whether they've only just come in, and go on in a moment.
+fn find_targets(w: mut World, be: Be) -> bool {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    w.goods.tunnels.at[at].filtered.clear()
+    w.goods.tunnels.at[at].plain.clear()
+    w.goods.tunnels.at[at].far_left = 0
+    w.goods.tunnels.at[at].far_right = 0
+    let mode = scroll(w, be)
+    let row = row_of(w, be)
+    let was_synced = w.goods.tunnels.at[at].synced
+    if mode == SYNCHRONIZE {
+        let alone: List<Be> = [be]
+        let all = row.copy() ?? alone
+        let full = all.count(|o| not w.goods.tunnels.at[w.bes[o].data].held.is_empty())
+        if full == 0 or full == all.len() {
+            for o in all { w.goods.tunnels.at[w.bes[o].data].synced = full != 0 }
+        }
+        if not was_synced { return false }
+    }
+    let all = row else return false
+    let s = w.goods.tunnels.at[at].held
+    if s.is_empty() { return false }
+    for (other, side) in outputs_of(mut w, l, be, all) {
+        if insert_through(mut w, other, side, s, true) == none { continue }
+        let there = w.bes[other].pos
+        if takes_all(w, other, side) { w.goods.tunnels.at[at].plain.push((there, side)) } else { w.goods.tunnels.at[at].filtered.push((there, side)) }
+        let far = there.x + there.z - p.x - p.z
+        if far < 0 {
+            w.goods.tunnels.at[at].far_left = w.goods.tunnels.at[at].far_left.max(-far)
+        } else {
+            w.goods.tunnels.at[at].far_right = w.goods.tunnels.at[at].far_right.max(far)
+        }
+    }
+    if w.goods.tunnels.at[at].filtered.is_empty() and w.goods.tunnels.at[at].plain.is_empty() { return false }
+    if w.goods.tunnels.at[at].arrived {
+        w.goods.tunnels.at[at].arrived = false
+        w.goods.tunnels.at[at].wait = 2.0
+        return true
+    }
+    if mode != SYNCHRONIZE or w.goods.tunnels.at[at].synced {
+        w.goods.tunnels.at[at].wait = f32.nearest(w.config.brass_tunnel_timer)
+        send(mut w, be)
+    }
+    return false
+}
+
+// `addValidOutputsOf` for each of a row, its own sides before the way it runs for the first.
+fn outputs_of(w: mut World, l: usize, be: Be, row: List<Be>) -> List<(Be, i32)> {
+    var out = List<(Be, i32)>()
+    for t in row {
+        let p = w.bes[t].pos
+        let belt = belt_at(w, l, p.below()) else continue
+        let to = moving_to(w, belt)
+        for sides_first in [true, false] {
+            if t != be and sides_first { continue }
+            for d in HORIZONTALS {
+                if (d == to and speed(w, belt) == 0.0) or (t == be and sides_first == (axis_of(d) == axis_of(to))) { continue }
+                if d == opposite(to) or not has_side(w, t, d) { continue }
+                let there = p.below().to(d)
+                let above = state(w, l, there.above())
+                if is_belt_funnel(above) and get(above, props.SHAPE) == props.SHAPE_PULLING and funnel_facing(above) == d { continue }
+                if let other = be_at(w, l, there) {
+                    if takes_belts(w, other) {
+                        if takes_from(w, other, d) { out.push((t, d)) }
+                        continue
+                    }
+                }
+                let next = state(w, l, there)
+                if d == to and not solid_side(mut w, next, opposite(d)) { out.push((t, d)) }
+            }
+        }
+    }
+    return out
+}
+
+// `insertIntoTunnel`: what's left of a stack that leaves a tunnel at a side, or none where it can't.
+fn insert_through(w: mut World, t: Be, side: i32, s: Stack, simulate: bool) -> Stack? {
+    if s.is_empty() { return some(s) }
+    if not passes_side(mut w, t, side, s) { return none }
+    let (l, p) = place_of(w, t)
+    let belt = belt_at(w, l, p.below()) else return none
+    let there = p.below().to(side)
+    if let other = be_at(w, l, there) {
+        if takes_belts(w, other) {
+            if not takes_from(w, other, side) { return none }
+            let left = belt_insert_stack(mut w, other, s, side, simulate)
+            if left.is_empty() and not simulate and alive(w, t) { flap(mut w, t, side, false) }
+            return some(left)
+        }
+    }
+    let ahead = state(w, l, there)
+    if side != moving_to(w, belt) or solid_side(mut w, ahead, opposite(side)) { return none }
+    let first = controller_of(w, belt) else return none
+    if not simulate {
+        flap(mut w, t, side, true)
+        let going = forward_speed(w, belt)
+        let out = place_on(w, first, f32.nearest(index(w, belt) + (if going > 0.0 { 1 } else { 0 })))
+        let by = Vec3.unit(side) * f64(going.abs().max(0.125)) + Vec3 { x: 0.0, y: 0.125, z: 0.0 }
+        _ = spawn_item(w, l, out + Vec3 { x: 0.0, y: 0.375, z: 0.0 }, s, by)
+    }
+    return some(EMPTY)
+}
+
+// `distribute`.
+fn share_out(w: mut World, be: Be, targets: List<(Be, i32)>) {
+    let n = targets.len()
+    if n == 0 { return }
+    let at = w.bes[be].data
+    let mode = scroll(w, be)
+    let force = mode == FORCED_ROUND_ROBIN or mode == FORCED_SPLIT
+    let split = mode == FORCED_SPLIT or mode == SPLIT
+    let robin = mode == FORCED_ROUND_ROBIN or mode == ROUND_ROBIN
+    let start = match mode {
+        RANDOMIZE => usize.wrap(w.random(i32.wrap(n))),
+        PREFER_NEAREST | SYNCHRONIZE => 0usize,
+        _ => usize.wrap(w.goods.tunnels.at[at].last) % n,
+    }
+    let s = w.goods.tunnels.at[at].held
+    var full = List<bool>()
+    // What each gets, and the order they were given it in.
+    var shares = List<i32>()
+    for _ in 0..n {
+        full.push(false)
+        shares.push(0)
+    }
+    var given = List<usize>()
+    var left_over = s.count
+    for again in [true, false] {
+        var remaining = i32.wrap(n)
+        var (cycle, leftovers) = (left_over, 0)
+        for simulate in [true, false] {
+            if remaining == 0 { break }
+            leftovers = 0
+            cycle = left_over
+            if not (force or split) and simulate { continue }
+            var i = start
+            let each = left_over / remaining
+            var over = left_over % remaining
+            for _ in 0..n {
+                let k = i
+                i = (i + 1) % n
+                if full[k] {
+                    if split and simulate { remaining -= 1 }
+                    continue
+                }
+                let count = if split { each + (if over > 0 { 1 } else { 0 }) } else { left_over }
+                // With what it already gets, to see whether it would take more after that.
+                let had = given.contains(k)
+                let out = s.of_count(count + shares[k])
+                let (t, side) = targets[k]
+                let left = insert_through(mut w, t, side, out, true)
+                let stuck = if let r = left { r.count == (if had { count + 1 } else { count }) } else { true }
+                if stuck {
+                    if force { return }
+                    if split and simulate { remaining -= 1 }
+                    if not simulate { full[k] = true }
+                    if robin { break }
+                    continue
+                }
+                let rest = (left ?? EMPTY).count
+                if not simulate {
+                    if rest > 0 { full[k] = true }
+                    if not had { given.push(k) }
+                    shares[k] = out.count - rest
+                }
+                leftovers += rest
+                cycle -= count
+                if cycle <= 0 { break }
+                over -= 1
+                if not split { break }
+            }
+        }
+        left_over = cycle.max(0) + leftovers
+        if (leftovers == 0 and again) or not split { break }
+    }
+    for k in given {
+        let (t, side) = targets[k]
+        let share = s.of_count(shares[k])
+        left_over += if alive(w, t) { (insert_through(mut w, t, side, share, false) ?? share).count } else { share.count }
+    }
+    if not alive(w, be) { return }
+    w.goods.tunnels.at[at].held = s.of_count(left_over)
+    if left_over <= 0 { w.goods.tunnels.at[at].from = -1 }
+    w.goods.tunnels.at[at].last = i32.wrap((usize.wrap(w.goods.tunnels.at[at].last) + 1) % n)
+    notify(mut w, be)
+}
+
+// `BrassTunnelItemHandler`
+
+fn brass_items(w: mut World, be: Be, _side: i32) -> Inv {
+    w.same()
+    return Inv.Made(KIND_TUNNEL, be, 0)
+}
+
+fn of_inv(inv: Inv) -> Be? { return if let Inv.Made(_, be, _) = inv { some(be) } else { none } }
+
+// `getBeltCapability`.
+fn belt_inv(w: mut World, be: Be) -> Inv {
+    let (l, p) = place_of(w, be)
+    return container_at(mut w, l, p.below(), UP)
+}
+
+fn one_slot(w: mut World, _inv: Inv) -> usize {
+    w.same()
+    return 1
+}
+
+fn get_item(w: mut World, inv: Inv, slot: usize) -> Stack {
+    let be = of_inv(inv) else return EMPTY
+    if slot != 0 { return EMPTY }
+    if distributes(w, be) { return held_by(w, be) }
+    let belt = belt_inv(mut w, be)
+    return if is_nothing(belt) { EMPTY } else { slot_of(mut w, belt, 0) }
+}
+
+fn put_item(w: mut World, inv: Inv, slot: usize, s: Stack) {
+    let be = of_inv(inv) else return
+    if slot != 0 { return }
+    if distributes(w, be) {
+        give_to(mut w, be, s, -1)
+        return
+    }
+    let belt = belt_inv(mut w, be)
+    if not is_nothing(belt) { put_in(mut w, belt, 0, s) }
+}
+
+fn may_put(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
+    let be = of_inv(inv) else return false
+    if distributes(w, be) { return can_take(w, be) }
+    let belt = belt_inv(mut w, be)
+    return not is_nothing(belt) and may_put_in(mut w, belt, slot, s)
+}
+
+fn slot_limit(w: mut World, _inv: Inv, _slot: usize) -> i32 {
+    w.same()
+    return 99
+}

@@ -7,11 +7,13 @@ import items.chutes
 import items.depot
 import items.filters
 import items.funnels
+import items.tunnels
 
 pub fn register(w: mut World) {
     attributes.register(mut w)
     filters.register(mut w)
     depot.register(mut w)
     funnels.register(mut w)
+    tunnels.register(mut w)
     chutes.register(mut w)
 }

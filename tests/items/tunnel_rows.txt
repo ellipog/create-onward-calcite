@@ -1,0 +1,75 @@
+# Brass tunnels side by side share what comes in at one, in turns or all at once, and take each other's mode.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal,casing=true]
+setblock 2 80 0 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 1 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 1 create:belt[facing=east,part=middle,slope=horizontal,casing=true]
+setblock 2 80 1 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 2 create:creative_motor[facing=north]
+setblock 3 80 0 create:depot
+setblock 3 80 1 create:depot
+tick 2
+setblock 1 81 0 create:brass_tunnel[axis=x]
+setblock 1 81 1 create:brass_tunnel[axis=x]
+tick 3
+data get block 1 81 0
+expect ConnectedLeft: 0b
+expect ConnectedRight: 1b
+data get block 1 81 1
+expect ConnectedLeft: 1b
+expect ConnectedRight: 0b
+# Split in two halves, the odd one for the first.
+data merge block 0 80 0 {Inventory:{PositiveOrder:1b,Items:[{Item:{id:"minecraft:iron_ingot",count:9},Pos:0.95f,PrevPos:0.95f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"}]}}
+tick 3
+data get block 1 81 0
+expect StackToDistribute
+expect StackEnteredFrom: "west"
+tick 100
+data get block 3 80 0 HeldItem
+expect count: 5
+data get block 3 80 1 HeldItem
+expect count: 4
+# In turns: the whole stack goes one way, then the next goes the other.
+setblock 3 80 0 minecraft:air
+setblock 3 80 1 minecraft:air
+setblock 3 80 0 create:depot
+setblock 3 80 1 create:depot
+tick 2
+data merge block 1 81 0 {ScrollValue:2,PreviousIndex:0}
+tick 1
+data merge block 0 80 0 {Inventory:{PositiveOrder:1b,Items:[{Item:{id:"minecraft:gold_ingot",count:6},Pos:0.95f,PrevPos:0.95f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"}]}}
+tick 40
+data merge block 0 80 0 {Inventory:{PositiveOrder:1b,Items:[{Item:{id:"minecraft:emerald",count:7},Pos:0.95f,PrevPos:0.95f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"}]}}
+tick 100
+data get block 3 80 0 HeldItem
+expect gold_ingot
+expect count: 6
+data get block 3 80 1 HeldItem
+expect emerald
+expect count: 7
+# Synchronized, each waits until all of them hold something.
+setblock 3 80 0 minecraft:air
+setblock 3 80 1 minecraft:air
+setblock 3 80 0 create:depot
+setblock 3 80 1 create:depot
+data merge block 1 81 0 {ScrollValue:6}
+data merge block 1 81 1 {ScrollValue:6}
+tick 1
+data merge block 0 80 0 {Inventory:{PositiveOrder:1b,Items:[{Item:{id:"minecraft:apple",count:2},Pos:0.95f,PrevPos:0.95f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"}]}}
+tick 100
+data get block 1 81 0
+expect minecraft:apple
+expect SyncedOutput: 0b
+data merge block 0 80 1 {Inventory:{PositiveOrder:1b,Items:[{Item:{id:"minecraft:bread",count:3},Pos:0.95f,PrevPos:0.95f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"}]}}
+tick 3
+data get block 1 81 0
+expect SyncedOutput: 1b
+tick 100
+data get block 3 80 0 HeldItem
+expect apple
+data get block 3 80 1 HeldItem
+expect bread
+data get block 1 81 0
+expect SyncedOutput: 0b

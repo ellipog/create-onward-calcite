@@ -1,6 +1,7 @@
 /// What funnels, tunnels, chutes, depots, vaults, crates and filters keep.
 module data.items
 
+import core.pos.{Pos}
 import core.types.{Be, EMPTY, Slab, Stack}
 import std.nbt.{Tag}
 import std.regex.{Regex}
@@ -60,6 +61,33 @@ pub struct Chute {
     pub above: List<Be>
 }
 
+/// `BeltTunnelBlockEntity` and `BrassTunnelBlockEntity`.
+pub struct Tunnel {
+    /// `flaps` and `sides`, a bit for each side.
+    pub flaps: u32 = 0
+    pub sides: u32 = 0
+    /// `flapsToSend`.
+    pub swings: List<(i32, bool)>
+    /// `connectedLeft` and `connectedRight`.
+    pub left: bool = false
+    pub right: bool = false
+    /// `stackToDistribute` and `stackEnteredFrom`, -1 for none.
+    pub held: Stack = EMPTY
+    pub from: i32 = -1
+    /// `distributionProgress`.
+    pub wait: f32 = 0.0
+    pub far_left: i32 = 0
+    pub far_right: i32 = 0
+    /// `previousOutputIndex`.
+    pub last: i32 = 0
+    /// `distributionTargets`: tunnels and sides of them, with a filter there and without.
+    pub filtered: List<(Pos, i32)>
+    pub plain: List<(Pos, i32)>
+    /// `newItemArrived` and `syncedOutputActive`.
+    pub arrived: bool = false
+    pub synced: bool = false
+}
+
 /// What an open filter menu keeps besides its slots.
 pub struct FilterMenu {
     pub respect: bool = false
@@ -78,6 +106,7 @@ pub struct Items {
     pub menus: Slab<FilterMenu>
     pub funnels: Slab<Funnel>
     pub chutes: Slab<Chute>
+    pub tunnels: Slab<Tunnel>
     /// `deniedByInsertion`, of the funnel that's looking for something to take.
     pub denied: bool
     /// `GlobCache`.
@@ -97,6 +126,7 @@ impl Items {
             menus: Slab.new(),
             funnels: Slab.new(),
             chutes: Slab.new(),
+            tunnels: Slab.new(),
             denied: false,
             globs: Map<String, Regex>(),
             most_levels: Map<String, i32>(),

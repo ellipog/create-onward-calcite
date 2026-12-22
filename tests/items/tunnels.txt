@@ -1,0 +1,84 @@
+# Tunnels on belts: which sides are open, what they do to things on the belt, and how a brass one shares them out.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 3 80 0 create:belt[facing=east,part=middle,slope=horizontal,casing=true]
+setblock 4 80 0 create:belt[facing=east,part=end,slope=horizontal]
+tick 2
+# It goes where there's no casing under it, and puts one on the belt, as an item does.
+join Pat
+tp Pat 2.5 82 3.5
+item replace entity Pat weapon.mainhand with create:andesite_tunnel 2
+use 2 80 0 up
+tick 2
+execute if block 2 81 0 create:andesite_tunnel[axis=x,shape=straight]
+expect Test passed
+data get block 2 80 0
+expect Casing: "andesite"
+data get block 2 81 0
+expect Flaps: ["west", "east"]
+setblock 2 81 0 minecraft:air
+# A depot at each side makes a crossing, and one at the left alone a tee.
+setblock 3 80 1 create:depot
+setblock 3 80 -1 create:depot
+setblock 3 81 0 create:andesite_tunnel[axis=x]
+tick 1
+setblock 3 81 1 minecraft:stone
+setblock 3 81 1 minecraft:air
+tick 2
+data get block 3 81 0
+expect "create:andesite_tunnel"
+# A brass one shares sixteen among three: ahead and to both sides.
+setblock 3 81 0 minecraft:air
+setblock 3 81 0 create:brass_tunnel[axis=x,shape=cross]
+setblock 0 80 1 create:creative_motor[facing=north]
+tick 5
+data get block 3 81 0
+expect Sides: ["north", "south", "west", "east"]
+expect Flaps: ["north", "south", "west", "east"]
+data merge block 0 80 0 {Inventory:{PositiveOrder:1b,Items:[{Item:{id:"minecraft:iron_ingot",count:15},Pos:2.95f,PrevPos:2.95f,Offset:0.0f,PrevOffset:0.0f,InSegment:2,Angle:10,InDirection:"up"}]}}
+tick 3
+data get block 3 81 0
+expect StackToDistribute
+expect StackEnteredFrom: "west"
+tick 40
+data get block 3 81 0
+expect-not StackToDistribute
+data get block 3 80 1 HeldItem
+expect iron_ingot
+expect count: 5
+data get block 3 80 -1 HeldItem
+expect iron_ingot
+expect count: 5
+# A filter at a side keeps the rest out of it, and what fits it goes there first.
+setblock 3 80 1 minecraft:air
+setblock 3 80 1 create:depot
+setblock 3 80 -1 minecraft:air
+setblock 3 80 -1 create:depot
+tick 2
+data merge block 3 81 0 {Filters:[{Side:"south",Filter:{id:"minecraft:diamond",count:1},FilterAmount:64,UpTo:1b}]}
+data merge block 0 80 0 {Inventory:{PositiveOrder:1b,Items:[{Item:{id:"minecraft:diamond",count:4},Pos:2.5f,PrevPos:2.5f,Offset:0.0f,PrevOffset:0.0f,InSegment:2,Angle:10,InDirection:"up"}]}}
+tick 60
+data get block 3 80 1 HeldItem
+expect diamond
+expect count: 4
+data merge block 0 80 0 {Inventory:{PositiveOrder:1b,Items:[{Item:{id:"minecraft:dirt",count:4},Pos:2.5f,PrevPos:2.5f,Offset:0.0f,PrevOffset:0.0f,InSegment:2,Angle:10,InDirection:"up"}]}}
+tick 60
+data get block 3 80 1
+expect-not dirt
+data get block 3 80 -1 HeldItem
+expect dirt
+# It drops what it holds, and goes with its belt.
+data merge block 3 81 0 {StackToDistribute:{id:"minecraft:apple",count:3},DistributionProgress:-1.0f}
+setblock 3 81 0 minecraft:air
+tick 1
+execute positioned 3 81 0 run data get entity @e[type=item,distance=..3,limit=1,sort=nearest] Item
+expect apple
+setblock 3 81 0 create:brass_tunnel[axis=x]
+tick 2
+setblock 3 80 0 minecraft:air
+tick 2
+execute if block 3 81 0 minecraft:air
+expect Test passed

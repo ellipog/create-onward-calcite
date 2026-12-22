@@ -17,8 +17,10 @@ pub const Z: i32 = 2
 
 pub const DIRECTION_NAMES: [str; 6] = ["down", "up", "north", "south", "west", "east"]
 pub const AXIS_NAMES: [str; 3] = ["x", "y", "z"]
+/// `Iterate.horizontalDirections`'s order.
+pub const HORIZONTALS: [i32; 4] = [3, 4, 2, 5]
 /// `Direction.Plane.HORIZONTAL`'s order.
-pub const HORIZONTALS: [i32; 4] = [2, 5, 3, 4]
+pub const PLANE: [i32; 4] = [2, 5, 3, 4]
 
 pub fn step_x(d: i32) -> i32 { return if d == EAST { 1 } else if d == WEST { -1 } else { 0 } }
 pub fn step_y(d: i32) -> i32 { return if d == UP { 1 } else if d == DOWN { -1 } else { 0 } }

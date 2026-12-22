@@ -85,8 +85,9 @@ pub fn can_stay(w: mut World, l: usize, p: Pos, s: u32) -> bool {
 /// The state a block's placed with, air where it can't be: `getPlacementState`.
 pub fn placement(w: mut World, block: u32, v: Use) -> u32 {
     let s = if let f = w.blocks[usize(block)].placement { f(mut w, v) } else { default_state(block) }
-    if is_air(s) or not can_stay(mut w, v.level, v.pos, s) or not unobstructed(w, v.level, v.pos, s) { return 0 }
-    return s
+    if is_air(s) { return 0 }
+    let fits = if let f = w.blocks[usize(block)].may_place { f(mut w, v.level, v.pos, s) } else { can_stay(mut w, v.level, v.pos, s) }
+    return if fits and unobstructed(w, v.level, v.pos, s) { s } else { 0 }
 }
 
 /// Uses a stack of a block item on a block: places its block, and uses one of the stack up.

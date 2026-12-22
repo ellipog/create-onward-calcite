@@ -112,6 +112,8 @@ pub struct BlockClass {
     pub keeps_entity: bool = false
     /// `canSurvive`: level, position, state.
     pub survives: (fn(mut World, usize, Pos, u32) -> bool)? = none
+    /// What its item asks in place of `canSurvive` as it's placed: `BlockItem.canPlace`.
+    pub may_place: (fn(mut World, usize, Pos, u32) -> bool)? = none
     /// `useItemOn` and `useWithoutItem`.
     pub use_item: (fn(mut World, Use) -> i32)? = none
     pub use_empty: (fn(mut World, Use) -> i32)? = none

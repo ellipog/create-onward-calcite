@@ -286,11 +286,17 @@ fn write_filter(w: World, _be: Be, at: usize, n: mut Nbt, _client: bool) {
 }
 
 fn read_filter(w: mut World, be: Be, at: usize, n: Nbt, _: bool) {
+    read_side_filters(mut w, be, n)
+    read_one(mut w, at, n)
+}
+
+/// Reads the filters of the sides that have one. A block entity whose sides are in its own data calls
+/// this from its `read` too, after `set_filter_sides`.
+pub fn read_side_filters(w: mut World, be: Be, n: Nbt) {
     for one in n.compounds("Filters") {
         let d = one.find_direction("Side") else continue
         if let i = filter_place(w, be, d) { read_one(mut w, i, one) }
     }
-    read_one(mut w, at, n)
 }
 
 fn set_filter_settings(w: mut World, be: Be, i: usize, row: i32, value: i32) {
