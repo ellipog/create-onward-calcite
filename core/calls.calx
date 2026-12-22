@@ -7,7 +7,7 @@ import core.check.{numbers_agree}
 import core.effects.{frozen}
 import core.entity.{announce, entity, handles, host_vec, place, start_watching}
 import core.files.{arrived}
-import core.level.{callback, flush, hear, level_of, load, save_all, tick, unload}
+import core.level.{callback, flush, hear, level_of, load, save_all, settle, tick, unload}
 import core.placing.{is_block_item, place_item, see_placed, watch}
 import core.player.{cooling, creative, facing, held, may_build, may_use}
 import core.pos.{Pos, Vec3}
@@ -23,6 +23,12 @@ pub fn register(w: mut World) { w.links.got_down = some(got_down) }
 
 /// Handles a call. True where the server is to leave it at that.
 pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
+    let done = take(mut w, kind, target, input)
+    settle(mut w)
+    return done
+}
+
+fn take(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
     if kind == CALL_KIND_CALLBACK {
         // The registry's number is in the handle of the entry it's for.
         if (RegistryEntry { raw: target }).raw >> 32 == w.handles[usize(REGISTRY_ENTITY_TYPE)] >> 32 { return entity_callback(mut w, u32.wrap(target), input) }

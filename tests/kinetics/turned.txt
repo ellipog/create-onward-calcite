@@ -1,0 +1,25 @@
+# A block's block entity goes to clients along with its new state, as it is by then: a shaft that's turned away from its motor stands still for them too.
+gamerule spawn_mobs false
+forceload add 0 0
+tick 20
+join Ann
+gamemode creative Ann
+tp Ann 5.5 -60 5.5
+setblock 4 -60 8 create:creative_motor[facing=east]
+setblock 5 -60 8 create:shaft[axis=x]
+setblock 6 -60 8 create:cogwheel[axis=x]
+tick 20
+give Ann create:wrench
+tick 2
+got block_entity_data
+expect 5370656564418000000
+use 5 -60 8 1
+tick 2
+execute if block 5 -60 8 create:shaft[axis=z]
+expect passed
+data get block 5 -60 8
+expect Speed: 0.0f
+expect-not Speed: 16.0f
+got block_entity_data
+expect 0000014000008fc4310a0500055370656564000000000100104e65656473537065656455706461746501
+expect-not 0000014000008fc4310a0500055370656564418000000

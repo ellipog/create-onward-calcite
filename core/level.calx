@@ -443,6 +443,7 @@ fn settle_entity(w: mut World, l: usize, p: Pos, s: u32) {
     if let be = be_at(w, l, p) {
         if kind == some(w.bes[be].kind) {
             w.bes[be].state = s
+            if w.flags & UPDATE_CLIENTS != 0 and not w.turned.contains(be) { w.turned.push(be) }
             return
         }
         destroy(mut w, be, true)
@@ -662,6 +663,14 @@ pub fn flush(w: mut World) {
         if not alive(w, be) { continue }
         w.bes[be].stale = false
         show(w, be, true)
+    }
+}
+
+/// Gives the server what `ChunkHolder.broadcastChanges` sends along with a block's new state. That comes before the
+/// tick ends, so it can't wait for `flush`.
+pub fn settle(w: mut World) {
+    while let be = w.turned.pop() {
+        if alive(w, be) { show(w, be, false) }
     }
 }
 

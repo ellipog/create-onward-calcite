@@ -3,7 +3,7 @@
 /// `core` reaches code it can't import.
 module core.world
 
-import calcite.{AbiError, LOG_LEVEL_ERROR, LiveCtx, LiveEntity, LiveEntityCall, STATUS_NOT_FOUND}
+import calcite.{AbiError, LOG_LEVEL_ERROR, LiveCtx, LiveEntity, LiveEntityCall, STATUS_NOT_FOUND, STATUS_STALE_HANDLE}
 import core.config.{Config}
 import core.marks.{marks}
 import core.nbt.{Nbt, Uuid}
@@ -1417,6 +1417,8 @@ pub struct World {
     pub bes: SlotMap<BlockEntity>
     /// Those to save or send once the tick ends.
     pub stale: List<Be>
+    /// Those whose block has a new state that clients get, till the server has what goes with it.
+    pub turned: List<Be>
     pub blocks: List<BlockClass>
     pub items: List<ItemClass>
     pub kinds: List<KindClass>
@@ -1513,6 +1515,7 @@ impl World {
             files: Files { waits: Map<u64, FileWait>(), done: [] },
             bes: SlotMap<BlockEntity>(),
             stale: [],
+            turned: [],
             blocks: [],
             items: [],
             kinds: [],
@@ -1607,7 +1610,7 @@ impl World {
 
     /// Logs that a call of the server's failed, unless that's for a place or an entity that's gone.
     pub fn failed(self, what: str, e: AbiError) {
-        if e.code == STATUS_NOT_FOUND { return }
+        if e.code == STATUS_NOT_FOUND or e.code == STATUS_STALE_HANDLE { return }
         let why = match self.ctx.last_error() {
             ok(text) => text,
             err(_) => String(),
