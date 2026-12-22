@@ -1,0 +1,177 @@
+/// Contraption controls, which switch what a contraption does on and off: `ContraptionControlsBlock`,
+/// `ContraptionControlsBlockEntity`, `ContraptionControlsMovement` and `ContraptionControlsMovingInteraction`.
+module contraptions.controls
+
+import contraptions.actors.{controlled, disabled_via, is_type_disabled, same_filter, set_actors_active, set_data, data_at}
+import contraptions.mover.{con_of, send_seen, to_world}
+import core.assist.{default_of, with_water}
+import core.bytes.{Writer}
+import core.effects.{sound_at}
+import core.level.{be_of, notify, powered}
+import core.nbt.{Nbt}
+import core.player.{hint}
+import core.pos.{Pos, opposite}
+import core.sounds
+import core.stack.{hover_name, in_tag, stream}
+import core.state.{block_of, with}
+import core.text.{colored, translate}
+import core.types.{Be, EMPTY, Stack}
+import core.values.{add_filter, filter_item}
+import core.world.{BlockClass, Filter, InteractionClass, KindClass, MovementClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.contraptions.{CARRIAGE, Con, ELEVATOR, Mover}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{heading, mirror, turn}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.CONTRAPTION_CONTROLS)] = BlockClass { placement: some(place), neighbor: some(neighbor), use_empty: some(press), wrenchable: true, turned: some(turn), mirrored: some(mirror) }
+    w.kinds[usize(ids.BLOCK_ENTITY_CONTRAPTION_CONTROLS)] = KindClass { known: true, create: some(create), ready: some(follow_signal), write: some(write), read: some(read) }
+    w.movements[usize(blocks.CONTRAPTION_CONTROLS)] = MovementClass { known: true, disabled_by: some(never), start: some(start), stop: some(stop) }
+    w.interactions[usize(blocks.CONTRAPTION_CONTROLS)] = InteractionClass { known: true, used: some(press_moving) }
+}
+
+// `getStateForPlacement`.
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, with(default_of(u), props.FACING, if u.sneaking { heading(u) } else { opposite(heading(u)) }))
+}
+
+// `canBeDisabledVia`.
+fn never(w: mut World, _c: Con, _i: usize) -> Stack? {
+    w.same()
+    return none
+}
+
+// Contraption controls in a level. `disabled` and `powered` are bits of the block entity's `data`.
+
+const DISABLED: usize = 1
+const POWERED: usize = 2
+
+fn create(w: mut World, be: Be) { add_filter(mut w, be, Filter { accepts: some(is_controlled) }) }
+
+fn is_controlled(w: mut World, _be: Be, s: Stack) -> bool { return s.is_empty() or in_tag(mut w, s.item, "create:contraption_controlled") }
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    n.put_bool("Disabled", w.bes[be].data & DISABLED != 0)
+    n.put_bool("Powered", w.bes[be].data & POWERED != 0)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) { w.bes[be].data = (if n.bool("Disabled") { DISABLED } else { 0 }) | (if n.bool("Powered") { POWERED } else { 0 }) }
+
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _from: u32, _at: Pos) {
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_CONTRAPTION_CONTROLS) { follow_signal(mut w, be) }
+}
+
+// `updatePoweredState`.
+fn follow_signal(w: mut World, be: Be) {
+    let on = powered(w, w.bes[be].level, w.bes[be].pos)
+    if on == (w.bes[be].data & POWERED != 0) { return }
+    w.bes[be].data = if on { DISABLED | POWERED } else { 0 }
+    notify(mut w, be)
+}
+
+// `useWithoutItem`.
+fn press(w: mut World, u: Use) -> i32 {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_CONTRAPTION_CONTROLS) else return TRY_EMPTY
+    w.bes[be].data = w.bes[be].data ^ DISABLED
+    let off = w.bes[be].data & DISABLED != 0
+    notify(mut w, be)
+    let filter = filter_item(w, be)
+    say(mut w, u.player, filter, not off)
+    sound_at(w, u.level, u.pos, sounds.CONTROLLER_CLICK, 1.0, if off { 0.8 } else { 1.5 })
+    return SUCCESS
+}
+
+// `sendStatus`.
+fn say(w: mut World, player: u64, filter: Stack, enabled: bool) {
+    let which = if enabled { "on" } else { "off" }
+    let state = colored(translate("create.contraption.controls.actor_toggle.{which}"), if enabled { "#A3DF55" } else { "#EE9246" })
+    if filter.is_empty() {
+        hint(w, player, translate("create.contraption.controls.all_actor_toggle", [state]))
+        return
+    }
+    let name = hover_name(mut w, filter)
+    hint(w, player, translate("create.contraption.controls.specific_actor_toggle", [name, state]))
+}
+
+// Contraption controls on a contraption
+
+fn start(w: mut World, c: Con, i: usize) {
+    if w.contraptions.all[c].kind != ELEVATOR { return }
+    let p = w.contraptions.all[c].actors[i].pos
+    var n = data_at(w, c, p) else return
+    n.remove("Filter")
+    set_data(mut w, c, p, n)
+}
+
+fn stop(w: mut World, c: Con, i: usize) {
+    let filter = controlled(mut w, c, i) else return
+    let p = w.contraptions.all[c].actors[i].pos
+    var n = data_at(w, c, p) else return
+    n.put_bool("Disabled", is_type_disabled(w, c, filter) or is_type_disabled(w, c, EMPTY))
+    set_data(mut w, c, p, n)
+}
+
+// `ContraptionControlsMovingInteraction.handlePlayerInteraction`.
+fn press_moving(w: mut World, player: u64, _hand: i32, p: Pos, m: Mover) -> bool {
+    let c = con_of(w, m) else return false
+    let i = w.contraptions.all[c].actors.position(|a| a.pos == p) else return false
+    let l = w.contraptions.all[c].world
+    let at = to_world(w, m, p.center()).block()
+    if w.contraptions.all[c].kind == ELEVATOR {
+        // Which floor it's to go to, the client says in a packet of its own.
+        sound_at(w, l, at, sounds.CONTROLLER_CLICK, 1.0, 1.5)
+        sound_at(w, l, at, sounds.CONTRAPTION_ASSEMBLE, 0.75, 0.8)
+        return true
+    }
+    let filter = controlled(mut w, c, i) ?? EMPTY
+    var (disable, invert) = (true, false)
+    var left = List<Stack>()
+    for s in w.contraptions.all[c].disabled.copy() {
+        let same = same_filter(s, filter)
+        if s.is_empty() {
+            disable = false
+            if not same { invert = true }
+        } else if same and disable {
+            disable = false
+        } else {
+            left.push(s)
+        }
+    }
+    w.contraptions.all[c].disabled = left
+    if invert {
+        // All were off, so all others stay off by their own names.
+        for n in 0..w.contraptions.all[c].actors.len() {
+            if not w.movements[usize(block_of(w.contraptions.all[c].actors[n].state))].known { continue }
+            let by = disabled_via(mut w, c, n) else continue
+            if same_filter(by, filter) or is_type_disabled(w, c, by) { continue }
+            w.contraptions.all[c].disabled.push(by)
+            tell(w, m, by, true)
+        }
+    }
+    if filter.is_empty() { w.contraptions.all[c].disabled.clear() }
+    if disable { w.contraptions.all[c].disabled.push(filter) }
+    set_actors_active(mut w, c, filter, not disable)
+    say(mut w, player, filter, not disable)
+    tell(w, m, filter, disable)
+    sound_at(w, l, at, sounds.CONTROLLER_CLICK, 1.0, if disable { 0.8 } else { 1.5 })
+    if w.contraptions.all[c].kind != CARRIAGE or filter.is_empty() or not in_tag(mut w, filter.item, "minecraft:doors") { return true }
+    // Doors open along the whole train.
+    let train = w.links.train else return true
+    for other in (train.carriages)(w, m) {
+        let on = con_of(w, other) else continue
+        set_actors_active(mut w, on, filter, not disable)
+        say(mut w, player, filter, not disable)
+        tell(w, other, filter, disable)
+    }
+    return true
+}
+
+// `ContraptionDisableActorPacket`.
+fn tell(w: World, m: Mover, filter: Stack, disable: bool) {
+    var out = Writer.new()
+    out.append(stream(w, filter))
+    out.bool(not disable)
+    send_seen(w, m, "create:contraption_actor_toggle", out.bytes)
+}

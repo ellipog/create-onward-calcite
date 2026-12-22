@@ -1,0 +1,85 @@
+/// What a player's client tells of standing on a contraption, which it works out by itself:
+/// `ClientMotionPacket` and `ContraptionColliderLockPacketRequest`.
+module contraptions.standing
+
+import calcite.{LIVE_FIELD_FALL_DISTANCE, LIVE_FIELD_ON_GROUND, SOUND_SOURCE_PLAYERS}
+import core.bytes.{Reader, Writer}
+import core.effects.{sound_named}
+import core.entity.{entity, feet, hurt, not_floating, read as read_entity, set_field, set_motion, watchers}
+import core.nbt.{Nbt}
+import core.player.{body, count_stat, level_with, send_payload}
+import core.world.{World}
+
+pub fn register(w: mut World) {
+    w.packets.insert("create:client_motion", moved)
+    w.packets.insert("create:contraption_collider_lock_request", locked)
+}
+
+// `onClientMotion`.
+fn moved(w: mut World, player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let (motion, on_ground, swing) = (r.vec(), r.bool(), r.f32())
+    if r.short { return }
+    let e = body(w, player)
+    let now = entity(w, e) else return
+    set_motion(w, e, motion)
+    set_field(w, e, LIVE_FIELD_ON_GROUND, if on_ground { 1.0 } else { 0.0 })
+    if on_ground {
+        land(mut w, player, e, now.fall_distance)
+        set_field(w, e, LIVE_FIELD_FALL_DISTANCE, 0.0)
+        not_floating(w, e)
+    }
+    var out = Writer.new()
+    out.i32(now.id)
+    out.vec(feet(now))
+    out.f32(swing)
+    for other in watchers(w, e) { send_payload(w, other, String("create:limbswing_update"), out.bytes) }
+}
+
+// `Player.causeFallDamage`.
+fn land(w: mut World, player: u64, e: u64, fell: f64) {
+    if fell < 1.0 { return }
+    let n = read_entity(w, e)
+    if n.compound("abilities").bool("mayfly") { return }
+    if fell >= 2.0 { count_stat(w, player, "minecraft:custom", "minecraft:fall_one_cm", i32.saturate((fell * 100.0 + 0.5).floor())) }
+    var far = fell
+    if n.bool("ignore_fall_damage_from_current_explosion") {
+        let from = n.vec("current_explosion_impact_pos")
+        if let now = entity(w, e) { far = far.min(from.y - now.y) }
+    }
+    let harm = i32.saturate(((far + 0.000001 - attribute(n, "minecraft:safe_fall_distance", 3.0)) * attribute(n, "minecraft:fall_damage_multiplier", 1.0)).floor())
+    if harm <= 0 { return }
+    let l = level_with(mut w, player)
+    if let now = entity(w, e) { sound_named(w, l, feet(now), if harm > 4 { "minecraft:entity.player.big_fall" } else { "minecraft:entity.player.small_fall" }, SOUND_SOURCE_PLAYERS, 1.0, 1.0, player) }
+    _ = hurt(w, e, "minecraft:fall", f32.nearest(harm))
+}
+
+// What an attribute comes to: `AttributeInstance.calculateValue`.
+fn attribute(n: Nbt, id: str, usual: f64) -> f64 {
+    for one in n.compounds("attributes") {
+        if one.text("id") != id { continue }
+        let changes = one.compounds("modifiers")
+        var base = one.f64("base")
+        for m in changes { if m.text("operation") == "add_value" { base += m.f64("amount") } }
+        var out = base
+        for m in changes { if m.text("operation") == "add_multiplied_base" { out += base * m.f64("amount") } }
+        for m in changes { if m.text("operation") == "add_multiplied_total" { out *= 1.0 + m.f64("amount") } }
+        return out
+    }
+    return usual
+}
+
+// `onContraptionColliderLockRequest`: the others are told how a player is held against a contraption.
+fn locked(w: mut World, player: u64, bytes: List<u8>) {
+    w.same()
+    var r = Reader.new(bytes.copy())
+    let (id, offset) = (r.varint(), r.f64())
+    if r.short { return }
+    let e = body(w, player)
+    let now = entity(w, e) else return
+    var out = Writer.new()
+    out.varint(id)
+    out.f64(offset)
+    out.varint(now.id)
+    for other in watchers(w, e) { send_payload(w, other, String("create:contraption_collider_lock"), out.bytes) }
+}

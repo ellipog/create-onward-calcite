@@ -8,7 +8,7 @@ import core.nbt.{Nbt, text_tag}
 import core.pos.{Aabb, Pos, Vec3}
 import core.recipes.{json_tag}
 import core.sounds.{Sound}
-import core.stack.{pack, save_tag, unpack_all}
+import core.stack.{pack, save_tag, unpack, unpack_all}
 import core.state.{block_of, collision, state_tag}
 import core.types.{EMPTY, Stack}
 import core.world.{Broken, VIRTUAL, World}
@@ -110,6 +110,20 @@ pub fn drops(w: mut World, l: usize, p: Pos, s: u32, tool: Stack = EMPTY, who: u
     return match w.ctx.live_drops(host(w, l), p.x, p.y, p.z, s, pack(w, tool), entity_or(who)) {
         ok(bytes) => unpack_all(mut w, bytes),
         err(_) => [],
+    }
+}
+
+/// `DispenseBehavior.dispense` of what an item does in a dispenser of the server's: where it would
+/// stand and its state, which needn't be there, and the stack. Gives what's left of it, with one
+/// used, or as it was where nothing came of it.
+pub fn dispense(w: mut World, l: usize, p: Pos, st: u32, s: Stack) -> Stack {
+    if l >= VIRTUAL or s.is_empty() { return s }
+    return match w.ctx.live_dispense(host(w, l), p.x, p.y, p.z, st, pack(w, s)) {
+        ok(left) => if left.is_empty() { EMPTY } else { unpack(mut w, left) },
+        err(e) => {
+            w.failed("live_dispense", e)
+            s
+        },
     }
 }
 

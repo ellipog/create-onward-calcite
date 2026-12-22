@@ -1,0 +1,117 @@
+/// `HarvesterMovementBehaviour`, and `AttachedActorBlock`: how harvesters and ploughs hold on to the
+/// block behind them.
+module contraptions.harvester
+
+import contraptions.actors.{collect}
+import contraptions.breakers.{goes_forward, plough_reach}
+import contraptions.traits.{ATTACHED_ACTOR, GROWING_HEAD, VEGETATION, has_trait, is_crop}
+import core.assist.{default_of, solid_side, with_water}
+import core.breaking.{destroy_as, fluid_block}
+import core.level.{set_block, state}
+import core.placing.{can_stay}
+import core.pos.{Pos, Y, axis_of, opposite}
+import core.stack.{block_in_tag, item_of_block}
+import core.state.{AIR, block_of, default_state, get, has, is_air, no_collision, values, with}
+import core.types.{EMPTY, Stack}
+import core.world.{BlockClass, FAIL, MovementClass, Use, World}
+import data.contraptions.{Con}
+import gen.blocks
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+import kinetics.blocks.{heading, mirror, turn}
+
+pub fn register(w: mut World) {
+    for b in [blocks.MECHANICAL_HARVESTER, blocks.MECHANICAL_PLOUGH] {
+        w.blocks[usize(b)] = BlockClass { placement: some(place), survives: some(holds), wrenchable: true, wrench: some(no_turning), turned: some(turn), mirrored: some(mirror) }
+    }
+    w.movements[usize(blocks.MECHANICAL_HARVESTER)] = MovementClass { known: true, active: some(goes_forward), reach: some(plough_reach), visit: some(visit), harvests: some(can_cut) }
+}
+
+/// `AttachedActorBlock.onWrenched`.
+pub fn no_turning(w: mut World, _u: Use) -> i32 {
+    w.same()
+    return FAIL
+}
+
+// `getStateForPlacement`.
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    var facing = u.face
+    if axis_of(u.face) == Y {
+        facing = opposite(heading(u))
+    } else {
+        let on = state(w, u.level, u.pos.to(opposite(u.face)))
+        if has_trait(w, on, ATTACHED_ACTOR) { facing = get(on, props.FACING) }
+    }
+    return with_water(w, u.level, u.pos, with(default_of(u), props.FACING, facing))
+}
+
+// `canSurvive`.
+fn holds(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    let facing = get(s, props.FACING)
+    let behind = state(w, l, p.to(opposite(facing)))
+    return solid_side(mut w, behind, facing)
+}
+
+fn can_cut(w: mut World, _l: usize, _p: Pos, s: u32) -> bool { return is_ripe(w, s) or is_cuttable(mut w, s) }
+
+// `visitNewPosition`.
+fn visit(w: mut World, c: Con, i: usize, p: Pos) {
+    let l = w.contraptions.all[c].world
+    let s = state(w, l, p)
+    if is_air(s) or block_in_tag(mut w, block_of(s), "create:non_harvestable") { return }
+    let crop = is_ripe(w, s)
+    if not crop and not is_cuttable(mut w, s) { return }
+    let leaves = block_in_tag(mut w, block_of(s), "minecraft:leaves")
+    let tool = if leaves { Stack.new(vanilla_items.SHEARS) } else { EMPTY }
+    // One seed goes back into the ground.
+    var seed = if crop and w.config.harvester_replants { item_of_block(block_of(s)) } else { 0 }
+    for one in destroy_as(mut w, l, p, 0, tool, if leaves { 0.45 } else { 1.0 }) {
+        if seed != 0 and one.item == seed {
+            seed = 0
+            collect(mut w, c, i, one.less(1))
+            continue
+        }
+        collect(mut w, c, i, one)
+    }
+    let left = cut(mut w, s)
+    let stays = can_stay(mut w, l, p, left)
+    _ = set_block(mut w, l, p, if stays { left } else { AIR })
+}
+
+// `isValidCrop`.
+fn is_ripe(w: World, s: u32) -> bool {
+    let (partial, replant) = (w.config.harvest_partially_grown, w.config.harvester_replants)
+    let b = block_of(s)
+    let age = get(s, props.AGE)
+    if is_crop(b) {
+        if partial { return age != 0 or not replant }
+        // `getMaxAge`. A torchflower is another block by then.
+        return age == (if b == vanilla_blocks.BEETROOTS { 3 } else if b == vanilla_blocks.TORCHFLOWER_CROP { 2 } else { 7 })
+    }
+    if not has(s, props.AGE) or not (no_collision(s) or b == vanilla_blocks.COCOA) { return false }
+    if replant and (age == 0 or (b == vanilla_blocks.SWEET_BERRY_BUSH and age <= 1)) { return false }
+    return partial or age == i32.wrap(values(b, props.AGE).len()) - 1
+}
+
+// `isValidOther`.
+fn is_cuttable(w: mut World, s: u32) -> bool {
+    let b = block_of(s)
+    if is_crop(b) { return false }
+    if b == vanilla_blocks.SUGAR_CANE or block_in_tag(mut w, b, "minecraft:leaves") { return true }
+    if b == vanilla_blocks.COCOA { return get(s, props.AGE) == 2 }
+    if not no_collision(s) { return false }
+    return has_trait(w, s, GROWING_HEAD) or (not has(s, props.AGE) and has_trait(w, s, VEGETATION))
+}
+
+// `cutCrop`: what's left standing.
+fn cut(w: mut World, s: u32) -> u32 {
+    let b = block_of(s)
+    if not w.config.harvester_replants { return fluid_block(s) }
+    if is_crop(b) { return default_state(b) }
+    if b == vanilla_blocks.SWEET_BERRY_BUSH { return with(s, props.AGE, 1) }
+    if block_in_tag(mut w, b, "create:sugar_cane_variants") or has_trait(w, s, GROWING_HEAD) { return fluid_block(s) }
+    if has(s, props.AGE) and (no_collision(s) or b == vanilla_blocks.COCOA) { return with(s, props.AGE, 0) }
+    return fluid_block(s)
+}

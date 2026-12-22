@@ -1,0 +1,101 @@
+# Dispensers and droppers on contraptions give out something at each block they come to, each kind in its own way,
+# and into a container ahead of them if there's one. The last of a stack stays.
+forceload add -16 -16 32 64
+tick 20
+gamerule spawn_mobs false
+gamerule random_tick_speed 0
+
+# What flies off: around four slime blocks on top of each other.
+fill -5 80 0 -1 80 0 create:piston_extension_pole[facing=east]
+setblock 0 80 0 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+fill 1 80 0 1 84 0 minecraft:slime_block
+setblock 1 85 0 minecraft:dispenser[facing=up]{Items:[{Slot:4b,id:"minecraft:arrow",count:20}]}
+setblock 1 84 1 minecraft:dispenser[facing=south]{Items:[{Slot:4b,id:"minecraft:snowball",count:16}]}
+setblock 1 84 -1 minecraft:dispenser[facing=north]{Items:[{Slot:4b,id:"minecraft:fire_charge",count:20}]}
+setblock 1 83 1 minecraft:dispenser[facing=south]{Items:[{Slot:4b,id:"minecraft:wind_charge",count:20}]}
+setblock 1 83 -1 minecraft:dispenser[facing=north]{Items:[{Slot:4b,id:"minecraft:firework_rocket",count:20,components:{"minecraft:fireworks":{flight_duration:3b}}}]}
+setblock 1 82 1 minecraft:dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:splash_potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:swiftness"}}},{Slot:1b,id:"minecraft:splash_potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:swiftness"}}}]}
+setblock 1 82 -1 minecraft:dispenser[facing=north]{Items:[{Slot:4b,id:"minecraft:tnt",count:20}]}
+setblock 1 81 1 minecraft:dispenser[facing=south]{Items:[{Slot:4b,id:"minecraft:pig_spawn_egg",count:20}]}
+setblock 1 81 -1 minecraft:dispenser[facing=north]{Items:[{Slot:4b,id:"minecraft:experience_bottle",count:20}]}
+setblock 0 80 1 create:creative_motor[facing=north]
+tick 40
+execute if entity @e[type=arrow]
+expect passed
+execute if entity @e[type=snowball]
+expect passed
+execute if entity @e[type=small_fireball]
+expect passed
+execute if entity @e[type=wind_charge]
+expect passed
+execute if entity @e[type=firework_rocket]
+expect passed
+execute if entity @e[type=splash_potion]
+expect passed
+execute if entity @e[type=tnt]
+expect passed
+execute if entity @e[type=pig]
+expect passed
+execute if entity @e[type=experience_bottle]
+expect passed
+data get entity @e[type=splash_potion,limit=1]
+expect potion: "minecraft:swiftness"
+data get entity @e[type=tnt,limit=1]
+expect fuse: 4
+tick 200
+data get block 0 80 0
+expect Offset: 5.0f
+data get block 6 85 0
+expect count: 14
+data get block 6 84 1
+expect count: 10
+data get block 6 84 -1
+expect count: 14
+data get block 6 83 1
+expect count: 14
+data get block 6 83 -1
+expect count: 14
+data get block 6 82 1
+expect Items: []
+data get block 6 82 -1
+expect count: 14
+data get block 6 81 1
+expect count: 14
+data get block 6 81 -1
+expect count: 14
+
+# What takes something from the level, and what goes into a chest.
+fill -5 80 20 -1 80 20 create:piston_extension_pole[facing=east]
+setblock 0 80 20 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+fill 1 80 20 1 83 20 minecraft:slime_block
+setblock 1 84 20 minecraft:barrel{Items:[{Slot:0b,id:"minecraft:apple",count:3}]}
+setblock 1 83 21 minecraft:dispenser[facing=south]{Items:[{Slot:4b,id:"minecraft:bucket",count:8}]}
+setblock 4 83 22 minecraft:powder_snow
+setblock 1 83 19 minecraft:dispenser[facing=north]{Items:[{Slot:4b,id:"minecraft:glass_bottle",count:8}]}
+setblock 4 83 18 minecraft:oak_slab[waterlogged=true]
+setblock 1 82 21 minecraft:dropper[facing=south]{Items:[{Slot:4b,id:"minecraft:diamond",count:8}]}
+setblock 4 82 22 minecraft:chest
+setblock 1 82 19 minecraft:dropper[facing=north]{Items:[{Slot:4b,id:"minecraft:emerald",count:1}]}
+setblock 1 81 19 minecraft:dropper[facing=north]{Items:[{Slot:4b,id:"minecraft:apple",count:1}]}
+setblock 0 80 21 create:creative_motor[facing=north]
+tick 250
+data get block 0 80 20
+expect Offset: 5.0f
+data get block 4 82 22
+expect count: 1, Slot: 0b, id: "minecraft:diamond"
+execute if block 4 83 22 air
+expect passed
+data get block 6 83 21
+expect minecraft:powder_snow_bucket
+expect count: 2, Slot: 4b, id: "minecraft:bucket"
+data get block 6 83 19
+expect potion: "minecraft:water"
+expect minecraft:glass_bottle
+data get block 6 82 21
+expect count: 2
+data get block 6 82 19
+expect count: 1
+data get block 6 81 19
+expect count: 1
+data get block 6 84 20
+expect Items: []

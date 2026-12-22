@@ -9,7 +9,7 @@ import contraptions.mover.{found, move_to, moving, show_all}
 import contraptions.passengers.{add_sitting, count_riders, get_off, rider_left, set_down}
 import core.awards.{award_player}
 import core.bytes.{Writer}
-import core.entity.{Crossed, IS_PLAYER, by_uuid, entity, feet, is, kind, level_in as entity_level, read, remove, ride, set_synced, spawn, to_level}
+import core.entity.{Crossed, IS_PLAYER, announce, by_uuid, entity, feet, is, kind, level_in as entity_level, read, remove, ride, set_synced, spawn, to_level}
 import core.level.{entities_tick, portal_exit, state}
 import core.nbt.{Nbt, Uuid}
 import core.player.{player_of}
@@ -144,6 +144,7 @@ fn create(w: mut World, t: TrainH, i: usize, dim: u32, l: usize, at: Vec3) {
     bind(mut w, m, t, i)
     sync(mut w, m)
     show_data(mut w, m)
+    announce(mut w, l, e)
     load(mut w, t, i, dim)
 }
 
