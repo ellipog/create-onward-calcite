@@ -172,7 +172,7 @@ fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
 fn transferred(w: mut World, be: Be) {
     if not w.bes.contains(be) { return }
     w.contraptions.interfaces.at[w.bes[be].data].timer = w.config.psi_timeout + MOVING_OUT
-    award(mut w, be, "psi")
+    award(mut w, be, "portable_storage_interface")
     send(mut w, be)
 }
 

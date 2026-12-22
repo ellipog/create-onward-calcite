@@ -113,7 +113,7 @@ fn use_crank(w: mut World, u: Use) -> i32 {
         set_field(w, body(w, u.player), LIVE_FIELD_EXHAUSTION, f64(TURNS * w.config.crank_hunger_multiplier))
     }
     if let now = player(w, u.player) {
-        if now.food == 0 { award_player(w, u.player, "hand_crank") }
+        if now.food == 0 { award_player(w, u.player, "hand_crank_000") }
     }
     return SUCCESS
 }
