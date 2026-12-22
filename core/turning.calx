@@ -1,0 +1,170 @@
+/// `BlockState.rotate` and `BlockState.mirror`: what a state is once it's turned about Y or mirrored,
+/// for the server's blocks and for those of the mod that say nothing else themselves.
+module core.turning
+
+import core.pos.{EAST, NORTH, SOUTH, WEST, X, Z, axis_of, clockwise, is_horizontal, opposite}
+import core.state.{block_has, block_name, block_of, cycled, get, has, values, with}
+import core.world.{World}
+import gen.props
+
+/// The state turned by quarters clockwise, seen from above.
+pub fn rotated(w: World, s: u32, quarters: i32) -> u32 {
+    let n = quarters & 3
+    if n == 0 { return s }
+    if let f = w.blocks[usize(block_of(s))].turned { return f(s, n) }
+    return rotated_plain(s, n)
+}
+
+/// The state mirrored: 1 left to right, 2 front to back.
+pub fn mirrored(w: World, s: u32, how: i32) -> u32 {
+    if how == 0 { return s }
+    if let f = w.blocks[usize(block_of(s))].mirrored { return f(s, how) }
+    return mirrored_plain(s, how)
+}
+
+/// The side `d` is once it's turned by quarters clockwise about Y.
+pub fn turned_side(d: i32, quarters: i32) -> i32 {
+    var out = d
+    for _ in 0..quarters & 3 { out = if is_horizontal(out) { clockwise(out) } else { out } }
+    return out
+}
+
+/// The side `d` is once it's mirrored, `Mirror.mirror`.
+pub fn mirrored_side(d: i32, how: i32) -> i32 {
+    let a = axis_of(d)
+    return if (how == 1 and a == Z) or (how == 2 and a == X) { opposite(d) } else { d }
+}
+
+// Whether it has a property for each side that turns along; fire and chorus plants stay as they are.
+fn has_sides(block: u32) -> bool {
+    let name = block_name(block)
+    if name == "minecraft:fire" or name == "minecraft:chorus_plant" { return false }
+    return block_has(block, props.EAST) and block_has(block, props.WEST) and block_has(block, props.NORTH) and block_has(block, props.SOUTH)
+}
+
+fn side_prop(d: i32) -> u32 {
+    return if d == NORTH { props.NORTH } else if d == SOUTH { props.SOUTH } else if d == WEST { props.WEST } else { props.EAST }
+}
+
+fn rotated_plain(s: u32, n: i32) -> u32 {
+    let block = block_of(s)
+    var out = s
+    if has(s, props.FACING) { out = with(out, props.FACING, turned_side(get(s, props.FACING), n)) }
+    if has(s, props.AXIS) and n & 1 == 1 {
+        let a = get(s, props.AXIS)
+        out = with(out, props.AXIS, if a == X { Z } else if a == Z { X } else { a })
+    }
+    if has(s, props.ROTATION) { out = with(out, props.ROTATION, (get(s, props.ROTATION) + n * 4) & 15) }
+    if has_sides(block) {
+        for d in [NORTH, SOUTH, WEST, EAST] { out = with(out, side_prop(turned_side(d, n)), get(s, side_prop(d))) }
+    }
+    if has(s, props.ORIENTATION) { out = with(out, props.ORIENTATION, oriented(get(s, props.ORIENTATION), |d| turned_side(d, n))) }
+    if is_rail(block) {
+        for _ in 0..n { out = with(out, props.SHAPE, turned_rail(get(out, props.SHAPE))) }
+    }
+    return out
+}
+
+fn mirrored_plain(s: u32, how: i32) -> u32 {
+    let block = block_of(s)
+    if has(s, props.HINGE) {
+        let turned = with(s, props.FACING, mirrored_side(get(s, props.FACING), how))
+        return cycled(turned, props.HINGE)
+    }
+    var out = s
+    if has(s, props.FACING) {
+        let d = get(s, props.FACING)
+        let to = mirrored_side(d, how)
+        out = with(out, props.FACING, to)
+        if values(block, props.SHAPE).contains(props.SHAPE_INNER_LEFT) { return mirrored_stairs(s, to != d, how) }
+    }
+    if has(s, props.ROTATION) {
+        let r = get(s, props.ROTATION)
+        out = with(out, props.ROTATION, if how == 2 { (16 - r) & 15 } else { (8 - r) & 15 })
+    }
+    if has_sides(block) {
+        for d in [NORTH, SOUTH, WEST, EAST] { out = with(out, side_prop(mirrored_side(d, how)), get(s, side_prop(d))) }
+    }
+    if has(s, props.ORIENTATION) { out = with(out, props.ORIENTATION, oriented(get(s, props.ORIENTATION), |d| mirrored_side(d, how))) }
+    if is_rail(block) { out = with(out, props.SHAPE, mirrored_rail(get(s, props.SHAPE), how)) }
+    return out
+}
+
+// StairBlock.mirror, which leaves inner corners the way they are when they're mirrored front to back.
+fn mirrored_stairs(s: u32, faces: bool, how: i32) -> u32 {
+    if not faces { return s }
+    let shape = get(s, props.SHAPE)
+    let to = if how == 2 and (shape == props.SHAPE_INNER_LEFT or shape == props.SHAPE_INNER_RIGHT) {
+        shape
+    } else if shape == props.SHAPE_INNER_LEFT {
+        props.SHAPE_INNER_RIGHT
+    } else if shape == props.SHAPE_INNER_RIGHT {
+        props.SHAPE_INNER_LEFT
+    } else if shape == props.SHAPE_OUTER_LEFT {
+        props.SHAPE_OUTER_RIGHT
+    } else if shape == props.SHAPE_OUTER_RIGHT {
+        props.SHAPE_OUTER_LEFT
+    } else {
+        shape
+    }
+    return with(with(s, props.FACING, opposite(get(s, props.FACING))), props.SHAPE, to)
+}
+
+fn is_rail(block: u32) -> bool { return values(block, props.SHAPE).contains(props.SHAPE_ASCENDING_EAST) and not block_name(block).starts_with("create:track") }
+
+// A quarter clockwise.
+fn turned_rail(shape: i32) -> i32 {
+    return if shape == props.SHAPE_NORTH_SOUTH {
+        props.SHAPE_EAST_WEST
+    } else if shape == props.SHAPE_EAST_WEST {
+        props.SHAPE_NORTH_SOUTH
+    } else if shape == props.SHAPE_ASCENDING_EAST {
+        props.SHAPE_ASCENDING_SOUTH
+    } else if shape == props.SHAPE_ASCENDING_WEST {
+        props.SHAPE_ASCENDING_NORTH
+    } else if shape == props.SHAPE_ASCENDING_NORTH {
+        props.SHAPE_ASCENDING_EAST
+    } else if shape == props.SHAPE_ASCENDING_SOUTH {
+        props.SHAPE_ASCENDING_WEST
+    } else if shape == props.SHAPE_SOUTH_EAST {
+        props.SHAPE_SOUTH_WEST
+    } else if shape == props.SHAPE_SOUTH_WEST {
+        props.SHAPE_NORTH_WEST
+    } else if shape == props.SHAPE_NORTH_WEST {
+        props.SHAPE_NORTH_EAST
+    } else if shape == props.SHAPE_NORTH_EAST {
+        props.SHAPE_SOUTH_EAST
+    } else {
+        shape
+    }
+}
+
+fn mirrored_rail(shape: i32, how: i32) -> i32 {
+    let pairs = if how == 1 {
+        [(props.SHAPE_ASCENDING_NORTH, props.SHAPE_ASCENDING_SOUTH), (props.SHAPE_SOUTH_EAST, props.SHAPE_NORTH_EAST), (props.SHAPE_SOUTH_WEST, props.SHAPE_NORTH_WEST)]
+    } else {
+        [(props.SHAPE_ASCENDING_EAST, props.SHAPE_ASCENDING_WEST), (props.SHAPE_SOUTH_EAST, props.SHAPE_SOUTH_WEST), (props.SHAPE_NORTH_WEST, props.SHAPE_NORTH_EAST)]
+    }
+    for (a, b) in pairs {
+        if shape == a { return b }
+        if shape == b { return a }
+    }
+    return shape
+}
+
+/// `FrontAndTop` by the codes of `ORIENTATION`: the front and the top.
+const FRONTS: [(i32, i32); 12] = [
+    (0, EAST), (0, NORTH), (0, SOUTH), (0, WEST), (1, EAST), (1, NORTH), (1, SOUTH), (1, WEST), (WEST, 1), (EAST, 1), (NORTH, 1), (SOUTH, 1),
+]
+
+fn oriented<F: Fn(i32) -> i32>(code: i32, by: F) -> i32 {
+    let at = usize.wrap(code - props.ORIENTATION_DOWN_EAST)
+    if at >= 12 { return code }
+    let (front, top) = FRONTS[at]
+    let (f, t) = (by(front), by(top))
+    for i in 0..12usize {
+        let (a, b) = FRONTS[i]
+        if a == f and b == t { return props.ORIENTATION_DOWN_EAST + i32.wrap(i) }
+    }
+    return code
+}
