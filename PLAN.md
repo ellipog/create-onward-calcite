@@ -25,19 +25,19 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | Area | Java | State |
 | --- | --- | --- |
 | core | `foundation`, `infrastructure` | done, reviewed for lost items, broken data and packets, and what goes away in the middle of work; not each method against the Java |
-| kinetics | base, relays, cranks, water wheels, gauges, gantry shaft, flywheel, clocks, turntable | all of it; wheels broken by hand wait for the server; reviewed against the Java |
-| belts | belt | all of it; `entityInside`, `onEntityMovement` and the drops wait for the server's callbacks; reviewed against the Java |
-| processing | basin, burner, mixer, press, millstone, crusher, saw, fan, drill, recipes made of others | all of it, reviewed against the Java; copying filters, schedules and clipboards in the crafting table waits for the server |
-| crafting | crafter, deployer, mechanical arm, blueprint, toolbox | all of it; deployers using vanilla blocks and eating through the server's own code not connected yet; reviewed against the Java |
+| kinetics | base, relays, cranks, water wheels, gauges, gantry shaft, flywheel, clocks, turntable | all of it, reviewed against the Java |
+| belts | belt | all of it, reviewed against the Java |
+| processing | basin, burner, mixer, press, millstone, crusher, saw, fan, drill, recipes made of others | all of it, reviewed against the Java |
+| crafting | crafter, deployer, mechanical arm, blueprint, toolbox | all of it, reviewed against the Java |
 | items | depot, ejector, funnel, tunnel, chute, vault, filters, crates | all of it, reviewed against the Java |
 | fluids | tanks, pipes, pumps, spout, drain, hose pulley, boilers, steam engines, whistles | all of it, reviewed against the Java; honey and chocolate that flow, make stone with lava and are swum in like water wait for the server |
-| redstone | links, displays, nixie tubes, contacts, controllers, logic | all of it; packets, minecarts on controller rails, wire connections and scores wait for the server; reviewed against the Java |
-| contraptions | assembly, collision, actors, pistons, bearings, pulleys, gantries, elevators, carts, glue | all of it, compared with the Java and reviewed; shears, flint and steel, bone meal, boats, armor and full buckets in moving dispensers wait for the next server |
-| trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | all of it; loading saved trains not run yet; stations on maps wait for the server; reviewed against the Java, and timed with 20,000 nodes and 50 trains |
-| packages | packager, links, factory gauges, stock, requesters, table cloths, ports, chain conveyors | all of it, reviewed against the Java; packages from `/summon` wait for the server |
+| redstone | links, displays, nixie tubes, contacts, controllers, logic | all of it, reviewed against the Java |
+| contraptions | assembly, collision, actors, pistons, bearings, pulleys, gantries, elevators, carts, glue | all of it, compared with the Java and reviewed |
+| trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | all of it but stations on filled maps, which wait for the server; reviewed against the Java, and timed with 20,000 nodes and 50 trains |
+| packages | packager, links, factory gauges, stock, requesters, table cloths, ports, chain conveyors | all of it, reviewed against the Java |
 | equipment | wrench, armor, potato cannon, clipboard, symmetry wand, bells, zappers | all of it; reviewed against the Java |
 | schematics | table, cannon, uploads, quill, printing | all of it; vanilla blocks that were renamed since an old schematic was saved wait for the server's data fixers; reviewed against the Java |
-| decoration | copycats, doors, girders, placards, ladders, slabs, encasing | all of it, reviewed against the Java; what a copycat of hay, honey or slime does to a mob that falls on it waits for the server |
+| decoration | copycats, doors, girders, placards, ladders, slabs, encasing | all of it, reviewed against the Java |
 | worlds | world generation; the port has no commands of its own | zinc, from the pack alone, the same as in a Fabric world of the same seed; the layered ores (striated overworld and nether ores) are written and right by that world, and wait for feature types of plugins in the server; reviewed against the Java |
 
 Behaviour is checked with test scripts in `tests/`, with what the port's own game tests expect, and with the Fabric client joining the

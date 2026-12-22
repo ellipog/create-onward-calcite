@@ -28,7 +28,7 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `LivingEntity.swing` | Potato cannons and worldshapers don't swing | equipment | the definition's `swings` |
 | `LivingEntity.collectEquipmentChanges` | Cardboard armor and netherite diving gear put on or taken off | equipment | `equipment/worn` looks at the end of each tick |
 | `LivingEntity.baseTick` air | Diving helmets breathe under water and in lava; chocolate and honey take air as water does | equipment, fluids | field `air` for the helmets; honey and chocolate wait for the server: `physics` of a fluid (wishlist, Hooks) |
-| `LivingEntity.travelInLava`, `Entity.isUnderWater` | Diving boots walk in lava and sink | equipment | players move on their own client, which `equipment/worn` tells of the boots; `isUnderWater` waits for the field `heavy` (wishlist) |
+| `LivingEntity.travelInLava`, `Entity.isUnderWater` | Diving boots walk in lava and sink | equipment | players move on their own client, which `equipment/worn` tells of the boots; the server goes by the field `heavy` |
 | `Entity.fireImmune` | A player in netherite diving gear | equipment | `equipment/worn`, field `fire_immune` |
 | `Entity.refreshDimensions` | A player who hides in cardboard armor is a box | equipment | `equipment/worn`, fields `box_width` and `box_height` |
 | `LivingEntity.getVisibilityPercent`, `ServerLevel.tickNonPassenger` | Mobs don't see who hides in cardboard armor | equipment | `equipment/worn`, field `unseen` |
@@ -77,7 +77,7 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `LevelChunk` | Block entities load and go | core | live calls, there |
 | `ChunkMap.lambda$scheduleUnload` | The same as a chunk goes | core | live call `chunk_unload`, there |
 | `StructureTemplate` | Blocks from a structure start without their old network; entities on contraptions are turned | kinetics, schematics | schematics do both themselves (`schematics/placing.calx`, `schematics/template.calx`); in vanilla's own structures `core/level` `read` sees `calcite:placed` |
-| `MapItemSavedData` | Stations on maps | trains | map markers |
+| `MapItemSavedData` | Stations on maps | trains | waits for the server: marks of plugins on maps |
 
 ## Data, nothing to do for an area
 

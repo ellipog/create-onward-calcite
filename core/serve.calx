@@ -4,12 +4,12 @@
 module core.serve
 
 import calcite.{LIVE_CALL_BLOCK_ENTITY_DATA, LIVE_CALL_BLOCK_ENTITY_READ, LIVE_CALL_BLOCK_FIT, LIVE_CALL_CHUNK_WATCH, LIVE_CALL_CONTAINER_FITS, LIVE_CALL_CONTAINER_MAY, LIVE_CALL_CONTAINER_READ, LIVE_CALL_CONTAINER_SET, LIVE_CALL_CRAFT, LIVE_CALL_PAYLOAD, LIVE_CALL_PROJECTILE_HIT}
-import core.inventory.{container_at, is_nothing, mark, may_put, may_take, set, size, stacks}
+import core.inventory.{container_at, is_nothing, mark, may_put, may_take, set, stacks}
 import core.level.{be_at, level_of, load, load_into, save, shaped, show}
 import core.nbt.{Nbt}
 import core.packets.{receive}
 import core.pos.{Pos, Vec3}
-import core.stack.{pack, unpack, unpack_all}
+import core.stack.{max_count, pack, unpack, unpack_all}
 import core.world.{Thrown, World}
 import std.bytes.{f64_le, put_u32_le, u32_le, u64_le}
 
@@ -80,10 +80,16 @@ pub fn serve(w: mut World, what: u32, input: List<u8>) -> bool {
     let side = u32_le(input, 24)
     let inv = container_at(mut w, l, p, if side < 6 { i32.wrap(side) } else { -1 })
     if what == LIVE_CALL_CONTAINER_FITS {
-        // It stops asking where it isn't answered, so nothing takes nothing.
+        // It stops asking where it isn't answered, so nothing takes nothing. Slots with no room for it now are
+        // left out: a hopper reads the container only where there's one with room.
         w.answer.push(1)
         let given = unpack(mut w, input[28..].copy())
-        for i in 0..size(mut w, inv) { if may_put(mut w, inv, i, given) { put_u32_le(mut w.answer, u32.wrap(i)) } }
+        let most = max_count(w, given)
+        let all = stacks(mut w, inv)
+        for i in 0..all.len() {
+            if not all[i].is_empty() and (all[i].count >= most or not all[i].stacks_with(given)) { continue }
+            if may_put(mut w, inv, i, given) { put_u32_le(mut w.answer, u32.wrap(i)) }
+        }
         return false
     }
     if is_nothing(inv) { return false }
