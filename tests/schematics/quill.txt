@@ -39,7 +39,7 @@ tick 2
 data get entity Ann SelectedItem
 expect "create:schematic_anchor": [I; 0, 80, 10]
 expect "create:schematic_deployed": 1b
-payload create:place_schematic 00
+payload create:place_schematic 01c01207009801050303940109686f7573652e6e62749701009501000000000000a050930103416e6e920101960100
 tick 40
 execute if block 3 81 12 wheat[age=0]
 expect passed
@@ -67,7 +67,7 @@ expect passed
 # A quarter around its anchor.
 payload create:sync_schematic ffffffff0f01000005000000a0500100
 tick 2
-payload create:place_schematic 00
+payload create:place_schematic 01c01207009801050303940109686f7573652e6e62749701009501000005000000a050930103416e6e920101960101
 tick 40
 execute if block 20 81 10 oak_stairs[facing=south]
 expect passed

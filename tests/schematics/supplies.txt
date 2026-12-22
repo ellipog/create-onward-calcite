@@ -36,8 +36,8 @@ expect State: "paused"
 expect RemainingFuel: 400
 expect minecraft:written_book
 expect-not minecraft:book"
-expect Oak Planks
-expect x7
+expect block.minecraft.oak_planks
+expect x2
 payload create:configure_schematicannon 0601
 tick 200
 data get block 8 80 6

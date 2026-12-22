@@ -10,10 +10,10 @@ import core.menu.{MENU_SCHEMATIC_TABLE, menu_of_kind}
 import core.nbt.{Nbt, pos_tag, text_tag}
 import core.player.{creative, game_master, hand_slot, held, hold, level_with, name, set_stack_in, stack_in, tell}
 import core.pos.{Aabb, Pos, Vec3}
-import core.stack.{with_component, without_component}
+import core.stack.{unstream, with_component, without_component}
 import core.state.{is_air}
 import core.text.{joined, literal, translate}
-import core.types.{EMPTY, Stack}
+import core.types.{EMPTY}
 import core.world.{MAIN_HAND, World}
 import data.schematics.{SavedEntity, Template, Upload}
 import gen.items
@@ -241,23 +241,13 @@ fn on_sync(w: mut World, p: u64, data: List<u8>) {
     set_stack_in(mut w, p, slot, s)
 }
 
-// The schematic they printed: what they hold, or else the first in their hotbar, as the packet's own
-// stack can't be read.
-fn blueprint_of(w: mut World, p: u64) -> Stack {
-    let s = held(mut w, p, MAIN_HAND)
-    if s.is(items.SCHEMATIC) { return s }
-    for slot in 0..9u32 {
-        let one = stack_in(mut w, p, slot)
-        if one.is(items.SCHEMATIC) { return one }
-    }
-    return EMPTY
-}
 
 /// `SchematicPlacePacket`: prints all of it at once, in creative.
 fn on_place(w: mut World, p: u64, data: List<u8>) {
     if in_line(mut w, p, PLACE, data) or not creative(w, p) { return }
-    let s = blueprint_of(mut w, p)
-    if s.is_empty() { return }
+    var r = Reader.new(data.copy())
+    let s = unstream(mut w, mut r)
+    if not s.is(items.SCHEMATIC) { return }
     let l = level_with(mut w, p)
     let i = new_printer(mut w)
     let checked = not game_master(w, p)

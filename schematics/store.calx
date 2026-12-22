@@ -11,6 +11,7 @@ import data.schematics.{Fetch, Fetched, Later, Template}
 import schematics.template.{read_template}
 import schematics.updater.{DATA_VERSION, update}
 import std.nbt.{NbtFile}
+import std.zlib.{Format, decompress}
 
 const UPLOADED: str = "schematics/uploaded"
 const BACKUPS: str = "schematics/uploaded/backups"
@@ -18,6 +19,9 @@ const BACKUPS: str = "schematics/uploaded/backups"
 const ORDER: str = "schematics/order"
 /// For how many ticks a file that was read waits for who asked.
 const KEPT: i64 = 40
+/// How large a small file may inflate to, and any: a few bytes from a client mustn't fill the memory.
+const MOST_INFLATED: usize = 67108864
+const MOST_READ: usize = 536870912
 
 pub fn register(w: mut World) {
     w.hooks.joined.push(joined)
@@ -69,7 +73,15 @@ pub fn parse(w: mut World, path: String, bytes: List<u8>) -> Template? {
         w.say("Failed to read schematic {path}: it isn't gzipped")
         return none
     }
-    let file = match NbtFile.decode(bytes) {
+    let most = (bytes.len() * 64).max(MOST_INFLATED).min(MOST_READ)
+    let plain = match decompress(bytes.copy(), Format.Gzip, most) {
+        ok(b) => b,
+        err(e) => {
+            w.say("Failed to read schematic {path}: {e}")
+            return none
+        },
+    }
+    let file = match NbtFile.decode(plain) {
         ok(f) => f,
         err(e) => {
             w.say("Failed to read schematic {path}: {e}")
