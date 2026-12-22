@@ -9,7 +9,7 @@ module core.level
 import calcite.{BLOCK_CALLBACK_NEIGHBOR, BLOCK_CALLBACK_PLACE, BLOCK_CALLBACK_RANDOM_TICK, BLOCK_CALLBACK_REMOVE, BLOCK_CALLBACK_SHAPE, BLOCK_CALLBACK_TICK, BLOCK_UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS, BLOCK_UPDATE_SKIP_ON_PLACE, BlockNeighborCall, BlockPlaceCall, BlockTickCall, LIVE_SIGNAL_ANALOG, LIVE_SIGNAL_BEST, LIVE_SIGNAL_DIRECT_TO, LIVE_SIGNAL_FROM, LIVE_UPDATE_CLIENTS, LIVE_UPDATE_COMPARATORS, LIVE_UPDATE_INDIRECT, LIVE_UPDATE_NEIGHBORS, LIVE_UPDATE_NEIGHBORS_EXCEPT, LIVE_UPDATE_ONE, LIVE_UPDATE_SHAPES, World as Host}
 import core.nbt.{NIL, Nbt}
 import core.pos.{Pos}
-import core.state.{AIR, block_of, is_air, kind_of, placed_here}
+import core.state.{AIR, block_of, is_air, kind_of}
 import core.types.{BEHAVIOUR_KINETIC, Be, Behaviour, BlockEntity, Kinetic}
 import core.world.{BehaviourClass, KIND_COUNT, Level, VIRTUAL, World}
 import std.bytes.{u32_le}
@@ -171,7 +171,7 @@ pub fn shaped(w: mut World, l: usize, p: Pos, s: u32, side: i32) -> u32 {
         let there = state(w, l, p.to(side))
         return f(mut w, l, p, s, side, there)
     }
-    if l >= VIRTUAL or placed_here(block_of(s)) { return s }
+    if l >= VIRTUAL { return s }
     return match w.ctx.live_block_shape(host(w, l), p.x, p.y, p.z, s, u32.wrap(side)) {
         ok(next) => u32.wrap(next),
         err(_) => s,
@@ -193,6 +193,12 @@ pub fn send_block(w: mut World, l: usize, p: Pos) {
 pub fn schedule(w: World, l: usize, p: Pos, delay: i32, priority: i32 = 0) {
     if l >= VIRTUAL { return }
     if let err(e) = w.ctx.live_tick_schedule(host(w, l), p.x, p.y, p.z, u32.wrap(delay), priority) { w.failed("live_tick_schedule", e) }
+}
+
+/// `scheduleTick` of the fluid that's there. With -1 the ones waiting there are taken out.
+pub fn schedule_fluid(w: World, l: usize, p: Pos, delay: i32) {
+    if l >= VIRTUAL { return }
+    if let err(e) = w.ctx.live_fluid_tick(host(w, l), p.x, p.y, p.z, delay) { w.failed("live_fluid_tick", e) }
 }
 
 fn signal(w: World, l: usize, p: Pos, what: u32, side: i32) -> i32 {

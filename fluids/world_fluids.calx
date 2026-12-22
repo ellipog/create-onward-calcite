@@ -2,12 +2,11 @@
 /// `FluidDrainingBehaviour` and `FluidFillingBehaviour`.
 module fluids.world_fluids
 
-import calcite.{BLOCK_UPDATE_SKIP_ON_PLACE}
 import core.awards.{award}
 import core.bytes.{Writer}
 import core.effects.{drops, sound_named}
 import core.entity.{pop}
-import core.level.{add_behaviour, behaviour, loaded, place_of, send, set_block, state, update_one, update_shapes}
+import core.level.{add_behaviour, behaviour, loaded, place_of, schedule_fluid, send, set_block, state}
 import core.nbt.{Nbt}
 import core.placing.{can_stay}
 import core.player.{feet_of, level_with, players, send_payload}
@@ -115,17 +114,14 @@ fn reset(w: mut World, be: Be, i: usize) {
 
 fn destroyed(w: mut World, be: Be, i: usize) { reset(mut w, be, i) }
 
-// `scheduleUpdatesInAffectedArea`: the fluids in and around it start to flow. Liquids do so as
-// their block hears of a change, and what's in other blocks as they take their shape again.
+// `scheduleUpdatesInAffectedArea`: the fluids in and around it start to flow.
 fn flow_again(w: mut World, l: usize, from: Pos, to: Pos) {
     for z in from.z - 1..=to.z + 1 {
         for x in from.x - 1..=to.x + 1 {
             if not loaded(w, l, Pos.new(x, from.y, z)) { continue }
             for y in from.y - 1..=to.y + 1 {
                 let p = Pos.new(x, y, z)
-                let s = state(w, l, p)
-                if fluid(s) == fluids.EMPTY { continue }
-                if is_liquid(block_of(s)) { update_one(mut w, l, p, s) } else { update_shapes(mut w, l, p.above()) }
+                if fluid(state(w, l, p)) != fluids.EMPTY { schedule_fluid(w, l, p, w.random(5)) }
             }
         }
     }
@@ -597,23 +593,16 @@ pub fn try_deposit(w: mut World, be: Be, id: u32, root: Pos, simulate: bool) -> 
     return success
 }
 
-// Fills one place. It's not to flow till the hose is done, so its block isn't told that it's placed.
+// Fills one place. It's not to flow till the hose is done.
 fn put_down(w: mut World, l: usize, p: Pos, s: u32, id: u32) {
     if has(s, props.WATERLOGGED) and id == fluids.WATER {
         let now = with_flag(s, props.WATERLOGGED, true)
         _ = set_block(mut w, l, p, if has(s, props.LIT) { with(now, props.LIT, 0) } else { now }, QUIET)
-        return
+    } else {
+        if not is_air(s) and not is_liquid(block_of(s)) { for one in drops(mut w, l, p, s) { pop(mut w, l, p, one) } }
+        _ = set_block(mut w, l, p, liquid(id), QUIET)
     }
-    if not is_air(s) and not is_liquid(block_of(s)) { for one in drops(mut w, l, p, s) { pop(mut w, l, p, one) } }
-    _ = set_block(mut w, l, p, liquid(id), QUIET | BLOCK_UPDATE_SKIP_ON_PLACE)
-    if id != fluids.LAVA { return }
-    // Lava that's put down beside water turns to stone all the same.
-    for d in 1..6 {
-        if fluid(state(w, l, p.to(d))) == fluids.WATER {
-            update_one(mut w, l, p, liquid(id))
-            return
-        }
-    }
+    schedule_fluid(w, l, p, -1)
 }
 
 // `getAtPos`.

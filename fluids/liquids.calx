@@ -70,9 +70,10 @@ pub fn drain_block(w: mut World, l: usize, p: Pos, s: u32, really: bool) -> Flui
 }
 
 /// Whether a source that's taken away comes right back from those beside it: `getNewLiquid` with
-/// the usual game rules.
+/// the world's game rules.
 pub fn refills(w: World, l: usize, p: Pos, id: u32) -> bool {
-    if id != fluids.WATER { return false }
+    let rule = if id == fluids.WATER { 256u32 } else if id == fluids.LAVA { 512 } else { return false }
+    if conditions(w, l).flags & rule == 0 { return false }
     var sources = 0
     for d in HORIZONTALS {
         let there = state(w, l, p.to(d))
