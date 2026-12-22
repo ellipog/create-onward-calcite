@@ -1,0 +1,123 @@
+/// Writes a test script from the port's own game tests: their structures as `setblock` and `summon`
+/// lines, then what each test does.
+///
+///     calx run --release tools/gametests.calx -- STRUCTURES LIST OUT
+///
+/// STRUCTURES is a folder of the port's `src/gametest/resources/data/create/gametest/structure`. LIST
+/// has the tests, each with its structure's name and where its lever is, then lines of a script:
+///
+///     == crop_farming 4 3 1
+///     pull
+///     tick 200
+///     data get block [1 3 12]
+///
+/// `pull` uses the lever with an empty hand, and `[x y z]` is a place as the Java test has it. Tests are
+/// `APART` blocks from each other along x.
+module gametests
+
+import std.env
+import std.fs
+import std.nbt.{Tag, parse_snbt}
+
+const APART: i32 = 24
+/// The y of a test's lowest blocks. The Java tests count from one below it.
+const FLOOR: i32 = 80
+/// What Java forgets of a kinetic block entity as a structure is placed (`resetForPlacement`).
+const TURNING: [str; 4] = ["Speed", "Source", "Network", "NeedsSpeedUpdate"]
+/// The same of a belt's.
+const BELT: [str; 4] = ["Controller", "IsController", "Length", "Index"]
+
+fn real(t: Tag, i: usize) -> f64 { return (t.at(i) ?? Tag.Int(0)).as_float() ?? 0.0 }
+
+fn whole(t: Tag, i: usize) -> i32 { return i32.wrap((t.at(i) ?? Tag.Int(0)).as_int() ?? 0) }
+
+// The blocks and entities of a structure whose test starts at x.
+fn structure(out: mut List<String>, path: String, x: i32) {
+    let root = parse_snbt(fs.read_text(path)! ?? panic("no structure {path}"))!
+    let data = root.get("data") ?? Tag.List([])
+    for i in 0..data.len() {
+        let b = data.at(i)!
+        let text = b.get("state")!.as_str() ?? String()
+        if text == "minecraft:air" { continue }
+        let p = b.get("pos")!
+        let open = text.find("\{") ?? text.len()
+        let props = text[open..].replace("\{", "[").replace("\}", "]").replace(":", "=")
+        var nbt = String()
+        if let kept = b.get("nbt") {
+            var n = kept
+            for key in TURNING { _ = n.remove(key) }
+            if text.starts_with("create:belt") { for key in BELT { _ = n.remove(key) } }
+            nbt = "{n}"
+        }
+        out.push("setblock {x + whole(p, 0)} {FLOOR + whole(p, 1)} {whole(p, 2)} {text[0..open]}{props}{nbt} strict")
+    }
+    let entities = root.get("entities") ?? Tag.List([])
+    for i in 0..entities.len() {
+        let e = entities.at(i)!
+        let p = e.get("pos")!
+        var n = e.get("nbt")!
+        let id = n.get("id")!.as_str() ?? String()
+        for key in ["id", "Pos", "UUID"] { _ = n.remove(key) }
+        out.push("summon {id} {f64(x) + real(p, 0)} {f64(FLOOR) + real(p, 1)} {real(p, 2)} {n}")
+    }
+}
+
+// A place as the test has it, in the level.
+fn placed(p: List<String>, x: i32) -> String {
+    return "{x + i32.parse(p[0])!} {FLOOR - 1 + i32.parse(p[1])!} {i32.parse(p[2])!}"
+}
+
+// What a test does, by a player in front of its lever.
+fn steps(out: mut List<String>, lines: String, lever: List<String>, n: i32) {
+    let x = n * APART
+    let at = placed(lever, x)
+    let (lx, ly) = (x + i32.parse(lever[0])!, FLOOR - 1 + i32.parse(lever[1])!)
+    out.push("setblock {lx} {ly - 1} -2 minecraft:stone")
+    out.push("setworldspawn {lx} {ly} -2")
+    out.push("join P{n}")
+    out.push("tick 20")
+    for line in lines.lines() {
+        var rest = line.trim()
+        if rest.is_empty() { continue }
+        if rest == "pull" { rest = "use {at} north" }
+        var text = String()
+        while let open = rest.find("[") {
+            let end = rest.find("]") else break
+            let p = rest[open + 1..end].split(" ")
+            if p.len() != 3 { break }
+            text = "{text}{rest[0..open]}{placed(p, x)}"
+            rest = rest[end + 1..]
+        }
+        out.push("{text}{rest}")
+    }
+}
+
+fn main() {
+    let args = env.args()
+    if args.len() != 3 { panic("gametests.calx STRUCTURES LIST OUT") }
+    let list = fs.read_text(args[1])! ?? panic("no list {args[1]}")
+    var (blocks, tests) = (List<String>(), List<String>())
+    var n = 0
+    for each in "\n{list}".split("\n== ") {
+        let end = each.find("\n") ?? each.len()
+        let head = each[0..end].split(" ")
+        if head.len() != 4 { continue }
+        structure(mut blocks, "{args[0]}/{head[0]}.snbt", n * APART)
+        tests.push("\n# {head[0]}")
+        steps(mut tests, each[end..], head[1..].copy(), n)
+        n += 1
+    }
+    let area = "forceload add -16 -16 {n * APART + 15} 47"
+    var out: List<String> = [
+        "# The port's own game tests, written by tools/gametests.calx.",
+        area.copy(),
+        "tick 20",
+        "gamerule spawn_mobs false",
+    ]
+    out.extend(blocks)
+    // Block entities set with `strict` are read as their chunk loads.
+    out.extend(["forceload remove all", "tick 700", area, "tick 30"])
+    out.extend(tests)
+    let all = out.join("\n")
+    fs.write_text(args[2], "{all}\n")!
+}
