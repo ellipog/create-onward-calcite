@@ -499,7 +499,7 @@ fn interacted(w: mut World, player: u64, bytes: List<u8>) {
     let id = r.i32()
     let p = r.pos()
     let l = level_with(mut w, player)
-    let m = mover_of(w, numbered(w, l, id)) else return
+    let m = mover_of(w, numbered(w, l, id, feet_of(w, player))) else return
     let now = player_now(w, player) else return
     let e = entity(w, w.contraptions.movers[m].entity) else return
     let size = if let box = box_now(w, m) { box.size() } else { Vec3.zero() }

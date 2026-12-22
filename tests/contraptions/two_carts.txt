@@ -1,0 +1,48 @@
+# Two cart assemblers in a row put one contraption on two carts, which are coupled by it.
+forceload add -16 -16 47 31
+tick 5
+fill -8 79 0 30 79 6 minecraft:stone
+fill -8 80 0 30 80 0 minecraft:rail[shape=east_west]
+setblock 4 80 0 create:cart_assembler[shape=east_west,rail_type=regular]
+setblock 8 80 0 create:cart_assembler[shape=east_west,rail_type=regular]
+fill 4 81 0 8 81 0 minecraft:slime_block
+summon minecraft:minecart 8.5 80.0625 0.5 {Tags:["b"]}
+tick 5
+setblock 4 79 0 minecraft:redstone_block
+summon minecraft:minecart 2.5 80.0625 0.5 {Tags:["a"],Motion:[0.3d,0.0d,0.0d]}
+tick 12
+execute if entity @e[type=create:contraption]
+expect passed
+execute if block 6 81 0 minecraft:slime_block
+expect Test failed
+execute if block 8 80 0 create:cart_assembler
+expect passed
+data get entity @e[tag=a,limit=1]
+expect contraption: 1b
+data get entity @e[tag=b,limit=1]
+expect contraption: 1b
+data get entity @e[type=create:contraption,limit=1]
+expect OnCoupling
+# They go on together.
+execute as @e[type=minecraft:minecart] run data merge entity @s {Motion:[0.3d,0.0d,0.0d]}
+tick 10
+execute as @e[tag=a] at @s if entity @e[tag=b,distance=3.5..4.5]
+expect passed
+data get entity @e[type=create:contraption,limit=1] Pos
+data get entity @e[type=minecraft:minecart,limit=1] Pos
+# Two more take it off again, and the coupling goes with it.
+setblock 18 80 0 create:cart_assembler[shape=east_west,rail_type=regular]
+setblock 22 80 0 create:cart_assembler[shape=east_west,rail_type=regular]
+execute as @e[tag=b] run data merge entity @s {Motion:[0.4d,0.0d,0.0d]}
+tick 30
+execute as @e[tag=b] run data merge entity @s {Motion:[0.4d,0.0d,0.0d]}
+tick 30
+execute as @e[tag=b] run data merge entity @s {Motion:[0.4d,0.0d,0.0d]}
+tick 60
+data get entity @e[tag=b,limit=1] Pos
+execute if entity @e[type=create:contraption]
+expect Test failed
+execute if block 20 81 0 minecraft:slime_block
+expect passed
+data get entity @e[tag=a,limit=1]
+expect-not contraption: 1b

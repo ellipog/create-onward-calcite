@@ -9,8 +9,7 @@ import core.bytes.{Reader, Writer}
 import core.entity.{CART_CONTROLLER, SYNCED_CONTROLLER, by_uuid, close, entity, feet, keep, kept, kind, level_in, motion, move_by, numbered, place, read as read_entity, ride, riders, set_extra, set_motion, shake, spawn_item, uuid, watch}
 import core.level.{loaded as is_loaded, state}
 import core.nbt.{Nbt, Uuid}
-import core.player.{creative, give, held, level_with, use_up}
-import core.player.{hint}
+import core.player.{creative, feet_of, give, held, hint, level_with, use_up}
 import core.pos.{Pos, Vec3}
 import core.stack.{block_in_tag}
 import core.state.{block_of, get, has}
@@ -389,7 +388,8 @@ fn asked_to_couple(w: mut World, player: u64, bytes: List<u8>) {
     var r = Reader.new(bytes.copy())
     let (first, second) = (r.varint(), r.varint())
     let l = level_with(mut w, player)
-    let (a, b) = (numbered(w, l, first), numbered(w, l, second))
+    let near = feet_of(w, player)
+    let (a, b) = (numbered(w, l, first, near), numbered(w, l, second, near))
     if a != 0 and b != 0 { _ = couple(mut w, player, l, a, b) }
 }
 

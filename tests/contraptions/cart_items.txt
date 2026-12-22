@@ -18,7 +18,7 @@ tick 40
 execute if entity @e[type=create:contraption]
 expect passed
 data get entity @e[type=minecraft:minecart,limit=1] Pos
-interact 2
+interact 3
 tick 2
 execute if entity @e[type=minecraft:minecart]
 expect Test failed
@@ -28,3 +28,14 @@ data get entity Ann Inventory
 expect create:minecart_contraption
 expect minecraft:gold_block
 expect Bob
+# Put down where the player looks north, it stands as it did when it faced west.
+slot 1
+use 6 80 0 up
+tick 2
+execute if entity @e[type=minecraft:minecart,name=Bob,x=6,y=80,z=0,dx=0,dy=0,dz=0]
+expect passed
+data get entity @e[type=create:contraption,limit=1]
+expect minecraft:gold_block
+expect InitialOrientation: "west"
+execute as @e[type=create:contraption] on vehicle if entity @s[name=Bob]
+expect passed

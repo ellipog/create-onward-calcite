@@ -7,7 +7,7 @@ import contraptions.entity.{add_to_level, discard, face, new_mover}
 import contraptions.mover.{mover_of, start_at_yaw}
 import core.awards.{award_player}
 import core.entity.{entity, feet, kind, read as read_entity, remove, ride, riders, spawn}
-import core.player.{creative, give, held, hint, is_stand_in, use_up}
+import core.player.{creative, give, held, hint, is_stand_in, stand_in, use_up}
 import core.pos.{DOWN, Pos, Vec3, from_y_rot, step_x, step_y, step_z, to_y_rot}
 import core.level.{state}
 import core.stack.{component, component_nbt, save, with_component}
@@ -96,7 +96,7 @@ fn dispense(w: mut World, l: usize, p: Pos, d: i32, s: Stack) -> bool {
 // `wrenchCanBeUsedToPickUpMinecartContraptions`.
 fn take_up(w: mut World, player: u64, hand: i32, e: u64) -> i32 {
     if not w.config.survival_contraption_pickup and not creative(w, player) { return PASS }
-    if not held(mut w, player, hand).is(items.WRENCH) or is_stand_in(player) { return PASS }
+    if not held(mut w, player, hand).is(items.WRENCH) or (is_stand_in(player) and w.stand_ins.at[stand_in(player)].on_cart) { return PASS }
     let clicked = entity(w, e) else return PASS
     let cart = (if mover_of(w, e) != none { entity(w, clicked.vehicle) } else { some(clicked) }) else return PASS
     let item = CARTS.to_list().find(|c| c.0 == kind(cart)) else return PASS

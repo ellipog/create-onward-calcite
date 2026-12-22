@@ -5,12 +5,14 @@ fill -8 79 0 24 79 6 minecraft:stone
 fill -8 80 0 24 80 0 minecraft:rail[shape=east_west]
 setworldspawn 2 80 2
 join Ann
+gamemode survival Ann
 tick 5
 give Ann create:minecart_coupling 2
 summon minecraft:minecart 0.5 80.0625 0.5 {Tags:["a"]}
 summon minecraft:minecart 4.5 80.0625 0.5 {Tags:["b"]}
 tick 3
-payload create:minecart_coupling_creation 0203
+# Ann is 1 and what the give command showed them 2.
+payload create:minecart_coupling_creation 0304
 tick 2
 data get entity @e[tag=a,limit=1]
 expect first: {
@@ -29,7 +31,27 @@ expect passed
 execute as @e[tag=a] at @s if entity @e[tag=b,distance=3..5]
 expect passed
 # A third cart can't be coupled into a ring, nor one too far away.
-payload create:minecart_coupling_creation 0302
+payload create:minecart_coupling_creation 0403
 tick 2
 data get entity Ann Inventory
 expect count: 1
+# The wrench on one of them takes the coupling off.
+give Ann create:wrench
+tick 1
+slot 1
+interact 3
+tick 2
+data get entity @e[tag=a,limit=1]
+expect-not first: {
+data get entity @e[tag=b,limit=1]
+expect-not second: {
+# Dead, a cart leaves the coupling behind.
+slot 0
+payload create:minecart_coupling_creation 0304
+tick 2
+kill @e[tag=a]
+tick 5
+data get entity @e[tag=b,limit=1]
+expect-not second: {
+execute if entity @e[type=item,nbt={Item:{id:"create:minecart_coupling"}}]
+expect passed

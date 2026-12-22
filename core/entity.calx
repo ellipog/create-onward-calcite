@@ -354,10 +354,10 @@ pub fn shake(_w: World, _e: u64) {}
 /// call for it yet, so it stays the size of its type there.
 pub fn set_box(_w: World, _e: u64, _box: Aabb) {}
 
-/// `Level.getEntity` by the number packets name it with, 0 where there's none.
-pub fn numbered(w: World, l: usize, id: i32) -> u64 {
-    let far = 30000000.0
-    for e in entities_in(w, l, Aabb.new(-far, -4096.0, -far, far, 4096.0, far)) {
+/// `Level.getEntity` by the number packets name it with, 0 where there's none. The server has no call
+/// for it yet, so it only looks 80 blocks around `near`, where who sent the packet is.
+pub fn numbered(w: World, l: usize, id: i32, near: Vec3) -> u64 {
+    for e in entities_in(w, l, Aabb { min: near, max: near }.grown(80.0)) {
         if e.id == id { return e.entity }
     }
     return 0
