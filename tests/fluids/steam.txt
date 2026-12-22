@@ -2,7 +2,7 @@
 forceload add -16 -16 16 16
 tick 20
 fill -4 78 -4 12 78 4 minecraft:stone
-fill 0 79 0 1 79 1 create:blaze_burner[blaze=kindled]
+fill 0 79 0 1 79 1 create:blaze_burner[blaze=kindled]{isCreative:1b}
 fill 0 80 0 1 81 1 create:fluid_tank
 setblock 0 84 0 create:shaft[axis=x]
 setblock 0 82 0 create:steam_engine[face=floor,facing=north]
