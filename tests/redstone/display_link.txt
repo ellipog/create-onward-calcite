@@ -73,3 +73,21 @@ tick 101
 data get block 13 80 4
 expect "15"
 expect Data Gatherer
+# A boiler on magma without water, on a sign.
+fill -8 79 -8 -7 79 -7 minecraft:magma_block
+fill -8 80 -8 -7 81 -7 create:fluid_tank
+setblock -8 82 -8 create:steam_engine[face=floor,facing=north]
+setblock -6 80 -4 minecraft:oak_sign
+setblock -6 80 -8 create:display_link[facing=east]{TargetOffset:[I;0,0,4],TargetLine:0,Source:{Id:"create:boiler"}}
+tick 121
+data get block -6 80 -8
+expect create:boiler
+data get block -8 80 -8
+expect PassiveHeat: 1b
+data get block -6 80 -4 front_text
+expect create.boiler.status_short
+expect create.boiler.idle
+expect create.boiler.size_dots
+expect create.boiler.water_dots
+expect create.boiler.heat_dots
+expect dark_red

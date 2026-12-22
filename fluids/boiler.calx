@@ -19,7 +19,7 @@ import gen.props
 const SAMPLE_RATE: i32 = 5
 /// `waterSupplyPerLevel`, in droplets a tick.
 const WATER_PER_LEVEL: i32 = 810
-const MOST_HEAT: i32 = 18
+pub const MOST_HEAT: i32 = 18
 
 /// `FluidTankBlock.isTank`.
 pub fn is_tank(s: u32) -> bool {
@@ -54,11 +54,11 @@ pub fn tank_size(w: World, be: Be) -> i32 {
     return m.width * m.width * m.length
 }
 
-fn heat_for_size(size: i32) -> i32 { return (size / 4).min(MOST_HEAT) }
+pub fn heat_for_size(size: i32) -> i32 { return (size / 4).min(MOST_HEAT) }
 
-fn heat_for_water(b: Boiler) -> i32 { return (i32.saturate(b.supply.ceil()) / WATER_PER_LEVEL).min(MOST_HEAT) }
+pub fn heat_for_water(b: Boiler) -> i32 { return (i32.saturate(b.supply.ceil()) / WATER_PER_LEVEL).min(MOST_HEAT) }
 
-fn actual_heat(b: Boiler, size: i32) -> i32 { return b.heat.min(heat_for_water(b).min(heat_for_size(size))) }
+pub fn actual_heat(b: Boiler, size: i32) -> i32 { return b.heat.min(heat_for_water(b).min(heat_for_size(size))) }
 
 /// `getEngineEfficiency`: the part of its full power each engine gets.
 pub fn efficiency(b: Boiler, size: i32) -> f32 {

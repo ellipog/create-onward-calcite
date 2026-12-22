@@ -1,0 +1,134 @@
+/// The display source of boilers: `BoilerDisplaySource`, with the texts of `BoilerData`.
+module redstone.boiler
+
+import core.multi.{controller}
+import core.nbt.{Nbt}
+import core.text.{colored, joined, lang, literal}
+import core.types.{Be}
+import core.world.{DisplaySource, FlapLayout, FlapSection, World}
+import data.fluids.{Boiler}
+import fluids.boiler.{MOST_HEAT, actual_heat, heat_for_size, heat_for_water, tank_size}
+import gen.blocks
+import gen.ids
+import redstone.display_link.{source_entity}
+import redstone.lines.{LETTER, WIDE_LETTER, on_lectern, one_line_layout}
+
+/// `labelWidth`: how long the longest of Java's labels is, "Water".
+const LABEL: i32 = 5
+const ROWS: i32 = 4
+
+pub fn register(w: mut World) {
+    w.display_sources.push(DisplaySource { id: "create:boiler", blocks: [blocks.FLUID_TANK], text: text, flaps: some(flaps), layout: some(layout) })
+}
+
+// `calcMinMaxForSize`: what its size, water and heat are good for, and the least and most of them.
+struct Levels {
+    size: i32
+    water: i32
+    heat: i32
+    least: i32
+    most: i32
+    status: Nbt
+}
+
+fn levels(b: Boiler, tank: i32) -> Levels {
+    let (size, water, heat) = (heat_for_size(tank), heat_for_water(b), if b.passive { 1 } else { b.heat })
+    return Levels {
+        size: size,
+        water: water,
+        heat: heat,
+        least: heat.min(water.min(size)),
+        most: heat.max(water.max(size)),
+        status: status(b, tank),
+    }
+}
+
+// `getHeatLevelTextComponent`.
+fn status(b: Boiler, tank: i32) -> Nbt {
+    if b.passive and heat_for_size(tank) > 0 and heat_for_water(b) > 0 { return lang("boiler.passive") }
+    let now = actual_heat(b, tank)
+    return if now == 0 { lang("boiler.idle") } else if now == MOST_HEAT { lang("boiler.max_lvl") } else { lang("boiler.lvl", [literal("{now}")]) }
+}
+
+fn boiler_levels(w: World, link: Be) -> Levels? {
+    let tank = source_entity(w, link, ids.BLOCK_ENTITY_FLUID_TANK) else return none
+    let main = controller(w, tank) else return none
+    return some(levels(w.fluids.vessels.at[w.bes[main].data].boiler, tank_size(w, main)))
+}
+
+fn repeated(c: rune, n: i32) -> String {
+    var out = String()
+    for _ in 0..n.max(0) { out.push(c) }
+    return out
+}
+
+// `barComponent`.
+fn bars(of: Levels, level: i32) -> Nbt {
+    let parts = [
+        (of.least - 1, "dark_green"),
+        (if of.least > 0 { 1 } else { 0 }, "green"),
+        (level - of.least, "dark_green"),
+        (of.most - level, "dark_red"),
+        ((MOST_HEAT - of.most).min((of.most / 5 + 1) * 5 - of.most), "dark_gray"),
+    ]
+    var out = literal("")
+    for (n, color) in parts { out = joined(out, colored(literal(repeated('|', n)), color)) }
+    return out
+}
+
+// `blockComponent`.
+fn block_bars(of: Levels, level: i32) -> String {
+    return "{repeated('█', of.least)}{repeated('▒', level - of.least)}{repeated('░', of.most - level)}"
+}
+
+fn no_room() -> (Nbt, Nbt) { return (lang("display_source.boiler.not_enough_space"), lang("display_source.boiler.for_boiler_status")) }
+
+fn text(w: mut World, link: Be, rows: i32, _columns: i32) -> List<Nbt> {
+    w.same()
+    let (sorry, about) = no_room()
+    if rows < 2 { return [joined(sorry, about)] }
+    if rows < ROWS { return [sorry, about] }
+    let now = boiler_levels(w, link) else return [literal("")]
+    var lines: List<Nbt> = [lang("boiler.status_short", [now.status.copy()])]
+    for (name, level) in [("size", now.size), ("water", now.water), ("heat", now.heat)] {
+        // An empty label comes first.
+        let named = joined(lang("boiler.{name}"), colored(lang("boiler.{name}_dots"), "dark_gray"))
+        lines.push(joined(literal(""), joined(named, bars(now, level))))
+    }
+    if not on_lectern(w, link) { return lines }
+    // A book has them all on one page.
+    var page = lines[0].copy()
+    for i in 1..lines.len() { page = joined(joined(page, literal("\n")), lines[i]) }
+    return [page]
+}
+
+fn flaps(w: mut World, link: Be, rows: i32, columns: i32) -> List<List<Nbt>> {
+    let (sorry, about) = no_room()
+    let now = boiler_levels(w, link)
+    if let of = now {
+        if rows >= ROWS and f32.nearest(columns) * LETTER >= 6.0 * LETTER + f32.nearest(of.most) * WIDE_LETTER {
+            var lines: List<List<Nbt>> = [[lang("boiler.status", [of.status.copy()])]]
+            for (name, letters, level) in [("size", 4, of.size), ("water", 5, of.water), ("heat", 4, of.heat)] {
+                lines.push([joined(literal(repeated(' ', LABEL - letters)), lang("boiler.{name}")), literal(block_bars(of, level))])
+            }
+            return lines
+        }
+    }
+    // Noted for the layout.
+    let i = w.bes[link].data
+    w.redstone.displays.at[i].noted = 1
+    return [[sorry], [about]]
+}
+
+fn layout(w: mut World, link: Be, line: i32, columns: i32, with_gap: i32) -> FlapLayout {
+    w.same()
+    if line == 0 or w.redstone.displays.at[w.bes[link].data].noted == 1 { return one_line_layout(w, link, columns, "Default", "alphabet", labels: false) }
+    let label = f32.nearest(LABEL) * LETTER
+    return FlapLayout {
+        key: "Boiler",
+        sections: [
+            FlapSection { width: label, cycle: "alphabet", gap: true },
+            FlapSection { width: f32.nearest(with_gap) * LETTER - label, cycle: "pixel", wide: true },
+        ],
+    }
+}

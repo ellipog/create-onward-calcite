@@ -3,6 +3,7 @@ module redstone.area
 
 import core.world.{World}
 import redstone.bell
+import redstone.boiler
 import redstone.contact
 import redstone.controller
 import redstone.diodes
@@ -33,5 +34,6 @@ pub fn register(w: mut World) {
     threshold.register(mut w)
     display_link.register(mut w)
     sources.register(mut w)
+    boiler.register(mut w)
     targets.register(mut w)
 }
