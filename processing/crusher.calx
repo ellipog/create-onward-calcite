@@ -3,8 +3,9 @@ module processing.crusher
 
 import calcite.{LIVE_FIELD_PICKUP_DELAY}
 import core.awards.{award}
+import core.bytes.{Writer}
 import core.effects.{conditions}
-import core.entity.{IS_ITEM, IS_LIVING, IS_PLAYER, ITEMS, ON_GROUND, SNEAKING, bounds, by_uuid, entities_in, entity, feet, hurt, is, item_of, keep, kept, let_through, motion, put_at, read as read_entity, remove, set_field, set_motion, spawn_item, uuid}
+import core.entity.{IS_ITEM, IS_LIVING, IS_PLAYER, ITEMS, ON_GROUND, SNEAKING, bounds, by_uuid, entities_in, entity, feet, hurt, is, item_of, keep, kept, let_through, motion, put_at, read as read_entity, remove, set_extra, set_field, set_motion, spawn_item, uuid}
 import core.inventory.{new_inv}
 import core.level.{be_of, changed, place_of, send, set_block, set_lazy_rate, state}
 import core.nbt.{NIL, Nbt}
@@ -18,6 +19,7 @@ import core.world.{BeltInputClass, BlockClass, Inv, InvKind, KindClass, Use, Wor
 import data.processing.{Crusher, Work}
 import gen.blocks
 import gen.ids
+import gen.synced.{ITEM_BYPASS}
 import gen.props
 import kinetics.blocks.{pillar, pillar_state}
 import kinetics.network.{speed}
@@ -350,6 +352,11 @@ fn tick(w: mut World, be: Be) {
         var n = kept(w, e)
         n.put_pos(BYPASS, p)
         keep(w, e, n)
+        // Their client goes by it too, or draws the item as if it hit the block.
+        var shown = Writer.new()
+        shown.bool(true)
+        shown.pos(p)
+        set_extra(w, e, ITEM_BYPASS, shown.bytes)
         // It may land on top of the block, rather than in it.
         if get(w.bes[be].state, props.FACING) != UP { let_through(w, e, p, true) }
     }

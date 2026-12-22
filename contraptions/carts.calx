@@ -6,7 +6,7 @@ import contraptions.collision.{is_cart}
 import contraptions.entity.{disassemble, movers_in}
 import contraptions.mover.{mover_of, moving, set_coupling}
 import core.bytes.{Reader, Writer}
-import core.entity.{CART_CONTROLLER, SYNCED_CONTROLLER, by_uuid, close, entity, feet, keep, kept, kind, level_in, motion, move_by, numbered, place, read as read_entity, ride, riders, set_extra, set_motion, shake, spawn_item, uuid, watch}
+import core.entity.{by_uuid, close, entity, feet, keep, kept, kind, level_in, motion, move_by, numbered, place, read as read_entity, ride, riders, set_extra, set_motion, shake, spawn_item, uuid, watch}
 import core.level.{loaded as is_loaded, state}
 import core.nbt.{Nbt, Uuid}
 import core.player.{creative, give, held, hint, level_with, use_up}
@@ -21,6 +21,7 @@ import data.contraptions.{Cart, Coupling, Mover, ORIENTED, Stall}
 import gen.entity_types
 import gen.items
 import gen.props
+import gen.synced.{CART_CONTROLLER}
 import gen.vanilla_blocks
 import redstone.rail.{most_speed}
 import std.nbt.{Tag}
@@ -191,7 +192,7 @@ fn show(w: World, who: Uuid) {
             out.bool(known.contraption)
         }
     }
-    set_extra(w, c.entity, CART_CONTROLLER, SYNCED_CONTROLLER, out.bytes)
+    set_extra(w, c.entity, CART_CONTROLLER, out.bytes)
 }
 
 fn write_coupling(link: Coupling) -> Nbt {

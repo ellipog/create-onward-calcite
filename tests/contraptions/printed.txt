@@ -1,0 +1,33 @@
+# A pipe above a portable fluid interface keeps its side toward it as a schematic prints it, whichever comes later around it.
+forceload add -16 -16 47 47
+tick 20
+fill 0 80 0 4 80 3 stone
+setblock 1 81 0 create:portable_fluid_interface[facing=down]
+setblock 1 82 0 create:fluid_pipe[north=false,east=false,south=false,west=false,up=true,down=true]
+setblock 3 81 0 create:portable_fluid_interface[facing=north]
+setblock 3 82 0 create:fluid_pipe[north=false,east=true,south=false,west=false,up=false,down=true]
+setblock 4 82 0 create:fluid_tank
+tick 20
+execute if block 1 82 0 create:fluid_pipe[north=false,east=false,south=false,west=false,up=true,down=true]
+expect passed
+execute if block 3 82 0 create:fluid_pipe[north=false,east=true,south=false,west=false,up=false,down=true]
+expect passed
+join Ann
+tp Ann 2 84 6
+give Ann create:schematic_and_quill
+tick 5
+payload create:instant_schematic 0970697065732e6e627400000000000000500000014000004003
+tick 20
+payload create:place_schematic 01c0120700980105030494010970697065732e6e62749701009501000000000000a050930103416e6e920101960100
+tick 40
+execute if block 1 81 10 create:portable_fluid_interface[facing=down]
+expect passed
+execute if block 1 82 10 create:fluid_pipe[north=false,east=false,south=false,west=false,up=true,down=true]
+expect passed
+execute if block 3 82 10 create:fluid_pipe[north=false,east=true,south=false,west=false,up=false,down=true]
+expect passed
+# Beside something that comes later it still joins to the interface.
+setblock 1 82 11 create:fluid_tank
+tick 5
+execute if block 1 82 10 create:fluid_pipe[south=true,down=true]
+expect passed

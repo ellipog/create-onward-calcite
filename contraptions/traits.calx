@@ -6,6 +6,7 @@ import core.state.{BLOCKS, block_has, block_name, block_of, get, values}
 import core.world.{World}
 import gen.blocks
 import gen.props
+import gen.vanilla_blocks
 
 pub const LADDER: u32 = 1
 /// `BaseTorchBlock`, and those of them on a wall.
@@ -48,6 +49,10 @@ pub const ANY_FACING: u32 = 1 << 26
 pub const ANY_AXIS: u32 = 1 << 27
 /// It has a `PoiTypes` entry; of beds, only the head's states do, see `is_tracked`.
 pub const TRACKED: u32 = 1 << 28
+/// `FallingBlock`, `VegetationBlock` and `GrowingPlantHeadBlock`.
+pub const FALLING: u32 = 1 << 29
+pub const VEGETATION: u32 = 1 << 30
+pub const GROWING_HEAD: u32 = 1 << 31
 
 /// Whether the state's block is of the class.
 pub fn has_trait(w: World, state: u32, which: u32) -> bool { return w.contraptions.traits[usize(block_of(state))] & which != 0 }
@@ -95,6 +100,9 @@ fn traits_of(b: u32) -> u32 {
     if values(b, props.FACING).len() == 6 { t |= ANY_FACING }
     if values(b, props.AXIS).len() == 3 { t |= ANY_AXIS }
     if tracked(name) { t |= TRACKED }
+    if falls(name) { t |= FALLING }
+    if is_vegetation(b, name) { t |= VEGETATION }
+    if ["kelp", "weeping_vines", "twisting_vines", "cave_vines"].any(|n| name == "minecraft:{n}") { t |= GROWING_HEAD }
     return t
 }
 
@@ -113,3 +121,27 @@ fn tracked(name: String) -> bool {
     }
     return is_bed(name)
 }
+
+fn falls(name: String) -> bool {
+    if not name.starts_with("minecraft:") { return false }
+    return name.ends_with("_concrete_powder") or ["sand", "red_sand", "gravel", "dragon_egg", "anvil", "chipped_anvil", "damaged_anvil"].any(|n| name == "minecraft:{n}")
+}
+
+fn is_vegetation(b: u32, name: String) -> bool {
+    if not name.starts_with("minecraft:") { return false }
+    if (name.ends_with("_sapling") and name != "minecraft:bamboo_sapling") or name.ends_with("_tulip") { return true }
+    for n in [
+        "mangrove_propagule", "short_grass", "fern", "dead_bush", "bush", "red_shrub", "short_dry_grass", "tall_dry_grass", "seagrass", "tall_seagrass",
+        "dandelion", "golden_dandelion", "torchflower", "poppy", "blue_orchid", "allium", "azure_bluet", "oxeye_daisy", "cornflower", "wither_rose",
+        "lily_of_the_valley", "brown_mushroom", "red_mushroom", "cactus_flower", "attached_pumpkin_stem", "attached_melon_stem", "pumpkin_stem", "melon_stem",
+        "lily_pad", "sunflower", "lilac", "rose_bush", "peony", "tall_grass", "large_fern", "pitcher_crop", "pitcher_plant", "sea_pickle", "sweet_berry_bush",
+        "warped_fungus", "warped_roots", "nether_sprouts", "crimson_fungus", "crimson_roots", "nether_wart", "azalea", "flowering_azalea", "pink_petals",
+        "wildflowers", "leaf_litter", "small_dripleaf", "open_eyeblossom", "closed_eyeblossom", "firefly_bush",
+    ] {
+        if name == "minecraft:{n}" { return true }
+    }
+    return is_crop(b)
+}
+
+/// `CropBlock`: wheat, carrots, potatoes, beetroots and torchflowers that grow.
+pub fn is_crop(b: u32) -> bool { return [vanilla_blocks.WHEAT, vanilla_blocks.CARROTS, vanilla_blocks.POTATOES, vanilla_blocks.BEETROOTS, vanilla_blocks.TORCHFLOWER_CROP].contains(b) }

@@ -1,5 +1,4 @@
 # A sliding door in an elevator's cabin is shut on the way and opens at the contact it was called to.
-# Waits for the server: the entity types of contraptions.
 forceload add -16 -16 32 32
 tick 20
 setblock 0 90 0 create:elevator_pulley[facing=north]
@@ -30,5 +29,6 @@ data get entity @e[type=create:stationary_contraption,limit=1]
 expect Type: "create:elevator"
 expect-not open: "true"
 tick 300
+save-all
 data get entity @e[type=create:stationary_contraption,limit=1]
 expect open: "true"

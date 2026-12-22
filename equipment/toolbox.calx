@@ -5,7 +5,7 @@ import calcite.{LIVE_MENU_INPUT_PICKUP}
 import core.assist.{default_of, with_water}
 import core.bytes.{Reader, Writer}
 import core.effects.{survives_blast}
-import core.entity.{PLAYER_TOOLBOX, SYNCED_NBT, keep, kept, set_extra}
+import core.entity.{keep, kept, set_extra}
 import core.inventory.{fullness, insert_merging, mark, new_inv}
 import core.level.{be_of, break_block, loaded, notify, send, set_block, state, write}
 import core.menu.{MENU_TOOLBOX, add_open_count, add_player_slots, add_slots, click, menu_of_kind, move_to, new_menu, open_menu, set_slot, slot_stack}
@@ -22,6 +22,7 @@ import data.equipment.{Toolbox, ToolSlots}
 import gen.blocks
 import gen.ids
 import gen.items
+import gen.synced.{PLAYER_TOOLBOX}
 import kinetics.blocks.{heading_state}
 import std.nbt.{Tag}
 import trains.graph.{new_uuid}
@@ -644,7 +645,7 @@ fn keep_slots(w: World, p: u64) {
 // `syncData`.
 fn sync(w: World, p: u64) {
     let e = body(w, p)
-    if e != 0 { set_extra(w, e, PLAYER_TOOLBOX, SYNCED_NBT, slots_tag(w, p).bytes()) }
+    if e != 0 { set_extra(w, e, PLAYER_TOOLBOX, slots_tag(w, p).bytes()) }
 }
 
 // Reads what a player who came saved.

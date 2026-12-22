@@ -1,7 +1,7 @@
 /// Registers what `gen/definitions.bin` holds, in the order the client numbers it.
 module core.setup
 
-import calcite.{AbiError, GlobalCtx, LOG_LEVEL_ERROR, LOG_LEVEL_INFO, PERMISSION_DEFAULT_OP_LEVEL_2, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_DATA_COMPONENT_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_PARTICLE_TYPE, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT}
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_ERROR, LOG_LEVEL_INFO, PERMISSION_DEFAULT_OP_LEVEL_2, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_DATA_COMPONENT_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_PARTICLE_TYPE, REGISTRY_RECIPE_SERIALIZER, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT}
 import core.channels
 import core.player.{GAME_MASTER}
 import core.settings
@@ -29,6 +29,7 @@ pub fn register(ctx: GlobalCtx) ! AbiError {
             "entity_type" => REGISTRY_ENTITY_TYPE,
             "fluid" => REGISTRY_FLUID,
             "particle_type" => REGISTRY_PARTICLE_TYPE,
+            "recipe_serializer" => REGISTRY_RECIPE_SERIALIZER,
             _ => fail AbiError { code: STATUS_BAD_ARGUMENT },
         }
         if let err(e) = ctx.registry_register(id, name.copy(), definition) {

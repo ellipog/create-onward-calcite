@@ -5,7 +5,7 @@ module core.serve
 
 import calcite.{LIVE_CALL_BLOCK_ENTITY_DATA, LIVE_CALL_BLOCK_ENTITY_READ, LIVE_CALL_BLOCK_FIT, LIVE_CALL_CHUNK_WATCH, LIVE_CALL_CONTAINER_MAY, LIVE_CALL_CONTAINER_READ, LIVE_CALL_CONTAINER_SET, LIVE_CALL_PAYLOAD, LIVE_CALL_PROJECTILE_HIT}
 import core.inventory.{container_at, is_nothing, mark, may_put, may_take, set, stacks}
-import core.level.{be_at, level_of, load_into, save, shaped, show}
+import core.level.{be_at, level_of, load, load_into, save, shaped, show}
 import core.nbt.{Nbt}
 import core.packets.{receive}
 import core.pos.{Pos, Vec3}
@@ -51,7 +51,8 @@ pub fn serve(w: mut World, what: u32, input: List<u8>) -> bool {
     }
     let (l, p, s) = (level_of(mut w, u64_le(input, 0)), place(input, 8), u32_le(input, 20))
     if what == LIVE_CALL_BLOCK_ENTITY_DATA {
-        if let be = be_at(w, l, p) { load_into(mut w, be, Nbt.read(input[24..].copy())) }
+        // One put there without its block's `place` isn't there yet, as with `strict` of `/setblock`.
+        if let be = be_at(w, l, p) { load_into(mut w, be, Nbt.read(input[24..].copy())) } else { load(mut w, l, p, s) }
         return false
     }
     if what == LIVE_CALL_BLOCK_ENTITY_READ {

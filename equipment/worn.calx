@@ -4,7 +4,7 @@ module equipment.worn
 
 import calcite.{LIVE_FIELD_AIR, LIVE_FIELD_FIRE_IMMUNE, LivePlayer}
 import core.awards.{award_player}
-import core.entity.{BOX_HEIGHT, BOX_WIDTH, PLAYER_FIRE_IMMUNE, PLAYER_HEAVY_BOOTS, SYNCED_BOOL, UNSEEN, bounds, entity, read, set_extra, set_field}
+import core.entity.{BOX_HEIGHT, BOX_WIDTH, UNSEEN, bounds, entity, read, set_extra, set_field}
 import core.flow.{fluid_height}
 import core.level.{level_of, state}
 import core.player.{CHEST_SLOT, DEAD, FEET_SLOT, FLYING, HEAD_SLOT, INVULNERABLE, LEGS_SLOT, SNEAKING, player, player_of, players, stack_in}
@@ -16,6 +16,7 @@ import core.world.{World}
 import data.equipment.{Worn}
 import equipment.backtank.{air_in, use_air, with_air}
 import gen.items
+import gen.synced.{PLAYER_FIRE_IMMUNE, PLAYER_HEAVY_BOOTS}
 import gen.vanilla_blocks
 import std.nbt.{Tag}
 
@@ -75,13 +76,13 @@ fn tick(w: mut World) {
             if suit != worn.fireproof {
                 worn.fireproof = suit
                 set_field(w, now.entity, LIVE_FIELD_FIRE_IMMUNE, if suit { 1.0 } else { 0.0 })
-                set_extra(w, now.entity, PLAYER_FIRE_IMMUNE, SYNCED_BOOL, [if suit { 1 } else { 0 }])
+                set_extra(w, now.entity, PLAYER_FIRE_IMMUNE, [if suit { 1 } else { 0 }])
             }
             // `DivingBootsItem.affects`. What the boots do to how they move is up to their client.
             let heavy = is_boots(feet)
             if heavy != worn.heavy {
                 worn.heavy = heavy
-                set_extra(w, now.entity, PLAYER_HEAVY_BOOTS, SYNCED_BOOL, [if heavy { 1 } else { 0 }])
+                set_extra(w, now.entity, PLAYER_HEAVY_BOOTS, [if heavy { 1 } else { 0 }])
             }
         }
         let hides = now.flags & SNEAKING != 0 and now.flags & (FLYING | SWIMMING | DEAD) == 0 and is_cardboard(head) and is_cardboard(chest) and is_cardboard(legs) and is_cardboard(feet)

@@ -2,7 +2,9 @@
 /// it in the configuration phase, as `SyncConfigTask` sends it.
 module core.settings
 
-import calcite.{AbiError, ConfigTask, Connection, GlobalCtx, NetCtx, PROTOCOL_STATE_CONFIGURATION}
+import calcite.{AbiError, ConfigTask, Connection, GlobalCtx, LOG_LEVEL_ERROR, NetCtx, PROTOCOL_STATE_CONFIGURATION}
+import calcite.abi
+import core.channels.{greet}
 import core.config.{Config, DEFAULTS, put}
 import core.ranges.{whole_of}
 import core.world.{World}
@@ -76,6 +78,9 @@ fn each(t: Toml, path: String, c: mut Config, wrong: mut List<String>, stress: m
 pub fn sync(token: u64, target: u64) -> i32 {
     let ctx = NetCtx { token: token }
     let (current, task) = (Connection { raw: CURRENT }, ConfigTask { raw: target })
+    var said = List<u8>()
+    if abi.invocation_input(token, mut said) < 0 { said.clear() }
+    if let err(e) = greet(ctx, current, said) { if let err(_) = ctx.log(LOG_LEVEL_ERROR, "registry_remap: {e}") {} }
     if let ok(bytes) = packet(ctx) {
         // One without the mod doesn't know the channel, and is let in all the same.
         if let err(_) = ctx.custom_payload_send(current, String(CHANNEL), bytes) {}

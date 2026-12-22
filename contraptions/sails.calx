@@ -8,6 +8,7 @@ import core.level.{set_block, state}
 import core.player.{may_build}
 import core.pos.{Pos, Vec3, axis_of, opposite}
 import core.stack.{dye_color}
+import core.types.{Stack}
 import core.state.{block_of, copied, get, replaceable, with}
 import core.world.{BlockClass, SUCCESS, TRY_EMPTY, Use, World}
 import gen.blocks
@@ -20,6 +21,7 @@ pub fn register(w: mut World) {
     for b in blocks.SAIL_FRAME..=blocks.BLACK_SAIL {
         w.blocks[usize(b)] = BlockClass { placement: some(place), use_item: some(use_sail), wrenchable: true, rotated: some(rotated_facing), turned: some(turn), mirrored: some(mirror) }
         if b != blocks.SAIL_FRAME { w.blocks[usize(b)].fall_on = some(soften) }
+        if b > blocks.WHITE_SAIL { w.blocks[usize(b)].picked = some(picked) }
     }
 }
 
@@ -33,6 +35,12 @@ fn place(w: mut World, u: Use) -> u32 {
 fn soften(w: mut World, _l: usize, _p: Pos, _s: u32, _e: u64, _far: f64) -> bool {
     w.same()
     return true
+}
+
+// `getCloneItemStack`: only the white one has an item.
+fn picked(w: mut World, _l: usize, _p: Pos, _s: u32, _data: bool) -> Stack {
+    w.same()
+    return Stack.new(items.WHITE_SAIL)
 }
 
 fn use_sail(w: mut World, u: Use) -> i32 {

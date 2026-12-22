@@ -1,0 +1,897 @@
+# The port's own game tests, written by tools/gametests.calx.
+forceload add -16 -16 303 47
+tick 20
+gamerule spawn_mobs false
+setblock 0 80 0 create:railway_casing strict
+setblock 0 80 1 create:railway_casing strict
+setblock 0 80 2 create:railway_casing strict
+setblock 0 80 3 create:railway_casing strict
+setblock 0 80 4 create:railway_casing strict
+setblock 1 80 0 create:railway_casing strict
+setblock 1 80 1 create:railway_casing strict
+setblock 1 80 2 create:railway_casing strict
+setblock 1 80 3 create:railway_casing strict
+setblock 1 80 4 create:railway_casing strict
+setblock 2 80 0 create:railway_casing strict
+setblock 2 80 1 create:railway_casing strict
+setblock 2 80 2 create:railway_casing strict
+setblock 2 80 3 create:railway_casing strict
+setblock 2 80 4 create:railway_casing strict
+setblock 3 80 0 create:railway_casing strict
+setblock 3 80 1 create:railway_casing strict
+setblock 3 80 2 create:railway_casing strict
+setblock 3 80 3 create:railway_casing strict
+setblock 3 80 4 create:railway_casing strict
+setblock 4 80 0 create:railway_casing strict
+setblock 4 80 1 create:railway_casing strict
+setblock 4 80 2 create:railway_casing strict
+setblock 4 80 3 create:railway_casing strict
+setblock 4 80 4 create:railway_casing strict
+setblock 0 81 0 minecraft:oak_fence[east=true,north=false,south=true,waterlogged=false,west=false] strict
+setblock 0 81 1 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 0 81 2 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 0 81 3 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 0 81 4 minecraft:oak_fence[east=true,north=true,south=false,waterlogged=false,west=false] strict
+setblock 1 81 0 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 1 81 4 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 2 81 0 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 2 81 2 create:creative_motor[facing=up]{ScrollValue:16,id:"create:motor"} strict
+setblock 2 81 4 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 3 81 0 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 3 81 4 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 4 81 0 minecraft:oak_fence[east=false,north=false,south=true,waterlogged=false,west=true] strict
+setblock 4 81 1 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 4 81 2 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 4 81 3 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 4 81 4 minecraft:oak_fence[east=false,north=true,south=false,waterlogged=false,west=true] strict
+setblock 0 82 0 minecraft:oak_fence[east=true,north=false,south=true,waterlogged=false,west=false] strict
+setblock 0 82 1 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 0 82 2 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 0 82 3 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 0 82 4 minecraft:oak_fence[east=true,north=true,south=false,waterlogged=false,west=false] strict
+setblock 1 82 0 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 1 82 4 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 2 82 0 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 2 82 1 minecraft:lever[face=wall,facing=north,powered=true] strict
+setblock 2 82 2 create:clutch[axis=y,powered=true]{id:"create:clutch"} strict
+setblock 2 82 4 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 3 82 0 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 3 82 4 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 4 82 0 minecraft:oak_fence[east=false,north=false,south=true,waterlogged=false,west=true] strict
+setblock 4 82 1 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 4 82 2 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 4 82 3 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 4 82 4 minecraft:oak_fence[east=false,north=true,south=false,waterlogged=false,west=true] strict
+setblock 0 83 0 minecraft:oak_fence[east=true,north=false,south=true,waterlogged=false,west=false] strict
+setblock 0 83 1 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 0 83 2 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 0 83 3 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 0 83 4 minecraft:oak_fence[east=true,north=true,south=false,waterlogged=false,west=false] strict
+setblock 1 83 0 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 1 83 4 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 2 83 0 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 2 83 2 create:mechanical_bearing[facing=up]{Angle:0.0f,Owner:[I;-148165339,-1622853959,-1351488440,-197625733],Running:0b,ScrollValue:0,id:"create:mechanical_bearing"} strict
+setblock 2 83 4 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 3 83 0 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 3 83 4 minecraft:oak_fence[east=true,north=false,south=false,waterlogged=false,west=true] strict
+setblock 4 83 0 minecraft:oak_fence[east=false,north=false,south=true,waterlogged=false,west=true] strict
+setblock 4 83 1 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 4 83 2 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 4 83 3 minecraft:oak_fence[east=false,north=true,south=true,waterlogged=false,west=false] strict
+setblock 4 83 4 minecraft:oak_fence[east=false,north=true,south=false,waterlogged=false,west=true] strict
+setblock 0 84 0 minecraft:target[power=0] strict
+setblock 0 84 1 minecraft:target[power=0] strict
+setblock 0 84 2 minecraft:target[power=0] strict
+setblock 0 84 3 minecraft:target[power=0] strict
+setblock 0 84 4 minecraft:target[power=0] strict
+setblock 1 84 0 minecraft:target[power=0] strict
+setblock 1 84 4 minecraft:target[power=0] strict
+setblock 2 84 0 minecraft:target[power=0] strict
+setblock 2 84 2 minecraft:dispenser[facing=north,triggered=false]{Items:[{Slot:4b,count:5,id:"minecraft:arrow"}],id:"minecraft:dispenser"} strict
+setblock 2 84 4 minecraft:target[power=0] strict
+setblock 3 84 0 minecraft:target[power=0] strict
+setblock 3 84 4 minecraft:target[power=0] strict
+setblock 4 84 0 minecraft:target[power=0] strict
+setblock 4 84 1 minecraft:target[power=0] strict
+setblock 4 84 2 minecraft:target[power=0] strict
+setblock 4 84 3 minecraft:target[power=0] strict
+setblock 4 84 4 minecraft:target[power=0] strict
+setblock 24 80 0 create:railway_casing strict
+setblock 24 80 1 create:railway_casing strict
+setblock 24 80 2 create:railway_casing strict
+setblock 24 80 3 create:railway_casing strict
+setblock 24 80 4 create:railway_casing strict
+setblock 24 80 5 create:railway_casing strict
+setblock 24 80 6 create:railway_casing strict
+setblock 24 80 7 create:railway_casing strict
+setblock 24 80 8 create:railway_casing strict
+setblock 24 80 9 create:railway_casing strict
+setblock 24 80 10 create:railway_casing strict
+setblock 24 80 11 create:railway_casing strict
+setblock 24 80 12 create:railway_casing strict
+setblock 24 80 13 create:railway_casing strict
+setblock 25 80 0 create:railway_casing strict
+setblock 25 80 1 create:railway_casing strict
+setblock 25 80 2 create:railway_casing strict
+setblock 25 80 3 create:railway_casing strict
+setblock 25 80 4 create:railway_casing strict
+setblock 25 80 5 create:railway_casing strict
+setblock 25 80 6 create:railway_casing strict
+setblock 25 80 7 create:railway_casing strict
+setblock 25 80 8 create:railway_casing strict
+setblock 25 80 9 create:railway_casing strict
+setblock 25 80 10 create:railway_casing strict
+setblock 25 80 11 create:railway_casing strict
+setblock 25 80 12 create:railway_casing strict
+setblock 25 80 13 create:railway_casing strict
+setblock 26 80 0 create:railway_casing strict
+setblock 26 80 1 create:railway_casing strict
+setblock 26 80 2 create:railway_casing strict
+setblock 26 80 3 create:railway_casing strict
+setblock 26 80 4 create:railway_casing strict
+setblock 26 80 5 create:railway_casing strict
+setblock 26 80 6 create:railway_casing strict
+setblock 26 80 7 create:railway_casing strict
+setblock 26 80 8 create:railway_casing strict
+setblock 26 80 9 create:railway_casing strict
+setblock 26 80 10 create:railway_casing strict
+setblock 26 80 11 create:railway_casing strict
+setblock 26 80 12 create:railway_casing strict
+setblock 26 80 13 create:railway_casing strict
+setblock 27 80 0 create:railway_casing strict
+setblock 27 80 1 create:railway_casing strict
+setblock 27 80 2 create:railway_casing strict
+setblock 27 80 3 create:railway_casing strict
+setblock 27 80 4 create:railway_casing strict
+setblock 27 80 5 create:railway_casing strict
+setblock 27 80 6 create:railway_casing strict
+setblock 27 80 7 create:railway_casing strict
+setblock 27 80 8 create:railway_casing strict
+setblock 27 80 9 create:railway_casing strict
+setblock 27 80 10 create:railway_casing strict
+setblock 27 80 11 create:railway_casing strict
+setblock 27 80 12 create:railway_casing strict
+setblock 27 80 13 create:railway_casing strict
+setblock 28 80 0 create:railway_casing strict
+setblock 28 80 1 create:railway_casing strict
+setblock 28 80 2 create:railway_casing strict
+setblock 28 80 3 create:railway_casing strict
+setblock 28 80 4 create:railway_casing strict
+setblock 28 80 5 create:railway_casing strict
+setblock 28 80 6 create:railway_casing strict
+setblock 28 80 7 create:railway_casing strict
+setblock 28 80 8 create:railway_casing strict
+setblock 28 80 9 create:railway_casing strict
+setblock 28 80 10 create:railway_casing strict
+setblock 28 80 11 create:railway_casing strict
+setblock 28 80 12 create:railway_casing strict
+setblock 28 80 13 create:railway_casing strict
+setblock 29 80 0 create:railway_casing strict
+setblock 29 80 1 create:railway_casing strict
+setblock 29 80 2 create:railway_casing strict
+setblock 29 80 3 create:railway_casing strict
+setblock 29 80 4 create:railway_casing strict
+setblock 29 80 5 create:railway_casing strict
+setblock 29 80 6 create:railway_casing strict
+setblock 29 80 7 create:railway_casing strict
+setblock 29 80 8 create:railway_casing strict
+setblock 29 80 9 create:railway_casing strict
+setblock 29 80 10 create:railway_casing strict
+setblock 29 80 11 create:railway_casing strict
+setblock 29 80 12 create:railway_casing strict
+setblock 29 80 13 create:railway_casing strict
+setblock 30 80 0 create:railway_casing strict
+setblock 30 80 1 create:railway_casing strict
+setblock 30 80 2 create:railway_casing strict
+setblock 30 80 3 create:railway_casing strict
+setblock 30 80 4 create:railway_casing strict
+setblock 30 80 5 create:railway_casing strict
+setblock 30 80 6 create:railway_casing strict
+setblock 30 80 7 create:railway_casing strict
+setblock 30 80 8 create:railway_casing strict
+setblock 30 80 9 create:railway_casing strict
+setblock 30 80 10 create:railway_casing strict
+setblock 30 80 11 create:railway_casing strict
+setblock 30 80 12 create:railway_casing strict
+setblock 30 80 13 create:railway_casing strict
+setblock 25 81 5 minecraft:farmland[moisture=7] strict
+setblock 25 81 6 minecraft:farmland[moisture=7] strict
+setblock 25 81 7 minecraft:farmland[moisture=7] strict
+setblock 25 81 12 create:railway_casing strict
+setblock 26 81 5 minecraft:farmland[moisture=7] strict
+setblock 26 81 6 minecraft:water[level=0] strict
+setblock 26 81 7 minecraft:farmland[moisture=7] strict
+setblock 26 81 11 create:creative_motor[facing=south]{ScrollValue:28,id:"create:motor"} strict
+setblock 26 81 12 create:belt[casing=false,facing=east,part=start,slope=horizontal]{Casing:"none",Inventory:{Items:[],PositiveOrder:0b},id:"create:belt"} strict
+setblock 27 81 5 minecraft:farmland[moisture=7] strict
+setblock 27 81 6 minecraft:farmland[moisture=7] strict
+setblock 27 81 7 minecraft:farmland[moisture=7] strict
+setblock 27 81 12 create:belt[casing=false,facing=east,part=middle,slope=horizontal]{Casing:"none",id:"create:belt"} strict
+setblock 28 81 1 create:railway_casing strict
+setblock 28 81 2 minecraft:powered_rail[powered=false,shape=north_south,waterlogged=false] strict
+setblock 28 81 3 create:cart_assembler[backwards=true,powered=true,rail_type=powered_rail,shape=north_south,waterlogged=false]{ScrollValue:0,id:"create:cart_assembler"} strict
+setblock 28 81 4 minecraft:rail[shape=north_south,waterlogged=false] strict
+setblock 28 81 5 minecraft:rail[shape=north_south,waterlogged=false] strict
+setblock 28 81 6 minecraft:rail[shape=north_south,waterlogged=false] strict
+setblock 28 81 7 minecraft:rail[shape=north_south,waterlogged=false] strict
+setblock 28 81 8 minecraft:rail[shape=north_south,waterlogged=false] strict
+setblock 28 81 9 minecraft:rail[shape=north_south,waterlogged=false] strict
+setblock 28 81 10 create:railway_casing strict
+setblock 28 81 12 create:belt[casing=false,facing=east,part=end,slope=horizontal]{Casing:"none",id:"create:belt"} strict
+setblock 29 81 3 minecraft:lever[face=floor,facing=north,powered=true] strict
+setblock 29 81 12 create:railway_casing strict
+setblock 25 82 3 create:andesite_casing strict
+setblock 25 82 4 create:mechanical_harvester[facing=south]{id:"create:harvester"} strict
+setblock 25 82 5 minecraft:carrots[age=7] strict
+setblock 25 82 6 minecraft:wheat[age=7] strict
+setblock 25 82 7 minecraft:potatoes[age=7] strict
+setblock 25 82 12 minecraft:chest[facing=north,type=single,waterlogged=false]{id:"minecraft:chest"} strict
+setblock 26 82 3 create:andesite_casing strict
+setblock 26 82 4 create:mechanical_harvester[facing=south]{id:"create:harvester"} strict
+setblock 26 82 5 minecraft:wheat[age=7] strict
+setblock 26 82 7 minecraft:potatoes[age=7] strict
+setblock 26 82 12 create:brass_belt_funnel[facing=east,powered=false,shape=retracted]{FilterAmount:0,TransferCooldown:0,id:"create:funnel"} strict
+setblock 27 82 3 create:andesite_casing strict
+setblock 27 82 4 create:mechanical_harvester[facing=south]{id:"create:harvester"} strict
+setblock 27 82 5 minecraft:potatoes[age=7] strict
+setblock 27 82 6 minecraft:carrots[age=7] strict
+setblock 27 82 7 minecraft:wheat[age=7] strict
+setblock 28 82 1 minecraft:lever[face=floor,facing=west,powered=false] strict
+setblock 28 82 3 create:andesite_casing strict
+setblock 28 82 12 create:brass_belt_funnel[facing=west,powered=false,shape=retracted]{FilterAmount:0,TransferCooldown:0,id:"create:funnel"} strict
+setblock 29 82 3 create:portable_storage_interface[facing=south]{Distance:0.0f,Powered:1b,Timer:0,id:"create:portable_storage_interface"} strict
+setblock 29 82 12 create:portable_storage_interface[facing=north]{Distance:2.0f,Powered:0b,Timer:0,id:"create:portable_storage_interface"} strict
+summon minecraft:chest_minecart 28.5 81.0625 2.5 {Air:300s,Fire:-1s,Invulnerable:0b,Items:[],Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Rotation:[0.0f,0.0f],fall_distance:0.0d}
+summon create:super_glue 27.5 82.0 4.0 {Air:300s,Box:[-2.5d,0.0d,-1.0d,2.5d,1.0d,1.0d],FallDistance:0.0f,Fire:-1s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Rotation:[0.0f,0.0f]}
+setblock 48 80 0 create:railway_casing strict
+setblock 48 80 1 create:railway_casing strict
+setblock 48 80 2 create:railway_casing strict
+setblock 48 80 3 create:railway_casing strict
+setblock 49 80 0 create:railway_casing strict
+setblock 49 80 1 create:railway_casing strict
+setblock 49 80 2 create:railway_casing strict
+setblock 49 80 3 create:railway_casing strict
+setblock 50 80 0 create:railway_casing strict
+setblock 50 80 1 create:railway_casing strict
+setblock 50 80 2 create:railway_casing strict
+setblock 50 80 3 create:railway_casing strict
+setblock 51 80 0 create:railway_casing strict
+setblock 51 80 1 create:railway_casing strict
+setblock 51 80 2 create:railway_casing strict
+setblock 51 80 3 create:railway_casing strict
+setblock 52 80 0 create:railway_casing strict
+setblock 52 80 1 create:railway_casing strict
+setblock 52 80 2 create:railway_casing strict
+setblock 52 80 3 create:railway_casing strict
+setblock 53 80 0 create:railway_casing strict
+setblock 53 80 1 create:railway_casing strict
+setblock 53 80 2 create:railway_casing strict
+setblock 53 80 3 create:railway_casing strict
+setblock 52 81 1 minecraft:chest[facing=west,type=single,waterlogged=false]{Items:[],id:"minecraft:chest"} strict
+setblock 52 81 2 minecraft:hopper[enabled=true,facing=north]{Items:[],TransferCooldown:0,id:"minecraft:hopper"} strict
+setblock 49 82 1 create:portable_storage_interface[facing=north]{Distance:0.0f,Powered:0b,Timer:0,id:"create:portable_storage_interface"} strict
+setblock 49 82 2 minecraft:barrel[facing=up,open=false]{Items:[{Slot:2b,count:4,id:"minecraft:red_sand"},{Slot:4b,count:1,id:"minecraft:minecart"},{Slot:6b,count:1,id:"minecraft:birch_sapling"},{Slot:7b,count:4,id:"minecraft:diorite"},{Slot:8b,count:1,id:"minecraft:spruce_planks"},{Slot:10b,count:1,id:"minecraft:diamond_ore"},{Slot:12b,count:2,id:"minecraft:diorite"},{Slot:15b,count:1,id:"minecraft:spruce_planks"},{Slot:16b,count:1,id:"minecraft:saddle"},{Slot:18b,count:1,id:"minecraft:diorite"},{Slot:19b,count:3,id:"minecraft:diamond_ore"},{Slot:20b,count:3,id:"minecraft:diamond_ore"},{Slot:22b,count:4,id:"minecraft:bedrock"},{Slot:23b,count:1,id:"minecraft:sandstone"},{Slot:24b,count:1,id:"minecraft:saddle"}],id:"minecraft:barrel"} strict
+setblock 52 82 2 create:portable_storage_interface[facing=west]{Distance:0.0f,Powered:0b,Timer:63,id:"create:portable_storage_interface"} strict
+setblock 49 83 2 create:mechanical_bearing[facing=down]{Angle:0.0f,Owner:[I;-733491198,-1895809940,-1976986704,685310837],Running:0b,ScrollValue:0,id:"create:mechanical_bearing"} strict
+setblock 49 84 1 minecraft:lever[face=wall,facing=north,powered=true] strict
+setblock 49 84 2 create:clutch[axis=y,powered=true]{id:"create:clutch"} strict
+setblock 49 85 2 create:creative_motor[facing=down]{ScrollValue:16,id:"create:motor"} strict
+summon create:super_glue 49.5 82.0 2.0 {Air:300s,Box:[-0.5d,0.0d,-1.0d,0.5d,1.0d,1.0d],FallDistance:0.0f,Fire:-1s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Rotation:[0.0f,0.0f]}
+setblock 72 80 0 create:railway_casing strict
+setblock 72 80 1 create:railway_casing strict
+setblock 72 80 2 create:railway_casing strict
+setblock 72 80 3 create:railway_casing strict
+setblock 73 80 0 create:railway_casing strict
+setblock 73 80 1 create:railway_casing strict
+setblock 73 80 2 create:railway_casing strict
+setblock 73 80 3 create:railway_casing strict
+setblock 74 80 0 create:railway_casing strict
+setblock 74 80 1 create:railway_casing strict
+setblock 74 80 2 create:railway_casing strict
+setblock 74 80 3 create:railway_casing strict
+setblock 75 80 0 create:railway_casing strict
+setblock 75 80 1 create:railway_casing strict
+setblock 75 80 2 create:railway_casing strict
+setblock 75 80 3 create:railway_casing strict
+setblock 76 80 0 create:railway_casing strict
+setblock 76 80 1 create:railway_casing strict
+setblock 76 80 2 create:railway_casing strict
+setblock 76 80 3 create:railway_casing strict
+setblock 77 80 0 create:railway_casing strict
+setblock 77 80 1 create:railway_casing strict
+setblock 77 80 2 create:railway_casing strict
+setblock 77 80 3 create:railway_casing strict
+setblock 75 81 1 create:creative_motor[facing=up]{ScrollValue:256,id:"create:motor"} strict
+setblock 76 81 1 create:fluid_tank[bottom=true,shape=window,top=true]{Boiler:{ActiveHeat:0,Engines:0,PassiveHeat:0b,Supply:0.0f,Update:0b,Whistles:0},Height:1,LastKnownPos:[I;24,61,4],Luminosity:0,Owner:[I;462242286,551696457,-1540092553,1249118945],Size:1,Window:1b,id:"create:fluid_tank"} strict
+setblock 73 82 1 create:portable_fluid_interface[facing=north]{Distance:0.0f,Powered:0b,Timer:0,id:"create:portable_fluid_interface"} strict
+setblock 73 82 2 create:fluid_tank[bottom=true,shape=window,top=true]{Boiler:{ActiveHeat:0,Engines:0,PassiveHeat:0b,Supply:0.0f,Update:0b,Whistles:0},Fluid:{amount:405000,id:"minecraft:water"},Height:1,LastKnownPos:[I;21,62,5],Luminosity:0,Owner:[I;-733491198,-1895809940,-1976986704,685310837],Size:1,Window:1b,id:"create:fluid_tank"} strict
+setblock 75 82 1 create:cogwheel[axis=y,waterlogged=false]{id:"create:simple_kinetic"} strict
+setblock 76 82 1 create:mechanical_pump[facing=up,waterlogged=false]{Owner:[I;-733491198,-1895809940,-1976986704,685310837],Reversed:1b,down:{Pressure:[0.0f,256.0f]},id:"create:mechanical_pump",up:{Pressure:[256.0f,0.0f]}} strict
+setblock 76 82 2 create:portable_fluid_interface[facing=west]{Distance:1.0399283f,Powered:0b,Timer:0,id:"create:portable_fluid_interface"} strict
+setblock 73 83 2 create:mechanical_bearing[facing=down]{Angle:0.0f,Owner:[I;-733491198,-1895809940,-1976986704,685310837],Running:0b,ScrollValue:0,id:"create:mechanical_bearing"} strict
+setblock 76 83 1 create:fluid_pipe[down=true,east=false,north=false,south=true,up=false,waterlogged=false,west=false]{Owner:[I;-733491198,-1895809940,-1976986704,685310837],down:{Pressure:[0.0f,128.0f]},id:"create:fluid_pipe",south:{Pressure:[128.0f,0.0f]}} strict
+setblock 76 83 2 create:fluid_pipe[down=true,east=false,north=true,south=false,up=false,waterlogged=false,west=false]{Owner:[I;-733491198,-1895809940,-1976986704,685310837],down:{Pressure:[128.0f,0.0f]},id:"create:fluid_pipe",north:{Pressure:[0.0f,128.0f]}} strict
+setblock 73 84 1 minecraft:lever[face=wall,facing=north,powered=true] strict
+setblock 73 84 2 create:clutch[axis=y,powered=true]{id:"create:clutch"} strict
+setblock 73 85 2 create:creative_motor[facing=down]{ScrollValue:16,id:"create:motor"} strict
+summon create:super_glue 73.5 82.0 2.0 {Air:300s,Box:[-0.5d,0.0d,-1.0d,0.5d,1.0d,1.0d],CanUpdate:1b,FallDistance:0.0f,Fire:-1s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Rotation:[0.0f,0.0f]}
+setblock 96 80 0 create:railway_casing strict
+setblock 96 80 1 create:railway_casing strict
+setblock 96 80 2 create:railway_casing strict
+setblock 96 80 3 create:railway_casing strict
+setblock 97 80 0 create:railway_casing strict
+setblock 97 80 1 create:railway_casing strict
+setblock 97 80 2 create:railway_casing strict
+setblock 97 80 3 create:railway_casing strict
+setblock 98 80 0 create:railway_casing strict
+setblock 98 80 1 create:railway_casing strict
+setblock 98 80 2 create:railway_casing strict
+setblock 98 80 3 create:railway_casing strict
+setblock 99 80 0 create:railway_casing strict
+setblock 99 80 1 create:railway_casing strict
+setblock 99 80 2 create:railway_casing strict
+setblock 99 80 3 create:railway_casing strict
+setblock 100 80 0 create:railway_casing strict
+setblock 100 80 1 create:railway_casing strict
+setblock 100 80 2 create:railway_casing strict
+setblock 100 80 3 create:railway_casing strict
+setblock 101 80 0 create:railway_casing strict
+setblock 101 80 1 create:railway_casing strict
+setblock 101 80 2 create:railway_casing strict
+setblock 101 80 3 create:railway_casing strict
+setblock 98 81 1 create:railway_casing strict
+setblock 98 81 2 create:encased_chain_drive[axis=x,axis_along_first=true,part=start]{id:"create:encased_shaft"} strict
+setblock 99 81 2 create:clutch[axis=x,powered=true]{id:"create:clutch"} strict
+setblock 100 81 1 minecraft:dirt strict
+setblock 100 81 2 create:creative_motor[facing=west]{ScrollValue:64,id:"create:motor"} strict
+setblock 97 82 1 create:piston_extension_pole[facing=east,waterlogged=false] strict
+setblock 98 82 1 create:sticky_mechanical_piston[axis_along_first=false,facing=east,state=retracted]{ExtensionLength:1,Offset:0.0f,Running:0b,ScrollValue:1,Waiting:0b,id:"create:mechanical_piston"} strict
+setblock 98 82 2 create:encased_chain_drive[axis=z,axis_along_first=false,part=end]{id:"create:encased_shaft"} strict
+setblock 99 82 1 create:mechanical_plough[facing=east] strict
+setblock 99 82 2 minecraft:lever[face=floor,facing=west,powered=true] strict
+setblock 120 80 0 create:railway_casing strict
+setblock 120 80 1 create:railway_casing strict
+setblock 120 80 2 create:railway_casing strict
+setblock 120 80 3 create:railway_casing strict
+setblock 120 80 4 create:railway_casing strict
+setblock 121 80 0 create:railway_casing strict
+setblock 121 80 1 create:railway_casing strict
+setblock 121 80 2 create:railway_casing strict
+setblock 121 80 3 create:railway_casing strict
+setblock 121 80 4 create:railway_casing strict
+setblock 122 80 0 create:railway_casing strict
+setblock 122 80 1 create:railway_casing strict
+setblock 122 80 2 create:railway_casing strict
+setblock 122 80 3 create:railway_casing strict
+setblock 122 80 4 create:railway_casing strict
+setblock 123 80 0 create:railway_casing strict
+setblock 123 80 1 create:railway_casing strict
+setblock 123 80 2 create:railway_casing strict
+setblock 123 80 3 create:railway_casing strict
+setblock 123 80 4 create:railway_casing strict
+setblock 124 80 0 create:railway_casing strict
+setblock 124 80 1 create:railway_casing strict
+setblock 124 80 2 create:railway_casing strict
+setblock 124 80 3 create:railway_casing strict
+setblock 124 80 4 create:railway_casing strict
+setblock 125 80 0 create:railway_casing strict
+setblock 125 80 1 create:railway_casing strict
+setblock 125 80 2 create:railway_casing strict
+setblock 125 80 3 create:railway_casing strict
+setblock 125 80 4 create:railway_casing strict
+setblock 126 80 0 create:railway_casing strict
+setblock 126 80 1 create:railway_casing strict
+setblock 126 80 2 create:railway_casing strict
+setblock 126 80 3 create:railway_casing strict
+setblock 126 80 4 create:railway_casing strict
+setblock 121 81 1 create:gearbox[axis=x]{id:"create:gearbox"} strict
+setblock 121 81 2 create:clutch[axis=z,powered=true]{id:"create:clutch"} strict
+setblock 121 81 3 create:creative_motor[facing=north]{ScrollValue:-64,id:"create:motor"} strict
+setblock 124 81 1 create:metal_girder[axis=y,bottom=true,top=true,waterlogged=false,x=false,z=false] strict
+setblock 125 81 1 create:metal_girder[axis=y,bottom=true,top=true,waterlogged=false,x=false,z=false] strict
+setblock 121 82 1 create:gantry_shaft[facing=up,part=start,powered=true]{id:"create:gantry_shaft"} strict
+setblock 121 82 2 minecraft:lever[face=floor,facing=west,powered=true] strict
+setblock 122 82 1 create:gantry_carriage[axis_along_first=false,facing=east]{Owner:[I;-78877672,648101269,-1589667257,-2028899934],id:"create:gantry_pinion"} strict
+setblock 123 82 1 create:redstone_contact[facing=east,powered=false] strict
+setblock 124 82 1 create:metal_girder[axis=y,bottom=true,top=true,waterlogged=false,x=false,z=false] strict
+setblock 125 82 1 create:metal_girder[axis=y,bottom=true,top=true,waterlogged=false,x=false,z=false] strict
+setblock 121 83 1 create:gantry_shaft[facing=up,part=middle,powered=true]{id:"create:gantry_shaft"} strict
+setblock 124 83 1 create:redstone_contact[facing=west,powered=false] strict
+setblock 125 83 1 minecraft:piston[extended=false,facing=up] strict
+setblock 121 84 1 create:gantry_shaft[facing=up,part=middle,powered=true]{id:"create:gantry_shaft"} strict
+setblock 124 84 1 create:metal_girder[axis=y,bottom=true,top=true,waterlogged=false,x=false,z=false] strict
+setblock 125 84 1 minecraft:piston[extended=false,facing=up] strict
+setblock 121 85 1 create:gantry_shaft[facing=up,part=middle,powered=true]{id:"create:gantry_shaft"} strict
+setblock 124 85 1 create:redstone_contact[facing=west,powered=false] strict
+setblock 125 85 1 minecraft:piston[extended=false,facing=up] strict
+setblock 121 86 1 create:gantry_shaft[facing=up,part=middle,powered=true]{id:"create:gantry_shaft"} strict
+setblock 124 86 1 create:metal_girder[axis=y,bottom=true,top=true,waterlogged=false,x=false,z=false] strict
+setblock 125 86 1 minecraft:diamond_block strict
+setblock 121 87 1 create:gantry_shaft[facing=up,part=end,powered=true]{id:"create:gantry_shaft"} strict
+setblock 124 87 1 create:redstone_contact[facing=west,powered=false] strict
+setblock 144 80 0 create:railway_casing strict
+setblock 144 80 1 create:railway_casing strict
+setblock 144 80 2 create:railway_casing strict
+setblock 144 80 3 create:railway_casing strict
+setblock 144 80 4 create:railway_casing strict
+setblock 145 80 0 create:railway_casing strict
+setblock 145 80 1 create:railway_casing strict
+setblock 145 80 2 create:railway_casing strict
+setblock 145 80 3 create:railway_casing strict
+setblock 145 80 4 create:railway_casing strict
+setblock 146 80 0 create:railway_casing strict
+setblock 146 80 1 create:railway_casing strict
+setblock 146 80 2 create:railway_casing strict
+setblock 146 80 3 create:railway_casing strict
+setblock 146 80 4 create:railway_casing strict
+setblock 147 80 0 create:railway_casing strict
+setblock 147 80 1 create:railway_casing strict
+setblock 147 80 2 create:railway_casing strict
+setblock 147 80 3 create:railway_casing strict
+setblock 147 80 4 create:railway_casing strict
+setblock 148 80 0 create:railway_casing strict
+setblock 148 80 1 create:railway_casing strict
+setblock 148 80 2 create:railway_casing strict
+setblock 148 80 3 create:railway_casing strict
+setblock 148 80 4 create:railway_casing strict
+setblock 149 80 0 create:railway_casing strict
+setblock 149 80 1 create:railway_casing strict
+setblock 149 80 2 create:railway_casing strict
+setblock 149 80 3 create:railway_casing strict
+setblock 149 80 4 create:railway_casing strict
+setblock 150 80 0 create:railway_casing strict
+setblock 150 80 1 create:railway_casing strict
+setblock 150 80 2 create:railway_casing strict
+setblock 150 80 3 create:railway_casing strict
+setblock 150 80 4 create:railway_casing strict
+setblock 146 81 2 create:redstone_contact[facing=east,powered=true] strict
+setblock 147 81 1 create:andesite_casing strict
+setblock 147 81 2 create:redstone_contact[facing=west,powered=true] strict
+setblock 147 81 3 create:andesite_casing strict
+setblock 148 81 1 create:andesite_casing strict
+setblock 148 81 2 create:andesite_casing strict
+setblock 148 81 3 create:andesite_casing strict
+setblock 149 81 1 create:andesite_casing strict
+setblock 149 81 2 create:andesite_casing strict
+setblock 149 81 3 create:andesite_casing strict
+setblock 146 82 2 minecraft:redstone_lamp[lit=true] strict
+setblock 147 82 2 create:contraption_controls[facing=east,open=false,virtual=false,waterlogged=false]{Disabled:1b,FilterAmount:64,Powered:1b,UpTo:1b,id:"create:contraption_controls"} strict
+setblock 148 82 2 create:white_seat[waterlogged=false] strict
+setblock 145 90 2 minecraft:lever[face=wall,facing=west,powered=false] strict
+setblock 146 90 2 create:redstone_contact[facing=east,powered=false] strict
+setblock 146 91 2 minecraft:redstone_lamp[lit=false] strict
+setblock 148 91 3 create:creative_motor[facing=east]{ScrollValue:64,id:"create:motor"} strict
+setblock 149 91 1 create:elevator_pulley[facing=north]{InitialOffset:0,Offset:-1.0f,Owner:[I;2102206339,-638175999,-1606014874,1724181641],Running:0b,Waiting:0b,id:"create:elevator_pulley"} strict
+setblock 149 91 3 create:elevator_pulley[facing=north]{InitialOffset:0,Offset:0.0f,Owner:[I;2102206339,-638175999,-1606014874,1724181641],Running:0b,Waiting:0b,id:"create:elevator_pulley"} strict
+summon create:super_glue 148.5 81.0 2.5 {Air:300s,Box:[-1.5d,0.0d,-1.5d,1.5d,1.0d,1.5d],FallDistance:0.0f,Fire:-1s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Rotation:[0.0f,0.0f]}
+summon create:super_glue 148.5 81.0 2.5 {Air:300s,Box:[-1.5d,0.0d,-0.5d,1.5d,2.0d,0.5d],FallDistance:0.0f,Fire:-1s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Rotation:[0.0f,0.0f]}
+setblock 168 80 0 create:railway_casing strict
+setblock 168 80 1 create:railway_casing strict
+setblock 168 80 2 create:railway_casing strict
+setblock 168 80 3 create:railway_casing strict
+setblock 168 80 4 create:railway_casing strict
+setblock 169 80 0 create:railway_casing strict
+setblock 169 80 1 create:railway_casing strict
+setblock 169 80 2 create:railway_casing strict
+setblock 169 80 3 create:railway_casing strict
+setblock 169 80 4 create:railway_casing strict
+setblock 170 80 0 create:railway_casing strict
+setblock 170 80 1 create:railway_casing strict
+setblock 170 80 2 create:railway_casing strict
+setblock 170 80 3 create:railway_casing strict
+setblock 170 80 4 create:railway_casing strict
+setblock 171 80 0 create:railway_casing strict
+setblock 171 80 1 create:railway_casing strict
+setblock 171 80 2 create:railway_casing strict
+setblock 171 80 3 create:railway_casing strict
+setblock 171 80 4 create:railway_casing strict
+setblock 172 80 0 create:railway_casing strict
+setblock 172 80 1 create:railway_casing strict
+setblock 172 80 2 create:railway_casing strict
+setblock 172 80 3 create:railway_casing strict
+setblock 172 80 4 create:railway_casing strict
+setblock 173 80 0 create:railway_casing strict
+setblock 173 80 1 create:railway_casing strict
+setblock 173 80 2 create:railway_casing strict
+setblock 173 80 3 create:railway_casing strict
+setblock 173 80 4 create:railway_casing strict
+setblock 174 80 0 create:railway_casing strict
+setblock 174 80 1 create:railway_casing strict
+setblock 174 80 2 create:railway_casing strict
+setblock 174 80 3 create:railway_casing strict
+setblock 174 80 4 create:railway_casing strict
+setblock 175 80 0 create:railway_casing strict
+setblock 175 80 1 create:railway_casing strict
+setblock 175 80 2 create:railway_casing strict
+setblock 175 80 3 create:railway_casing strict
+setblock 175 80 4 create:railway_casing strict
+setblock 176 80 0 create:railway_casing strict
+setblock 176 80 1 create:railway_casing strict
+setblock 176 80 2 create:railway_casing strict
+setblock 176 80 3 create:railway_casing strict
+setblock 176 80 4 create:railway_casing strict
+setblock 169 81 2 create:railway_casing strict
+setblock 170 81 2 create:railway_casing strict
+setblock 171 81 2 create:railway_casing strict
+setblock 172 81 2 create:railway_casing strict
+setblock 169 82 2 create:railway_casing strict
+setblock 170 82 2 create:railway_casing strict
+setblock 171 82 2 create:railway_casing strict
+setblock 172 82 2 create:railway_casing strict
+setblock 169 83 2 create:track[shape=xo,turn=false,waterlogged=false] strict
+setblock 170 83 2 create:track[shape=xo,turn=false,waterlogged=false] strict
+setblock 171 83 2 create:track[shape=xo,turn=false,waterlogged=false] strict
+setblock 172 83 2 create:track[shape=xo,turn=false,waterlogged=false] strict
+setblock 173 84 1 create:mechanical_roller[facing=west,waterlogged=false]{Filter:{count:1,id:"create:andesite_casing"},FilterAmount:64,ScrollValue:1,UpTo:1b,id:"create:mechanical_roller"} strict
+setblock 173 84 2 create:mechanical_roller[facing=west,waterlogged=false]{Filter:{count:1,id:"create:andesite_casing"},FilterAmount:64,ScrollValue:1,UpTo:1b,id:"create:mechanical_roller"} strict
+setblock 173 84 3 create:mechanical_roller[facing=west,waterlogged=false]{Filter:{count:1,id:"create:andesite_casing"},FilterAmount:64,ScrollValue:1,UpTo:1b,id:"create:mechanical_roller"} strict
+setblock 174 84 2 minecraft:barrel[facing=north,open=false]{Items:[{Slot:0b,count:16,id:"create:andesite_casing"}],id:"minecraft:barrel"} strict
+setblock 175 84 2 create:creative_motor[facing=up]{ScrollValue:128,id:"create:motor"} strict
+setblock 174 85 2 create:gantry_carriage[axis_along_first=false,facing=down]{id:"create:gantry_pinion"} strict
+setblock 175 85 1 minecraft:lever[face=wall,facing=north,powered=true] strict
+setblock 175 85 2 create:clutch[axis=y,powered=true]{id:"create:clutch"} strict
+setblock 170 86 2 create:gantry_shaft[facing=west,part=end,powered=false]{id:"create:gantry_shaft"} strict
+setblock 171 86 2 create:gantry_shaft[facing=west,part=middle,powered=false]{id:"create:gantry_shaft"} strict
+setblock 172 86 2 create:gantry_shaft[facing=west,part=middle,powered=false]{id:"create:gantry_shaft"} strict
+setblock 173 86 2 create:gantry_shaft[facing=west,part=middle,powered=false]{id:"create:gantry_shaft"} strict
+setblock 174 86 2 create:gantry_shaft[facing=west,part=start,powered=false]{id:"create:gantry_shaft"} strict
+setblock 175 86 2 create:gearbox[axis=z]{id:"create:gearbox"} strict
+summon create:super_glue 174.0 84.0 2.5 {Air:300s,Box:[-1.0d,0.0d,-1.5d,1.0d,1.0d,1.5d],FallDistance:0.0f,Fire:-1s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Rotation:[0.0f,0.0f]}
+setblock 192 80 0 create:railway_casing strict
+setblock 192 80 1 create:railway_casing strict
+setblock 192 80 2 create:railway_casing strict
+setblock 193 80 0 create:railway_casing strict
+setblock 193 80 1 create:railway_casing strict
+setblock 193 80 2 create:railway_casing strict
+setblock 194 80 0 create:railway_casing strict
+setblock 194 80 1 create:railway_casing strict
+setblock 194 80 2 create:railway_casing strict
+setblock 195 80 0 create:railway_casing strict
+setblock 195 80 1 create:railway_casing strict
+setblock 195 80 2 create:railway_casing strict
+setblock 196 80 0 create:railway_casing strict
+setblock 196 80 1 create:railway_casing strict
+setblock 196 80 2 create:railway_casing strict
+setblock 197 80 0 create:railway_casing strict
+setblock 197 80 1 create:railway_casing strict
+setblock 197 80 2 create:railway_casing strict
+setblock 198 80 0 create:railway_casing strict
+setblock 198 80 1 create:railway_casing strict
+setblock 198 80 2 create:railway_casing strict
+setblock 199 80 0 create:railway_casing strict
+setblock 199 80 1 create:railway_casing strict
+setblock 199 80 2 create:railway_casing strict
+setblock 200 80 0 create:railway_casing strict
+setblock 200 80 1 create:railway_casing strict
+setblock 200 80 2 create:railway_casing strict
+setblock 201 80 0 create:railway_casing strict
+setblock 201 80 1 create:railway_casing strict
+setblock 201 80 2 create:railway_casing strict
+setblock 193 81 1 minecraft:cobblestone strict
+setblock 194 81 1 minecraft:cobblestone strict
+setblock 195 81 1 minecraft:cobblestone strict
+setblock 196 81 1 minecraft:cobblestone strict
+setblock 194 82 1 minecraft:cobblestone strict
+setblock 194 83 1 minecraft:cobblestone strict
+setblock 197 83 1 create:mechanical_roller[facing=west,waterlogged=false]{Filter:{count:1,id:"create:andesite_casing"},FilterAmount:64,ScrollValue:0,UpTo:1b,id:"create:mechanical_roller"} strict
+setblock 198 83 1 minecraft:barrel[facing=up,open=false]{Items:[{Slot:0b,count:4,id:"create:andesite_casing"}],id:"minecraft:barrel"} strict
+setblock 199 83 1 create:creative_motor[facing=up]{ScrollValue:128,id:"create:motor"} strict
+setblock 198 84 1 create:gantry_carriage[axis_along_first=false,facing=down]{id:"create:gantry_pinion"} strict
+setblock 199 84 1 create:clutch[axis=y,powered=true]{id:"create:clutch"} strict
+setblock 200 84 1 minecraft:lever[face=wall,facing=east,powered=true] strict
+setblock 194 85 1 create:gantry_shaft[facing=west,part=end,powered=false]{id:"create:gantry_shaft"} strict
+setblock 195 85 1 create:gantry_shaft[facing=west,part=middle,powered=false]{id:"create:gantry_shaft"} strict
+setblock 196 85 1 create:gantry_shaft[facing=west,part=middle,powered=false]{id:"create:gantry_shaft"} strict
+setblock 197 85 1 create:gantry_shaft[facing=west,part=middle,powered=false]{id:"create:gantry_shaft"} strict
+setblock 198 85 1 create:gantry_shaft[facing=west,part=start,powered=false]{id:"create:gantry_shaft"} strict
+setblock 199 85 1 create:gearbox[axis=z]{id:"create:gearbox"} strict
+setblock 216 80 0 create:railway_casing strict
+setblock 216 80 1 create:railway_casing strict
+setblock 216 80 2 create:railway_casing strict
+setblock 217 80 0 create:railway_casing strict
+setblock 217 80 1 create:railway_casing strict
+setblock 217 80 2 create:railway_casing strict
+setblock 218 80 0 create:railway_casing strict
+setblock 218 80 1 create:railway_casing strict
+setblock 218 80 2 create:railway_casing strict
+setblock 219 80 0 create:railway_casing strict
+setblock 219 80 1 create:railway_casing strict
+setblock 219 80 2 create:railway_casing strict
+setblock 220 80 0 create:railway_casing strict
+setblock 220 80 1 create:railway_casing strict
+setblock 220 80 2 create:railway_casing strict
+setblock 221 80 0 create:railway_casing strict
+setblock 221 80 1 create:railway_casing strict
+setblock 221 80 2 create:railway_casing strict
+setblock 222 80 0 create:railway_casing strict
+setblock 222 80 1 create:railway_casing strict
+setblock 222 80 2 create:railway_casing strict
+setblock 223 80 0 create:railway_casing strict
+setblock 223 80 1 create:railway_casing strict
+setblock 223 80 2 create:railway_casing strict
+setblock 224 80 0 create:railway_casing strict
+setblock 224 80 1 create:railway_casing strict
+setblock 224 80 2 create:railway_casing strict
+setblock 217 81 1 create:creative_motor[facing=east]{ScrollValue:16,id:"create:motor"} strict
+setblock 218 81 1 create:gearshift[axis=x,powered=true]{id:"create:gearshift"} strict
+setblock 219 81 1 create:gantry_shaft[facing=east,part=start,powered=false]{id:"create:gantry_shaft"} strict
+setblock 220 81 1 create:gantry_shaft[facing=east,part=middle,powered=false]{id:"create:gantry_shaft"} strict
+setblock 221 81 1 create:gantry_shaft[facing=east,part=end,powered=false]{id:"create:gantry_shaft"} strict
+setblock 223 81 1 minecraft:oak_fence[east=false,north=false,south=false,waterlogged=false,west=false] strict
+setblock 218 82 1 minecraft:lever[face=floor,facing=east,powered=true] strict
+setblock 221 82 1 create:gantry_carriage[axis_along_first=false,facing=up]{id:"create:gantry_pinion"} strict
+setblock 223 82 1 minecraft:oak_fence[east=false,north=false,south=false,waterlogged=false,west=false] strict
+setblock 221 83 1 minecraft:dispenser[facing=east,triggered=false]{Items:[{Slot:0b,count:5,id:"minecraft:arrow"}],id:"minecraft:dispenser"} strict
+setblock 223 83 1 minecraft:target[power=0] strict
+setblock 221 84 1 create:metal_girder[axis=y,bottom=true,top=true,waterlogged=false,x=false,z=false] strict
+setblock 223 84 1 minecraft:oak_fence[east=false,north=false,south=false,waterlogged=false,west=false] strict
+setblock 221 85 1 minecraft:dispenser[facing=east,triggered=false]{Items:[],id:"minecraft:dispenser"} strict
+setblock 223 85 1 minecraft:target[power=0] strict
+summon create:super_glue 221.5 83.0 1.5 {Air:300s,Box:[-0.5d,0.0d,-0.5d,0.5d,3.0d,0.5d],CanUpdate:1b,FallDistance:0.0f,Fire:-1s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Rotation:[0.0f,0.0f]}
+setblock 240 80 0 create:railway_casing strict
+setblock 240 80 1 create:railway_casing strict
+setblock 240 80 2 create:railway_casing strict
+setblock 241 80 0 create:railway_casing strict
+setblock 241 80 1 create:railway_casing strict
+setblock 241 80 2 create:railway_casing strict
+setblock 242 80 0 create:railway_casing strict
+setblock 242 80 1 create:railway_casing strict
+setblock 242 80 2 create:railway_casing strict
+setblock 243 80 0 create:railway_casing strict
+setblock 243 80 1 create:railway_casing strict
+setblock 243 80 2 create:railway_casing strict
+setblock 244 80 0 create:railway_casing strict
+setblock 244 80 1 create:railway_casing strict
+setblock 244 80 2 create:railway_casing strict
+setblock 245 80 0 create:railway_casing strict
+setblock 245 80 1 create:railway_casing strict
+setblock 245 80 2 create:railway_casing strict
+setblock 246 80 0 create:railway_casing strict
+setblock 246 80 1 create:railway_casing strict
+setblock 246 80 2 create:railway_casing strict
+setblock 247 80 0 create:railway_casing strict
+setblock 247 80 1 create:railway_casing strict
+setblock 247 80 2 create:railway_casing strict
+setblock 248 80 0 create:railway_casing strict
+setblock 248 80 1 create:railway_casing strict
+setblock 248 80 2 create:railway_casing strict
+setblock 241 81 1 create:creative_motor[facing=east]{ScrollValue:16,id:"create:motor"} strict
+setblock 242 81 1 create:gearshift[axis=x,powered=true]{id:"create:gearshift"} strict
+setblock 243 81 1 create:gantry_shaft[facing=east,part=start,powered=false]{id:"create:gantry_shaft"} strict
+setblock 244 81 1 create:gantry_shaft[facing=east,part=middle,powered=false]{id:"create:gantry_shaft"} strict
+setblock 245 81 1 create:gantry_shaft[facing=east,part=end,powered=false]{id:"create:gantry_shaft"} strict
+setblock 247 81 1 minecraft:oak_fence[east=false,north=false,south=false,waterlogged=false,west=false] strict
+setblock 242 82 1 minecraft:lever[face=floor,facing=east,powered=true] strict
+setblock 245 82 1 create:gantry_carriage[axis_along_first=false,facing=up]{id:"create:gantry_pinion"} strict
+setblock 247 82 1 minecraft:oak_fence[east=false,north=false,south=false,waterlogged=false,west=false] strict
+setblock 244 83 1 minecraft:barrel[facing=west,open=false]{Items:[{Slot:0b,count:4,id:"minecraft:spectral_arrow"}],id:"minecraft:barrel"} strict
+setblock 245 83 1 minecraft:dispenser[facing=east,triggered=false]{Items:[{Slot:0b,count:1,id:"minecraft:spectral_arrow"}],id:"minecraft:dispenser"} strict
+setblock 247 83 1 minecraft:target[power=0] strict
+summon create:super_glue 245.0 83.0 1.5 {Air:300s,Box:[-1.0d,0.0d,-0.5d,1.0d,1.0d,0.5d],CanUpdate:1b,FallDistance:0.0f,Fire:-1s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Rotation:[0.0f,0.0f]}
+setblock 264 80 0 create:railway_casing strict
+setblock 264 80 1 create:railway_casing strict
+setblock 264 80 2 create:railway_casing strict
+setblock 264 80 3 create:railway_casing strict
+setblock 264 80 4 create:railway_casing strict
+setblock 265 80 0 create:railway_casing strict
+setblock 265 80 1 create:railway_casing strict
+setblock 265 80 2 create:railway_casing strict
+setblock 265 80 3 create:railway_casing strict
+setblock 265 80 4 create:railway_casing strict
+setblock 266 80 0 create:railway_casing strict
+setblock 266 80 1 create:railway_casing strict
+setblock 266 80 2 create:railway_casing strict
+setblock 266 80 3 create:railway_casing strict
+setblock 266 80 4 create:railway_casing strict
+setblock 267 80 0 create:railway_casing strict
+setblock 267 80 1 create:railway_casing strict
+setblock 267 80 2 create:railway_casing strict
+setblock 267 80 3 create:railway_casing strict
+setblock 267 80 4 create:railway_casing strict
+setblock 268 80 0 create:railway_casing strict
+setblock 268 80 1 create:railway_casing strict
+setblock 268 80 2 create:railway_casing strict
+setblock 268 80 3 create:railway_casing strict
+setblock 268 80 4 create:railway_casing strict
+setblock 265 81 1 create:cart_assembler[backwards=true,powered=false,rail_type=regular,shape=north_south,waterlogged=false]{ScrollValue:0,id:"create:cart_assembler"} strict
+setblock 265 81 2 create:railway_casing strict
+setblock 265 81 3 create:railway_casing strict
+setblock 266 81 1 minecraft:lever[face=floor,facing=south,powered=false] strict
+setblock 267 81 1 create:cart_assembler[backwards=true,powered=false,rail_type=regular,shape=north_south,waterlogged=false]{ScrollValue:0,id:"create:cart_assembler"} strict
+setblock 267 81 2 create:railway_casing strict
+setblock 267 81 3 create:railway_casing strict
+setblock 265 82 1 minecraft:barrel[facing=north,open=false]{Items:[{Slot:0b,count:1,id:"minecraft:coal"}],id:"minecraft:barrel"} strict
+setblock 265 82 2 minecraft:comparator[facing=north,mode=compare,powered=true]{OutputSignal:1,id:"minecraft:comparator"} strict
+setblock 265 82 3 minecraft:redstone_lamp[lit=true] strict
+setblock 267 82 1 create:item_vault[axis=z,large=false]{Inventory:[{count:1,id:"minecraft:coal"}],LastKnownPos:[I;10,-58,-77],Length:1,Size:1,StorageType:"CombinedInv",id:"create:item_vault"} strict
+setblock 267 82 2 minecraft:comparator[facing=north,mode=compare,powered=true]{OutputSignal:1,id:"minecraft:comparator"} strict
+setblock 267 82 3 minecraft:redstone_lamp[lit=true] strict
+summon minecraft:furnace_minecart 265.5 81.0625 1.5 {Air:300s,CanUpdate:1b,Fire:-1s,ForgeCaps:{"create:minecart_controller":{}},ForgeData:{},Fuel:0s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,PushX:0.0d,PushZ:0.0d,Rotation:[0.0f,0.0f],fall_distance:0.0d}
+summon minecraft:furnace_minecart 267.5 81.0625 1.5 {Air:300s,CanUpdate:1b,Fire:-1s,ForgeCaps:{"create:minecart_controller":{}},ForgeData:{},Fuel:0s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,PushX:0.0d,PushZ:0.0d,Rotation:[0.0f,0.0f],fall_distance:0.0d}
+forceload remove all
+tick 700
+forceload add -16 -16 303 47
+tick 30
+
+# arrow_dispenser
+setblock 2 81 -2 minecraft:stone
+setworldspawn 2 82 -2
+join P0
+tick 20
+use 2 82 1 north
+tick 140
+execute if entity @e[type=arrow]
+expect passed
+use 2 82 1 north
+tick 5
+data get block 2 84 2
+expect count: 1
+kill @e[type=arrow]
+
+# crop_farming
+setblock 28 81 -2 minecraft:stone
+setworldspawn 28 82 -2
+join P1
+tick 20
+use 28 82 1 north
+tick 200
+data get block 25 82 12
+expect minecraft:potato
+expect minecraft:wheat
+expect minecraft:carrot
+
+# mounted_item_extract
+setblock 49 83 -2 minecraft:stone
+setworldspawn 49 84 -2
+join P2
+tick 20
+data get block 49 82 2
+use 49 84 1 north
+tick 400
+data get block 52 81 1
+use 49 84 1 north
+tick 5
+data get block 49 82 2
+expect Items: []
+
+# mounted_fluid_drain
+setblock 73 83 -2 minecraft:stone
+setworldspawn 73 84 -2
+join P3
+tick 20
+use 73 84 1 north
+tick 200
+data get block 76 81 1
+expect amount: 405000
+use 73 84 1 north
+tick 5
+execute if data block 73 82 2 Fluid
+expect Test failed
+
+# ploughing
+setblock 99 81 -2 minecraft:stone
+setworldspawn 99 82 -2
+join P4
+tick 20
+use 99 82 2 north
+tick 40
+execute if block 100 81 1 minecraft:farmland
+expect passed
+
+# redstone_contacts
+setblock 121 81 -2 minecraft:stone
+setworldspawn 121 82 -2
+join P5
+tick 20
+use 121 82 2 north
+tick 100
+execute if block 125 89 1 minecraft:diamond_block
+expect passed
+
+# elevator
+setblock 145 89 -2 minecraft:stone
+setworldspawn 145 90 -2
+join P6
+tick 20
+summon minecraft:cow 148 83 2
+tick 15
+use 149 91 3 north
+tick 20
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+execute if block 146 91 2 minecraft:redstone_lamp[lit=false]
+expect passed
+execute if block 146 82 2 minecraft:redstone_lamp[lit=true]
+expect passed
+data get block 149 91 1
+expect MirrorParent
+use 145 90 2 north
+tick 100
+execute if block 146 91 2 minecraft:redstone_lamp[lit=true]
+expect passed
+execute if block 146 82 2 minecraft:redstone_lamp[lit=false]
+expect passed
+use 149 91 3 north
+tick 5
+execute if block 148 91 2 create:white_seat
+expect passed
+execute positioned 148 92 2 if entity @e[type=cow,distance=..1.5]
+expect passed
+kill @e[type=cow]
+
+# roller_filling
+setblock 175 84 -2 minecraft:stone
+setworldspawn 175 85 -2
+join P7
+tick 20
+use 175 85 1 north
+tick 85
+data get block 170 84 2
+expect Items: []
+execute if block 169 81 1 create:andesite_casing
+expect passed
+execute if block 172 82 3 create:andesite_casing
+expect passed
+execute if block 170 82 1 create:andesite_casing
+expect passed
+execute if block 170 82 2 create:railway_casing
+expect passed
+execute if block 170 83 2 create:track
+expect passed
+
+# roller_paving_and_clearing
+setblock 200 83 -2 minecraft:stone
+setworldspawn 200 84 -2
+join P8
+tick 20
+use 200 84 1 north
+tick 185
+execute if block 193 81 1 create:andesite_casing
+expect passed
+execute if block 194 81 1 create:andesite_casing
+expect passed
+execute if block 195 81 1 create:andesite_casing
+expect passed
+execute if block 196 81 1 create:andesite_casing
+expect passed
+execute if block 194 82 1 minecraft:air
+expect passed
+
+# dispensers_dont_fight
+setblock 218 81 -2 minecraft:stone
+setworldspawn 218 82 -2
+join P9
+tick 20
+use 218 82 1 north
+tick 95
+execute if entity @e[type=arrow]
+expect Count: 3
+data get block 219 83 1
+expect count: 2
+kill @e[type=arrow]
+
+# dispensers_refill
+setblock 242 81 -2 minecraft:stone
+setworldspawn 242 82 -2
+join P10
+tick 20
+use 242 82 1 north
+tick 95
+data get block 243 83 1
+expect count: 2
+data get block 242 83 1
+expect Items: []
+
+# vaults_protect_fuel
+setblock 266 80 -2 minecraft:stone
+setworldspawn 266 81 -2
+join P11
+tick 20
+use 266 81 1 north
+tick 10
+use 266 81 1 north
+tick 80
+execute if block 265 82 3 minecraft:redstone_lamp[lit=false]
+expect passed
+execute if block 267 82 3 minecraft:redstone_lamp[lit=true]
+expect passed

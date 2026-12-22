@@ -1,0 +1,145 @@
+# The port's own game tests, written by tools/gametests.calx.
+forceload add -16 -16 39 47
+tick 20
+gamerule spawn_mobs false
+setblock 0 80 0 create:railway_casing strict
+setblock 0 80 1 create:railway_casing strict
+setblock 0 80 2 create:railway_casing strict
+setblock 0 80 3 create:railway_casing strict
+setblock 0 80 4 create:railway_casing strict
+setblock 0 80 5 create:railway_casing strict
+setblock 0 80 6 create:railway_casing strict
+setblock 0 80 7 create:railway_casing strict
+setblock 0 80 8 create:railway_casing strict
+setblock 1 80 0 create:railway_casing strict
+setblock 1 80 1 create:railway_casing strict
+setblock 1 80 2 create:railway_casing strict
+setblock 1 80 3 create:railway_casing strict
+setblock 1 80 4 create:railway_casing strict
+setblock 1 80 5 create:railway_casing strict
+setblock 1 80 6 create:railway_casing strict
+setblock 1 80 7 create:railway_casing strict
+setblock 1 80 8 create:railway_casing strict
+setblock 2 80 0 create:railway_casing strict
+setblock 2 80 1 create:railway_casing strict
+setblock 2 80 2 create:railway_casing strict
+setblock 2 80 3 create:railway_casing strict
+setblock 2 80 4 create:railway_casing strict
+setblock 2 80 5 create:railway_casing strict
+setblock 2 80 6 create:railway_casing strict
+setblock 2 80 7 create:railway_casing strict
+setblock 2 80 8 create:railway_casing strict
+setblock 3 80 0 create:railway_casing strict
+setblock 3 80 1 create:railway_casing strict
+setblock 3 80 2 create:railway_casing strict
+setblock 3 80 3 create:railway_casing strict
+setblock 3 80 4 create:railway_casing strict
+setblock 3 80 5 create:railway_casing strict
+setblock 3 80 6 create:railway_casing strict
+setblock 3 80 7 create:railway_casing strict
+setblock 3 80 8 create:railway_casing strict
+setblock 4 80 0 create:railway_casing strict
+setblock 4 80 1 create:railway_casing strict
+setblock 4 80 2 create:railway_casing strict
+setblock 4 80 3 create:railway_casing strict
+setblock 4 80 4 create:railway_casing strict
+setblock 4 80 5 create:railway_casing strict
+setblock 4 80 6 create:railway_casing strict
+setblock 4 80 7 create:railway_casing strict
+setblock 4 80 8 create:railway_casing strict
+setblock 5 80 0 create:railway_casing strict
+setblock 5 80 1 create:railway_casing strict
+setblock 5 80 2 create:railway_casing strict
+setblock 5 80 3 create:railway_casing strict
+setblock 5 80 4 create:railway_casing strict
+setblock 5 80 5 create:railway_casing strict
+setblock 5 80 6 create:railway_casing strict
+setblock 5 80 7 create:railway_casing strict
+setblock 5 80 8 create:railway_casing strict
+setblock 6 80 0 create:railway_casing strict
+setblock 6 80 1 create:railway_casing strict
+setblock 6 80 2 create:railway_casing strict
+setblock 6 80 3 create:railway_casing strict
+setblock 6 80 4 create:railway_casing strict
+setblock 6 80 5 create:railway_casing strict
+setblock 6 80 6 create:railway_casing strict
+setblock 6 80 7 create:railway_casing strict
+setblock 6 80 8 create:railway_casing strict
+setblock 7 80 0 create:railway_casing strict
+setblock 7 80 1 create:railway_casing strict
+setblock 7 80 2 create:railway_casing strict
+setblock 7 80 3 create:railway_casing strict
+setblock 7 80 4 create:railway_casing strict
+setblock 7 80 5 create:railway_casing strict
+setblock 7 80 6 create:railway_casing strict
+setblock 7 80 7 create:railway_casing strict
+setblock 7 80 8 create:railway_casing strict
+setblock 8 80 0 create:railway_casing strict
+setblock 8 80 1 create:railway_casing strict
+setblock 8 80 2 create:railway_casing strict
+setblock 8 80 3 create:railway_casing strict
+setblock 8 80 4 create:railway_casing strict
+setblock 8 80 5 create:railway_casing strict
+setblock 8 80 6 create:railway_casing strict
+setblock 8 80 7 create:railway_casing strict
+setblock 8 80 8 create:railway_casing strict
+setblock 1 81 4 minecraft:farmland[moisture=7] strict
+setblock 2 81 4 minecraft:dirt strict
+setblock 3 81 4 create:copycat_panel[facing=west,waterlogged=false]{Item:{count:1,id:"create:railway_casing"},Material:{id:"create:railway_casing"},id:"create:copycat"} strict
+setblock 4 81 1 minecraft:farmland[moisture=7] strict
+setblock 4 81 2 minecraft:dirt strict
+setblock 4 81 3 create:copycat_panel[facing=north,waterlogged=false]{Item:{count:1,id:"create:railway_casing"},Material:{id:"create:railway_casing"},id:"create:copycat"} strict
+setblock 4 81 4 minecraft:water[level=0] strict
+setblock 4 81 5 create:copycat_panel[facing=south,waterlogged=false]{Item:{count:1,id:"create:railway_casing"},Material:{id:"create:railway_casing"},id:"create:copycat"} strict
+setblock 4 81 6 minecraft:dirt strict
+setblock 4 81 7 minecraft:farmland[moisture=7] strict
+setblock 5 81 4 create:copycat_panel[facing=east,waterlogged=false]{Item:{count:1,id:"create:railway_casing"},Material:{id:"create:railway_casing"},id:"create:copycat"} strict
+setblock 1 82 4 minecraft:wheat[age=7] strict
+setblock 4 82 1 minecraft:wheat[age=7] strict
+setblock 4 82 4 minecraft:barrel[facing=west,open=false]{Items:[],id:"minecraft:barrel"} strict
+setblock 4 82 7 minecraft:wheat[age=7] strict
+setblock 5 82 4 create:andesite_casing strict
+setblock 6 82 4 create:andesite_casing strict
+setblock 6 82 5 create:mechanical_plough[facing=south,waterlogged=false] strict
+setblock 7 82 4 create:andesite_casing strict
+setblock 7 82 5 create:mechanical_harvester[facing=south,waterlogged=false]{id:"create:harvester"} strict
+setblock 4 83 4 create:mechanical_bearing[facing=down]{Angle:0.0f,Running:0b,ScrollValue:1,id:"create:mechanical_bearing"} strict
+setblock 6 83 4 create:contraption_controls[facing=north,open=false,virtual=false,waterlogged=false]{Disabled:0b,Filter:{count:1,id:"create:mechanical_plough"},FilterAmount:64,Powered:0b,UpTo:1b,id:"create:contraption_controls"} strict
+setblock 7 83 4 create:contraption_controls[facing=north,open=false,virtual=false,waterlogged=false]{Disabled:0b,Filter:{count:1,id:"create:mechanical_harvester"},FilterAmount:64,Powered:0b,UpTo:1b,id:"create:contraption_controls"} strict
+setblock 4 84 4 create:sequenced_gearshift[axis=x,state=0,vertical=true]{HasAttachedComputer:0b,InstructionDuration:-1,InstructionIndex:-1,InstructionProgress:0.0f,Instructions:[{Modifier:"forward",Type:"turn_angle",Value:90},{Modifier:"forward",Type:"end",Value:1}],PrevPowered:0b,Timer:0,id:"create:sequenced_gearshift"} strict
+setblock 5 84 4 minecraft:stone_button[face=wall,facing=east,powered=false] strict
+setblock 4 85 4 create:creative_motor[facing=down]{ScrollValue:32,id:"create:motor"} strict
+summon create:super_glue 6.0 82.0 4.5 {Air:300s,Box:[-2.0d,0.0d,-0.5d,2.0d,1.0d,0.5d],FallDistance:0.0f,Fire:-1s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Rotation:[0.0f,0.0f]}
+summon create:super_glue 7.0 82.0 5.0 {Air:300s,Box:[-1.0d,0.0d,-1.0d,1.0d,2.0d,1.0d],FallDistance:0.0f,Fire:-1s,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Rotation:[0.0f,0.0f]}
+forceload remove all
+tick 700
+forceload add -16 -16 39 47
+tick 30
+
+# controls
+setblock 5 83 -2 minecraft:stone
+setworldspawn 5 84 -2
+join P0
+tick 20
+use 5 84 4 east
+tick 60
+execute if block 4 84 4 create:sequenced_gearshift[state=0]
+expect passed
+execute if block 4 81 6 minecraft:farmland
+expect passed
+execute if block 4 82 7 minecraft:wheat[age=0]
+expect passed
+payload create:contraption_interact 010000000006000000c000000001
+use 5 84 4 east
+tick 60
+execute if block 2 81 4 minecraft:farmland
+expect passed
+execute if block 1 82 4 minecraft:wheat[age=7]
+expect passed
+payload create:contraption_interact 0100000000060000008000000001
+use 5 84 4 east
+tick 60
+execute if block 4 81 2 minecraft:dirt
+expect passed
+execute if block 4 82 1 minecraft:wheat[age=7]
+expect passed

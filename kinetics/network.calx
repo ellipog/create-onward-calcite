@@ -29,6 +29,7 @@ pub fn register(w: mut World) {
         removed: some(removed),
         settled: some(settled),
         placed_by: some(placed_by),
+        put_down: some(put_down),
         write: some(write),
         read: some(read),
     }
@@ -456,6 +457,8 @@ fn settled(w: mut World, be: Be, _: usize, old: u32) {
 }
 
 fn placed_by(w: mut World, be: Be, _at: usize, _u: Use) { show_rotation(mut w, be) }
+
+fn put_down(w: mut World, be: Be, _: usize) { reset(mut w, be) }
 
 // `spawnRotationIndicators`.
 fn indicate(w: World, be: Be) {
