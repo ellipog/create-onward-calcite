@@ -1,0 +1,49 @@
+# Tanks with sizes in what's saved that no tank has: too small, below 0, far too big, for another axis. Nothing of it stops the mod, and they join and split afterwards.
+forceload add -16 -16 16 16
+tick 20
+fill -8 79 -8 8 79 8 minecraft:stone
+setblock -6 80 0 create:fluid_tank{Size:0,Height:0}
+setblock -4 80 0 create:fluid_tank{Size:-3,Height:-7,Fluid:{id:"minecraft:water",amount:5000}}
+setblock -2 80 0 create:fluid_tank{Size:2000000,Height:2000000,Fluid:{id:"minecraft:water",amount:5000}}
+setblock 0 80 0 create:fluid_tank{Size:65536,Height:1}
+setblock 2 80 0 create:item_vault{Size:2000000,Length:2000000}
+setblock 4 80 0 create:item_vault{Size:0,Length:0}
+setblock 6 80 0 create:creative_fluid_tank{Size:2000000,Height:2000000,Fluid:{id:"minecraft:water",amount:5000}}
+tick 5
+setblock -6 81 0 create:fluid_tank
+setblock -4 81 0 create:fluid_tank
+setblock -2 81 0 create:fluid_tank
+setblock 0 81 0 create:fluid_tank
+setblock 6 81 0 create:creative_fluid_tank
+tick 12
+data get block -6 80 0
+expect Size: 1
+expect Height: 2
+setblock -6 80 0 air
+setblock -4 80 0 air
+setblock -2 80 0 air
+setblock 0 80 0 air
+setblock 2 80 0 air
+setblock 4 80 0 air
+setblock 6 80 0 air
+tick 12
+data get block -6 81 0
+expect Size: 1
+expect Height: 1
+data get block -2 81 0
+expect Size: 1
+expect Height: 1
+# How much is in it, as other numbers and as less than nothing.
+setblock -6 80 4 create:fluid_tank{Fluid:{id:"minecraft:water",amount:5000L},Size:1,Height:1}
+setblock -4 80 4 create:fluid_tank{Fluid:{id:"minecraft:water",amount:-5},Size:1,Height:1}
+setblock -2 80 4 create:fluid_tank{Fluid:{id:"minecraft:nothing",amount:5000},Size:1,Height:1}
+setblock 0 80 4 create:fluid_tank{Fluid:{id:"minecraft:water"},Size:1,Height:1}
+tick 5
+data get block -6 80 4
+expect amount: 5000
+data get block -4 80 4
+expect amount: 1,
+data get block -2 80 4
+expect-not Fluid: {
+data get block 0 80 4
+expect amount: 1,

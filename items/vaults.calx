@@ -59,6 +59,9 @@ pub fn register(w: mut World) {
 
 // The block
 
+// `Block.UPDATE_MOVE_BY_PISTON`: a contraption puts it back, and its data after it.
+const MOVE_BY_PISTON: u32 = 64
+
 fn is_vault(s: u32) -> bool { return is_block(s, blocks.ITEM_VAULT) }
 
 fn vault_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_ITEM_VAULT) }
@@ -72,7 +75,7 @@ fn place(w: mut World, u: Use) -> u32 {
 }
 
 fn placed(w: mut World, l: usize, p: Pos, s: u32, before: u32) {
-    if block_of(before) == block_of(s) { return }
+    if block_of(before) == block_of(s) or w.flags & MOVE_BY_PISTON != 0 { return }
     let be = vault_at(w, l, p) else return
     if is_controller(w, be) { form(mut w, be) }
 }

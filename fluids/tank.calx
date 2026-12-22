@@ -31,6 +31,8 @@ const TANKS_BOILER: u32 = 202
 pub const TANKS_NONE: u32 = 203
 
 const SYNC_RATE: i32 = 8
+// `Block.UPDATE_MOVE_BY_PISTON`: a contraption puts it back, and its data after it.
+const MOVE_BY_PISTON: u32 = 64
 // Clients, unseen, known shape: how its windows are changed.
 const QUIET: u32 = 22
 
@@ -97,7 +99,7 @@ fn place(w: mut World, u: Use) -> u32 {
 }
 
 fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
-    if block_of(old) == block_of(s) { return }
+    if block_of(old) == block_of(s) or w.flags & MOVE_BY_PISTON != 0 { return }
     let be = be_at(w, l, p) else return
     if is_controller(w, be) { form(mut w, be) }
 }
