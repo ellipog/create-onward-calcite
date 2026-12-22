@@ -1,0 +1,172 @@
+# A train takes Ann through chunks nobody else has loaded to where Zed is. Till then the server ticks the two apart.
+gamerule spawn_mobs false
+forceload add -16 -16 255 16
+forceload add 256 -16 420 16
+tick 40
+join Ann
+join Zed
+tp Zed 388.5 -60 8.5
+as Ann
+tp Ann 10.5 -60 8.5
+fill 0 -60 3 199 -60 3 create:track[shape=xo]
+fill 200 -60 3 399 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 390 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+tp Ann 388.5 -60 8.5
+tick 5
+payload create:configure_station 0000618000005fc4000000000103456e64
+tp Ann 10.5 -60 8.5
+tick 5
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 4 -58 3 create:railway_casing
+setblock 4 -57 3 create:white_seat
+setblock 2 -59 3 minecraft:chest
+item replace block 2 -59 3 container.0 with minecraft:diamond 9
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,2.0d,3.0d,0.5d]}
+tick 5
+payload create:configure_station 0000010000005fc4000001010000
+tick 20
+forceload remove all
+tick 60
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [3.5d, -59.0d, 3.5d]
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"End"}}}],Cyclic:0b}}},InDirection:"up"}}
+tp Ann 4.5 -60 5.5
+tick 1
+# The entity has number 4, and Ann a seat behind the controls. A client says where it looks each tick, which loads chunks as it rides.
+payload create:contraption_interact 0100000000040000004000000002
+tick 2
+execute as Ann on vehicle run data get entity @s Pos
+expect -59.0d
+regions
+expect 2
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+execute as Ann on vehicle run data get entity @s Pos
+regions
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+execute as Ann on vehicle run data get entity @s Pos
+regions
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+look 1 0
+tick 10
+look 0 0
+tick 10
+regions
+expect 1
+execute as Ann on vehicle run data get entity @s Pos
+expect [389.5d, -59.0d, 3.5d]
+execute if entity @e[type=create:carriage_contraption]
+expect Count: 1
+execute at Zed if entity @e[type=create:carriage_contraption,distance=..20]
+expect Count: 1

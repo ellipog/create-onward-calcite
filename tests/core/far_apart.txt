@@ -1,0 +1,107 @@
+# Two players far apart, whose entities the server ticks side by side, meet and part again. Machines on both sides go on.
+gamerule spawn_mobs false
+forceload add -16 -16 80 32
+tick 20
+join Ann
+tp Ann 10.5 -60 8.5
+join Zed
+tp Zed 20008.5 -60 8.5
+tick 20
+# Near Ann: a train that goes to and fro, a contraption that turns, and a chest a minecart's chest is emptied into.
+fill 0 -60 3 69 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 64 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+as Ann
+payload create:configure_station 0000010000005fc40000000001055374617274
+tp Ann 62.5 -60 8.5
+tick 5
+payload create:configure_station 0000100000005fc4000000000103456e64
+tp Ann 10.5 -60 8.5
+tick 5
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 2 -56 3 create:white_seat
+setblock 1 -58 3 create:railway_casing
+setblock 1 -57 3 create:controls[facing=east]
+summon create:super_glue 3.0 -59 3.5 {Box:[-2.0d,0.0d,-0.5d,1.0d,4.0d,0.5d]}
+tick 5
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"End"}},Conditions:[{Column:[{Id:"create:delay",Data:{Value:1,TimeUnit:1}}]}]},{Instruction:{Id:"create:destination",Data:{Text:"Back"}},Conditions:[{Column:[{Id:"create:delay",Data:{Value:1,TimeUnit:1}}]}]}],Cyclic:1b}}},InDirection:"up"}}
+payload create:configure_station 0000010000005fc4000001010000
+tick 5
+setblock 10 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:1b}
+tick 5
+payload create:configure_station 0000028000005fc40000000001044261636b
+tick 5
+setblock 20 -58 20 create:creative_motor[facing=up]
+setblock 20 -57 20 create:mechanical_bearing[facing=up]
+setblock 20 -56 20 minecraft:slime_block
+setblock 21 -56 20 minecraft:gold_block
+# Near Zed: a contraption that turns, with a pig in a seat.
+setblock 20020 -58 20 create:creative_motor[facing=up]
+setblock 20020 -57 20 create:mechanical_bearing[facing=up]
+setblock 20020 -56 20 minecraft:slime_block
+setblock 20021 -56 20 create:white_seat
+summon minecraft:pig 20021.5 -55 20.5 {Tags:["rider"],PersistenceRequired:1b}
+tick 40
+execute if entity @e[type=create:carriage_contraption]
+expect Count: 1
+execute if entity @e[type=create:stationary_contraption]
+expect Count: 2
+regions
+expect 2
+# They meet and part four times.
+tp Zed 12.5 -60 10.5
+tick 15
+regions
+expect 1
+execute at Ann if entity @e[type=create:carriage_contraption]
+expect Count: 1
+tp Zed 20008.5 -60 8.5
+tick 15
+tp Zed 12.5 -60 10.5
+tick 3
+tp Zed 20008.5 -60 8.5
+tick 40
+tp Zed 12.5 -60 10.5
+tick 1
+tp Zed 20008.5 -60 8.5
+tick 1
+tp Zed 12.5 -60 10.5
+tick 60
+tp Zed 20008.5 -60 8.5
+tick 60
+execute if entity @e[type=create:carriage_contraption]
+expect Count: 1
+execute if entity @e[type=create:stationary_contraption]
+expect Count: 2
+data get block 20 -57 20
+expect Running: 1b
+data get block 20020 -57 20
+expect Running: 1b
+# The train still goes, and turns are still made.
+tick 200
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect-not [63.5
+expect-not [11.5
+tick 100
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+tick 100
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+execute if entity @e[type=create:carriage_contraption]
+expect Count: 1
+# Both stop where their motors go, and leave their blocks.
+setblock 20 -58 20 minecraft:air
+setblock 20020 -58 20 minecraft:air
+tick 5
+execute if block 20 -56 20 minecraft:slime_block
+expect passed
+execute if block 20020 -56 20 minecraft:slime_block
+expect passed
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
