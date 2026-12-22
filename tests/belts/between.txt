@@ -12,7 +12,7 @@ setblock 4 80 2 minecraft:stone
 setblock 0 80 1 create:creative_motor[facing=north]
 setblock 1 80 1 create:shaft[axis=z]
 setblock 2 80 1 create:creative_motor[facing=north]
-setblock 5 80 -1 create:creative_motor[facing=west]
+setblock 3 80 -1 create:creative_motor[facing=east]
 tick 3
 join Pat
 tp Pat 0.5 80 3.5
@@ -34,6 +34,10 @@ data get block 4 80 -1
 expect cardboard_package_12x12
 expect InDirection: "east"
 tick 100
+data get block 4 80 -1
+expect cardboard_package_12x12
+save-all
+tick 2
 data get block 4 80 -1
 expect Pos: 2.55f
 expect cardboard_package_12x12

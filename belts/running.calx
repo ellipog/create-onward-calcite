@@ -5,7 +5,7 @@ module belts.running
 
 import core.assist.{solid_side}
 import core.inventory.{container_at, insert}
-import core.level.{alive, be_at, be_of, behaviour, loaded, notify, state}
+import core.level.{alive, be_at, be_of, behaviour, changed, loaded, notify, state}
 import core.pos.{HORIZONTALS, Pos, axis_of, opposite}
 import core.state.{block_of, get, on}
 import core.targets.{await_version, still_waiting, target_insert, target_inv}
@@ -66,6 +66,10 @@ pub fn run(w: mut World, i: Handle<BeltInv>) {
         w.belts.invs[i].items.reverse()
         notify(mut w, first)
     }
+
+    if w.belts.invs[i].items.is_empty() { return }
+    // Clients work out by themselves how what lies there goes on, but it's saved as it is.
+    changed(mut w, first)
 
     let positive = w.belts.invs[i].positive
     let level = get(w.bes[first].state, props.SLOPE) == props.SLOPE_HORIZONTAL

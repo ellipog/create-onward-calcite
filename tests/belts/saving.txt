@@ -1,0 +1,34 @@
+# What lies on a belt, its casing and its color come back with its chunks.
+forceload add -16 -16 16 16
+forceload add 320 0
+tick 20
+setblock 320 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 321 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 322 80 0 create:belt[facing=east,part=end,slope=horizontal]
+setblock 322 80 1 create:creative_motor[facing=north]
+setblock 323 80 0 minecraft:stone
+tick 3
+join Pat
+tp Pat 321.5 80 2.5
+item replace entity Pat weapon.mainhand with minecraft:red_dye
+use 321 80 0 up
+item replace entity Pat weapon.mainhand with create:brass_casing
+use 321 80 0 up
+item replace entity Pat weapon.mainhand with create:cardboard_package_12x12
+use 321 80 0 up
+tick 60
+tp Pat 0.5 80 0.5
+forceload remove 320 0
+tick 400
+forceload add 320 0
+tick 20
+data get block 321 80 0
+expect Casing: "brass"
+expect Dye: "red"
+data get block 320 80 0
+expect Pos: 2.55f
+expect cardboard_package_12x12
+setblock 323 80 0 minecraft:air
+tick 20
+data get block 320 80 0
+expect-not cardboard_package_12x12
