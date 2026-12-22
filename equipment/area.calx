@@ -11,11 +11,14 @@ import equipment.sand_paper
 import equipment.small
 import equipment.sword
 import equipment.symmetry
+import equipment.worldshaper
 import equipment.worn
 import equipment.wrench
 
 pub fn register(w: mut World) {
     wrench.register(mut w)
+    // `ServerClicks.leftClickBlock`: this, the clipboard, then the sword.
+    worldshaper.register(mut w)
     bells.register(mut w)
     backtank.register(mut w)
     worn.register(mut w)
