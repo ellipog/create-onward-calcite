@@ -9,7 +9,7 @@ import core.nbt.{Nbt}
 import core.player.{creative, give, held, hold, is_stand_in, wear}
 import core.pos.{HORIZONTALS, Pos, Vec3}
 import core.sounds
-import core.stack.{component, in_tag, remainder, save, tagged}
+import core.stack.{component, in_tag, pack, remainder, tagged}
 import core.state.{default_state, get, is, with}
 import core.types.{Be, Stack}
 import core.world.{BlockClass, CONSUME, ItemClass, KindClass, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
@@ -190,7 +190,7 @@ fn burn(w: mut World, be: Be, s: Stack, overflow: bool, simulate: bool) -> bool 
 /// How long a stack burns in a furnace, `CookingFuel.burnTime`.
 pub fn burn_time(w: mut World, s: Stack) -> i32 {
     if s.patch == 0 { if let known = w.burn_times.find(s.item) { return known } }
-    let time = match w.ctx.live_burn_time(save(w, s).bytes()) {
+    let time = match w.ctx.live_burn_time(pack(w, s)) {
         ok(n) => n,
         err(e) => {
             w.failed("live_burn_time", e)
