@@ -15,7 +15,7 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `ServerPlayerGameMode.useItemOn` sneaking | Hand crank, analog lever, extendo grip and item hatch are used while sneaking; funnels, links and glue place without it | core | answer of `use_block`, there |
 | `ServerPlayerGameMode.handleBlockBreakAction` | `ServerClicks.leftClickBlock`: zappers pick a block, clipboards paste, cardboard swords make a noise | equipment | live call `attack_block`: hooks in `equipment/worldshaper`, `clipboard`, `sword`, in that order |
 | `ServerPlayerGameMode.destroyBlock` `onDestroyedByPlayer` | A factory gauge is taken from its block, which stays | packages | hook before a player's break takes the block away |
-| `ServerPlayerGameMode.destroyBlock` after | `SymmetryHandler.onBlockDestroyed`; `ExtendoGripItem.postMine` | equipment | written, `w.hooks.broken` and `mined`; waits for the server: live call `block_mined` (wishlist, Hooks) |
+| `ServerPlayerGameMode.destroyBlock` after | `SymmetryHandler.onBlockDestroyed`; `ExtendoGripItem.postMine` | equipment | live call `block_mined`: `w.hooks.broken` and `mined` |
 | `ServerPlayerGameMode.destroyBlock` `hasCorrectToolForDrops` | A copycat drops by what its material needs | decoration | waits for the server: what a block entity counts as (wishlist, Hooks), with `getDestroyProgress` |
 | `ItemStack.useOn` | A placed block: glue in the off hand (`glueListensForBlockPlacement`), the symmetry wand; `ExtendoGripItem.postPlace` | contraptions, equipment | hook after an item placed a block: where, the state |
 | `BlockItem.useOn`, `.place`, `BlockPlaceContext` | Placement in a mirrored place, and the sound of tracks and packages as they're placed | equipment, trains | the plugin places those itself, nothing needed |
@@ -23,7 +23,7 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `Player.interactOn` | Minecart couplings; a wrench picks up a minecart contraption | contraptions | live call `use_entity`, there |
 | `Player.attack` | A wrench kills a minecart at once | equipment | live call `attack_entity`: `equipment/wrench` |
 | `Player.attack` sounds, damage | The cardboard sword knocks back and hurts nobody but arthropods, with its own sounds | equipment | live call `attack_entity`: `equipment/sword` does the whole attack |
-| `Player.itemAttackInteraction` | `ExtendoGripItem.postDamageEntity` | equipment | written, `w.hooks.player_hit`; waits for the server: live call `entity_hit` (wishlist, Hooks) |
+| `Player.itemAttackInteraction` | `ExtendoGripItem.postDamageEntity` | equipment | live call `entity_hit`: `w.hooks.player_hit` |
 | `Player` save and load | `CreateToolboxData` | equipment | kept data of players |
 | `LivingEntity.swing` | Potato cannons and worldshapers don't swing | equipment | waits for the server: definition `swings: false` (wishlist, Hooks) |
 | `LivingEntity.collectEquipmentChanges` | Cardboard armor and netherite diving gear put on or taken off | equipment | `equipment/worn` looks at the end of each tick |
