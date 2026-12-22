@@ -1,0 +1,357 @@
+/// `Train`: what it does each tick, how it runs into others, and how it finds its way back onto the
+/// tracks.
+module trains.train
+
+import calcite.{LIVE_EXPLOSION_NONE}
+import contraptions.storage.{all_items, mounted_fluids}
+import core.awards.{award_player}
+import core.effects.{explode}
+import core.inventory.{count}
+import core.nbt.{Uuid}
+import core.pos.{Vec3, Y}
+import core.tanks.{drainable}
+import core.world.{Pick, PickFluid, World}
+import data.curve.{equal, intersect}
+import data.trains.{CROSS_SIGNAL, GraphH, IN_TRANSIT, OBSERVER, OVERWORLD, PRE_TRANSIT, PointH, SIGNAL, Spot, TrainH}
+import trains.bogey.{WHEEL_SPACING}
+import trains.carriage.{anchor_distance, back_anchor, back_of, bogey_stress, dim_at, front_anchor, front_of, move_carriage, on_two}
+import trains.cars.{manage_entities, refit, update_conductors}
+import trains.engine.{acceleration}
+import trains.graph.{group_named, level_in}
+import trains.mail.{move_mail}
+import trains.navigation.{navigate, set_out}
+
+import trains.orders.{next_order, schedule_tick}
+import trains.passing.{find_blocks, passengers, pilots}
+import trains.status.{back_on_track, crashed, off_track, status_tick}
+import trains.stops.{cancel, reserve, station_at}
+import trains.travel.{meet_ball, migrated, place_for, position_of}
+
+/// `earlyTick`, before the trains move: tells the groups of signals that it's in them.
+pub fn early_tick(w: mut World, t: TrainH) {
+    status_tick(mut w, t)
+    if w.trains.trains[t].graph == none and not w.trains.trains[t].migrating.is_empty() { reattach(mut w, t) }
+    let g = w.trains.trains[t].graph else {
+        enter_groups(mut w, t)
+        return
+    }
+    if w.trains.trains[t].update_signals {
+        w.trains.trains[t].update_signals = false
+        find_blocks(mut w, t, g)
+    }
+    enter_groups(mut w, t)
+    var reserved = List<Uuid>()
+    for id in w.trains.trains[t].reserved { reserved.push(id) }
+    for id in reserved {
+        if not join_group(mut w, t, id) { w.trains.trains[t].reserved.remove(id) }
+    }
+    if not w.trains.trains[t].observers.is_empty() { tick_observers(mut w, t, g) }
+}
+
+// `addToSignalGroups`, of those it's in.
+fn enter_groups(w: mut World, t: TrainH) {
+    for (id, _) in w.trains.trains[t].occupied.copy() {
+        if not join_group(mut w, t, id) { _ = w.trains.trains[t].occupied.remove(id) }
+    }
+}
+
+fn join_group(w: mut World, t: TrainH, id: Uuid) -> bool {
+    let group = group_named(w, some(id)) else return false
+    if not w.trains.groups[group].trains.contains(t) { w.trains.groups[group].trains.push(t) }
+    return true
+}
+
+// `tickOccupiedObservers`.
+fn tick_observers(w: mut World, t: TrainH, g: GraphH) {
+    let stores = w.trains.trains[t].carriages.map(|c| c.store)
+    var version = 0
+    for s in stores { version += w.contraptions.stores.at[s].version }
+    var ids = List<Uuid>()
+    for id in w.trains.trains[t].observers { ids.push(id) }
+    for id in ids {
+        let p = w.trains.graphs[g].points[usize(OBSERVER)].get(id) else continue
+        let filter = w.trains.points[p].filter
+        var matches = filter.is_empty()
+        if not matches {
+            let (seen, matched) = w.trains.trains[t].filtering.get(id) ?? (-1, false)
+            matches = matched
+            if seen != version {
+                matches = false
+                for s in stores {
+                    let cargo = all_items(mut w, s)
+                    let tanks = mounted_fluids(mut w, s)
+                    if not count(mut w, cargo, 1, Pick.Filter(filter)).is_empty() or not drainable(mut w, tanks, 1, PickFluid.Filter(filter)).is_empty() {
+                        matches = true
+                        break
+                    }
+                }
+                w.trains.trains[t].filtering.insert(id, (version, matches))
+            }
+        }
+        if matches {
+            // `keepAlive`.
+            w.trains.points[p].activated = 8
+            w.trains.points[p].train = some(w.trains.trains[t].id)
+        }
+    }
+}
+
+/// `tick`.
+pub fn train_tick(w: mut World, t: TrainH) {
+    w.trains.changed = true
+    let count_of = w.trains.trains[t].carriages.len()
+    let g = w.trains.trains[t].graph else {
+        for i in 0..count_of { manage_entities(mut w, t, i) }
+        update_conductors(mut w, t)
+        return
+    }
+    if let p = station_at(w, w.trains.trains[t]) {
+        w.trains.trains[t].mail_ticks += 1
+        if w.trains.trains[t].mail_ticks > 20 {
+            move_mail(mut w, p)
+            w.trains.trains[t].mail_ticks = 0
+        }
+    }
+    update_conductors(mut w, t)
+    schedule_tick(mut w, t)
+    navigate(mut w, t)
+    slow_down(mut w, t)
+    var distance = w.trains.trains[t].speed
+    if w.trains.trains[t].waiting_for != -1 { distance = 0.0 }
+    let (most, stalled) = work_out_stress(mut w, t)
+    var most_stress = most
+    if stalled { distance = 0.0 } else if let speed = w.trains.trains[t].before_stall {
+        w.trains.trains[t].speed = speed.max(-1.0).min(1.0)
+        w.trains.trains[t].before_stall = none
+    }
+    // Carriages too near each other move apart, those too far from each other closer.
+    let near = w.trains.trains[t].nav.distance < 5.0
+    let leading = if near { 0.75 } else { 0.5 }
+    let trailing = if near { 0.0 } else { 0.125 }
+    let from_back = w.trains.trains[t].speed < 0.0
+    var blocked = false
+    for index in 0..count_of {
+        let i = if from_back { count_of - 1 - index } else { index }
+        let stress = w.trains.trains[t].stress.copy()
+        let ahead = if i == 0 { 0.0 } else { stress[i - 1] * -(if from_back { trailing } else { leading }) }
+        let behind = if i == stress.len() { 0.0 } else { stress[i] * (if from_back { leading } else { trailing }) }
+        let all = if w.trains.trains[t].derailed { 0.0 } else { ahead + behind }
+        let went = move_carriage(mut w, t, g, i, distance + all)
+        refit(mut w, t, i)
+        manage_entities(mut w, t, i)
+        if w.trains.trains[t].carriages[i].blocked { blocked = true }
+        if on_two(w, t, i) { most_stress = most_stress.max(f64(w.trains.trains[t].carriages[i].length) - anchor_distance(w, t, i)) }
+        for at in w.trains.trains[t].carriages[i].bogeys.map(|b| b.at) { most_stress = most_stress.max(bogey_stress(w, t, at)) }
+        if index != 0 { continue }
+        distance = went
+        run_into(mut w, t, i)
+        w.trains.trains[t].backwards_driver = 0
+        if w.trains.trains[t].graph == none { return }
+    }
+    if blocked or most_stress > 4.0 {
+        w.trains.trains[t].speed = 0.0
+        cancel(mut w, t)
+        schedule_tick(mut w, t)
+        if not blocked { w.trains.trains[t].derailed = true }
+        off_track(mut w.trains.trains[t].status, if blocked { "end_of_track" } else { "coupling_stress" })
+    } else if w.trains.trains[t].speed != 0.0 { w.trains.trains[t].status.track = false }
+    look_for_way(mut w, t, g, distance)
+}
+
+// `tickPassiveSlowdown` and `tickDerailedSlowdown`.
+fn slow_down(w: mut World, t: TrainH) {
+    let speed = w.trains.trains[t].speed
+    if not w.trains.trains[t].manual and w.trains.trains[t].nav.destination == none and speed != 0.0 {
+        let step = f64(acceleration(w, t))
+        w.trains.trains[t].speed = if speed > 0.0 { (speed - step).max(0.0) } else { (speed + step).min(0.0) }
+    }
+    w.trains.trains[t].manual = false
+    if not w.trains.trains[t].derailed { return }
+    w.trains.trains[t].speed /= 3.0
+    if equal(w.trains.trains[t].speed, 0.0) { w.trains.trains[t].speed = 0.0 }
+}
+
+// How far each carriage is off where it should be behind the one before it. Gives the most, and whether
+// one is held up, which stops the train.
+fn work_out_stress(w: mut World, t: TrainH) -> (f64, bool) {
+    var most = 0.0
+    var stalled = false
+    for i in 0..w.trains.trains[t].carriages.len() {
+        if i > 0 {
+            let target = f64(w.trains.trains[t].spacing[i - 1])
+            let off = target - (gap_before(w, t, i) ?? target)
+            w.trains.trains[t].stress[i - 1] = off
+            most = most.max(off.abs())
+        }
+        if not w.trains.trains[t].carriages[i].stalled { continue }
+        if w.trains.trains[t].before_stall == none { w.trains.trains[t].before_stall = some(w.trains.trains[t].speed) }
+        w.trains.trains[t].speed = 0.0
+        stalled = true
+    }
+    return (most, stalled)
+}
+
+// How far it is from a carriage to the one before it, where both are in the same dimension.
+fn gap_before(w: World, t: TrainH, i: usize) -> f64? {
+    let dim = dim_at(w, front_of(w, t, i)) else return none
+    if dim_at(w, back_of(w, t, i - 1)) != some(dim) { return none }
+    let own_place = w.trains.trains[t].carriages[i].places.get(dim) else return none
+    let before = w.trains.trains[t].carriages[i - 1].places.get(dim) else return none
+    let a = front_anchor(own_place, on_two(w, t, i)) else return none
+    let b = back_anchor(before, on_two(w, t, i - 1)) else return none
+    return some(a.distance(b))
+}
+
+// `updateNavigationTarget`: takes what it went off the way that's left, and looks for a better way now
+// and then.
+fn look_for_way(w: mut World, t: TrainH, g: GraphH, distance: f64) {
+    if w.trains.trains[t].nav.destination == none { return }
+    let signal = w.trains.trains[t].nav.signal
+    let before = w.trains.trains[t].nav.distance
+    let went = if w.trains.trains[t].nav.behind { 0.0 - distance } else { distance }
+    let now = before - went
+    w.trains.trains[t].nav.distance = now
+    if let (id, side) = signal {
+        let at = w.trains.trains[t].nav.signal_distance
+        w.trains.trains[t].nav.signal_distance = at - went
+        if at % 50.0 > 5.0 and (at - went) % 50.0 < 5.0 { w.trains.trains[t].nav.signal = none }
+        if w.trains.trains[t].nav.signal_ticks % 100 == 50 and is_cross(w, g, id, side) {
+            look_again(mut w, t)
+            return
+        }
+    }
+    let full = before > 100.0 and before % 100.0 > 20.0 and now % 100.0 <= 20.0
+    if full { look_again(mut w, t) }
+}
+
+fn is_cross(w: World, g: GraphH, id: Uuid?, side: usize) -> bool {
+    let i = id else return false
+    let p: PointH = w.trains.graphs[g].points[usize(SIGNAL)].get(i) else return false
+    return w.trains.points[p].sides[side].kind == CROSS_SIGNAL
+}
+
+fn look_again(w: mut World, t: TrainH) {
+    if not w.trains.trains[t].reserved.is_empty() or w.trains.trains[t].run.paused { return }
+    if let way = next_order(mut w, t) { _ = set_out(mut w, t, some(way)) }
+}
+
+// `collideWithOtherTrains`.
+fn run_into(w: mut World, t: TrainH, i: usize) {
+    if w.trains.trains[t].derailed { return }
+    let (front, back) = (front_of(w, t, i), back_of(w, t, i))
+    let dim = dim_at(w, front) else return
+    if dim_at(w, back) != some(dim) { return }
+    let g = w.trains.trains[t].graph
+    let astern = w.trains.trains[t].speed < 0.0
+    let start = position_of(w, g, if astern { back } else { front })
+    let end = position_of(w, g, if astern { front } else { back })
+    let (other, at) = colliding(w, some(t), g, start, end, dim) else return
+    let speed = w.trains.trains[t].speed.abs() + w.trains.trains[other].speed.abs()
+    if speed > f64(0.2f32) {
+        if let l = level_in(mut w, OVERWORLD) { explode(mut w, l, at, f32.nearest((3.0 * speed).min(5.0)), LIVE_EXPLOSION_NONE) }
+    }
+    crash(mut w, t)
+    crash(mut w, other)
+}
+
+/// `findCollidingTrain`: a train on a line between two places, and where on it.
+pub fn colliding(w: World, t: TrainH?, g: GraphH?, start: Vec3, end: Vec3, dim: u32) -> (TrainH, Vec3)? {
+    for o in w.trains.by_id.values() {
+        let other = w.trains.trains.find(o) else continue
+        if some(o) == t or (other.graph != none and other.graph != g) { continue }
+        if let at = on_line(w, o, start, end, dim) { return some((o, at)) }
+    }
+    return none
+}
+
+// Where a line meets the carriages of a train and what's between them.
+fn on_line(w: World, o: TrainH, start: Vec3, end: Vec3, dim: u32) -> Vec3? {
+    let graph = w.trains.trains[o].graph
+    let furthest = f64(w.config.max_assembly_length) * f64(w.config.max_assembly_length)
+    let whole = end - start
+    let way = whole.normalized()
+    var last: Vec3? = none
+    for i in 0..w.trains.trains[o].carriages.len() {
+        for between in [true, false] {
+            if between and last == none { continue }
+            let (front, back) = (front_of(w, o, i), back_of(w, o, i))
+            if front.edge == none or back.edge == none or dim_at(w, front) != some(dim) or dim_at(w, back) != some(dim) { continue }
+            var a = position_of(w, graph, front)
+            var b = position_of(w, graph, back)
+            if a.distance_squared(start).min(b.distance_squared(start)) > furthest { return none }
+            if between {
+                b = a
+                a = last ?? a
+            }
+            last = some(b)
+            if (end.y < b.y - 3.0 or b.y < end.y - 3.0) and (start.y < a.y - 3.0 or a.y < start.y - 3.0) { continue }
+            let its_way = (b - a).normalized()
+            var hit = intersect(start, a, way, its_way, Y)
+            if hit == none {
+                let ball = meet_ball(a, its_way, start, 0.125) else continue
+                if not equal(its_way.dot((ball - a).normalized()), 1.0) { continue }
+                hit = some((ball.distance(start) - 0.125, ball.distance(a) - 0.125))
+            }
+            let (s, u) = hit else continue
+            if s > whole.length() or u > (b - a).length() or s < 0.0 or u < 0.0 { continue }
+            return some(start + way * s)
+        }
+    }
+    return none
+}
+
+/// `crash`: throws it off the tracks.
+pub fn crash(w: mut World, t: TrainH) {
+    cancel(mut w, t)
+    if w.trains.trains[t].derailed { return }
+    w.trains.trains[t].speed = 0.0 - w.trains.trains[t].speed.max(-0.5).min(0.5)
+    w.trains.trains[t].derailed = true
+    w.trains.trains[t].graph = none
+    crashed(mut w, t)
+    let steering = pilots(w, t)
+    for p in passengers(w, t) {
+        if not steering.contains(p) { award_player(w, p, "train_crash") }
+    }
+    award_player(w, w.trains.trains[t].backwards_driver, "train_crash_backwards")
+}
+
+/// `reattachToTracks`: puts it on the first graph all its wheels fit on.
+pub fn reattach(w: mut World, t: TrainH) {
+    if w.trains.trains[t].migration_cooldown > 0 {
+        w.trains.trains[t].migration_cooldown -= 1
+        return
+    }
+    var graphs = List<GraphH>()
+    for g in w.trains.networks.values() { graphs.push(g) }
+    for g in graphs {
+        var spots = List<Spot>()
+        for m in w.trains.trains[t].migrating {
+            if let spot = place_for(w, m, g) { spots.push(spot) } else { break }
+        }
+        if spots.len() < w.trains.trains[t].migrating.len() { continue }
+        w.trains.trains[t].graph = some(g)
+        for i in 0..w.trains.trains[t].points.len().min(spots.len()) {
+            let point = migrated(w, spots[i])
+            w.trains.trains[t].points[i] = point
+        }
+        w.trains.trains[t].migrating.clear()
+        if w.trains.trains[t].derailed { back_on_track(mut w.trains.trains[t].status) }
+        w.trains.trains[t].derailed = false
+        if w.trains.trains[t].run.schedule != none and w.trains.trains[t].run.state == IN_TRANSIT { w.trains.trains[t].run.state = PRE_TRANSIT }
+        if let p = station_at(w, w.trains.trains[t]) { reserve(mut w, p, t) }
+        w.trains.trains[t].update_signals = true
+        w.trains.trains[t].migration_cooldown = 0
+        return
+    }
+    w.trains.trains[t].migration_cooldown = 40
+    off_track(mut w.trains.trains[t].status, "track_missing")
+    w.trains.trains[t].derailed = true
+}
+
+/// `getTotalLength`.
+pub fn length_of_train(w: World, t: TrainH) -> i32 {
+    var length = i32.saturate(WHEEL_SPACING)
+    for c in w.trains.trains[t].carriages { length += c.length }
+    for s in w.trains.trains[t].spacing { length += s }
+    return length
+}

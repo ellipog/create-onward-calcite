@@ -1,0 +1,404 @@
+/// The display board: `FlapDisplayBlock` and `FlapDisplayBlockEntity`.
+module trains.board
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.assist.{by_distance, place_offer, sides_off, with_water}
+import core.effects.{sound_named}
+import core.level.{be_of, loaded, notify, place_of, schedule, send, show, state}
+import core.nbt.{Nbt, text_tag}
+import core.pos.{DOWN, Pos, UP, axis_of, clockwise, opposite}
+import core.scoreboard.{resolved}
+import core.stack.{COLORS, component, component_nbt, dye_color}
+import core.state.{block_of, default_state, get, has, on, replaceable, with, with_flag}
+import core.text.{literal}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.boards.{Board, Line, Section}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_items
+import items.attributes.{plain_text}
+import kinetics.blocks.{axis_faced, heading_state, mirror, turn}
+import kinetics.network.{fast_enough, switch_state}
+import std.nbt.{Tag}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.DISPLAY_BOARD)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        removed: some(removed),
+        shape: some(shape),
+        tick: some(tick_block),
+        use_item: some(use_item),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+        axis: some(axis_faced),
+        cog: 1,
+        radius: (0.75, 0.85),
+        least_speed: w.config.medium_speed,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_FLAP_DISPLAY)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        lazy_tick: some(update_first),
+        write: some(write),
+        read: some(read),
+    }
+}
+
+// The block
+
+fn joins(s: u32, other: u32) -> bool { return block_of(other) == blocks.DISPLAY_BOARD and get(s, props.FACING) == get(other, props.FACING) }
+
+// The two sides along a board, the lower one first: `directionsInAxis(getConnectionAxis(state))`.
+fn sides_of(s: u32) -> [i32; 2] {
+    let side = clockwise(get(s, props.FACING))
+    let low = side & ~1
+    return [low, low | 1]
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let on_it = state(w, u.level, u.pos.to(opposite(u.face)))
+    let plain = default_state(blocks.DISPLAY_BOARD)
+    let s = if block_of(on_it) != blocks.DISPLAY_BOARD or u.sneaking { heading_state(u, plain) } else { with(plain, props.FACING, get(on_it, props.FACING)) }
+    return with_water(w, u.level, u.pos, joined_up(w, u.level, u.pos, s))
+}
+
+// `updateColumn`: whether the rows above and below are as long as this one, so they're one board.
+fn joined_up(w: World, l: usize, p: Pos, wanted: u32) -> u32 {
+    var s = wanted
+    for d in [DOWN, UP] { s = with_flag(s, if d == UP { props.UP } else { props.DOWN }, row_joins(w, l, p, s, d)) }
+    return s
+}
+
+fn row_joins(w: World, l: usize, p: Pos, s: u32, d: i32) -> bool {
+    for side in sides_of(s) {
+        var at = p
+        for _ in 0..1000 {
+            if not loaded(w, l, at) { break }
+            let here = joins(s, if at == p { s } else { state(w, l, at) })
+            let there = joins(s, state(w, l, at.to(d)))
+            at = at.to(side)
+            if not here and not there { break }
+            if here != there { return false }
+        }
+    }
+    return true
+}
+
+fn placed(w: mut World, l: usize, p: Pos, _: u32, old: u32) {
+    w.same()
+    if block_of(old) != blocks.DISPLAY_BOARD { schedule(w, l, p, 1) }
+}
+
+fn tick_block(w: mut World, l: usize, p: Pos, s: u32) {
+    if not joins(s, state(w, l, p.to(sides_of(s)[0]))) {
+        let next = joined_up(w, l, p, s)
+        switch_state(mut w, l, p, next)
+    }
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_FLAP_DISPLAY) { update_first(mut w, be) }
+}
+
+fn shape(w: mut World, _l: usize, _p: Pos, s: u32, d: i32, there: u32) -> u32 {
+    w.same()
+    let vertical = d == UP or d == DOWN
+    let flag = if d == UP { props.UP } else { props.DOWN }
+    if not joins(s, there) { return if vertical { with_flag(s, flag, false) } else { s } }
+    if not vertical and axis_of(d) == axis_of(sides_of(s)[0]) { return with_flag(there, props.WATERLOGGED, on(s, props.WATERLOGGED)) }
+    return if vertical { with_flag(s, flag, on(there, if d == UP { props.DOWN } else { props.UP })) } else { s }
+}
+
+fn removed(w: mut World, l: usize, p: Pos, s: u32, _now: u32) {
+    for d in sides_of(s) {
+        let at = p.to(d)
+        let there = state(w, l, at)
+        if not joins(s, there) { continue }
+        let next = joined_up(w, l, at, there)
+        switch_state(mut w, l, at, next)
+    }
+}
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    if u.sneaking { return TRY_EMPTY }
+    if u.stack.is(items.DISPLAY_BOARD) {
+        let offer = next_place(w, u)
+        return place_offer(mut w, u, offer)
+    }
+    let hit = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_FLAP_DISPLAY) else return TRY_EMPTY
+    let be = first_of(w, hit) else return TRY_EMPTY
+    let y = u.hit.y + if u.face == UP { -0.125 } else if u.face == DOWN { 0.125 } else { 0.0 }
+    let line = line_at(w, be, y)
+    let at = w.bes[be].data
+    let running = w.trains.boards.at[at].running
+    if u.stack.is_empty() {
+        if not running { return TRY_EMPTY }
+        write_line(mut w, be, line, none)
+        return SUCCESS
+    }
+    if u.stack.is(vanilla_items.GLOW_INK_SAC) {
+        sound_named(w, u.level, u.pos.center(), "minecraft:item.ink_sac.use", SOUND_SOURCE_BLOCKS)
+        if line < w.trains.boards.at[at].glowing.len() { w.trains.boards.at[at].glowing[line] = true }
+        notify(mut w, be)
+        return SUCCESS
+    }
+    let writes = (u.stack.is(vanilla_items.NAME_TAG) and component(w, u.stack, "minecraft:custom_name") != none) or u.stack.is(items.CLIPBOARD)
+    let dye = dye_color(mut w, u.stack)
+    if not writes and dye < 0 { return TRY_EMPTY }
+    if dye < 0 and not running { return TRY_EMPTY }
+    if u.stack.is(items.CLIPBOARD) {
+        for (i, text) in clipboard_lines(w, u).enumerate() { write_line(mut w, be, line + i, some(literal(text).tag())) }
+        return SUCCESS
+    }
+    if writes {
+        let name = component(w, u.stack, "minecraft:custom_name")
+        write_line(mut w, be, line, name)
+    }
+    if dye >= 0 {
+        sound_named(w, u.level, u.pos.center(), "minecraft:item.dye.use", SOUND_SOURCE_BLOCKS)
+        // White takes the color off.
+        if line < w.trains.boards.at[at].colors.len() { w.trains.boards.at[at].colors[line] = if dye == 0 { -1 } else { dye } }
+        notify(mut w, be)
+    }
+    return SUCCESS
+}
+
+// `getOffset` of its placement helper.
+fn next_place(w: World, u: Use) -> (Pos, u32)? {
+    let facing = get(u.state, props.FACING)
+    for d in by_distance(u.pos, u.hit, sides_off(axis_of(facing))) {
+        let p = u.pos.to(d)
+        if replaceable(state(w, u.level, p)) { return some((p, joined_up(w, u.level, p, with(default_state(blocks.DISPLAY_BOARD), props.FACING, facing)))) }
+    }
+    return none
+}
+
+// The lines of the page a clipboard was open at.
+fn clipboard_lines(w: World, u: Use) -> List<String> {
+    let n = component_nbt(w, u.stack, "create:clipboard_content")
+    let pages = n.list("pages")
+    if pages.is_empty() { return [] }
+    var out = List<String>()
+    if let Tag.List(entries) = pages[usize.wrap(n.i32("previously_opened_page").max(0).min(i32.wrap(pages.len()) - 1))] {
+        for e in entries {
+            let text = plain_text(Nbt.of(e.copy()).get("text") ?? text_tag(""))
+            var parts = List<String>()
+            for part in text.split("\n") { parts.push(part.copy()) }
+            // Java's `split` leaves out what's empty at the end.
+            while parts.len() > 1 and parts[parts.len() - 1].is_empty() { _ = parts.pop() }
+            out.extend(parts)
+        }
+    }
+    return out
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    let i = w.trains.boards.add(Board.new())
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.trains.boards.give_back(i) }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let running = fast_enough(w, be)
+    w.trains.boards.at[i].running = running
+    if not w.trains.boards.at[i].turning { return }
+    // Whoever comes later sees the text without the flaps turning to it.
+    var left = false
+    if let lines = mut w.trains.boards.at[i].lines {
+        for line in mut lines {
+            for s in mut line.sections {
+                if s.turns != 0 and s.turns <= w.ticks { s.turns = 0 }
+                if s.turns != 0 { left = true }
+            }
+        }
+    }
+    w.trains.boards.at[i].turning = left
+    if not left { show(w, be, false) }
+}
+
+// `updateControllerStatus`.
+fn update_first(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let s = w.bes[be].state
+    if block_of(s) != blocks.DISPLAY_BOARD { return }
+    let left = clockwise(get(s, props.FACING))
+    let first = not on(s, props.UP) and state(w, l, p.to(left)) != s
+    var width = 1
+    var height = 1
+    if first {
+        for x in 1..32 {
+            if state(w, l, p.toward(opposite(left), x)) != s { break }
+            width += 1
+        }
+        for y in 0..32 {
+            let there = state(w, l, p.toward(DOWN, y))
+            if not has(there, props.DOWN) or not on(there, props.DOWN) { break }
+            height += 1
+        }
+    }
+    let i = w.bes[be].data
+    let b = w.trains.boards.at[i].copy()
+    if b.first == first and width == b.width and height == b.height { return }
+    let lines = usize.wrap(height * 2)
+    let colors = resized(b.colors, lines, -1)
+    let glowing = resized(b.glowing, lines, false)
+    let manual = resized(List<bool>(), lines, false)
+    w.trains.boards.at[i] = Board { first: first, running: b.running, width: width, height: height, lines: none, colors: colors, glowing: glowing, manual: manual }
+    send(mut w, be)
+}
+
+// `Arrays.copyOf`.
+fn resized<T: Copy>(old: List<T>, n: usize, other: T) -> List<T> {
+    var out = List<T>()
+    for i in 0..n { out.push(if i < old.len() { old[i] } else { other }) }
+    return out
+}
+
+// `getLineIndexAt`.
+fn line_at(w: World, be: Be, y: f64) -> usize {
+    let height = w.trains.boards.at[w.bes[be].data].height
+    return usize.wrap(i32.saturate((2.0 * (f64(w.bes[be].pos.y) - y + 1.0)).floor().max(0.0).min(f64(height * 2))))
+}
+
+/// `getController`: the top left one of its board.
+pub fn first_of(w: World, be: Be) -> Be? {
+    if w.trains.boards.at[w.bes[be].data].first { return some(be) }
+    let s = w.bes[be].state
+    if block_of(s) != blocks.DISPLAY_BOARD { return none }
+    let l = w.bes[be].level
+    let side = clockwise(get(s, props.FACING))
+    var p = w.bes[be].pos
+    for _ in 0..64 {
+        let here = state(w, l, p)
+        if has(here, props.UP) and on(here, props.UP) {
+            p = p.to(UP)
+            continue
+        }
+        let beside = state(w, l, p.to(side))
+        if has(beside, props.UP) and not on(beside, props.UP) {
+            p = p.to(side)
+            continue
+        }
+        let found = be_of(w, l, p, ids.BLOCK_ENTITY_FLAP_DISPLAY) else return none
+        return if w.trains.boards.at[w.bes[found].data].first { some(found) } else { none }
+    }
+    return none
+}
+
+// `getLines`: makes them where they aren't there yet.
+/// `initDefaultSections`, where that hasn't been done.
+pub fn ready_lines(w: mut World, i: usize) {
+    if w.trains.boards.at[i].lines == none { w.trains.boards.at[i].lines = some(w.trains.boards.at[i].plain_lines()) }
+}
+
+/// `applyTextManually`: writes a line of a board by hand, or with no text empties it, for links to
+/// write to again.
+pub fn write_line(w: mut World, be: Be, line: usize, text: Tag?) {
+    let i = w.bes[be].data
+    ready_lines(mut w, i)
+    let letters = w.trains.boards.at[i].letters(0)
+    let turns = w.ticks + 1
+    let (l, p) = place_of(w, be)
+    let shown = if let t = text { resolved(w, l, p, t) } else { some(text_tag("")) }
+    {
+        let lines = mut w.trains.boards.at[i].lines else return
+        if line >= lines.len() { return }
+        if lines[line].key != "Default" { lines[line] = Line.plain(letters) }
+        lines[line].sections[0].text = shown
+        lines[line].sections[0].turns = turns
+    }
+    w.trains.boards.at[i].turning = true
+    w.trains.boards.at[i].manual[line] = text != none
+    notify(mut w, be)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let b = w.trains.boards.at[w.bes[be].data].copy()
+    n.put_bool("Controller", b.first)
+    n.put_i32("XSize", b.width)
+    n.put_i32("YSize", b.height)
+    for (i, set) in b.manual.enumerate() {
+        if set { n.tags.insert("CustomLine{i}", Tag.Byte(1)) }
+    }
+    for (i, set) in b.glowing.enumerate() {
+        if set { n.tags.insert("GlowingLine{i}", Tag.Byte(1)) }
+    }
+    for (i, color) in b.colors.enumerate() {
+        if color >= 0 { n.tags.insert("Dye{i}", text_tag(COLORS[usize.wrap(color)])) }
+    }
+    for (i, line) in (b.lines.copy() ?? b.plain_lines()).enumerate() {
+        var out = Nbt.new()
+        out.put_text("Key", line.key.copy())
+        out.put_list("Sections", line.sections.map(|s| section_nbt(s, client and s.turns == w.ticks and w.ticks != 0).tag()))
+        n.tags.insert("Display{i}", out.tag())
+    }
+}
+
+// What's saved for one of its lines.
+fn of_line(n: Nbt, key: String, line: usize) -> Tag? { return if let t = n.tags.find("{key}{line}") { some(t.copy()) } else { none } }
+
+fn section_nbt(s: Section, turns: bool) -> Nbt {
+    var n = Nbt.new()
+    n.put_f32("Width", s.width)
+    n.put_text("Cycle", s.cycle.copy())
+    if s.right { n.put_bool("RightAligned", true) }
+    if s.single { n.put_bool("SingleFlap", true) }
+    if s.gap { n.put_bool("Gap", true) }
+    if s.wide { n.put_bool("Wide", true) }
+    if let text = s.text { n.put("Text", text.copy()) }
+    if turns { n.put_bool("Transition", true) }
+    return n
+}
+
+fn read_section(n: Nbt) -> Section {
+    return Section {
+        width: n.f32("Width"),
+        cycle: n.text("Cycle"),
+        single: n.bool("SingleFlap"),
+        gap: n.bool("Gap"),
+        right: n.bool("RightAligned"),
+        wide: n.bool("Wide"),
+        text: n.get("Text"),
+    }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let i = w.bes[be].data
+    let (width, height) = (n.i32("XSize"), n.i32("YSize").max(0))
+    var b = Board { first: n.bool("Controller"), running: w.trains.boards.at[i].running, width: width, height: height, lines: none, colors: [], glowing: [], manual: [] }
+    for line in 0..usize.wrap(height * 2) {
+        b.manual.push(of_line(n, "CustomLine", line) == some(Tag.Byte(1)))
+        b.glowing.push(of_line(n, "GlowingLine", line) == some(Tag.Byte(1)))
+        var color = -1
+        for at in 0..COLORS.len() {
+            if of_line(n, "Dye", line) == some(text_tag(COLORS[at])) { color = i32.wrap(at) }
+        }
+        b.colors.push(color)
+    }
+    var lines = if width == w.trains.boards.at[i].width and height == w.trains.boards.at[i].height { w.trains.boards.at[i].lines.copy() ?? b.plain_lines() } else { b.plain_lines() }
+    for at in 0..lines.len() {
+        let there = Nbt.of(of_line(n, "Display", at) ?? Nbt.new().tag())
+        let key = there.text("Key")
+        let sections = there.compounds("Sections")
+        if lines[at].key != key {
+            lines[at] = Line { key: key, sections: sections.map(|one| read_section(one)) }
+            continue
+        }
+        for (k, one) in sections.enumerate() {
+            if k >= lines[at].sections.len() { break }
+            if let text = one.get("Text") { lines[at].sections[k].text = some(text) }
+        }
+    }
+    b.lines = some(lines)
+    w.trains.boards.at[i] = b
+}

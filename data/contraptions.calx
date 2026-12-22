@@ -422,6 +422,10 @@ pub struct Contraptions {
     /// The places in `w.invs` and `w.tanks` of synced storage that changed since it was sent.
     pub dirty_items: Set<usize>
     pub dirty_fluids: Set<usize>
+    /// The storage of each place in `w.joined` and in `w.joined_tanks` that's all of a train's cargo:
+    /// `CargoInvWrapper` and `CargoTankWrapper`.
+    pub cargo: Map<usize, usize>
+    pub cargo_tanks: Map<usize, usize>
     /// What each creative crate on a contraption gives, by its place in `w.invs`.
     pub crates: Map<usize, Stack>
     /// Which `MOUNT_...` a block is as storage of items and of fluids, by the block's number.
@@ -446,6 +450,14 @@ pub struct Contraptions {
     pub columns: Map<ColumnAt, Column>
 }
 
+impl Storage {
+    /// `changeDetected`: something was put into a train's cargo or taken out.
+    pub fn exchanged(mut self) {
+        self.version += 1
+        self.idle = 0
+    }
+}
+
 impl Moving {
     /// One in a level, at a place.
     pub fn new(class: u32, l: usize, at: Vec3) -> Moving { return Moving { class: class, level: l, at: at, was: at, motion: Vec3.zero(), riders: LinkedMap<u64, (Uuid, i32)>(), touching: LinkedMap<u64, i32>(), held_motion: Vec3.zero() } }
@@ -461,6 +473,8 @@ impl Contraptions {
             stores: Slab.new(),
             dirty_items: Set<usize>(),
             dirty_fluids: Set<usize>(),
+            cargo: Map<usize, usize>(),
+            cargo_tanks: Map<usize, usize>(),
             crates: Map<usize, Stack>(),
             item_mounts: [],
             fluid_mounts: [],

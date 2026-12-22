@@ -1,0 +1,365 @@
+/// Trains as they're saved: `encode` and `decode` of `Train`, `Carriage`, `CarriageBogey`,
+/// `TravellingPoint`, `TrainMigration`, `Navigation` and `ScheduleRuntime`.
+module trains.train_save
+
+import contraptions.storage.{read_store, write_store}
+import core.nbt.{Nbt, Uuid, vec_of, vec_tag}
+import core.state.{block_name, block_named}
+import core.world.{World}
+import data.trains.{Bogey, Carriage, GraphH, ICONS, Migration, NodeH, PRE_TRANSIT, Palette, Place, STATION, TrainH, Travel}
+import std.nbt.{Tag}
+import trains.cars.{keep_entity, movers_of, saved_rider}
+import trains.fleet.{add_train, new_carriage, new_train}
+import trains.graph.{edge_to, loc_of, node_at}
+import trains.points.{ends_tag, loc_nbt, read_ends, read_loc}
+import trains.schedule.{read_schedule, schedule_nbt}
+import trains.stops.{reserve, station_at}
+
+const STATES: [str; 3] = ["pre_transit", "in_transit", "post_transit"]
+const UPSIDE_DOWN: str = "UpsideDown"
+const STYLE: str = "BogeyStyle"
+
+/// Keeps each carriage's entity with the carriage, as those there now are.
+pub fn keep_entities(w: mut World) {
+    for t in w.trains.trains.handles() {
+        for i in 0..w.trains.trains[t].carriages.len() {
+            for m in movers_of(w, t, i) { keep_entity(mut w, t, i, m) }
+        }
+    }
+}
+
+fn ints(all: List<i32>) -> Tag { return Tag.IntArray(all.copy()) }
+
+fn ints_of(n: Nbt, key: str) -> List<i32> {
+    let t = n.get(key) else return []
+    return match t {
+        Tag.IntArray(all) => all.copy(),
+        Tag.List(all) => all.map(|one| match one {
+            Tag.Int(v) => v,
+            _ => 0,
+        }),
+        _ => [],
+    }
+}
+
+fn ids_tag(ids: LinkedSet<Uuid>) -> Tag {
+    var all = List<Tag>()
+    for id in ids { all.push(id.tag()) }
+    return Tag.List(all)
+}
+
+fn read_ids(tags: List<Tag>, out: mut LinkedSet<Uuid>) {
+    for t in tags {
+        if let id = Uuid.of(t) { out.insert(id) }
+    }
+}
+
+/// `Train.encode`.
+pub fn train_nbt(w: World, t: TrainH, dims: mut Palette) -> Nbt {
+    var n = Nbt.new()
+    let train = w.trains.trains.find(t) else return n
+    n.put_uuid("Id", train.id)
+    if let who = train.owner { n.put_uuid("Owner", who) }
+    if let g = train.graph { n.put_uuid("Graph", w.trains.graphs[g].id) }
+    var carriages = List<Nbt>()
+    for i in 0..train.carriages.len() { carriages.push(carriage_nbt(w, t, i, mut dims)) }
+    n.put_compounds("Carriages", carriages)
+    n.put("CarriageSpacing", ints(train.spacing))
+    n.put_bool("DoubleEnded", train.double_ended)
+    n.put_f64("Speed", train.speed)
+    n.put_f64("Throttle", train.throttle)
+    if let speed = train.before_stall { n.put_f64("SpeedBeforeStall", speed) }
+    n.put_i32("Fuel", train.fuel)
+    n.put_f64("TargetSpeed", train.target_speed)
+    n.put_text("IconType", String(ICONS[train.icon]))
+    n.put_i32("MapColorIndex", train.color)
+    n.put("Name", train.name.copy())
+    if let id = train.station { n.put_uuid("Station", id) }
+    n.put_bool("Backwards", train.backwards)
+    n.put_bool("Derailed", train.derailed)
+    n.put_bool("UpdateSignals", train.update_signals)
+    var occupied = List<Nbt>()
+    for (id, by) in train.occupied {
+        var one = Nbt.new()
+        one.put_uuid("Id", id)
+        if let signal = by { one.put_uuid("Boundary", signal) }
+        occupied.push(one)
+    }
+    n.put_compounds("SignalBlocks", occupied)
+    n.put("ReservedSignalBlocks", ids_tag(train.reserved))
+    n.put("OccupiedObservers", ids_tag(train.observers))
+    var migrating = List<Nbt>()
+    for m in train.migrating {
+        var one = Nbt.new()
+        one.put_bool("Curve", m.curve)
+        one.put_vec("Fallback", m.fallback)
+        one.put_f64("Position", m.at)
+        one.put("Nodes", ends_tag(m.ends, mut dims))
+        migrating.push(one)
+    }
+    n.put_compounds("MigratingPoints", migrating)
+    n.put_compound("Runtime", runtime_nbt(w, t))
+    n.put_compound("Navigation", navigation_nbt(w, t, mut dims))
+    return n
+}
+
+// `ScheduleRuntime.encode`.
+fn runtime_nbt(w: World, t: TrainH) -> Nbt {
+    let run = w.trains.trains[t].run.copy()
+    var n = Nbt.new()
+    n.put_i32("CurrentEntry", run.entry)
+    n.put_bool("AutoSchedule", run.auto)
+    n.put_bool("Paused", run.paused)
+    n.put_bool("Completed", run.completed)
+    if let schedule = run.schedule { n.put_compound("Schedule", schedule_nbt(w, schedule)) }
+    n.put_text("State", String(STATES[usize(run.state)]))
+    n.put("ConditionProgress", ints(run.progress))
+    n.put_compounds("ConditionContext", run.context.copy())
+    n.put("TransitTimes", ints(run.times))
+    return n
+}
+
+// `Navigation.encode`. Parts of the path that are gone aren't kept.
+fn navigation_nbt(w: World, t: TrainH, dims: mut Palette) -> Nbt {
+    let nav = w.trains.trains[t].nav.copy()
+    var n = Nbt.new()
+    let destination = nav.destination else return n
+    n.put_uuid("Destination", w.trains.points[destination].id)
+    n.put_f64("DistanceToDestination", nav.distance)
+    n.put_f64("DistanceStartedAt", nav.started_at)
+    n.put_bool("BehindTrain", nav.behind)
+    n.put_bool("AnnounceArrival", nav.announce)
+    var path = List<Tag>()
+    for (a, b) in nav.path {
+        if w.trains.nodes.contains(a) and w.trains.nodes.contains(b) { path.push(ends_tag((loc_of(w, a), loc_of(w, b)), mut dims)) }
+    }
+    n.put_list("Path", path)
+    let (id, side) = nav.signal else return n
+    let signal = id else return n
+    n.put_uuid("BlockingSignal", signal)
+    n.put_bool("BlockingSignalSide", side == 0)
+    n.put_f64("DistanceToSignal", nav.signal_distance)
+    n.put_i32("TicksWaitingForSignal", nav.signal_ticks)
+    return n
+}
+
+// `Carriage.encode`.
+fn carriage_nbt(w: World, t: TrainH, i: usize, dims: mut Palette) -> Nbt {
+    let c = w.trains.trains[t].carriages[i].copy()
+    var n = Nbt.new()
+    n.put_compound("FirstBogey", bogey_nbt(w, t, c.bogeys[0], mut dims))
+    if c.bogeys.len() > 1 { n.put_compound("SecondBogey", bogey_nbt(w, t, c.bogeys[1], mut dims)) }
+    n.put_i32("Spacing", c.length)
+    n.put_bool("FrontConductor", c.ahead)
+    n.put_bool("BackConductor", c.astern)
+    n.put_bool("Stalled", c.stalled)
+    var riders = LinkedMap<i32, Nbt>()
+    for m in movers_of(w, t, i) {
+        let blocks = w.contraptions.movers[m].con else continue
+        for (rider, (who, _)) in w.contraptions.movers[m].riders {
+            let seat = w.contraptions.all[blocks].seated.get(who) else continue
+            if let saved = saved_rider(w, rider) { riders.insert(seat, saved) }
+        }
+    }
+    for (seat, saved) in c.riders { riders.insert(seat, saved.copy()) }
+    n.put_compound("Entity", c.entity.copy())
+    var seats = Nbt.new()
+    for (seat, saved) in riders { seats.tags.insert("Seat{seat}", saved.copy().tag()) }
+    n.put_compound("Passengers", seats)
+    var places = List<Nbt>()
+    for (dim, place) in c.places {
+        var one = Nbt.new()
+        one.put_f32("Cutoff", place.cutoff)
+        one.put_i32("DiscardTicks", place.discard_ticks)
+        write_store(w, c.store, mut one, false)
+        if let pivot = place.pivot {
+            var none_of = Palette.new()
+            var at = loc_nbt(pivot, mut none_of)
+            at.remove("D")
+            one.put_compound("Pivot", at)
+        }
+        if let at = place.at { one.put_vec("PositionAnchor", at) }
+        if let front = place.front {
+            if let back = place.back { one.put_list("RotationAnchors", [vec_tag(front), vec_tag(back)]) }
+        }
+        one.put_i32("Dim", dims.place(dim))
+        places.push(one)
+    }
+    n.put_compounds("EntityPositioning", places)
+    return n
+}
+
+// `CarriageBogey.encode`.
+fn bogey_nbt(w: World, t: TrainH, b: Bogey, dims: mut Palette) -> Nbt {
+    var n = Nbt.new()
+    n.put_text("Type", block_name(b.kind))
+    let first = travel_nbt(w, w.trains.trains[t].points[b.at], mut dims)
+    let second = travel_nbt(w, w.trains.trains[t].points[b.at + 1], mut dims)
+    n.put_compounds("Points", [first, second])
+    n.put_bool(UPSIDE_DOWN, false)
+    var data = b.data.copy()
+    data.put_bool(UPSIDE_DOWN, false)
+    if not data.has(STYLE) { data.put_text(STYLE, "create:standard") }
+    n.put_compound("BogeyData", data)
+    return n
+}
+
+// `TravellingPoint.encode`.
+fn travel_nbt(w: World, p: Travel, dims: mut Palette) -> Nbt {
+    var n = Nbt.new()
+    let a = p.a else return n
+    let b = p.b else return n
+    n.put("Nodes", ends_tag((loc_of(w, a), loc_of(w, b)), mut dims))
+    n.put_f64("Position", p.position)
+    n.put_bool(UPSIDE_DOWN, false)
+    return n
+}
+
+// `TravellingPoint.decode`.
+fn read_travel(w: World, g: GraphH?, n: Nbt, dims: Palette) -> Travel {
+    let on = g else return Travel {}
+    let ends = read_ends(n.compounds("Nodes"), dims) else return Travel {}
+    let a = node_at(w, on, ends.0) else return Travel {}
+    let b = node_at(w, on, ends.1) else return Travel {}
+    return Travel { a: some(a), b: some(b), edge: edge_to(w, on, some(a), some(b)), position: n.f64("Position") }
+}
+
+// `CarriageBogey.decode`, whose wheels go on the train's list.
+fn read_bogey(w: World, g: GraphH?, n: Nbt, dims: Palette, wheels: mut List<Travel>) -> Bogey? {
+    let kind = block_named(n.text("Type")) else return none
+    let points = n.compounds("Points")
+    if points.len() < 2 { return none }
+    let at = wheels.len()
+    wheels.push(read_travel(w, g, points[0], dims))
+    wheels.push(read_travel(w, g, points[1], dims))
+    return some(Bogey { kind: kind, data: n.compound("BogeyData"), at: at })
+}
+
+// `Carriage.decode`.
+fn read_carriage(w: mut World, g: GraphH?, n: Nbt, dims: Palette, wheels: mut List<Travel>) -> Carriage? {
+    var bogeys = List<Bogey>()
+    let first = read_bogey(w, g, n.compound("FirstBogey"), dims, mut wheels) else return none
+    bogeys.push(first)
+    if let other = n.find_compound("SecondBogey") {
+        let second = read_bogey(w, g, other, dims, mut wheels) else return none
+        bogeys.push(second)
+    }
+    var c = new_carriage(mut w, bogeys, n.i32("Spacing"))
+    c.stalled = n.bool("Stalled")
+    c.ahead = n.bool("FrontConductor")
+    c.astern = n.bool("BackConductor")
+    c.entity = n.compound("Entity")
+    for one in n.compounds("EntityPositioning") {
+        read_store(mut w, c.store, one)
+        var place = Place { cutoff: one.f32("Cutoff"), discard_ticks: one.i32("DiscardTicks"), at: one.find_vec("PositionAnchor") }
+        if let pivot = one.find_compound("Pivot") { place.pivot = some(read_loc(pivot, dims)) }
+        let anchors = one.list("RotationAnchors")
+        if anchors.len() > 1 {
+            place.front = vec_of(anchors[0])
+            place.back = vec_of(anchors[1])
+        }
+        c.places.insert(dims.at(one.i32("Dim", -1)), place)
+    }
+    for (key, t) in n.compound("Passengers").tags {
+        if key.len() < 5 { continue }
+        let seat = i32.parse(key[4..].copy()) else continue
+        c.riders.insert(seat, Nbt.of(t.copy()))
+    }
+    return some(c)
+}
+
+/// `Train.decode`, onto the railways.
+pub fn read_train(w: mut World, n: Nbt, dims: Palette) {
+    let id = n.find_uuid("Id") else return
+    let g = if let graph = n.find_uuid("Graph") { w.trains.networks.get(graph) } else { none }
+    var wheels = List<Travel>()
+    var carriages = List<Carriage>()
+    for one in n.compounds("Carriages") {
+        let c = read_carriage(mut w, g, one, dims, mut wheels) else return
+        carriages.push(c)
+    }
+    if carriages.is_empty() { return }
+    let t = new_train(mut w, id, g, carriages, ints_of(n, "CarriageSpacing"), wheels)
+    var train = w.trains.trains[t].copy()
+    train.owner = n.find_uuid("Owner")
+    train.double_ended = n.bool("DoubleEnded")
+    train.color = n.i32("MapColorIndex")
+    train.speed = n.f64("Speed")
+    train.throttle = n.f64("Throttle")
+    train.before_stall = n.find_f64("SpeedBeforeStall")
+    train.target_speed = n.f64("TargetSpeed")
+    let icon = n.text("IconType")
+    train.icon = ICONS.to_list().position(|name| icon == name) ?? 0
+    train.name = n.get("Name") ?? Tag.String(String())
+    train.station = n.find_uuid("Station")
+    train.backwards = n.bool("Backwards")
+    train.derailed = n.bool("Derailed")
+    train.update_signals = n.bool("UpdateSignals")
+    train.fuel = n.i32("Fuel")
+    for one in n.compounds("SignalBlocks") {
+        let group = one.find_uuid("Id") else continue
+        train.occupied.insert(group, one.find_uuid("Boundary"))
+    }
+    read_ids(n.list("ReservedSignalBlocks"), mut train.reserved)
+    read_ids(n.list("OccupiedObservers"), mut train.observers)
+    for one in n.compounds("MigratingPoints") {
+        let ends = read_ends(one.compounds("Nodes"), dims) else continue
+        train.migrating.push(Migration { ends: ends, at: one.f64("Position"), curve: one.bool("Curve"), fallback: one.vec("Fallback") })
+    }
+    w.trains.trains[t] = train
+    read_runtime(mut w, t, n.compound("Runtime"))
+    if let on = g { read_navigation(mut w, t, on, n.compound("Navigation"), dims) }
+    if let p = station_at(w, w.trains.trains[t]) { reserve(mut w, p, t) }
+    add_train(mut w, t)
+}
+
+// `ScheduleRuntime.decode`.
+fn read_runtime(w: mut World, t: TrainH, n: Nbt) {
+    let schedule = if let saved = n.find_compound("Schedule") { some(read_schedule(mut w, saved)) } else { none }
+    let state = n.text("State")
+    var run = w.trains.trains[t].run.copy()
+    run.paused = n.bool("Paused")
+    run.completed = n.bool("Completed")
+    run.auto = n.bool("AutoSchedule")
+    run.entry = n.i32("CurrentEntry").max(0)
+    run.state = if let at = STATES.to_list().position(|name| state == name) { u8.wrap(at) } else { PRE_TRANSIT }
+    run.progress = ints_of(n, "ConditionProgress")
+    run.context = n.compounds("ConditionContext")
+    if let read = schedule {
+        let times = ints_of(n, "TransitTimes")
+        if times.len() == read.entries.len() {
+            run.times = times
+        } else {
+            for _ in 0..read.entries.len() { run.times.push(-1) }
+        }
+        run.schedule = some(read)
+    }
+    w.trains.trains[t].run = run
+}
+
+// `Navigation.decode`.
+fn read_navigation(w: mut World, t: TrainH, g: GraphH, n: Nbt, dims: Palette) {
+    let id = n.find_uuid("Destination") else return
+    let destination = w.trains.graphs[g].points[usize(STATION)].get(id) else return
+    var path = List<(NodeH, NodeH)>()
+    for one in n.list("Path") {
+        let Tag.List(both) = one else continue
+        let ends = read_ends(both.map(|b| Nbt.of(b.copy())), dims) else continue
+        let a = node_at(w, g, ends.0) else continue
+        let b = node_at(w, g, ends.1) else continue
+        path.push((a, b))
+    }
+    var nav = w.trains.trains[t].nav.copy()
+    nav.destination = some(destination)
+    nav.distance = n.f64("DistanceToDestination")
+    nav.started_at = n.f64("DistanceStartedAt")
+    nav.behind = n.bool("BehindTrain")
+    nav.announce = n.bool("AnnounceArrival")
+    nav.path = path
+    if let signal = n.find_uuid("BlockingSignal") {
+        nav.signal = some((some(signal), if n.bool("BlockingSignalSide") { 0usize } else { 1usize }))
+        nav.signal_distance = n.f64("DistanceToSignal")
+        nav.signal_ticks = n.i32("TicksWaitingForSignal")
+    }
+    w.trains.trains[t].nav = nav
+}

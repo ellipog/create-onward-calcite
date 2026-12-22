@@ -33,7 +33,7 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | fluids | tanks, pipes, pumps, spout, drain, hose pulley, boilers, steam engines, whistles | all of it; honey and chocolate that flow, make stone with lava and are swum in like water wait for the server |
 | redstone | links, displays, nixie tubes, contacts, controllers, logic | all of it; packets, minecarts on controller rails, wire connections and scores wait for the server |
 | contraptions | assembly, collision, actors, pistons, bearings, pulleys, gantries, elevators, carts, glue | |
-| trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | |
+| trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | all of it; riding a carriage through a portal and loading saved trains not run yet; stations on maps wait for the server |
 | packages | packager, links, factory gauges, stock, requesters, table cloths, ports, chain conveyors | |
 | equipment | wrench, toolbox, armor, potato cannon, blueprint, clipboard, symmetry wand, bells, zappers | all of it but the toolbox and the blueprint; fertilizer, fire immunity, hiding from mobs, and potatoes that hit bells and the like wait for the server |
 | schematics | table, cannon, uploads, quill, printing | all of it; vanilla blocks that were renamed since an old schematic was saved wait for the server's data fixers |

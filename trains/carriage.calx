@@ -1,0 +1,261 @@
+/// `Carriage` as it goes along the tracks: its wheels, and where that puts it in each dimension it's in.
+module trains.carriage
+
+import core.pos.{Vec3}
+import core.world.{World}
+import data.trains.{GraphH, Loc, Place, TrainH, Travel}
+import trains.bogey.{WHEEL_SPACING}
+import trains.graph.{loc_of}
+import trains.passing.{back_past, front_past}
+import trains.status.{off_track}
+import trains.travel.{Select, Trip, after, position_of, travel}
+
+/// `isOnTwoBogeys`.
+pub fn on_two(w: World, t: TrainH, i: usize) -> bool { return w.trains.trains[t].carriages[i].bogeys.len() > 1 }
+
+// The places in `Train.points` of its first wheel and its last.
+fn front_wheel(w: World, t: TrainH, i: usize) -> usize { return w.trains.trains[t].carriages[i].bogeys[0].at }
+
+fn back_wheel(w: World, t: TrainH, i: usize) -> usize {
+    let count = w.trains.trains[t].carriages[i].bogeys.len()
+    return w.trains.trains[t].carriages[i].bogeys[count - 1].at + 1
+}
+
+/// `getLeadingPoint`.
+pub fn front_of(w: World, t: TrainH, i: usize) -> Travel { return w.trains.trains[t].points[front_wheel(w, t, i)] }
+
+/// `getTrailingPoint`.
+pub fn back_of(w: World, t: TrainH, i: usize) -> Travel { return w.trains.trains[t].points[back_wheel(w, t, i)] }
+
+/// The dimension of a wheel's first node.
+pub fn dim_at(w: World, point: Travel) -> u32? { return if let n = point.a { some(loc_of(w, n).dim) } else { none } }
+
+/// `getDimension` of the bogey whose first wheel is at `at`: none where it isn't all in one.
+pub fn bogey_dim(w: World, t: TrainH, at: usize) -> u32? {
+    let (first, last) = (w.trains.trains[t].points[at], w.trains.trains[t].points[at + 1])
+    let a = first.edge else return none
+    let b = last.edge else return none
+    if w.trains.edges[a].between or w.trains.edges[b].between { return none }
+    let dim = dim_at(w, first)
+    return if dim == dim_at(w, last) { dim } else { none }
+}
+
+fn wheel_position(w: World, t: TrainH, at: usize) -> Vec3 { return position_of(w, w.trains.trains[t].graph, w.trains.trains[t].points[at]) }
+
+/// `CarriageBogey.getAnchorPosition`: between its wheels.
+pub fn bogey_anchor(w: World, t: TrainH, at: usize) -> Vec3? {
+    if w.trains.trains[t].points[at].edge == none { return none }
+    return some((wheel_position(w, t, at) + wheel_position(w, t, at + 1)) * 0.5)
+}
+
+/// `CarriageBogey.getStress`: how much too near its wheels are.
+pub fn bogey_stress(w: World, t: TrainH, at: usize) -> f64 {
+    if bogey_dim(w, t, at) == none or w.trains.trains[t].derailed { return 0.0 }
+    return WHEEL_SPACING - wheel_position(w, t, at).distance(wheel_position(w, t, at + 1))
+}
+
+/// `leadingAnchor` and `trailingAnchor` of where a carriage is.
+pub fn front_anchor(place: Place, two: bool) -> Vec3? { return if two { place.front } else { place.at } }
+
+pub fn back_anchor(place: Place, two: bool) -> Vec3? { return if two { place.back } else { place.at } }
+
+/// `getAnchorDiff`: how far its bogeys are apart.
+pub fn anchor_distance(w: World, t: TrainH, i: usize) -> f64 {
+    let length = f64(w.trains.trains[t].carriages[i].length)
+    let two = on_two(w, t, i)
+    if let a = dim_at(w, front_of(w, t, i)) {
+        if let b = dim_at(w, back_of(w, t, i)) {
+            if a != b { return length }
+        }
+    }
+    var sum = 0.0
+    var count = 0.0
+    for place in w.trains.trains[t].carriages[i].places.values() {
+        let a = front_anchor(place, two) else continue
+        let b = back_anchor(place, two) else continue
+        sum += a.distance(b)
+        count += 1.0
+    }
+    return if count == 0.0 { length } else { sum / count }
+}
+
+// What `travel` stops for at a portal: a third dimension.
+fn through_portal(w: mut World, trip: mut Trip, near: Loc, far: Loc) -> bool {
+    trip.same()
+    let t = trip.train else return false
+    for place in w.trains.trains[t].carriages[trip.carriage].places.values() {
+        let pivot = place.pivot else continue
+        for at in [near, far] {
+            if at.x == pivot.x and at.y == pivot.y and at.z == pivot.z and at.up == pivot.up { return false }
+        }
+    }
+    if w.trains.trains[t].carriages[trip.carriage].places.len() < 2 { return false }
+    off_track(mut w.trains.trains[t].status, "double_portal")
+    return true
+}
+
+// `Navigation.control` of a wheel.
+fn driven(w: World, t: TrainH) -> Select {
+    return if w.trains.trains[t].nav.destination == none { Select.Steer(w.trains.trains[t].steer, Vec3 { x: 0.0, y: 1.0, z: 0.0 }) } else { Select.Drive }
+}
+
+/// `travel`: moves all its wheels along the tracks, each after the one before it. Gives how far the last
+/// one went. `update_anchors` has to follow.
+pub fn move_carriage(w: mut World, t: TrainH, g: GraphH, i: usize, distance: f64) -> f64 {
+    let last = i == w.trains.trains[t].carriages.len() - 1
+    let two = on_two(w, t, i)
+    let stress = if w.trains.trains[t].derailed or not two { 0.0 } else { f64(w.trains.trains[t].carriages[i].length) - anchor_distance(w, t, i) }
+    let back = distance < 0.0
+    let ends = (front_wheel(w, t, i), back_wheel(w, t, i))
+    var moved = distance
+    w.trains.trains[t].carriages[i].blocked = false
+    for turn in 0..w.trains.trains[t].carriages[i].bogeys.len() {
+        let first = not two or (turn == 0) != back
+        let at = w.trains.trains[t].carriages[i].bogeys[if first { 0 } else { 1 }].at
+        let apart = stress * (if first { 0.5 } else { -0.5 })
+        let bogey = bogey_stress(w, t, at)
+        for front in [not back, back] {
+            let wheel = if front { at } else { at + 1 }
+            let far = moved + (bogey * (if front { 0.5 } else { -0.5 }) + apart)
+            let at_front = i == 0 and wheel == ends.0
+            let at_back = last and wheel == ends.1
+            // It follows the wheel ahead of it, of its own carriage or of the next.
+            let ahead = far > 0.0
+            let follows = if ahead { wheel > 0 } else { wheel + 1 < w.trains.trains[t].points.len() }
+            var trip = Trip.new(if follows { after(w.trains.trains[t].points[if ahead { wheel - 1 } else { wheel + 1 }]) } else { driven(w, t) })
+            trip.train = some(t)
+            trip.carriage = i
+            trip.portal = some(through_portal)
+            if at_front { trip.hears = some(if ahead { front_past } else { back_past }) } else if at_back { trip.hears = some(if ahead { back_past } else { front_past }) }
+            var point = w.trains.trains[t].points[wheel]
+            moved = travel(mut w, g, mut point, far, mut trip)
+            w.trains.trains[t].points[wheel] = point
+            if point.blocked { w.trains.trains[t].carriages[i].blocked = true }
+        }
+    }
+    return moved
+}
+
+fn new_place() -> Place { return Place {} }
+
+/// `getDimensional`: where it is in a dimension, an empty one if it wasn't there yet.
+pub fn place_in(w: mut World, t: TrainH, i: usize, dim: u32) -> Place {
+    if not w.trains.trains[t].carriages[i].places.contains(dim) { w.trains.trains[t].carriages[i].places.insert(dim, new_place()) }
+    return w.trains.trains[t].carriages[i].places.get(dim)!
+}
+
+// `findPivot`: where it goes through a portal to a dimension.
+fn find_pivot(w: mut World, t: TrainH, g: GraphH, i: usize, dim: u32, front: bool) -> Loc? {
+    if let found = place_in(mut w, t, i, dim).pivot { return some(found) }
+    var scout = if front { front_of(w, t, i) } else { back_of(w, t, i) }
+    var trip = Trip.new(after(if front { back_of(w, t, i) } else { front_of(w, t, i) }))
+    trip.dim = dim
+    trip.portal = some(is_pivot)
+    let far = f64(w.trains.trains[t].carriages[i].length + 10)
+    _ = travel(mut w, g, mut scout, if front { 0.0 - far } else { far }, mut trip)
+    if let place = mut w.trains.trains[t].carriages[i].places.find(dim) { place.pivot = trip.pivot }
+    return trip.pivot
+}
+
+fn is_pivot(w: mut World, trip: mut Trip, near: Loc, far: Loc) -> bool {
+    w.same()
+    for at in [near, far] {
+        if at.dim == trip.dim { trip.pivot = some(at) }
+    }
+    return true
+}
+
+// `pivoted`: a place on the line from a wheel to the portal it goes through.
+fn pivoted(w: mut World, t: TrainH, i: usize, dim: u32, front: bool, offset: f64) -> Vec3? {
+    let g = w.trains.trains[t].graph else {
+        let pivot = place_in(mut w, t, i, dim).pivot else return none
+        return some(pivot.vec())
+    }
+    let pivot = find_pivot(mut w, t, g, i, dim, front) else return none
+    let start = position_of(w, some(g), if front { front_of(w, t, i) } else { back_of(w, t, i) })
+    let portal = pivot.vec() + Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    let part = f64(f32.nearest(offset / start.distance(portal)))
+    return some(start + (portal - start) * part)
+}
+
+/// `updateContraptionAnchors`: where its wheels put it. Gives the dimensions in which other parts of it
+/// are to be shown than before.
+pub fn update_anchors(w: mut World, t: TrainH, i: usize) -> List<u32> {
+    var recut = List<u32>()
+    let (a, b) = (front_wheel(w, t, i), back_wheel(w, t, i))
+    for at in [a, a + 1, b - 1, b] {
+        if w.trains.trains[t].points[at].edge == none { return recut }
+    }
+    let two = on_two(w, t, i)
+    let (first_dim, last_dim) = (bogey_dim(w, t, a), bogey_dim(w, t, b - 1))
+    let length = f64(w.trains.trains[t].carriages[i].length)
+    let half = WHEEL_SPACING / 2.0
+    for front in [true, false] {
+        let dim = dim_at(w, if front { front_of(w, t, i) } else { back_of(w, t, i) }) else continue
+        let other = dim_at(w, if front { back_of(w, t, i) } else { front_of(w, t, i) })
+        var place = place_in(mut w, t, i, dim)
+        let before = (least_shown(w, t, i, place), most_shown(w, t, i, place))
+        if front and other == some(dim) {
+            // `discardPivot`.
+            place.cutoff = 0.0
+            place.pivot = none
+            w.trains.trains[t].carriages[i].places.insert(dim, place)
+            let boarding = not w.trains.trains[t].carriages[i].riders.is_empty() and place.mover != none
+            if boarding or before != (least_shown(w, t, i, place), most_shown(w, t, i, place)) { recut.push(dim) }
+            continue
+        }
+        let at = if first_dim == some(dim) { bogey_anchor(w, t, a) } else { pivoted(mut w, t, i, dim, front, if front { half } else { length + half }) }
+        var ends = (at, at)
+        if two {
+            ends.1 = if last_dim == some(dim) { bogey_anchor(w, t, b - 1) } else { pivoted(mut w, t, i, dim, front, if front { half + length } else { half }) }
+        } else if other == some(dim) { ends = (some(wheel_position(w, t, a)), some(wheel_position(w, t, b))) } else {
+            ends.0 = if front { some(wheel_position(w, t, a)) } else { pivoted(mut w, t, i, dim, front, WHEEL_SPACING) }
+            ends.1 = if front { pivoted(mut w, t, i, dim, front, WHEEL_SPACING) } else { some(wheel_position(w, t, b)) }
+        }
+        place = place_in(mut w, t, i, dim)
+        place.at = at
+        place.front = ends.0
+        place.back = ends.1
+        place.cutoff = cutoff_of(place, two, length, front)
+        w.trains.trains[t].carriages[i].places.insert(dim, place)
+        if before != (least_shown(w, t, i, place), most_shown(w, t, i, place)) { recut.push(dim) }
+    }
+    return recut
+}
+
+// `updateCutoff`: how much of it has gone through, 0 for none, up to 1 as it leaves and down from -1 as
+// it comes.
+fn cutoff_of(place: Place, two: bool, length: f64, front: bool) -> f32 {
+    var first = place.front else return place.cutoff
+    var last = place.back else return place.cutoff
+    let pivot = place.pivot else return 0.0
+    let portal = pivot.vec() + Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    let half = WHEEL_SPACING / 2.0
+    if two {
+        let way = (last - first).normalized()
+        last = last + way * half
+        first = first + way * -half
+    }
+    let whole = half + length + half
+    let (ahead, behind) = (first.distance(portal) / whole, last.distance(portal) / whole)
+    if ahead > behind and ahead > 1.0 { return if front { 0.0 } else { -1.0 } }
+    if ahead < behind and behind > 1.0 { return if front { 1.0 } else { 0.0 } }
+    let part = f32.nearest((1.0 - (if front { ahead } else { behind })).max(0.0).min(1.0))
+    return if front { part } else { 0.0 - part }
+}
+
+/// `minAllowedLocalCoord`: how far along it the first of its blocks is that's shown.
+pub fn least_shown(w: World, t: TrainH, i: usize, place: Place) -> i32 {
+    if place.cutoff <= 0.0 { return i32.MIN }
+    if place.cutoff >= 1.0 { return i32.MAX }
+    let length = w.trains.trains[t].carriages[i].length
+    return i32.saturate((f32.nearest(0 - length - 1) + f32.nearest(2 + length) * place.cutoff).floor())
+}
+
+/// `maxAllowedLocalCoord`: and the last.
+pub fn most_shown(w: World, t: TrainH, i: usize, place: Place) -> i32 {
+    if place.cutoff >= 0.0 { return i32.MAX }
+    if place.cutoff <= -1.0 { return i32.MIN }
+    let length = w.trains.trains[t].carriages[i].length
+    return i32.saturate((f32.nearest(0 - length - 1) + f32.nearest(2 + length) * (place.cutoff + 1.0)).ceil())
+}

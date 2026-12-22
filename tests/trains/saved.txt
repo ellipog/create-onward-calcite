@@ -1,0 +1,22 @@
+# The world of saving.txt, loaded again: run it after that in the same folder, with --keep. The train
+# goes on with its schedule from where it was.
+join Ann
+tick 2
+got create:add_train
+expect 6372656174653a747261646974696f6e616c
+tp Ann 25.5 -60 5.5
+tick 5
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect -59.0d, 3.5d]
+data get block 17 -60 5
+expect State: "red"
+tick 60
+data get block 10 -60 5
+expect TrainBackwards: 1b
+tick 245
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [29.5d, -59.0d, 3.5d]
+data get block 30 -60 5
+expect TrainHasSchedule: 1b
+execute if entity @e[type=create:carriage_contraption]
+expect Count: 1

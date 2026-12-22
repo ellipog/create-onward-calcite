@@ -1,0 +1,40 @@
+/// What other areas ask of trains: doors, contraption controls and rollers on carriages, and postboxes at stations.
+module trains.asked
+
+import core.level.{alive, be_at}
+import core.types.{Be}
+import core.world.{MailClass, TrainClass, World}
+import data.contraptions.{Con, Mover, ON_TRACK}
+import trains.cab.{whole}
+import trains.cars.{any_mover}
+import trains.mail.{attach_port, remove_port, save_port}
+import trains.paver.{tracks_under}
+import trains.riding.{carriage_of}
+import trains.stops.{station_at}
+
+pub fn register(w: mut World) {
+    w.links.station_doors = some(station_doors)
+    w.links.train = some(TrainClass { whole: whole, carriages: carriages, tracks_under: tracks_under })
+    w.links.mail = some(MailClass { attach: attach_port, remove: remove_port, save: save_port })
+}
+
+// `getTrainStationDoorControl`.
+fn station_doors(w: World, c: Con) -> Be? {
+    let m = w.contraptions.all[c].mover else return none
+    if w.contraptions.movers[m].class != ON_TRACK { return none }
+    let (t, _) = carriage_of(w, m) else return none
+    let p = station_at(w, w.trains.trains[t]) else return none
+    let at = w.trains.points[p].pos else return none
+    let l = w.levels.position(|v| v.name == w.trains.dims[usize(w.trains.points[p].dim)]) else return none
+    let be = be_at(w, l, at) else return none
+    return if alive(w, be) { some(be) } else { none }
+}
+
+fn carriages(w: World, m: Mover) -> List<Mover> {
+    let (t, _) = carriage_of(w, m) else return []
+    var out = List<Mover>()
+    for i in 0..w.trains.trains[t].carriages.len() {
+        if let one = any_mover(w, t, i) { out.push(one) }
+    }
+    return out
+}

@@ -1,4 +1,4 @@
-# Tracks laid by hand: joining straight, a curve between two tracks, what it takes, and the graph.
+# Tracks laid by hand: a straight one, a curve between two, what it takes, and what's left when an end goes.
 forceload add -32 -32 48 48
 tick 20
 join Ann
@@ -10,8 +10,74 @@ tick 2
 # Looking south: a track that goes north and south.
 look 0 60
 use 0 -61 0 1
-tick 5
+tick 2
 execute if block 0 -60 0 create:track[shape=zo,turn=false]
-expect Test passed
+expect passed
+# It's picked for a curve, then a track that goes east, 8 on.
+use 0 -60 0 1
+tick 2
+data get entity Ann SelectedItem
+expect create:track_connecting_from
+tp Ann 6.5 -60 5.5
+tick 2
+look -90 60
+use 8 -61 8 1
+tick 5
+data get entity Ann SelectedItem
+expect count: 50
+expect-not create:track_connecting_from
+data get block 0 -60 0
+expect Connections
+data get block 8 -60 8
+expect Connections
+execute if block 8 -60 8 create:track[shape=xo,turn=true]
+expect passed
+execute if block 0 -60 0 create:track[shape=zo,turn=true]
+expect passed
 got create:sync_rail_graph
-got create:sync_edge_group
+# A slope from there, 4 up over 16: straight tracks at both ends and a bend of 11 between.
+tp Ann 12.5 -60 6.5
+tick 2
+look -90 60
+use 8 -60 8 1
+tick 2
+fill 24 -60 8 26 -57 8 minecraft:stone
+tp Ann 22.5 -56 8.5
+tick 2
+look -90 60
+use 24 -57 8 1
+tick 5
+data get entity Ann SelectedItem
+expect count: 33
+execute if block 10 -60 8 create:track[shape=xo,turn=false]
+expect passed
+execute if block 23 -56 8 create:track[shape=xo,turn=false]
+expect passed
+data get block 11 -60 8
+expect Positions: [[I; 0, 0, 0], [I; 11, 4, 0]]
+execute if block 12 -60 8 create:fake_track
+expect passed
+# Too steep to go back down in 4.
+use 24 -56 8 1
+tick 2
+tp Ann 27.5 -60 9.5
+tick 2
+look -90 60
+use 30 -61 8 1
+tick 2
+data get entity Ann SelectedItem
+expect count: 33
+got system_chat
+execute if block 30 -60 8 minecraft:air
+expect passed
+# An end of the curve goes, and the curve with it.
+tp Ann 6.5 -60 5.5
+tick 2
+setblock 0 -60 0 minecraft:air
+tick 5
+data get block 8 -60 8
+expect-not Connections
+execute if block 7 -60 8 minecraft:air
+expect passed
+execute if entity @e[type=item]
+expect passed

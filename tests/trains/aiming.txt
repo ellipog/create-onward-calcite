@@ -1,0 +1,76 @@
+# Stations, signals and observers are aimed at a track first and then put down; a wrench goes through what they do.
+forceload add -16 -16 48 32
+tick 20
+gamerule spawn_mobs false
+fill 0 -60 3 39 -60 3 create:track[shape=xo]
+join Ann
+tp Ann 5.5 -60 6.5
+look 180 60
+tick 5
+item replace entity Ann weapon.mainhand with create:track_station
+# Beside no track: it isn't put down.
+use 5 -61 8 1
+tick 2
+execute if block 5 -60 8 minecraft:air
+expect passed
+got system_chat
+expect 747261636b5f7461726765742e6d697373696e67
+use 5 -60 3 1
+tick 2
+data get entity Ann SelectedItem
+expect create:track_targeting_item_selected_pos
+use 5 -61 5 1
+tick 3
+data get block 5 -60 5
+expect TargetTrack: [I; 0, 0, -2]
+expect TargetDirection: 0b
+data get entity Ann SelectedItem
+expect-not selected_pos
+# A signal, for trains that go east, and one for those that go west.
+item replace entity Ann weapon.mainhand with create:track_signal
+tp Ann 12.5 -60 6.5
+look -135 60
+tick 2
+use 12 -60 3 1
+tick 2
+data get entity Ann SelectedItem
+expect create:track_targeting_item_selected_pos
+use 12 -61 5 1
+tick 3
+data get block 12 -60 5
+expect State: "green"
+execute if block 12 -60 5 create:track_signal[type=entry_signal]
+expect passed
+item replace entity Ann weapon.mainhand with create:wrench
+use 12 -60 5 south
+tick 2
+execute if block 12 -60 5 create:track_signal[type=cross_signal]
+expect passed
+use 12 -60 5 south
+tick 2
+execute if block 12 -60 5 create:track_signal[type=entry_signal]
+expect passed
+item replace entity Ann weapon.mainhand with create:track_observer
+tp Ann 20.5 -60 6.5
+look 135 60
+tick 2
+use 20 -60 3 1
+tick 2
+use 20 -61 5 1
+tick 3
+data get block 20 -60 5
+expect TargetDirection: 1b
+# There is one already.
+item replace entity Ann weapon.mainhand with create:track_observer
+use 20 -60 3 1
+tick 2
+tp Ann 24.5 -60 28.5
+tick 5
+use 24 -61 27 1
+tick 2
+execute if block 24 -60 27 minecraft:air
+expect passed
+got system_chat
+expect 747261636b5f7461726765742e73756363657373
+expect 747261636b5f7461726765742e6f63637570696564
+expect 6d6f64655f6368616e67652e63726f73735f7369676e616c

@@ -1,0 +1,504 @@
+/// The entities of `Carriage` and `DimensionalCarriageEntity`: where there's one of it, where it's put,
+/// who's on it in each dimension, and `CarriageSyncData`.
+module trains.cars
+
+import contraptions.actors.{cancel_stall}
+import contraptions.contraption.{find_boxes, free_contraption, read_contraption, seat_of}
+import contraptions.entity.{discard, fit_box, write_mover}
+import contraptions.mover.{found, move_to, moving, show_all}
+import contraptions.passengers.{add_sitting, count_riders, get_off, rider_left, set_down}
+import core.awards.{award_player}
+import core.bytes.{Writer}
+import core.entity.{Crossed, IS_PLAYER, by_uuid, entity, feet, is, kind, level_in as entity_level, read, remove, ride, set_synced, spawn, to_level}
+import core.level.{entities_tick, portal_exit, state}
+import core.nbt.{Nbt, Uuid}
+import core.player.{player_of}
+import core.pos.{EAST, NORTH, SOUTH, Vec3, WEST}
+import core.state.{is as is_block}
+import core.world.{World}
+import data.contraptions.{CARRIAGE, Mover, Moving, ON_TRACK}
+import data.trains.{Follower, Place, TrainH}
+import gen.entity_types
+import gen.entity_types.{ENTITY_TYPES}
+import gen.vanilla_blocks.{NETHER_PORTAL}
+import std.math.{atan2}
+import std.nbt.{Tag}
+import trains.cab.{along}
+import trains.carriage.{dim_at, least_shown, most_shown, on_two, update_anchors}
+import trains.graph.{dim_of, level_in}
+
+/// The slots of its synced values, after those of all contraptions that turn.
+const DATA_SLOT: u32 = 4
+const GRAPH_SLOT: u32 = 5
+const SCHEDULED_SLOT: u32 = 6
+
+const PLAYER: str = "PlayerPassenger"
+
+// Its entities
+
+/// The entity of a carriage in a dimension.
+pub fn mover_in(w: World, t: TrainH, i: usize, dim: u32) -> Mover? {
+    let place = w.trains.trains[t].carriages[i].places.get(dim) else return none
+    let m = place.mover else return none
+    return if moving(w, m) { some(m) } else { none }
+}
+
+/// `forEachPresentEntity`.
+pub fn movers_of(w: World, t: TrainH, i: usize) -> List<Mover> {
+    var out = List<Mover>()
+    for place in w.trains.trains[t].carriages[i].places.values() {
+        let m = place.mover else continue
+        if moving(w, m) { out.push(m) }
+    }
+    return out
+}
+
+/// `anyAvailableEntity`.
+pub fn any_mover(w: World, t: TrainH, i: usize) -> Mover? {
+    let all = movers_of(w, t, i)
+    return if all.is_empty() { none } else { some(all[0]) }
+}
+
+/// The place in `w.trains.cabs` of what a carriage's entity keeps.
+pub fn cab_of(w: World, m: Mover) -> usize? {
+    let c = w.contraptions.movers[m].con else return none
+    return if w.contraptions.all[c].kind == CARRIAGE { some(w.contraptions.all[c].carriage) } else { none }
+}
+
+fn set_mover(w: mut World, t: TrainH, i: usize, dim: u32, m: Mover?) {
+    if let place = mut w.trains.trains[t].carriages[i].places.find(dim) { place.mover = m }
+}
+
+/// `updateContraptionAnchors`, and who's on it where the part that's in a dimension changed.
+pub fn refit(w: mut World, t: TrainH, i: usize) {
+    for dim in update_anchors(mut w, t, i) {
+        cut_off(mut w, t, i, dim)
+        load(mut w, t, i, dim)
+    }
+}
+
+// `updateRenderedCutoff`.
+fn cut_off(w: mut World, t: TrainH, i: usize, dim: u32) {
+    let m = mover_in(w, t, i, dim) else return
+    let c = w.contraptions.movers[m].con else return
+    let at = cab_of(w, m) else return
+    let place = w.trains.trains[t].carriages[i].places.get(dim) else return
+    let (least, most) = (least_shown(w, t, i, place), most_shown(w, t, i, place))
+    if w.trains.cabs.at[at].least == least and w.trains.cabs.at[at].most == most { return }
+    w.trains.cabs.at[at].least = least
+    w.trains.cabs.at[at].most = most
+    find_boxes(mut w, c)
+}
+
+/// `CarriageContraptionEntity.setCarriage`.
+pub fn bind(w: mut World, m: Mover, t: TrainH, i: usize) {
+    let at = cab_of(w, m) else return
+    let l = w.contraptions.movers[m].level
+    let dim = dim_of(mut w, l)
+    w.trains.cabs.at[at].id = w.trains.trains[t].id
+    w.trains.cabs.at[at].index = i
+    w.trains.cabs.at[at].train = some(t)
+    w.trains.cabs.at[at].store = some(w.trains.trains[t].carriages[i].store)
+    if let g = w.trains.trains[t].graph {
+        let id = w.trains.graphs[g].id
+        show_graph(mut w, m, at, some(id))
+    }
+    if let place = mut w.trains.trains[t].carriages[i].places.find(dim) { place.pivot = none }
+    refit(mut w, t, i)
+    cut_off(mut w, t, i, dim)
+}
+
+// `createEntity`.
+fn create(w: mut World, t: TrainH, i: usize, dim: u32, l: usize, at: Vec3) {
+    let n = w.trains.trains[t].carriages[i].entity.copy()
+    let blocks = n.find_compound("Contraption") else {
+        w.trains.trains[t].invalid = true
+        return
+    }
+    let c = read_contraption(mut w, l, blocks) else {
+        w.trains.trains[t].invalid = true
+        return
+    }
+    if w.contraptions.all[c].kind != CARRIAGE {
+        free_contraption(mut w, c)
+        w.trains.trains[t].invalid = true
+        return
+    }
+    let e = spawn(w, l, entity_types.CARRIAGE_CONTRAPTION, at)
+    if e == 0 {
+        free_contraption(mut w, c)
+        return
+    }
+    let m = w.contraptions.movers.insert(Moving.new(ON_TRACK, l, at))
+    w.contraptions.movers[m].con = some(c)
+    w.contraptions.movers[m].carriage = w.contraptions.all[c].carriage
+    w.contraptions.all[c].mover = some(m)
+    w.contraptions.all[c].world = l
+    w.contraptions.movers[m].started = n.bool("Initialized")
+    w.contraptions.movers[m].stalled = n.bool("Stalled")
+    if let f = w.moving_kinds[usize(ON_TRACK)].read { f(mut w, m, n) }
+    found(mut w, m, e)
+    fit_box(w, m)
+    show_all(w, m)
+    set_mover(mut w, t, i, dim, some(m))
+    bind(mut w, m, t, i)
+    sync(mut w, m)
+    show_data(mut w, m)
+    load(mut w, t, i, dim)
+}
+
+/// `serialize`: what the carriage's next entity is made of.
+pub fn keep_entity(w: mut World, t: TrainH, i: usize, m: Mover) {
+    var n = write_mover(mut w, m, false)
+    n.put_text("id", String("create:carriage_contraption"))
+    n.put_vec("Pos", w.contraptions.movers[m].at)
+    var blocks = n.compound("Contraption")
+    blocks.remove("Passengers")
+    n.put_compound("Contraption", blocks)
+    w.trains.trains[t].carriages[i].entity = n
+}
+
+/// `removeAndSaveEntity`. With `portal`, the players on it stay on the carriage.
+pub fn take_away(w: mut World, t: TrainH, i: usize, dim: u32, m: Mover, portal: bool) {
+    if let c = w.contraptions.movers[m].con {
+        if w.contraptions.movers[m].entity != 0 { count_riders(mut w, m) }
+        for (rider, (who, _)) in w.contraptions.movers[m].riders.copy() {
+            if let seat = w.contraptions.all[c].seated.get(who) { unseat(mut w, t, i, dim, m, rider, seat, portal) } else if player_of(w, rider) == 0 { remove(w, rider) }
+        }
+    }
+    keep_entity(mut w, t, i, m)
+    set_mover(mut w, t, i, dim, none)
+    discard(mut w, m)
+}
+
+// Keeps a rider with the carriage for when their seat is back.
+fn unseat(w: mut World, t: TrainH, i: usize, dim: u32, m: Mover, rider: u64, seat: i32, capture: bool) {
+    let player = player_of(w, rider)
+    if player != 0 {
+        if capture { cross(mut w, t, i, dim, m, rider, player, seat) } else { get_off(mut w, m, rider) }
+        return
+    }
+    if let n = saved_rider(w, rider) { w.trains.trains[t].carriages[i].riders.insert(seat, n) }
+    _ = rider_left(mut w, m, rider)
+    remove(w, rider)
+}
+
+/// `saveAsPassenger`.
+pub fn saved_rider(w: World, rider: u64) -> Nbt? {
+    let now = entity(w, rider) else return none
+    if is(now, IS_PLAYER) { return none }
+    var n = read(w, rider)
+    n.put_text("id", String(ENTITY_TYPES[usize(kind(now))]))
+    return some(n)
+}
+
+/// How a player who's to sit on a seat later is kept.
+pub fn kept_player(who: Uuid) -> Nbt {
+    var n = Nbt.new()
+    n.put_uuid(PLAYER, who)
+    return n
+}
+
+// `dismountPlayer`: a player whose seat went through a portal goes there too.
+fn cross(w: mut World, t: TrainH, i: usize, dim: u32, m: Mover, rider: u64, player: u64, seat: i32) {
+    let now = entity(w, rider) else return
+    w.trains.trains[t].carriages[i].riders.insert(seat, kept_player(Uuid { most: now.uuid_most, least: now.uuid_least }))
+    let seat_now = rider_left(mut w, m, rider)
+    _ = ride(w, rider, 0)
+    var in_dim = dim
+    var e = rider
+    for (other, place) in w.trains.trains[t].carriages[i].places.copy() {
+        if other == dim or other == in_dim { continue }
+        var to = place.at
+        if let pivot = place.pivot { to = some(pivot.vec()) }
+        let loc = to else continue
+        let l = level_in(mut w, other) else continue
+        match to_level(w, e, l, loc) {
+            Crossed.Went(there) => {
+                e = there
+                in_dim = other
+                award_player(w, player, "train_portal")
+            },
+            Crossed.Unloaded => {
+                // The server loads the chunk as it looks up where the portal leads.
+                w.trains.followers.push(Follower { train: t, carriage: i, seat: seat, entity: e, player: player, level: l, at: loc, left: 100 })
+                let here = w.contraptions.movers[m].level
+                let through = w.trains.trains[t].carriages[i].places.get(dim)
+                look_through(mut w, here, through)
+            },
+            Crossed.Stays => _ = w.trains.trains[t].carriages[i].riders.remove(seat),
+        }
+    }
+    if in_dim != dim { return }
+    if let at = seat_now { set_down(w, rider, at) }
+}
+
+// Asks where the portal a carriage goes through leads.
+fn look_through(w: mut World, l: usize, place: Place?) {
+    let here = place else return
+    let pivot = here.pivot else return
+    for d in [NORTH, SOUTH, WEST, EAST] {
+        let p = (pivot.vec() + Vec3.unit(d) * 0.5).block()
+        if is_block(state(w, l, p), NETHER_PORTAL) {
+            _ = portal_exit(mut w, l, p, d)
+            return
+        }
+    }
+}
+
+/// Lets players follow their seats whose chunk has been loaded since.
+pub fn follow_seats(w: mut World) {
+    if w.trains.followers.is_empty() { return }
+    let waiting = w.trains.followers.copy()
+    w.trains.followers.clear()
+    for one in waiting {
+        if not w.trains.trains.contains(one.train) or one.carriage >= w.trains.trains[one.train].carriages.len() { continue }
+        match to_level(w, one.entity, one.level, one.at) {
+            Crossed.Went(_) => {
+                award_player(w, one.player, "train_portal")
+                continue
+            },
+            Crossed.Unloaded => if one.left > 0 {
+                var again = one
+                again.left -= 1
+                w.trains.followers.push(again)
+                continue
+            },
+            Crossed.Stays => {},
+        }
+        _ = w.trains.trains[one.train].carriages[one.carriage].riders.remove(one.seat)
+    }
+}
+
+// `updatePassengerLoadout`: those whose seats are in the dimension get on, those whose aren't get off.
+fn load(w: mut World, t: TrainH, i: usize, dim: u32) {
+    let m = mover_in(w, t, i, dim) else return
+    let c = w.contraptions.movers[m].con else return
+    let at = cab_of(w, m) else return
+    let place = w.trains.trains[t].carriages[i].places.get(dim) else return
+    let (l, side) = (w.contraptions.movers[m].level, w.trains.cabs.at[at].side)
+    let (least, most) = (least_shown(w, t, i, place), most_shown(w, t, i, place))
+    let seats = w.contraptions.all[c].seats.copy()
+    for (seat, n) in w.trains.trains[t].carriages[i].riders.copy() {
+        if seat < 0 or usize.wrap(seat) >= seats.len() { continue }
+        let far = along(side, seats[usize.wrap(seat)])
+        if far < least or far > most { continue }
+        if let who = n.find_uuid(PLAYER) {
+            let e = by_uuid(w, who)
+            if let now = entity(w, e) {
+                if entity_level(mut w, now) != l { continue }
+                add_sitting(mut w, m, e, usize.wrap(seat))
+            }
+        } else {
+            let e = brought_back(w, l, n, place.at ?? w.contraptions.movers[m].at)
+            if e != 0 { add_sitting(mut w, m, e, usize.wrap(seat)) }
+        }
+        _ = w.trains.trains[t].carriages[i].riders.remove(seat)
+    }
+    count_riders(mut w, m)
+    for (rider, (who, _)) in w.contraptions.movers[m].riders.copy() {
+        let p = seat_of(w, c, who) else continue
+        let far = along(side, p)
+        if far >= least and far <= most { continue }
+        let seat = w.contraptions.all[c].seated.get(who) else continue
+        unseat(mut w, t, i, dim, m, rider, seat, true)
+    }
+}
+
+// `loadEntityRecursive` of someone who was on it.
+fn brought_back(w: World, l: usize, n: Nbt, at: Vec3) -> u64 {
+    let id = n.text("id")
+    let number = ENTITY_TYPES.to_list().position(|name| id == name) else return 0
+    let turned = n.list("Rotation").map(|t| match t {
+        Tag.Float(v) => v,
+        _ => 0.0f32,
+    })
+    let two = turned.len() == 2
+    return spawn(w, l, u32.wrap(number), at, if two { turned[0] } else { 0.0 }, if two { turned[1] } else { 0.0 }, n.bytes())
+}
+
+/// `alignEntity`: puts it where its wheels have it.
+pub fn align(w: mut World, t: TrainH, i: usize, m: Mover, place: Place) {
+    let front = place.front else return
+    let back = place.back else return
+    let at = place.at else return
+    let by = front - back
+    let now = w.contraptions.movers[m].at
+    let id = w.trains.trains[t].carriages[i].id
+    w.contraptions.movers[m].was_yaw = w.contraptions.movers[m].yaw
+    w.contraptions.movers[m].was_pitch = w.contraptions.movers[m].pitch
+    let ahead = at + (at - now).normalized() * 16.0
+    for (rider, _) in w.contraptions.movers[m].riders {
+        let e = entity(w, rider) else continue
+        if not is(e, IS_PLAYER) or feet(e).distance_squared(now) > 1024.0 { continue }
+        if entities_tick(w, w.contraptions.movers[m].level, ahead.block()) { break }
+        w.trains.trains[t].waiting_for = id
+        return
+    }
+    if w.trains.trains[t].waiting_for == id { w.trains.trains[t].waiting_for = -1 }
+    w.contraptions.movers[m].was = now
+    w.contraptions.movers[m].fresh = false
+    move_to(mut w, m, at)
+    let flat = (by.x * by.x + by.z * by.z).sqrt()
+    let yaw = f32.nearest(atan2(by.z, by.x) * 180.0 / 3.141592653589793) + 180.0
+    let pitch = f32.nearest(atan2(by.y, flat) * 180.0 / 3.141592653589793) * -1.0
+    w.contraptions.movers[m].yaw = yaw
+    w.contraptions.movers[m].pitch = pitch
+    // On the server it never leaves `firstPositionUpdate`.
+    w.contraptions.movers[m].was_yaw = yaw
+    w.contraptions.movers[m].was_pitch = pitch
+}
+
+/// `manageEntities`: has an entity where its chunks tick, and none where it's gone from.
+pub fn manage_entities(w: mut World, t: TrainH, i: usize) {
+    var dims = List<u32>()
+    for b in w.trains.trains[t].carriages[i].bogeys {
+        for at in [b.at, b.at + 1] {
+            if let dim = dim_at(w, w.trains.trains[t].points[at]) { dims.push(dim) }
+        }
+    }
+    var all = List<u32>()
+    for (dim, _) in w.trains.trains[t].carriages[i].places { all.push(dim) }
+    for dim in all {
+        let l = level_in(mut w, dim) else continue
+        var gone = not dims.is_empty() and not dims.contains(dim)
+        let place = w.trains.trains[t].carriages[i].places.get(dim) else continue
+        if let m = mover_in(w, t, i, dim) {
+            if let kept = mut w.trains.trains[t].carriages[i].places.find(dim) { kept.discard_ticks = if gone { place.discard_ticks + 1 } else { 0 } }
+            gone = gone and place.discard_ticks > 3
+            if gone or not entities_tick(w, l, w.contraptions.movers[m].at.block()) {
+                take_away(mut w, t, i, dim, m, gone)
+                if gone { _ = w.trains.trains[t].carriages[i].places.remove(dim) }
+                continue
+            }
+        } else if gone {
+            _ = w.trains.trains[t].carriages[i].places.remove(dim)
+            continue
+        } else if let at = place.at {
+            if entities_tick(w, l, at.block()) { create(mut w, t, i, dim, l, at) }
+        }
+        let m = mover_in(w, t, i, dim) else continue
+        let now = w.trains.trains[t].carriages[i].places.get(dim) else continue
+        if now.at == none { continue }
+        align(mut w, t, i, m, now)
+        sync(mut w, m)
+    }
+}
+
+/// `updateConductors`: who can drive it.
+pub fn update_conductors(w: mut World, t: TrainH) {
+    for i in 0..w.trains.trains[t].carriages.len() {
+        let m = any_mover(w, t, i) else continue
+        if w.trains.trains[t].carriages[i].places.len() > 1 or not w.trains.trains[t].carriages[i].riders.is_empty() { continue }
+        let (ahead, astern) = conductors(w, m)
+        w.trains.trains[t].carriages[i].ahead = ahead
+        w.trains.trains[t].carriages[i].astern = astern
+    }
+}
+
+/// `checkConductors`: whether someone who isn't a player can drive it forward, and backward.
+pub fn conductors(w: World, m: Mover) -> (bool, bool) {
+    let c = w.contraptions.movers[m].con else return (false, false)
+    let at = cab_of(w, m) else return (false, false)
+    var (ahead, astern) = w.trains.cabs.at[at].burners
+    for (rider, (who, _)) in w.contraptions.movers[m].riders {
+        if player_of(w, rider) != 0 { continue }
+        let p = seat_of(w, c, who) else continue
+        let ways = w.trains.cabs.at[at].seats.get(p) else continue
+        ahead = ahead or ways.0
+        astern = astern or ways.1
+    }
+    return (ahead, astern)
+}
+
+// What clients are told
+
+/// `syncCarriage`: works out where its wheels are, for clients to move it along.
+pub fn sync(w: mut World, m: Mover) {
+    let at = cab_of(w, m) else return
+    let t = w.trains.cabs.at[at].train else return
+    let i = w.trains.cabs.at[at].index
+    if not w.trains.trains.contains(t) { return }
+    let l = w.contraptions.movers[m].level
+    let dim = dim_of(mut w, l)
+    let place = w.trains.trains[t].carriages[i].places.get(dim) else return
+    if w.trains.trains[t].graph != none {
+        let first = if w.trains.trains[t].speed >= 0.0 { 0usize } else { w.trains.trains[t].carriages.len() - 1 }
+        w.trains.cabs.at[at].leading = i == first
+        if let wheels = wheel_bytes(w, t, i) {
+            var out = Writer.new()
+            out.bool(i == first)
+            out.bool(false)
+            out.append(wheels)
+            out.f32(f32.nearest(w.trains.trains[t].nav.distance))
+            w.trains.cabs.at[at].shown = out.bytes
+            w.trains.cabs.at[at].dirty = true
+            return
+        }
+    }
+    let here = place.at else return
+    let front = place.front else return
+    let back = place.back else return
+    var out = Writer.new()
+    out.bool(w.trains.cabs.at[at].leading)
+    out.bool(true)
+    for v in [here, front, back] { out.vec(v) }
+    w.trains.cabs.at[at].shown = out.bytes
+    w.trains.cabs.at[at].dirty = true
+}
+
+// `wheelLocations`, none where one of its wheels isn't on a track.
+fn wheel_bytes(w: World, t: TrainH, i: usize) -> List<u8>? {
+    var out = Writer.new()
+    for b in w.trains.trains[t].carriages[i].bogeys {
+        for at in [b.at, b.at + 1] {
+            let point = w.trains.trains[t].points[at]
+            let from = point.a else return none
+            let to = point.b else return none
+            out.bool(false)
+            out.i32(w.trains.nodes[from].net)
+            out.i32(w.trains.nodes[to].net)
+            out.f32(f32.nearest(point.position))
+        }
+    }
+    if not on_two(w, t, i) { out.bool(true) }
+    return some(out.bytes)
+}
+
+/// `CARRIAGE_DATA`, once it's due.
+pub fn show_data(w: mut World, m: Mover) {
+    let at = cab_of(w, m) else return
+    w.trains.cabs.at[at].dirty = false
+    set_synced(w, w.contraptions.movers[m].entity, DATA_SLOT, w.trains.cabs.at[at].shown)
+}
+
+/// `TRACK_GRAPH`.
+pub fn show_graph(w: mut World, m: Mover, at: usize, id: Uuid?) {
+    if w.trains.cabs.at[at].graph == id or w.contraptions.movers[m].entity == 0 { return }
+    w.trains.cabs.at[at].graph = id
+    var out = Writer.new()
+    out.bool(id != none)
+    if let i = id { out.uuid(i) }
+    set_synced(w, w.contraptions.movers[m].entity, GRAPH_SLOT, out.bytes)
+}
+
+/// `SCHEDULED`.
+pub fn show_scheduled(w: mut World, m: Mover, at: usize, on: bool) {
+    if w.trains.cabs.at[at].scheduled == on { return }
+    w.trains.cabs.at[at].scheduled = on
+    var out = Writer.new()
+    out.bool(on)
+    set_synced(w, w.contraptions.movers[m].entity, SCHEDULED_SLOT, out.bytes)
+}
+
+/// `cancelStall`: whatever holds a carriage up lets go.
+pub fn end_stall(w: mut World, t: TrainH) {
+    w.trains.trains[t].before_stall = none
+    for i in 0..w.trains.trains[t].carriages.len() {
+        w.trains.trains[t].carriages[i].stalled = false
+        for m in movers_of(w, t, i) {
+            let c = w.contraptions.movers[m].con else continue
+            for actor in 0..w.contraptions.all[c].actors.len() { cancel_stall(mut w, c, actor) }
+        }
+    }
+}

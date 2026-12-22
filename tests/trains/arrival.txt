@@ -1,0 +1,44 @@
+# A train that has come far rings its bells and plays its note blocks and whistles as it gets near its station.
+gamerule spawn_mobs false
+forceload add -16 -16 144 32
+tick 20
+join Ann
+tp Ann 10.5 -60 8.5
+fill 0 -60 3 129 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 124 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+tp Ann 122.5 -60 8.5
+tick 5
+payload create:configure_station 00001f0000005fc4000000000103456e64
+tp Ann 10.5 -60 8.5
+tick 5
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 3 -56 3 minecraft:bell[attachment=floor]
+setblock 2 -56 3 minecraft:note_block[note=24,instrument=harp]
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,4.0d,0.5d]}
+tick 5
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"End"}}}],Cyclic:0b}}},InDirection:"up"}}
+payload create:configure_station 0000010000005fc4000001010000
+tick 5
+tp Ann 100.5 -60 8.5
+# 60 blocks before it: one tone every other tick, from the front.
+tick 160
+got sound
+expect-not 40a00000
+tick 20
+got sound
+expect 40a000003f800000
+expect 40a0000040000000
+tick 100
+got sound
+expect-not 40a00000
+data get entity @e[type=create:carriage_contraption,limit=1] Pos
+expect [123.5d, -59.0d, 3.5d]

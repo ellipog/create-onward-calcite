@@ -54,6 +54,7 @@ pub fn new_contraption(w: mut World, kind: u32, l: usize) -> Con {
 
 /// Gives back all the places a contraption has.
 pub fn free_contraption(w: mut World, c: Con) {
+    if let f = w.contraption_kinds[usize(w.contraptions.all[c].kind)].freed { f(mut w, c) }
     let (level, store) = (w.contraptions.all[c].level - VIRTUAL, w.contraptions.all[c].store)
     w.virtuals.at[level].blocks.clear()
     w.virtuals.at[level].data.clear()
@@ -226,10 +227,14 @@ pub fn round_bounds(w: mut World, c: Con, axis: i32) {
     w.contraptions.all[c].bounds = some(Aabb { min: min, max: max })
 }
 
-/// `invalidateColliders`: works out what others bump into.
+/// `invalidateColliders`: works out what others bump into, which isn't what's hidden in a portal.
 pub fn find_boxes(w: mut World, c: Con) {
     var boxes = List<Aabb>()
+    let hidden = w.contraption_kinds[usize(w.contraptions.all[c].kind)].hidden
     for (p, s) in w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks {
+        if let f = hidden {
+            if f(w, c, p) { continue }
+        }
         for box in collision(s) { boxes.push(box.moved(p.corner())) }
     }
     w.contraptions.all[c].boxes = boxes
