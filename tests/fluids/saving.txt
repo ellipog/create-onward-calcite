@@ -1,0 +1,45 @@
+# Tanks, pipes, a valve, a spout, a drain and a hose pulley come back as they were when their chunk does.
+# A server that never sends chunk_unload passes this too, as the plugin then has them all along: see that it does.
+forceload add 320 0 335 15
+tick 20
+fill 320 70 0 335 78 15 minecraft:stone
+fill 322 79 2 323 80 3 create:fluid_tank
+fill 326 79 2 329 80 5 minecraft:glass
+fill 327 79 3 328 79 4 minecraft:water
+setblock 326 79 3 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 325 79 3 create:mechanical_pump[facing=west]
+setblock 324 79 3 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 325 80 3 create:cogwheel[axis=x]
+setblock 326 80 3 create:creative_motor[facing=west]
+setblock 322 81 2 create:spout
+setblock 322 79 8 create:fluid_valve[facing=up,axis_along_first=false]
+setblock 322 79 7 create:creative_motor[facing=south]
+setblock 330 86 9 create:hose_pulley[facing=south]
+setblock 329 86 9 create:creative_motor[facing=east]
+setblock 322 80 12 minecraft:chest[facing=north]{Items:[{Slot:0b,id:"minecraft:water_bucket",count:1}]}
+setblock 323 80 12 create:andesite_funnel[facing=east,extracting=true]
+setblock 323 79 12 create:item_drain
+tick 300
+setblock 326 80 3 minecraft:air
+tick 20
+data get block 322 79 2 Fluid
+forceload remove all
+tick 200
+execute if loaded 322 79 2
+expect Test failed
+forceload add 320 0 335 15
+tick 60
+data get block 322 79 2
+expect Size: 2
+expect Height: 2
+expect Fluid: {amount: 1
+data get block 323 80 3
+expect Controller: [I; 322, 79, 2]
+execute if block 322 79 8 create:fluid_valve[enabled=true]
+expect Test passed
+data get block 322 79 8
+expect Value: 1.0f
+data get block 330 86 9
+expect Value: 7.0f
+data get block 323 79 12
+expect TankContent: {amount: 81000, id: "minecraft:water"}
