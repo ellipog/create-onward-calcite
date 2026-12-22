@@ -1,0 +1,27 @@
+# Doors and trapdoors go along on a contraption, stay shut while no elevator or station opens them, and are put down again.
+# Waits for the server: the entity types of contraptions.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 78 8 minecraft:stone
+setblock 0 80 3 create:mechanical_piston[facing=east,axis_along_first=false]
+setblock -1 80 3 create:piston_extension_pole[facing=east]
+setblock -2 80 3 create:piston_extension_pole[facing=east]
+setblock 1 80 3 minecraft:slime_block
+setblock 1 81 3 create:train_door[facing=east,half=lower]
+setblock 1 82 3 create:train_door[facing=east,half=upper]
+setblock 1 80 2 create:train_trapdoor[facing=north,half=top]
+setblock 0 80 4 create:creative_motor[facing=north]
+tick 3
+execute if block 1 81 3 minecraft:air
+expect passed
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect-not open: "true"
+tick 120
+execute if block 3 81 3 create:train_door[half=lower,open=false]
+expect passed
+execute if block 3 82 3 create:train_door[half=upper,open=false]
+expect passed
+execute if block 3 80 2 create:train_trapdoor[facing=north,half=top,open=false]
+expect passed
