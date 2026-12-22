@@ -18,3 +18,14 @@ execute if block 10 79 0 minecraft:dirt
 expect Test passed
 data get entity Ada SelectedItem.count
 expect data: 1
+# Where no tree can grow it's used up all the same, and the sapling's about to grow.
+setblock 10 79 6 minecraft:dirt
+setblock 10 80 6 minecraft:dark_oak_sapling
+tp Ada 8 80 6
+tick 2
+use 10 80 6 up
+tick 2
+execute if block 10 80 6 minecraft:dark_oak_sapling[stage=1]
+expect Test passed
+data get entity Ada SelectedItem
+expect Found no elements
