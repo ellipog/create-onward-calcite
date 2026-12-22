@@ -1,0 +1,187 @@
+/// `ScheduleWaitCondition` and its kinds: what a train waits for at a station.
+module trains.waits
+
+import contraptions.storage.{all_items, mounted_fluids}
+import core.effects.{conditions}
+import core.inventory.{picks, stacks}
+import core.level.{entities_tick, loaded, powered}
+import core.nbt.{Nbt}
+import core.stack.{max_count}
+import core.tanks.{fluids_in, picks_fluid}
+import core.text.{joined, literal, number, translate}
+import core.types.{BUCKET}
+import core.world.{Pick, PickFluid, World}
+import data.schedules.{DELAY, FLUID_THRESHOLD, IDLE, ITEM_THRESHOLD, PLAYER_COUNT, POWERED, REDSTONE_LINK, TIME_OF_DAY, UNLOADED, WAITS, Wait}
+import data.trains.{OVERWORLD, TrainH}
+import redstone.network.{has_any_power}
+import trains.graph.{level_in}
+import trains.network.{level_of_point}
+import trains.passing.{passengers}
+import trains.stops.{station_at}
+
+const MINUTE: i32 = 1200
+
+/// `totalWaitTicks` of a delay or of cargo that's idle.
+pub fn wait_ticks(data: Nbt) -> i32 {
+    let unit = data.i32("TimeUnit") % 3
+    return data.i32("Value") * (if unit == 0 { 1 } else if unit == 1 { 20 } else { MINUTE })
+}
+
+// `requestStatusToUpdate`.
+fn show_again(context: mut Nbt) {
+    let version = context.i32("StatusVersion")
+    context.put_i32("StatusVersion", version + 1)
+}
+
+// `requestDisplayIfNecessary`.
+fn show_time(context: mut Nbt, data: Nbt, time: i32) {
+    let left = wait_ticks(data) - time
+    if left % (if left < MINUTE { 100 } else { MINUTE }) == 0 { show_again(mut context) }
+}
+
+/// `tickCompletion`: one tick of waiting, which keeps what it has to know in `context`. True once
+/// there's nothing more to wait for.
+pub fn wait_tick(w: mut World, t: TrainH, wait: Wait, context: mut Nbt) -> bool {
+    if wait.kind == DELAY {
+        let time = context.i32("Time")
+        if time >= wait_ticks(wait.data) { return true }
+        context.put_i32("Time", time + 1)
+        show_time(mut context, wait.data, time)
+        return false
+    }
+    if wait.kind == IDLE {
+        var idle = i32.MAX
+        for c in w.trains.trains[t].carriages { idle = idle.min(w.contraptions.stores.at[c.store].idle) }
+        context.put_i32("Time", idle)
+        show_time(mut context, wait.data, idle)
+        return idle > wait_ticks(wait.data)
+    }
+    if wait.kind == TIME_OF_DAY {
+        let late = i32.wrap(day_time(mut w) % i64(rotation(wait.data))) - due(wait.data)
+        return late >= 0 and late <= 40
+    }
+    if wait.kind == FLUID_THRESHOLD or wait.kind == ITEM_THRESHOLD {
+        // `LazyTickedScheduleCondition`: every 20 ticks.
+        var time = context.i32("Time")
+        if time % 20 == 0 {
+            if cargo_changed(mut w, t, wait, mut context) { return true }
+            time = 0
+        }
+        context.put_i32("Time", time + 1)
+        return false
+    }
+    if wait.kind == REDSTONE_LINK {
+        let version = i32.wrap(w.redstone.power_version)
+        if version == context.i32("LastChecked", -1) { return false }
+        context.put_i32("LastChecked", version)
+        return has_any_power(w, wait.frequency.0, wait.frequency.1) != (wait.data.i32("Inverted") == 1)
+    }
+    if wait.kind == PLAYER_COUNT {
+        let now = i32.wrap(passengers(w, t).len())
+        let before = context.i32("PrevPlayerCount")
+        context.put_i32("PrevPlayerCount", now)
+        if before != now { show_again(mut context) }
+        let target = wait.data.i32("Count")
+        return if wait.data.i32("Exact") != 0 { now >= target } else { now == target }
+    }
+    let p = station_at(w, w.trains.trains[t]) else return false
+    let l = level_of_point(mut w, p) else return false
+    let at = w.trains.points[p].pos else return false
+    if wait.kind == UNLOADED { return not entities_tick(w, l, at) }
+    return wait.kind == POWERED and loaded(w, l, at) and powered(w, l, at)
+}
+
+// `CargoThresholdCondition.lazyTickCompletion`: only looks when something was put in or taken out.
+fn cargo_changed(w: mut World, t: TrainH, wait: Wait, context: mut Nbt) -> bool {
+    let stores = w.trains.trains[t].carriages.map(|c| c.store)
+    var version = 0
+    for s in stores { version += w.contraptions.stores.at[s].version }
+    if version == context.i32("LastChecked", -1) { return false }
+    context.put_i32("LastChecked", version)
+    let operator = wait.data.i32("Operator") % 3
+    var target = threshold(wait.data)
+    var there = 0
+    if wait.kind == FLUID_THRESHOLD {
+        for s in stores {
+            let tanks = mounted_fluids(mut w, s)
+            for f in fluids_in(mut w, tanks) {
+                if picks_fluid(mut w, PickFluid.Filter(wait.item), f) { there += f.amount }
+            }
+        }
+        target *= BUCKET
+        context.put_i32("CurrentDisplay", there / BUCKET)
+    } else {
+        let whole = wait.data.i32("Measure") == 1
+        for s in stores {
+            let items = all_items(mut w, s)
+            for one in stacks(mut w, items) {
+                if not picks(mut w, Pick.Filter(wait.item), one) { continue }
+                there += if not whole { one.count } else if one.count == max_count(w, one) { 1 } else { 0 }
+            }
+        }
+        context.put_i32("CurrentDisplay", there)
+    }
+    show_again(mut context)
+    return if operator == 0 { there > target } else if operator == 1 { there < target } else { there == target }
+}
+
+// `getThreshold`: 0 for what isn't a number.
+fn threshold(data: Nbt) -> i32 { return i32.parse(data.text("Threshold")) ?? 0 }
+
+// `getRotation` of a time of day: how often it comes round.
+fn rotation(data: Nbt) -> i32 {
+    return match data.i32("Rotation") {
+        9 => 250,
+        8 => 500,
+        7 => 750,
+        6 => 1000,
+        5 => 2000,
+        4 => 3000,
+        3 => 4000,
+        2 => 6000,
+        1 => 12000,
+        _ => 24000,
+    }
+}
+
+// The tick of its rotation it's due at.
+fn due(data: Nbt) -> i32 {
+    let minutes = f64(f32.nearest(data.i32("Minute")) / 60.0 * 1000.0).ceil()
+    return i32.saturate((f64((data.i32("Hour") + 18) % 24 * 1000) + minutes) % f64(rotation(data)))
+}
+
+fn day_time(w: mut World) -> i64 { return if let l = level_in(mut w, OVERWORLD) { conditions(w, l).day_time } else { 0 } }
+
+fn two_digits(n: i32) -> String { return if n < 10 { "0{n}" } else { "{n}" } }
+
+/// `getWaitingStatus`: what a display says it waits for.
+pub fn waiting_text(w: mut World, t: TrainH, wait: Wait, context: Nbt) -> Nbt {
+    let key = "create.schedule.condition.{WAITS[usize(wait.kind)][7..]}.status"
+    if wait.kind == DELAY or wait.kind == IDLE {
+        let left = wait_ticks(wait.data) - context.i32("Time")
+        let minutes = left >= MINUTE
+        let n = if minutes { left / MINUTE } else { i32.saturate(f64(f32.nearest(left) / 100.0).ceil() * 5.0) }
+        let unit = if minutes { if n == 1 { "daytime.minute" } else { "unit.minutes" } } else if n == 1 { "daytime.second" } else { "unit.seconds" }
+        return translate(key, [joined(literal("{n} "), translate("create.generic.{unit}"))])
+    }
+    if wait.kind == TIME_OF_DAY {
+        let now = day_time(mut w)
+        var left = due(wait.data) - i32.wrap(now % i64(rotation(wait.data)))
+        if left < 0 { left += rotation(wait.data) }
+        let at = i32.wrap(now + i64(left)) % 24000
+        let hour = (at / 1000 + 6) % 24
+        let twelve = if hour % 12 == 0 { 12 } else { hour % 12 }
+        let half = translate(if hour > 11 { "create.generic.daytime.pm" } else { "create.generic.daytime.am" })
+        let with: List<Nbt> = [literal("{twelve}"), literal("{hour}"), literal(two_digits(at % 1000 * 60 / 1000)), half]
+        return joined(translate(key), translate("create.schedule.condition.time_of_day.digital_format", with))
+    }
+    if wait.kind == FLUID_THRESHOLD or wait.kind == ITEM_THRESHOLD {
+        if not context.has("CurrentDisplay") or context.i32("CurrentDisplay") == -1 { return literal("") }
+        let operator = wait.data.i32("Operator") % 3
+        let target = (threshold(wait.data) + (if operator == 0 { 1 } else if operator == 1 { -1 } else { 0 })).max(0)
+        let of = if wait.kind == FLUID_THRESHOLD { "buckets" } else if wait.data.i32("Measure") == 1 { "stacks" } else { "items" }
+        return translate("create.schedule.condition.threshold.status", [number(context.i32("CurrentDisplay")), number(target), translate("create.schedule.condition.threshold.{of}")])
+    }
+    if wait.kind == PLAYER_COUNT { return translate(key, [number(i32.wrap(passengers(w, t).len())), number(wait.data.i32("Count"))]) }
+    return translate(key)
+}

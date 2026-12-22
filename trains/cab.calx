@@ -1,0 +1,249 @@
+/// `CarriageContraption`: the blocks of a carriage, who can drive it, and `ArrivalSoundQueue`, what it
+/// plays as it arrives.
+module trains.cab
+
+import calcite.{SOUND_SOURCE_NEUTRAL}
+import contraptions.actors.{data_at}
+import contraptions.assembly.{search}
+import contraptions.contraption.{block_count, block_in, new_contraption, to_local}
+import core.effects.{sound_named}
+import core.nbt.{Nbt}
+import core.pos.{Pos, X, axis_of, axis_step, clockwise, direction_on, opposite}
+import core.state.{get, is}
+import core.text.{number, translate}
+import core.world.{ContraptionClass, World}
+import data.contraptions.{CARRIAGE, Captured, Con, Mover, Refusal, Tried}
+import data.trains.{Cab}
+import gen.blocks
+import gen.props
+import gen.vanilla_blocks
+import std.math
+import trains.bogey.{is_bogey}
+
+pub fn register(w: mut World) {
+    w.contraption_kinds[usize(CARRIAGE)] = ContraptionClass {
+        stabilizes: some(stabilizes),
+        anchors: some(anchors),
+        captured: some(captured),
+        write: some(write),
+        read: some(read),
+        store: some(store),
+        hidden: some(hidden),
+        opens_controls: true,
+        freed: some(freed),
+    }
+}
+
+/// A carriage's contraption that's to be put together, facing a side.
+pub fn new_cab(w: mut World, l: usize, side: i32) -> Con {
+    let c = new_contraption(mut w, CARRIAGE, l)
+    w.contraptions.all[c].carriage = w.trains.cabs.add(Cab.new(side))
+    return c
+}
+
+fn freed(w: mut World, c: Con) { w.trains.cabs.give_back(w.contraptions.all[c].carriage) }
+
+fn stabilizes(_: World, _c: Con, _d: i32, _p: Pos) -> bool { return false }
+
+fn anchors(_: World, _c: Con, _p: Pos) -> bool { return false }
+
+// `getStorage`, its own while it's put together and taken apart.
+fn store(w: World, c: Con) -> usize { return w.trains.cabs.at[w.contraptions.all[c].carriage].store ?? w.contraptions.all[c].store }
+
+fn refused(key: str, with: List<Nbt> = []) -> Tried { return Tried.Refused(Refusal { text: translate("create.train_assembly.{key}", with) }) }
+
+/// Whether it's a blaze burner with a blaze in it: `isValidConductor`.
+pub fn is_burner(s: u32) -> bool { return is(s, blocks.BLAZE_BURNER) and get(s, props.BLAZE) != props.BLAZE_NONE }
+
+/// `assemble`: finds the blocks of a carriage from its first bogey on.
+pub fn assemble(w: mut World, c: Con, l: usize, p: Pos) -> Tried {
+    let at = w.contraptions.all[c].carriage
+    match search(mut w, c, l, p, -1) {
+        Tried.Yes => {},
+        other => return other,
+    }
+    let bogeys = w.trains.cabs.at[at].bogeys
+    if block_count(w, c) <= 1 or bogeys == 0 { return Tried.No }
+    if bogeys > 2 { return refused("too_many_bogeys", [number(bogeys)]) }
+    if w.trains.cabs.at[at].sideways { return refused("sideways_controls") }
+    let side = w.trains.cabs.at[at].side
+    for spot in w.trains.cabs.at[at].burner_spots.copy() {
+        if in_control(w, c, spot, opposite(side)) { w.trains.cabs.at[at].burners.0 = true }
+        if in_control(w, c, spot, side) { w.trains.cabs.at[at].burners.1 = true }
+    }
+    for seat in w.contraptions.all[c].seats.copy() {
+        let ways = (in_control(w, c, seat, opposite(side)), in_control(w, c, seat, side))
+        if ways.0 or ways.1 { w.trains.cabs.at[at].seats.insert(seat, ways) }
+    }
+    return Tried.Yes
+}
+
+/// `inControl`: whether there are controls on a side of a block that face it.
+pub fn in_control(w: World, c: Con, p: Pos, d: i32) -> bool {
+    let s = block_in(w, c, p.to(d)) else return false
+    return is(s, blocks.CONTROLS) and get(s, props.FACING) == opposite(d)
+}
+
+/// The two sides along the way it goes, `directionsInAxis`: the positive one first.
+pub fn both_ways(side: i32) -> List<i32> { return [direction_on(axis_of(side), true), direction_on(axis_of(side), false)] }
+
+// `capture`: counts its bogeys and finds its controls, conductors and what makes a sound.
+fn captured(w: mut World, c: Con, _l: usize, p: Pos, got: mut Captured) {
+    let at = w.contraptions.all[c].carriage
+    let side = w.trains.cabs.at[at].side
+    let s = got.state
+    let to = to_local(w, c, p)
+    if plays(s) {
+        let far = (p.along(axis_of(side)) - w.contraptions.all[c].anchor.along(axis_of(side))) * axis_step(side)
+        w.trains.cabs.at[at].sounds.push((far, to))
+    }
+    if is_bogey(s) {
+        w.trains.cabs.at[at].bogeys += 1
+        if w.trains.cabs.at[at].bogeys == 2 { w.trains.cabs.at[at].second = some(p) }
+    }
+    if is_burner(s) { w.trains.cabs.at[at].burner_spots.push(to) }
+    if is(s, blocks.CONTROLS) {
+        let facing = get(s, props.FACING)
+        if axis_of(facing) != axis_of(side) {
+            w.trains.cabs.at[at].sideways = true
+        } else if facing == side { w.trains.cabs.at[at].ahead = true } else { w.trains.cabs.at[at].astern = true }
+    }
+    // What's captured stays as it was found.
+    got.state = s
+}
+
+// Through a portal
+
+/// How far along the carriage a block is: 0 at its first bogey, less from there on back.
+pub fn along(side: i32, p: Pos) -> i32 { return (if axis_of(clockwise(side)) == X { p.z } else { p.x }) * -axis_step(side) }
+
+/// `notInPortal`.
+pub fn whole(w: World, c: Con) -> bool {
+    if w.contraptions.all[c].kind != CARRIAGE { return true }
+    let at = w.contraptions.all[c].carriage
+    return w.trains.cabs.at[at].least == i32.MIN and w.trains.cabs.at[at].most == i32.MAX
+}
+
+// `isHiddenInPortal`.
+fn hidden(w: World, c: Con, p: Pos) -> bool {
+    if whole(w, c) { return false }
+    let at = w.contraptions.all[c].carriage
+    let far = along(w.trains.cabs.at[at].side, p)
+    return far <= w.trains.cabs.at[at].least or far >= w.trains.cabs.at[at].most
+}
+
+// Saving and sending
+
+fn write(w: World, c: Con, n: mut Nbt, _: bool) {
+    let cab = w.trains.cabs.at[w.contraptions.all[c].carriage].copy()
+    n.put_direction("AssemblyDirection", cab.side)
+    n.put_bool("FrontControls", cab.ahead)
+    n.put_bool("BackControls", cab.astern)
+    n.put_bool("FrontBlazeConductor", cab.burners.0)
+    n.put_bool("BackBlazeConductor", cab.burners.1)
+    var seats = List<Nbt>()
+    for (p, (ahead, astern)) in cab.seats {
+        var seat = Nbt.new()
+        seat.put_pos("Pos", p)
+        seat.put_bool("Forward", ahead)
+        seat.put_bool("Backward", astern)
+        seats.push(seat)
+    }
+    n.put_compounds("ConductorSeats", seats)
+    var sounds_of = List<Nbt>()
+    for (tick, p) in cab.sounds {
+        var one = Nbt.new()
+        one.put_i32("Tick", tick)
+        one.put_pos("Pos", p)
+        sounds_of.push(one)
+    }
+    var queue = Nbt.new()
+    queue.put_i32("Offset", cab.sound_offset)
+    queue.put_compounds("Sources", sounds_of)
+    n.put_compound("SoundQueue", queue)
+}
+
+fn read(w: mut World, c: Con, n: Nbt, _: bool) {
+    var cab = Cab.new(n.find_direction("AssemblyDirection") ?? 0)
+    cab.ahead = n.bool("FrontControls")
+    cab.astern = n.bool("BackControls")
+    cab.burners = (n.bool("FrontBlazeConductor"), n.bool("BackBlazeConductor"))
+    for seat in n.compounds("ConductorSeats") { cab.seats.insert(seat.pos("Pos"), (seat.bool("Forward"), seat.bool("Backward"))) }
+    let queue = n.compound("SoundQueue")
+    cab.sound_offset = queue.i32("Offset")
+    for one in queue.compounds("Sources") { cab.sounds.push((one.i32("Tick"), one.pos("Pos"))) }
+    w.contraptions.all[c].carriage = w.trains.cabs.add(cab)
+}
+
+// `ArrivalSoundQueue`
+
+fn is_bell(s: u32) -> bool { return is(s, vanilla_blocks.BELL) or is(s, blocks.PECULIAR_BELL) or is(s, blocks.HAUNTED_BELL) }
+
+// `isPlayable`.
+fn plays(s: u32) -> bool { return is_bell(s) or is(s, vanilla_blocks.NOTE_BLOCK) or is(s, blocks.STEAM_WHISTLE) }
+
+/// `firstTick` and `lastTick`, none where nothing makes a sound.
+pub fn sound_span(cab: Cab) -> (i32, i32)? {
+    if cab.sounds.is_empty() { return none }
+    var first = i32.MAX
+    var last = i32.MIN
+    for (tick, _) in cab.sounds {
+        first = first.min(tick)
+        last = last.max(tick)
+    }
+    return some((first + cab.sound_offset, last + cab.sound_offset))
+}
+
+/// `tick` of the queue: plays what's at a tick, and tells whether there's more to come.
+pub fn play_at(w: World, m: Mover, c: Con, tick: i32, back: bool) -> bool {
+    let at = w.contraptions.all[c].carriage
+    let (first, last) = sound_span(w.trains.cabs.at[at]) else return false
+    for (when, p) in w.trains.cabs.at[at].sounds {
+        if when + w.trains.cabs.at[at].sound_offset == tick { play(w, m, c, p) }
+    }
+    return if back { tick > first } else { tick < last }
+}
+
+fn pitch_of(half_steps: i32) -> f32 { return f32.nearest(math.pow(2.0, f64(half_steps) / 12.0)) }
+
+// `play`.
+fn play(w: World, m: Mover, c: Con, p: Pos) {
+    let s = block_in(w, c, p) else return
+    let (l, at) = (w.contraptions.movers[m].level, w.contraptions.movers[m].at)
+    if is_bell(s) {
+        sound_named(w, l, at, if is(s, blocks.HAUNTED_BELL) { "create:haunted_bell_use" } else { "minecraft:block.bell.use" }, SOUND_SOURCE_NEUTRAL, 5.0)
+    }
+    if is(s, vanilla_blocks.NOTE_BLOCK) { sound_named(w, l, at, note_sound(get(s, props.INSTRUMENT)), SOUND_SOURCE_NEUTRAL, 5.0, pitch_of(get(s, props.NOTE) - 12)) }
+    let (low, half_steps) = whistle_at(w, c, p, s) else return
+    sound_named(w, l, at, if low { "create:whistle_train_low" } else { "create:whistle_train" }, SOUND_SOURCE_NEUTRAL, 5.0, pitch_of(half_steps))
+}
+
+// Whether a whistle is a large one, and how high it is.
+fn whistle_at(w: World, c: Con, p: Pos, s: u32) -> (bool, i32)? {
+    if not is(s, blocks.STEAM_WHISTLE) { return none }
+    let n = data_at(w, c, p) else return none
+    let size = get(s, props.SIZE)
+    return some((size == props.SIZE_LARGE, (if size == props.SIZE_SMALL { 12 } else { 0 }) - n.i32("Pitch")))
+}
+
+/// `getFirstWhistle`: the first whistle from its front, whether it's a large one and how high it is.
+pub fn first_whistle(w: World, c: Con) -> (bool, i32)? {
+    var all = w.trains.cabs.at[w.contraptions.all[c].carriage].sounds.copy()
+    all.sort_by_key(|o| o.0)
+    for (_, p) in all {
+        let s = block_in(w, c, p) else continue
+        if let found = whistle_at(w, c, p, s) { return some(found) }
+    }
+    return none
+}
+
+// `NoteBlockInstrument.getSoundEvent`.
+fn note_sound(instrument: i32) -> String {
+    let i = usize.wrap(instrument - props.INSTRUMENT_HARP)
+    let names = [
+        "harp", "basedrum", "snare", "hat", "bass", "flute", "bell", "guitar", "chime", "xylophone", "iron_xylophone", "cow_bell", "didgeridoo", "bit", "banjo",
+        "pling", "trumpet", "trumpet_exposed", "trumpet_oxidized", "trumpet_weathered", "imitate.zombie", "imitate.skeleton", "imitate.creeper",
+        "imitate.ender_dragon", "imitate.wither_skeleton", "imitate.piglin",
+    ]
+    return if i < names.len() { "minecraft:block.note_block.{names[i]}" } else { "minecraft:ui.button.click" }
+}

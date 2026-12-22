@@ -4,7 +4,7 @@ module trains.groups
 
 import core.nbt.{NIL, Uuid}
 import core.world.{World}
-import data.trains.{CROSS_SIGNAL, Crossing, EdgeH, GREEN, GraphH, Group, GroupH, INVALID, Loc, NodeH, PointH, RED, SIGNAL, YELLOW}
+import data.trains.{CROSS_SIGNAL, Crossing, EdgeH, GREEN, GraphH, Group, GroupH, INVALID, Loc, NodeH, PointH, RED, SIGNAL, TrainH, YELLOW}
 import trains.graph.{edge_to, group_named, has_signals, is_first, leads_to, links_from, loc_of, new_uuid, next_point, node_at, place_on, side_of, signal_group}
 import trains.sync.{edge_changed, group_created, group_removed, point_added}
 
@@ -53,6 +53,16 @@ pub fn taken_unless_by(w: mut World, h: GroupH, p: PointH) -> bool {
     for o in w.trains.groups[h].resolved {
         let group = w.trains.groups.find(o) else continue
         if not group.trains.is_empty() or (group.reserved != none and group.reserved != some(p)) { return true }
+    }
+    return false
+}
+
+/// `isOccupiedUnless` by a train.
+pub fn taken_unless_train(w: mut World, h: GroupH, t: TrainH) -> bool {
+    resolve(mut w, h)
+    for o in w.trains.groups[h].resolved {
+        let group = w.trains.groups.find(o) else continue
+        if group.reserved != none or group.trains.len() > 1 or (not group.trains.contains(t) and not group.trains.is_empty()) { return true }
     }
     return false
 }

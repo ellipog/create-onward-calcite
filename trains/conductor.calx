@@ -1,0 +1,160 @@
+/// How players give a schedule to who drives a train: `ScheduleItemEntityInteraction`, `ScheduleItem`'s
+/// `handScheduleTo`, and `ConductorBlockInteractionBehavior`.
+module trains.conductor
+
+import calcite.{SOUND_SOURCE_PLAYERS}
+import contraptions.contraption.{block_in, seat_of}
+import contraptions.mover.{mover_of}
+import core.awards.{award_player}
+import core.effects.{sound_at, sound_named}
+import core.entity.{IS_LIVING, entity, is, uuid}
+import core.player.{cooldown, cooling, feet_of, give, held, hint, hold, level_with}
+import core.pos.{Pos}
+import core.sounds.{CONFIRM, DENY, Sound}
+import core.text.{colored, translate}
+import core.types.{Stack}
+import core.world.{InteractionClass, PASS, SUCCESS, World}
+import data.contraptions.{Mover, ON_TRACK}
+import data.trains.{TrainH}
+import gen.blocks
+import gen.items
+import trains.cab.{both_ways, in_control, is_burner}
+import trains.cars.{cab_of}
+import trains.orders.{give_schedule, take_schedule}
+import trains.riding.{carriage_of}
+import trains.schedule.{schedule_in}
+
+pub fn register(w: mut World) {
+    w.hooks.use_entity.push(use_conductor)
+    w.interactions[usize(blocks.BLAZE_BURNER)] = InteractionClass { known: true, used: some(use_burner) }
+}
+
+fn answer(w: mut World, player: u64, what: Sound, key: str) {
+    sound_near(mut w, player, what)
+    hint(w, player, translate("create.schedule.{key}"))
+}
+
+fn sound_near(w: mut World, player: u64, what: Sound) {
+    let l = level_with(mut w, player)
+    sound_at(w, l, feet_of(w, player).block(), what)
+}
+
+// The carriage at the bottom of what someone rides.
+fn train_under(w: World, e: u64) -> Mover? {
+    var on = e
+    while let now = entity(w, on) {
+        if now.vehicle == 0 { break }
+        on = now.vehicle
+    }
+    let m = mover_of(w, on) else return none
+    return if w.contraptions.movers[m].class == ON_TRACK { some(m) } else { none }
+}
+
+/// `interactWithConductor`: a click on someone who rides a train.
+fn use_conductor(w: mut World, player: u64, hand: i32, e: u64) -> i32 {
+    let m = train_under(w, e) else return PASS
+    let now = entity(w, e) else return PASS
+    if not is(now, IS_LIVING) or cooling(w, player, items.SCHEDULE) { return PASS }
+    let s = held(mut w, player, hand)
+    if s.is(items.SCHEDULE) and hand_over(mut w, player, hand, s, e, m) {
+        cooldown(w, player, items.SCHEDULE, 5)
+        return SUCCESS
+    }
+    if hand == 1 { return PASS }
+    let c = w.contraptions.movers[m].con else return PASS
+    let at = cab_of(w, m) else return PASS
+    let (t, _) = carriage_of(w, m) else return PASS
+    if w.trains.trains[t].run.schedule == none { return PASS }
+    let p = seat_of(w, c, uuid(now)) else return PASS
+    if not w.trains.cabs.at[at].seats.contains(p) { return PASS }
+    if w.trains.trains[t].run.paused and not w.trains.trains[t].run.completed {
+        w.trains.trains[t].run.paused = false
+        answer(mut w, player, CONFIRM, "continued")
+        cooldown(w, player, items.SCHEDULE, 5)
+        return SUCCESS
+    }
+    if not s.is_empty() {
+        answer(mut w, player, DENY, "remove_with_empty_hand")
+        return SUCCESS
+    }
+    let schedule = picked_up(mut w, player, t)
+    if not schedule.is_empty() { give(mut w, player, schedule) }
+    cooldown(w, player, items.SCHEDULE, 5)
+    return SUCCESS
+}
+
+// Takes the schedule off a train, for a player.
+fn picked_up(w: mut World, player: u64, t: TrainH) -> Stack {
+    let l = level_with(mut w, player)
+    let pitch = 1.0f32 + w.random_f32()
+    sound_named(w, l, feet_of(w, player).block().center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
+    hint(w, player, translate(if w.trains.trains[t].run.auto { "create.schedule.auto_removed_from_train" } else { "create.schedule.removed_from_train" }))
+    return take_schedule(mut w, t)
+}
+
+// `handScheduleTo`. Gives whether that's all the click does.
+fn hand_over(w: mut World, player: u64, hand: i32, s: Stack, e: u64, m: Mover) -> bool {
+    let schedule = schedule_in(mut w, s) else return false
+    let c = w.contraptions.movers[m].con else return true
+    let at = cab_of(w, m) else return true
+    let (t, _) = carriage_of(w, m) else return true
+    let now = entity(w, e) else return true
+    let p = seat_of(w, c, uuid(now)) else return true
+    if not w.trains.cabs.at[at].seats.contains(p) {
+        answer(mut w, player, DENY, "non_controlling_seat")
+        return true
+    }
+    if w.trains.trains[t].run.schedule != none {
+        answer(mut w, player, DENY, "remove_with_empty_hand")
+        return true
+    }
+    if schedule.entries.is_empty() {
+        answer(mut w, player, DENY, "no_stops")
+        return true
+    }
+    give_schedule(mut w, t, schedule.copy(), false)
+    given(mut w, player, hand, s)
+    return true
+}
+
+fn given(w: mut World, player: u64, hand: i32, s: Stack) {
+    award_player(w, player, "conductor")
+    sound_near(mut w, player, CONFIRM)
+    hint(w, player, colored(translate("create.schedule.applied_to_train"), "green"))
+    hold(mut w, player, hand, s.less(1))
+}
+
+// A click on a blaze burner that can drive a train.
+fn use_burner(w: mut World, player: u64, hand: i32, p: Pos, m: Mover) -> bool {
+    if w.contraptions.movers[m].class != ON_TRACK or hand == 1 { return false }
+    let c = w.contraptions.movers[m].con else return false
+    let at = cab_of(w, m) else return false
+    let burner = block_in(w, c, p) else return false
+    if not is_burner(burner) { return false }
+    let side = w.trains.cabs.at[at].side
+    if not both_ways(side).any(|d| in_control(w, c, p, d)) {
+        answer(mut w, player, DENY, "non_controlling_seat")
+        return true
+    }
+    let (t, _) = carriage_of(w, m) else return false
+    let s = held(mut w, player, hand)
+    if w.trains.trains[t].run.schedule != none {
+        if w.trains.trains[t].run.paused and not w.trains.trains[t].run.completed {
+            w.trains.trains[t].run.paused = false
+            answer(mut w, player, CONFIRM, "continued")
+        } else if not s.is_empty() { answer(mut w, player, DENY, "remove_with_empty_hand") } else {
+            let taken = picked_up(mut w, player, t)
+            hold(mut w, player, hand, taken)
+        }
+        return true
+    }
+    if not s.is(items.SCHEDULE) { return true }
+    let schedule = schedule_in(mut w, s) else return false
+    if schedule.entries.is_empty() {
+        answer(mut w, player, DENY, "no_stops")
+        return true
+    }
+    give_schedule(mut w, t, schedule.copy(), false)
+    given(mut w, player, hand, s)
+    return true
+}

@@ -1,0 +1,147 @@
+/// `trainControls`: the controls block, using it on a contraption, and the keys of who's at one.
+module trains.controls
+
+import contraptions.mover.{block_now, moving, numbered_mover, set_pilot}
+import core.assist.{default_of, with_water}
+import core.bytes.{Reader}
+import core.nbt.{Uuid}
+import core.player.{held, level_with, players, reaches, send_payload, spectator, uuid}
+import core.pos.{Pos, from_y_rot, opposite}
+import core.state.{with, with_flag}
+import core.types.{Stack}
+import core.world.{BlockClass, InteractionClass, MovementClass, Use, World}
+import data.contraptions.{Con, Mover}
+import data.trains.{Pressed}
+import gen.blocks
+import gen.items
+import gen.props
+
+// How long a key counts as held after a client last said so.
+const TIMEOUT: i32 = 30
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.CONTROLS)] = BlockClass { placement: some(place), shape: some(shape), wrenchable: true }
+    w.interactions[usize(blocks.CONTROLS)] = InteractionClass { known: true, used: some(used) }
+    w.movements[usize(blocks.CONTROLS)] = MovementClass { known: true, stop: some(stop), disabled_by: some(never) }
+    w.packets.insert("create:controls_input", input)
+    w.hooks.level_tick.push(tick)
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let facing = from_y_rot(f64(u.yaw))
+    return with(with_water(w, u.level, u.pos, default_of(u)), props.FACING, if u.sneaking { facing } else { opposite(facing) })
+}
+
+// `updateShape`: it's only open on a contraption.
+fn shape(w: mut World, _l: usize, _p: Pos, s: u32, _side: i32, _there: u32) -> u32 {
+    w.same()
+    return with_flag(s, props.OPEN, false)
+}
+
+fn never(w: mut World, _c: Con, _i: usize) -> Stack? {
+    w.same()
+    return none
+}
+
+fn stop(w: mut World, c: Con, i: usize) {
+    let m = w.contraptions.all[c].mover else return
+    let p = w.contraptions.all[c].actors[i].pos
+    stop_controlling(mut w, m, p)
+}
+
+fn player_in(w: mut World, l: usize, who: Uuid) -> u64 {
+    for p in players(w) {
+        if uuid(w, p) == who and level_with(mut w, p) == l { return p }
+    }
+    return 0
+}
+
+/// `stopControlling`.
+pub fn stop_controlling(w: mut World, m: Mover, p: Pos) {
+    if let who = w.contraptions.movers[m].pilot {
+        let l = w.contraptions.movers[m].level
+        let player = player_in(mut w, l, who)
+        if player != 0 { send_payload(w, player, String("create:controls_abort"), []) }
+    }
+    set_pilot(mut w, m, none)
+    if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].leave_controls { f(mut w, m, p) }
+}
+
+// `ControlsInteractionBehaviour`.
+fn used(w: mut World, player: u64, hand: i32, p: Pos, m: Mover) -> bool {
+    if held(mut w, player, hand).is(items.WRENCH) { return false }
+    let me = uuid(w, player)
+    if let who = w.contraptions.movers[m].pilot {
+        stop_controlling(mut w, m, p)
+        if who == me { return true }
+    }
+    let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].take_controls else return false
+    if not f(mut w, m, p, player) { return false }
+    set_pilot(mut w, m, some(me))
+    return true
+}
+
+// `AllHandle.onControlsInput`.
+fn input(w: mut World, player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    var keys = List<i32>()
+    for _ in 0..r.varint() {
+        if r.short or keys.len() > 64 { return }
+        keys.push(r.varint())
+    }
+    let pressed = r.bool()
+    let number = r.i32()
+    let p = r.pos()
+    let stops = r.bool()
+    if r.short or (pressed and spectator(w, player)) { return }
+    let l = level_with(mut w, player)
+    let m = numbered_mover(w, l, number) else return
+    if stops {
+        stop_controlling(mut w, m, p)
+        return
+    }
+    let who = uuid(w, player)
+    if reaches(w, player, block_now(w, m, p), 16.0) { press(mut w, (l, who), m, p, keys, pressed) }
+}
+
+// `ControlsServerHandler.receivePressed`.
+fn press(w: mut World, who: (usize, Uuid), m: Mover, p: Pos, keys: List<i32>, pressed: bool) {
+    var now = Pressed { mover: m, pos: p, keys: LinkedMap<i32, i32>() }
+    if let before = w.trains.pressed.find(who) {
+        if before.mover == m { now = before.copy() }
+    }
+    for key in keys {
+        if now.keys.contains(key) or pressed { now.keys.insert(key, if pressed { TIMEOUT } else { 0 }) }
+    }
+    w.trains.pressed.insert(who, now)
+}
+
+// `ControlsServerHandler.tick`.
+fn tick(w: mut World, l: usize) {
+    if w.trains.pressed.is_empty() { return }
+    for (who, held_down) in w.trains.pressed.copy() {
+        if who.0 != l { continue }
+        let (m, p) = (held_down.mover, held_down.pos)
+        if not moving(w, m) {
+            _ = w.trains.pressed.remove(who)
+            continue
+        }
+        var left = LinkedMap<i32, i32>()
+        var keys = List<i32>()
+        for (key, time) in held_down.keys {
+            if time <= 1 { continue }
+            left.insert(key, time - 1)
+            keys.push(key)
+        }
+        let player = player_in(mut w, l, who.1)
+        if player == 0 {
+            stop_controlling(mut w, m, p)
+            _ = w.trains.pressed.remove(who)
+            continue
+        }
+        let goes_on = if let f = w.moving_kinds[usize(w.contraptions.movers[m].class)].control { f(mut w, m, p, keys, player) } else { true }
+        if not goes_on and moving(w, m) { stop_controlling(mut w, m, p) }
+        if left.is_empty() { _ = w.trains.pressed.remove(who) } else { w.trains.pressed.insert(who, Pressed { mover: m, pos: p, keys: left }) }
+    }
+}

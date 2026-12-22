@@ -2,10 +2,10 @@
 module trains.track_block
 
 import core.assist.{with_water}
-import core.level.{be_of, break_block, level_of, remove_entity, schedule, set_block, state}
+import core.level.{Exit, be_of, break_block, level_of, portal_exit, remove_entity, schedule, set_block, state}
 import core.player.{creative, player, players, tell, view}
-import core.pos.{EAST, NORTH, Pos, SOUTH, Vec3, WEST, X, Y, Z}
-import core.state.{default_state, is, on, replaceable, sturdy, with, with_flag}
+import core.pos.{EAST, NORTH, Pos, SOUTH, Vec3, WEST, X, Y, Z, axis_of, clockwise, opposite}
+import core.state.{default_state, get, is, on, replaceable, sturdy, with, with_flag}
 import core.text.{colored, joined, literal, number, translate}
 import core.types.{Be}
 import core.world.{BlockClass, Need, SUCCESS, Use, World}
@@ -39,7 +39,6 @@ pub fn register(w: mut World) {
         needs: some(needs),
     }
 }
-
 
 fn turn(s: u32, turns: i32) -> u32 { return with(s, props.SHAPE, turned(shape_of(s), turns)) }
 
@@ -126,12 +125,27 @@ fn tick(w: mut World, l: usize, p: Pos, s: u32) {
 /// `PortalTrackProvider.isSupportedPortal`.
 pub fn is_way(s: u32) -> bool { return is(s, NETHER_PORTAL) }
 
-/// `PortalTrackProvider.getOtherSide` of a track beside a portal: the level, the place for the other
-/// end and the side its portal is on. None where the portal leads nowhere.
-fn other_side(w: mut World, l: usize, p: Pos, side: i32) -> (usize, Pos, i32)? {
-    w.same()
-    _ = (l, p, side)
-    return none
+// What's on the other side of a portal.
+enum Beyond {
+    /// The level, the place for the other end and the side its portal is on.
+    There(usize, Pos, i32)
+    /// The server only knows as the tick ends.
+    Later
+    Missing
+}
+
+// `PortalTrackProvider.getOtherSide`, `AllPortalTracks.fromPortal`, of a track beside a portal.
+fn other_side(w: mut World, l: usize, p: Pos, side: i32) -> Beyond {
+    let (to, at) = match portal_exit(mut w, l, p.to(side), side) {
+        Exit.To(to, at) => (to, at.block()),
+        Exit.Later => return Beyond.Later,
+        Exit.Nowhere => return Beyond.Missing,
+    }
+    if to == l { return Beyond.Missing }
+    let there = state(w, to, at)
+    if not is_way(there) { return Beyond.Missing }
+    let toward = if axis_of(side) == get(there, props.AXIS) { clockwise(side) } else { side }
+    return Beyond.There(to, at.to(toward), opposite(toward))
 }
 
 // `connectToPortal`.
@@ -144,12 +158,19 @@ fn join_portal(w: mut World, l: usize, p: Pos, s: u32) {
     var fault_at: Pos? = none
     for d in sides {
         if not is_way(state(w, l, p.to(d))) { continue }
-        pops = true
-        let far = other_side(mut w, l, p, d) else {
-            fault = "missing"
-            continue
+        let (other, at, face) = match other_side(mut w, l, p, d) {
+            Beyond.There(other, at, face) => (other, at, face),
+            Beyond.Later => {
+                schedule(w, l, p, 1)
+                return
+            },
+            Beyond.Missing => {
+                pops = true
+                fault = "missing"
+                continue
+            },
         }
-        let (other, at, face) = far
+        pops = true
         if not replaceable(state(w, other, at)) {
             fault = "blocked"
             fault_at = some(at)

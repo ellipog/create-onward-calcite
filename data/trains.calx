@@ -4,8 +4,10 @@ module data.trains
 import core.nbt.{NIL, Nbt, Uuid}
 import core.pos.{Pos, Vec3}
 import core.types.{EMPTY, Slab, Stack}
-import data.contraptions.{Refusal}
+import data.boards.{Board}
+import data.contraptions.{Mover, Refusal}
 import data.curve.{Curve}
+import data.schedules.{Schedule}
 import std.nbt.{Tag}
 
 /// `EdgePointType`, by number.
@@ -236,7 +238,6 @@ pub struct Travel {
     pub edge: EdgeH? = none
     pub position: f64 = 0.0
     pub blocked: bool = false
-    pub upside_down: bool = false
 }
 
 /// `TrainMigration`: where one of a train's wheels was as its track went.
@@ -248,16 +249,187 @@ pub struct Migration {
     pub fallback: Vec3
 }
 
+/// `CarriageBogey`. Neither of the mod's bogeys can be upside down, so nothing here tells whether it is.
+pub struct Bogey {
+    /// Its block.
+    pub kind: u32
+    pub data: Nbt
+    /// The place of its front wheel in `Train.points`; the back one is after it.
+    pub at: usize = 0
+}
+
+/// `DimensionalCarriageEntity`: a carriage in one of the dimensions it's in.
+pub struct Place {
+    /// `positionAnchor` and `rotationAnchors`.
+    pub at: Vec3? = none
+    pub front: Vec3? = none
+    pub back: Vec3? = none
+    /// Its entity, none while it isn't there.
+    pub mover: Mover? = none
+    pub pivot: Loc? = none
+    pub discard_ticks: i32 = 0
+    /// 0 for all of it, up to 1 as it leaves, down from -1 as it comes.
+    pub cutoff: f32 = 0.0
+}
+
+/// `Carriage`.
+pub struct Carriage {
+    pub id: i32
+    /// One or two, the first in front.
+    pub bogeys: List<Bogey>
+    /// `bogeySpacing`.
+    pub length: i32
+    pub blocked: bool = false
+    pub stalled: bool = false
+    /// `presentConductors`: whether someone can drive it forward, and backward.
+    pub ahead: bool = false
+    pub astern: bool = false
+    /// `storage`, a place in `w.contraptions.stores`.
+    pub store: usize
+    /// `serialisedEntity` and `serialisedPassengers`, by seat.
+    pub entity: Nbt
+    pub riders: LinkedMap<i32, Nbt>
+    /// `entities`, by dimension.
+    pub places: LinkedMap<u32, Place>
+}
+
+/// `TrainStatus`.
+pub struct Status {
+    pub navigation: bool = false
+    pub track: bool = false
+    pub conductor: bool = false
+    /// The messages for its owner, each of some lines.
+    pub queued: List<List<Nbt>>
+}
+
+/// `Navigation`.
+pub struct Navigation {
+    pub destination: PointH? = none
+    /// `distanceToDestination` and `distanceStartedAt`.
+    pub distance: f64 = 0.0
+    pub started_at: f64 = 0.0
+    /// `destinationBehindTrain` and `announceArrival`.
+    pub behind: bool = false
+    pub announce: bool = false
+    /// `currentPath`: which way to go at each junction.
+    pub path: List<(NodeH, NodeH)>
+    /// `waitingForSignal`: a signal's ID, and its side.
+    pub signal: (Uuid?, usize)? = none
+    /// `waitingForChainedGroups`: a signal and its side for each group.
+    pub chained: LinkedMap<Uuid, (PointH, usize)>
+    pub signal_distance: f64 = 0.0
+    pub signal_ticks: i32 = 0
+}
+
+/// `DiscoveredPath`.
+pub struct Route {
+    pub destination: PointH
+    /// Below 0 for one that's behind it.
+    pub distance: f64
+    pub cost: f64
+    pub path: List<(NodeH, NodeH)>
+}
+
+/// `ScheduleRuntime.State`.
+pub const PRE_TRANSIT: u8 = 0
+pub const IN_TRANSIT: u8 = 1
+pub const POST_TRANSIT: u8 = 2
+
+/// `ScheduleRuntime`.
+pub struct Runtime {
+    pub schedule: Schedule? = none
+    pub auto: bool = false
+    pub paused: bool = true
+    pub completed: bool = false
+    /// `currentEntry` and `currentTitle`.
+    pub entry: i32 = 0
+    pub title: String
+    pub state: u8 = 0
+    /// `conditionProgress` and `conditionContext`, for each column.
+    pub progress: List<i32>
+    pub context: List<Nbt>
+    /// `ticksInTransit`, and `predictionTicks` for each entry.
+    pub ticks: i32 = 0
+    pub times: List<i32>
+    /// `displayLinkUpdateRequested`.
+    pub display: bool = false
+    pub cooldown: i32 = 0
+}
+
+impl Runtime {
+    /// `reset`.
+    pub fn new() -> Runtime { return Runtime { title: String(), progress: [], context: [], times: [] } }
+}
+
+/// `TrainIconType`.
+pub const ICONS: [str; 3] = ["create:traditional", "create:electric", "create:modern"]
+
 /// `Train`.
 pub struct Train {
     pub id: Uuid
+    pub owner: Uuid? = none
     pub graph: GraphH? = none
+    pub carriages: List<Carriage>
+    /// `carriageSpacing`, and how far each is off it, `stress`.
+    pub spacing: List<i32>
+    pub stress: List<f64>
+    pub double_ended: bool = false
+    pub name: Tag
+    /// The number of its icon in `ICONS`.
+    pub icon: usize = 0
+    /// `mapColorIndex`.
+    pub color: i32 = 0
+    pub speed: f64 = 0.0
+    pub target_speed: f64 = 0.0
+    pub before_stall: f64? = none
+    /// `carriageWaitingForChunks`.
+    pub waiting_for: i32 = -1
+    pub throttle: f64 = 1.0
+    pub honk: bool = false
+    pub status: Status
+    pub nav: Navigation
+    pub run: Runtime
+    pub invalid: bool = false
+    /// `manualSteer`: -1 left, 0, 1 right.
+    pub steer: i32 = 0
+    pub manual: bool = false
+    /// `currentStation` and `currentlyBackwards`.
+    pub station: Uuid? = none
+    pub backwards: bool = false
     /// `updateSignalBlocks`.
-    pub update_signals: bool = true
-    /// Those of all its bogeys, from the front.
+    pub update_signals: bool = false
+    /// `occupiedSignalBlocks`, each with the signal it was entered by, `reservedSignalBlocks` and
+    /// `occupiedObservers`.
+    pub occupied: LinkedMap<Uuid, Uuid?>
+    pub reserved: LinkedSet<Uuid>
+    pub observers: LinkedSet<Uuid>
+    /// `cachedObserverFiltering`: the version of what it carries, and whether that matched.
+    pub filtering: LinkedMap<Uuid, (i32, bool)>
+    /// The wheels of all its bogeys, from the front.
     pub points: List<Travel>
-    /// `migratingPoints`.
+    /// `migratingPoints` and `migrationCooldown`.
     pub migrating: List<Migration>
+    pub migration_cooldown: i32 = 0
+    pub derailed: bool = false
+    /// `fuelTicks`.
+    pub fuel: i32 = 0
+    pub honk_ticks: i32 = 0
+    /// `lowHonk` and `honkPitch`.
+    pub low_honk: bool? = none
+    pub honk_pitch: i32 = 0
+    pub tick_offset: i32 = 0
+    /// `ticksSinceLastMailTransfer`.
+    pub mail_ticks: i32 = 0
+    /// `backwardsDriver`, a player's handle.
+    pub backwards_driver: u64 = 0
+}
+
+/// `TrainDeparturePrediction`.
+pub struct Departure {
+    pub train: TrainH
+    pub ticks: i32
+    pub title: Nbt
+    pub destination: String
 }
 
 /// `TrackBlockEntity` and its `TrackBlockEntityTilt`.
@@ -323,6 +495,79 @@ pub struct Station {
     pub bogeys: List<FoundBogey>? = none
 }
 
+/// `CarriageContraption` with its `ArrivalSoundQueue`, and the `CarriageContraptionEntity` that moves
+/// it: `Contraption.carriage` and `Moving.carriage` are its place.
+pub struct Cab {
+    /// `assemblyDirection`.
+    pub side: i32 = 0
+    /// `forwardControls` and `backwardControls`, and `blockConductors` for both ways.
+    pub ahead: bool = false
+    pub astern: bool = false
+    pub burners: (bool, bool) = (false, false)
+    /// `conductorSeats`: the seats that can drive it forward, and backward.
+    pub seats: LinkedMap<Pos, (bool, bool)>
+    /// The sound queue's `offset`, and its `sources`: how far along each is, and where.
+    pub sound_offset: i32 = 0
+    pub sounds: List<(i32, Pos)>
+    /// `storageProxy`.
+    pub store: usize? = none
+    /// `portalCutoffMin` and `portalCutoffMax`.
+    pub least: i32 = i32.MIN
+    pub most: i32 = i32.MAX
+    /// While it's put together: `bogeys`, `sidewaysControls`, `secondBogeyPos` and
+    /// `assembledBlockConductors`.
+    pub bogeys: i32 = 0
+    pub sideways: bool = false
+    pub second: Pos? = none
+    pub burner_spots: List<Pos>
+    /// `trainId`, `carriageIndex` and, once it's found, the train.
+    pub id: Uuid = NIL
+    pub index: usize = 0
+    pub train: TrainH? = none
+    /// `leftTickingChunks`.
+    pub left: bool = false
+    /// `arrivalSoundPlaying`, `arrivalSoundReversed` and `arrivalSoundTicks`.
+    pub arriving: bool = false
+    pub arriving_back: bool = false
+    pub arriving_at: i32? = none
+    /// `navDistanceTotal`, `hudPacketCooldown` and `stationMessage`.
+    pub nav_total: f64 = 0.0
+    pub hud_in: i32 = 0
+    pub prompted: bool = false
+    /// What it last showed clients: `SCHEDULED`, `TRACK_GRAPH` and `CARRIAGE_DATA`, whether that has
+    /// changed since, and `leadingCarriage`, which stays as it was off the tracks.
+    pub scheduled: bool = false
+    pub graph: Uuid? = none
+    pub shown: List<u8>
+    pub dirty: bool = false
+    pub leading: bool = false
+}
+
+impl Cab {
+    pub fn new(side: i32) -> Cab { return Cab { side: side, seats: LinkedMap<Pos, (bool, bool)>(), sounds: [], burner_spots: [], shown: [] } }
+}
+
+/// `ControlsServerHandler.ControlsContext`: the keys a player holds at controls, and how much longer each
+/// counts as held.
+pub struct Pressed {
+    pub mover: Mover
+    pub pos: Pos
+    pub keys: LinkedMap<i32, i32>
+}
+
+/// A player who's about to follow their seat into another level.
+pub struct Follower {
+    pub train: TrainH
+    pub carriage: usize
+    pub seat: i32
+    pub entity: u64
+    pub player: u64
+    pub level: usize
+    pub at: Vec3
+    /// How many ticks it's tried for yet.
+    pub left: i32
+}
+
 pub struct Trains {
     pub graphs: SlotMap<Graph>
     pub nodes: SlotMap<Node>
@@ -336,6 +581,11 @@ pub struct Trains {
     pub by_id: LinkedMap<Uuid, TrainH>
     pub moving: List<TrainH>
     pub waiting: List<TrainH>
+    /// `Carriage.netIdGenerator`.
+    pub last_carriage: i32 = 0
+    /// `GlobalTrainDisplayData.statusByDestination`, and whether it was brought up to date this tick.
+    pub departures: LinkedMap<String, List<Departure>>
+    pub departures_new: bool = false
     /// The IDs of the dimensions `Loc`s are in.
     pub dims: List<String>
     /// `graphNetIdGenerator` and `nodeNetIdGenerator`.
@@ -359,6 +609,14 @@ pub struct Trains {
     pub stations: Slab<Station>
     /// `bogeyData`.
     pub bogeys: Slab<Nbt>
+    pub boards: Slab<Board>
+    pub cabs: Slab<Cab>
+    /// `CONTRAPTION_MOUNT_LOCATION`: where each player got onto a train.
+    pub got_on: Map<u64, Vec3>
+    /// `receivedInputs`: by level and player.
+    pub pressed: LinkedMap<(usize, Uuid), Pressed>
+    /// Players whose seat went to another level where the chunk is only loaded now.
+    pub followers: List<Follower>
 }
 
 impl Trains {
@@ -373,6 +631,7 @@ impl Trains {
             networks: LinkedMap<Uuid, GraphH>(),
             signal_groups: LinkedMap<Uuid, GroupH>(),
             by_id: LinkedMap<Uuid, TrainH>(),
+            departures: LinkedMap<String, List<Departure>>(),
             moving: [],
             waiting: [],
             dims: [String("minecraft:overworld")],
@@ -384,6 +643,11 @@ impl Trains {
             signals: Slab.new(),
             stations: Slab.new(),
             bogeys: Slab.new(),
+            boards: Slab.new(),
+            cabs: Slab.new(),
+            got_on: Map<u64, Vec3>(),
+            pressed: LinkedMap<(usize, Uuid), Pressed>(),
+            followers: [],
         }
     }
 

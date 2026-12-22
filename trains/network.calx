@@ -12,6 +12,7 @@ import data.trains.{Edge, EdgeH, Graph, GraphH, Loc, Migration, Node, NodeH, OBS
 import trains.graph.{crossings_of, edge_along, edge_to, graph_at, group_id_at, group_named, is_turn, length_of, level_in, links_from, loc_of, new_uuid, node_at, position_on}
 import trains.groups.{add_crossing, add_group, drop_group, put_crossing, put_on_edge, remove_crossing, signal_gone, signal_tick, take_off_edge}
 import trains.points.{palette_tag, point_nbt}
+import trains.stops.{cancel}
 import trains.sync.{edge_added, edge_changed, graph_removed, graph_split, group_created, node_added, point_added, point_removed}
 
 /// `new TrackGraph` with an ID, not yet one of the networks.
@@ -141,6 +142,7 @@ pub fn travels_on(t: Train, n: NodeH) -> bool { return t.points.any(|p| p.a == s
 
 /// `detachFromTracks`: it's to find its way back onto the tracks where it is.
 pub fn detach(w: mut World, t: TrainH) {
+    cancel(mut w, t)
     var moved = List<Migration>()
     for p in w.trains.trains[t].points {
         let e = p.edge else continue

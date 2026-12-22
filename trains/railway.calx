@@ -3,10 +3,14 @@
 module trains.railway
 
 import core.world.{World}
-import data.trains.{GraphH}
+import data.trains.{GraphH, TrainH}
+import trains.departures.{refresh_departures}
+import trains.fleet.{hide_train, remove_train, send_train}
+import trains.cars.{follow_seats}
 import trains.network.{resolve_crossings, tick_points}
 import trains.save.{load, save, sweep}
 import trains.sync.{send_graph, send_groups, sync_tick}
+import trains.train.{early_tick, train_tick}
 
 pub fn register(w: mut World) {
     w.hooks.started.push(load)
@@ -32,6 +36,7 @@ fn joined(w: mut World, player: u64) {
     load(mut w)
     for g in networks(w) { send_graph(w, g, player) }
     send_groups(w, player)
+    for t in w.trains.by_id.values() { send_train(w, t, player) }
 }
 
 // `tick`, once a tick for all the levels.
@@ -43,10 +48,52 @@ fn tick(w: mut World, l: usize) {
         group.trains.clear()
         group.reserved = none
     }
-    let all = networks(w)
-    for g in all {
+    for g in networks(w) {
         tick_points(mut w, g, true)
         resolve_crossings(mut w, g)
     }
-    for g in all { tick_points(mut w, g, false) }
+    follow_seats(mut w)
+    tick_trains(mut w)
+    for g in networks(w) { tick_points(mut w, g, false) }
+    w.trains.departures_new = w.levels[l].time % 100 == 0
+    if w.trains.departures_new { refresh_departures(mut w) }
+}
+
+fn each_train(w: mut World, trains: List<TrainH>, f: fn(mut World, TrainH)) {
+    for t in trains {
+        if w.trains.trains.contains(t) { f(mut w, t) }
+    }
+}
+
+// `tickTrains`: those that wait for a signal go first, so those that move see what they've reserved.
+fn tick_trains(w: mut World) {
+    let (first, second) = (w.trains.waiting.copy(), w.trains.moving.copy())
+    each_train(mut w, first, early_tick)
+    each_train(mut w, second, early_tick)
+    each_train(mut w, first, train_tick)
+    each_train(mut w, second, train_tick)
+    for t in w.trains.waiting.copy() {
+        if gone(mut w, t) or w.trains.trains[t].nav.signal != none { continue }
+        w.trains.waiting.retain(|o| o != t)
+        w.trains.moving.push(t)
+    }
+    for t in w.trains.moving.copy() {
+        if gone(mut w, t) or w.trains.trains[t].nav.signal == none { continue }
+        w.trains.moving.retain(|o| o != t)
+        w.trains.waiting.push(t)
+    }
+}
+
+// Takes a train away that has become invalid, and says whether it isn't there.
+fn gone(w: mut World, t: TrainH) -> bool {
+    if not w.trains.trains.contains(t) {
+        w.trains.waiting.retain(|o| o != t)
+        w.trains.moving.retain(|o| o != t)
+        return true
+    }
+    if not w.trains.trains[t].invalid { return false }
+    let id = w.trains.trains[t].id
+    remove_train(mut w, t)
+    hide_train(w, id)
+    return true
 }

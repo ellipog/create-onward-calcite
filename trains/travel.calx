@@ -1,0 +1,294 @@
+/// `TravellingPoint` and `TrainMigration`: wheels of trains on their way along the tracks.
+module trains.travel
+
+import core.nbt.{Uuid}
+import core.pos.{Vec3}
+import core.world.{World}
+import data.curve.{equal}
+import data.trains.{EdgeH, GraphH, Loc, Migration, NodeH, PointH, Spot, TrainH, Travel}
+import trains.graph.{direction_of, edge_to, is_turn, leads_to, length_of, links_from, loc_of, node_at, normal_on, onward, place_on, position_on}
+
+/// `ITrackSelector`: which way to go at a junction.
+pub enum Select {
+    /// `follow` another point: its first and its second node.
+    Follow(NodeH?, NodeH?)
+    /// `Navigation.control` of a train on its way somewhere.
+    Drive
+    /// `Navigation.controlSignalScout`: the same with a path of its own, in `Trip.path`.
+    Path
+    /// `steer`: -1 left, 0, 1 right, and which way is up.
+    Steer(i32, Vec3)
+}
+
+/// What a point is taken along the tracks for: the listeners of `TravellingPoint.travel`, with what
+/// they keep.
+pub struct Trip {
+    /// Whose it is, and which of its carriages.
+    pub train: TrainH? = none
+    pub carriage: usize = 0
+    pub select: Select
+    pub path: List<(NodeH, NodeH)>
+    /// `IEdgePointListener`: how far it's gone, the point there, and the nodes it comes from and goes
+    /// to. True to stop there.
+    pub hears: (fn(mut World, mut Trip, f64, PointH, NodeH, NodeH) -> bool)? = none
+    /// `ITurnListener`: how far it's gone, and the edge that turns.
+    pub turns: fn(mut World, mut Trip, f64, EdgeH)? = none
+    /// `IPortalListener`: the places on both sides. True to stop before it.
+    pub portal: (fn(mut World, mut Trip, Loc, Loc) -> bool)? = none
+    /// What `Navigation.tick` keeps while it looks for signals: how far to look, how far off a signal
+    /// may be to be reserved, the cross signal it follows on from and how far off that was, and how far
+    /// off the next curve is.
+    pub scan: f64 = 0.0
+    pub near: f64 = 0.0
+    pub chain: (PointH, usize)? = none
+    pub chain_at: f64 = -1.0
+    pub curve_at: f64 = -1.0
+    /// The last group of signals `collectInitiallyOccupiedSignalBlocks` came to.
+    pub group: Uuid? = none
+    /// What `findPivot` looks for, and what it found.
+    pub dim: u32 = 0
+    pub pivot: Loc? = none
+    /// Each stretch it goes along, an edge from where to where, if that's asked for with an empty list.
+    pub stretches: List<(EdgeH, f64, f64)>? = none
+}
+
+impl Trip {
+    pub fn new(select: Select) -> Trip { return Trip { select: select, path: [] } }
+
+    /// Changes nothing, for the listeners that don't keep anything.
+    pub fn same(mut self) { self.near += 0.0 }
+}
+
+/// `follow` of a point.
+pub fn after(other: Travel) -> Select { return Select.Follow(other.a, other.b) }
+
+// Which of the ways on to take.
+fn choose(w: mut World, g: GraphH, point: Travel, trip: mut Trip, ways: List<(NodeH, EdgeH)>, forward: bool) -> (NodeH, EdgeH) {
+    return match trip.select {
+        Follow(first, second) => toward(w, g, ways, if forward { (first, second) } else { (second, first) }),
+        Drive => {
+            let t = trip.train else return ways[0]
+            let i = on_path(w, g, w.trains.trains[t].nav.path, ways) else return ways[0]
+            _ = w.trains.trains[t].nav.path.remove(0)
+            ways[i]
+        }
+        Path => {
+            let i = on_path(w, g, trip.path, ways) else return ways[0]
+            _ = trip.path.remove(0)
+            ways[i]
+        }
+        Steer(way, up) => steered(w, point, ways, way, up),
+    }
+}
+
+// `navigateOptions`: which of the ways a path takes next.
+fn on_path(w: World, g: GraphH, path: List<(NodeH, NodeH)>, ways: List<(NodeH, EdgeH)>) -> usize? {
+    if path.is_empty() { return none }
+    let edge = edge_to(w, g, some(path[0].0), some(path[0].1))
+    return ways.position(|o| some(o.1) == edge)
+}
+
+// `steer`.
+fn steered(w: World, point: Travel, ways: List<(NodeH, EdgeH)>, way: i32, up: Vec3) -> (NodeH, EdgeH) {
+    let edge = point.edge else return ways[0]
+    var closest = f64.MAX
+    var best = ways[0]
+    let normal = direction_of(w, edge, false).cross(up)
+    for o in ways {
+        let away = (f64(way) - normal.dot(direction_of(w, o.1, true))).abs()
+        if away > closest { continue }
+        closest = away
+        best = o
+    }
+    return best
+}
+
+// `follow`: the way to a point's near node, or its far one if that's right there, 20 nodes on at most.
+fn toward(w: World, g: GraphH, ways: List<(NodeH, EdgeH)>, target: (NodeH?, NodeH?)) -> (NodeH, EdgeH) {
+    for o in ways {
+        if some(o.0) == target.0 or some(o.0) == target.1 { return o }
+    }
+    var frontiers = List<List<(NodeH, EdgeH)>>()
+    var seen = List<Set<EdgeH>>()
+    for o in ways {
+        frontiers.push([o])
+        var first = Set<EdgeH>()
+        first.insert(o.1)
+        seen.push(first)
+    }
+    for i in 0usize..20 {
+        for j in 0..ways.len() {
+            if i >= frontiers[j].len() { continue }
+            let (at, came) = frontiers[j][i]
+            for o in links_from(w, g, at) {
+                if seen[j].contains(o.1) { continue }
+                seen[j].insert(o.1)
+                if not leads_to(w, came, o.1) { continue }
+                if some(o.0) == target.0 { return ways[j] }
+                frontiers[j].push(o)
+            }
+        }
+    }
+    return ways[0]
+}
+
+/// `travel`: takes a point along the tracks, back for a distance below 0, and gives how far it went. It
+/// works on a copy of a train's point, which the train is given again after.
+pub fn travel(w: mut World, g: GraphH, point: mut Travel, distance: f64, trip: mut Trip) -> f64 {
+    point.blocked = false
+    let start = point.edge else return 0.0
+    if equal(distance, 0.0) { return 0.0 }
+    var length = length_of(w, start)
+    let before = point.position
+    var gone = distance
+    point.position = onward(w, start, if length == 0.0 { 0.0 } else { before / length }, distance) * length
+    let forward = distance > 0.0
+    var total = if forward { 0.0 - before } else { before - length }
+    if let at = passed(mut w, point, forward, before, total, mut trip) {
+        point.position = at
+        return at - before
+    }
+    while if forward { point.position > length } else { point.position < 0.0 } {
+        let from = if forward { point.b } else { point.a }
+        let ways = ways_on(w, g, point, forward)
+        // How far past the end of its edge it got.
+        let over = if forward { point.position - length } else { point.position }
+        let end = if forward { length } else { 0.0 }
+        if ways.is_empty() {
+            gone -= over
+            point.position = end
+            point.blocked = true
+            break
+        }
+        let (next, edge) = if ways.len() == 1 { ways[0] } else { choose(mut w, g, point, mut trip, ways, forward) }
+        let here = from else break
+        if length_of(w, edge) == 0.0 and trip.portal != none {
+            let (near, far) = (loc_of(w, here), loc_of(w, next))
+            let stops = if let f = trip.portal { if forward { f(mut w, mut trip, near, far) } else { f(mut w, mut trip, far, near) } } else { false }
+            if stops {
+                gone -= over
+                point.position = end
+                point.blocked = true
+                break
+            }
+        }
+        total += length
+        if forward {
+            point.a = some(here)
+            point.b = some(next)
+            point.edge = some(edge)
+            point.position = over
+            if is_turn(w, edge) {
+                if let f = trip.turns { f(mut w, mut trip, total, edge) }
+            }
+        } else {
+            point.b = some(here)
+            point.a = some(next)
+            point.edge = edge_to(w, g, some(next), some(here))
+        }
+        let now = point.edge else break
+        length = length_of(w, now)
+        if not forward { point.position += length }
+        if let at = passed(mut w, point, forward, if forward { 0.0 } else { length }, total, mut trip) {
+            gone += at - point.position
+            point.position = at
+            break
+        }
+    }
+    return gone
+}
+
+// The edges it can go on along past the end of its own.
+fn ways_on(w: World, g: GraphH, point: Travel, forward: bool) -> List<(NodeH, EdgeH)> {
+    var out = List<(NodeH, EdgeH)>()
+    let edge = point.edge else return out
+    let end = (if forward { point.b } else { point.a }) else return out
+    let other = if forward { point.a } else { point.b }
+    for (n, e) in links_from(w, g, end) {
+        if some(n) == other { continue }
+        if forward {
+            if leads_to(w, edge, e) { out.push((n, e)) }
+        } else if let back = edge_to(w, g, some(n), some(end)) {
+            if leads_to(w, back, edge) { out.push((n, e)) }
+        }
+    }
+    return out
+}
+
+// `edgeTraversedFrom`: tells of what it went past on its edge, and gives where it's to stop.
+fn passed(w: mut World, point: Travel, forward: bool, before: f64, total: f64, trip: mut Trip) -> f64? {
+    let edge = point.edge else return none
+    let (from, to) = if forward { (before, point.position) } else { (point.position, before) }
+    if let gone = mut trip.stretches { gone.push((edge, from, to)) }
+    if is_turn(w, edge) {
+        if let f = trip.turns { f(mut w, mut trip, total.max(0.0), edge) }
+    }
+    let hears = trip.hears else return none
+    let a = point.a else return none
+    let b = point.b else return none
+    let there = w.trains.edges[edge].points.copy()
+    let length = length_of(w, edge)
+    for i in 0..there.len() {
+        let p = there[if forward { i } else { there.len() - i - 1 }]
+        if not w.trains.points.contains(p) { continue }
+        let at = place_on(w, p, edge)
+        if if forward { at < from or at >= to } else { at <= from or at > to } { continue }
+        let away = total + (if forward { at } else { length - at })
+        if if forward { hears(mut w, mut trip, away, p, a, b) } else { hears(mut w, mut trip, away, p, b, a) } { return some(at) }
+    }
+    return none
+}
+
+/// `reverse`: the same place, facing the other way.
+pub fn reverse(w: World, g: GraphH, point: Travel) -> Travel {
+    let length = if let e = point.edge { length_of(w, e) } else { 0.0 }
+    return Travel { a: point.b, b: point.a, edge: edge_to(w, g, point.b, point.a), position: length - point.position, blocked: point.blocked }
+}
+
+/// `getPosition`: where a wheel is, a block above the track.
+pub fn position_of(w: World, g: GraphH?, point: Travel) -> Vec3 {
+    let e = point.edge else return Vec3.zero()
+    let t = point.position / length_of(w, e)
+    return position_on(w, g, e, t) + normal_on(w, g, e, t)
+}
+
+/// `migrateTo`.
+pub fn migrated(w: World, at: Spot) -> Travel {
+    let a = node_at(w, at.graph, at.edge.0)
+    let b = node_at(w, at.graph, at.edge.1)
+    return Travel { a: a, b: b, edge: edge_to(w, at.graph, a, b), position: at.position }
+}
+
+/// `VecHelper.intersectSphere`: where a line leaves a ball.
+pub fn meet_ball(origin: Vec3, line: Vec3, middle: Vec3, radius: f64) -> Vec3? {
+    if line == Vec3.zero() { return none }
+    let way = if line.length_squared() != 1.0 { line.normalized() } else { line }
+    let away = origin - middle
+    let along = way.dot(away)
+    let delta = along * along - (away.length_squared() - radius * radius)
+    if delta < 0.0 { return none }
+    return some(origin + way * (delta.sqrt() - along))
+}
+
+/// `tryMigratingTo`: where a wheel goes on a graph, the same edge or a straight one through its place.
+pub fn place_for(w: World, m: Migration, g: GraphH) -> Spot? {
+    if edge_to(w, g, node_at(w, g, m.ends.0), node_at(w, g, m.ends.1)) != none { return some(Spot { graph: g, edge: m.ends, position: m.at }) }
+    if m.curve { return none }
+    let facing = (m.ends.1.vec() - m.ends.0.vec()).normalized()
+    let radius = 1.0 / 64.0
+    for (at, n) in w.trains.graphs[g].nodes {
+        let node = at.vec()
+        if node.distance_squared(m.fallback) > 1024.0 { continue }
+        for (to, e) in links_from(w, g, n) {
+            if is_turn(w, e) { continue }
+            let way = direction_of(w, e, true)
+            if not equal(way.dot(facing), 1.0) { continue }
+            let hit = meet_ball(node, way, m.fallback, radius) else continue
+            if not equal(way.dot((hit - node).normalized()), 1.0) { continue }
+            let position = hit.distance(node) - radius
+            if position.is_nan() or position < 0.0 or position > length_of(w, e) { continue }
+            return some(Spot { graph: g, edge: (at, loc_of(w, to)), position: position })
+        }
+    }
+    return none
+}
