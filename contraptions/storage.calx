@@ -17,10 +17,13 @@ import core.text.{translate}
 import core.types.{Be, EMPTY, Stack}
 import core.values.{filter_item}
 import core.world.{Inv, InvKind, MenuKind, MountedItemsClass, TankKind, Tanks, VIRTUAL, World}
-import data.contraptions.{CREATIVE_CRATE_INV, Con, MOUNTED_FLUIDS, MOUNTED_ITEMS, MOUNT_CHEST, MOUNT_CREATIVE_CRATE, MOUNT_CREATIVE_FLUID_TANK, MOUNT_DEPOT, MOUNT_DISPENSER, MOUNT_FALLBACK, MOUNT_FLUID_TANK, MOUNT_SIMPLE, MOUNT_TOOLBOX, MOUNT_VAULT, Mounted, Mover, NO_MOUNT, SYNCED, Storage}
+import data.contraptions.{CREATIVE_CRATE_INV, Con, MOUNTED_FLUIDS, MOUNTED_ITEMS, MOUNT_CHEST, MOUNT_CREATIVE_CRATE, MOUNT_DEPOT, MOUNT_DISPENSER, MOUNT_FALLBACK, MOUNT_FLUID_TANK, MOUNT_SIMPLE, MOUNT_TOOLBOX, MOUNT_VAULT, Mounted, Mover, NO_MOUNT, SYNCED, Storage}
 import gen.blocks
 import gen.props
 import gen.vanilla_blocks
+
+/// As many slots as a vault can be set to have. A saved size past that is somebody's made up item.
+const MOST_SLOTS: i32 = 2048
 
 pub fn register(w: mut World) {
     for (b, kind) in [
@@ -29,7 +32,6 @@ pub fn register(w: mut World) {
     ] { w.contraptions.item_mounts[usize(b)] = kind }
     for b in blocks.WHITE_TOOLBOX..=blocks.BLACK_TOOLBOX { w.contraptions.item_mounts[usize(b)] = MOUNT_TOOLBOX }
     w.contraptions.fluid_mounts[usize(blocks.FLUID_TANK)] = MOUNT_FLUID_TANK
-    w.contraptions.fluid_mounts[usize(blocks.CREATIVE_FLUID_TANK)] = MOUNT_CREATIVE_FLUID_TANK
     w.mounted_items[usize(MOUNT_CHEST)] = MountedItemsClass { mount: some(mount_chest), unmount: some(unmount_chest), write: some(write_slots), read: some(read_slots) }
     w.mounted_items[usize(MOUNT_DISPENSER)] = MountedItemsClass { mount: some(mount_plain), unmount: some(unmount_plain), write: some(write_slots), read: some(read_slots), internal: true }
     w.mounted_items[usize(MOUNT_SIMPLE)] = MountedItemsClass { mount: some(mount_plain), unmount: some(unmount_plain), write: some(write_slots), read: some(read_slots) }
@@ -331,7 +333,7 @@ pub fn write_slots(w: World, m: Mounted, n: mut Nbt) {
 /// What `write_slots` wrote: the stacks.
 pub fn slots_read(w: mut World, n: Nbt) -> List<Stack> {
     let value = n.compound("value")
-    var all: List<Stack> = [EMPTY; usize.wrap(value.i32("size").max(0))]
+    var all: List<Stack> = [EMPTY; usize.wrap(value.i32("size").max(0).min(MOST_SLOTS))]
     for (key, tag) in value.compound("items").tags {
         let slot = i32.parse(key) ?? -1
         if slot >= 0 and usize.wrap(slot) < all.len() { all[usize.wrap(slot)] = load(mut w, Nbt.of(tag.copy())) }
@@ -490,7 +492,7 @@ fn play(w: World, mover: Mover, p: Pos, id: str) {
 pub fn place_now(w: World, mover: Mover, p: Pos) -> Vec3 {
     let row = w.moving_kinds[usize(w.contraptions.movers[mover].class)]
     let half = Vec3 { x: 0.5, y: 0.5, z: 0.5 }
-    let turned = if let f = row.turn { f(w, mover, p.corner(), 1.0) } else { p.corner() }
+    let turned = if let f = row.turn { f(w, mover, p.corner(), 0.0) } else { p.corner() }
     let anchor = if let f = row.anchor { f(w, mover, false) } else { w.contraptions.movers[mover].at }
     return turned + half + anchor
 }
@@ -522,6 +524,6 @@ fn closed(w: mut World, m: usize) {
     w.same()
     let (mover, p) = about(w, m) else return
     let c = w.contraptions.movers[mover].con else return
-    let kind = if let each = found_items(w, store_of(w, c), p) { each.kind } else { MOUNT_DISPENSER }
-    play(w, mover, p, if kind == MOUNT_CHEST { "minecraft:block.chest.close" } else if kind == MOUNT_DISPENSER { "" } else { "minecraft:block.barrel.close" })
+    let there = found_items(w, store_of(w, c), p) else return
+    if there.kind == MOUNT_CHEST { play(w, mover, p, "minecraft:block.chest.close") }
 }
