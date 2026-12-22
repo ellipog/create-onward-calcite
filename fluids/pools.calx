@@ -1,0 +1,27 @@
+/// The blocks of honey and chocolate in the world: `FluidBlock`. The server has them flow, once
+/// they're told to.
+module fluids.pools
+
+import core.level.{schedule_fluid}
+import core.pos.{Pos}
+import core.world.{BlockClass, World}
+import gen.blocks
+
+/// `getTickDelay`.
+const PACE: i32 = 25
+
+pub fn register(w: mut World) {
+    for b in [blocks.HONEY, blocks.CHOCOLATE] { w.blocks[usize(b)] = BlockClass { placed: some(placed), neighbor: some(neighbor) } }
+}
+
+// `onPlace`.
+fn placed(w: mut World, l: usize, p: Pos, _s: u32, _was: u32) {
+    w.same()
+    schedule_fluid(w, l, p, PACE)
+}
+
+// `neighborChanged`.
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _block: u32, _from: Pos) {
+    w.same()
+    schedule_fluid(w, l, p, PACE)
+}

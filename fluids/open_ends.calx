@@ -4,7 +4,7 @@ module fluids.open_ends
 
 import core.awards.{award}
 import core.flow.{is_full_source}
-import core.level.{UPDATE_ALL, be_at, loaded, set_block, state}
+import core.level.{UPDATE_ALL, be_at, loaded, schedule_fluid, set_block, state}
 import core.pos.{Aabb, DOWN, Pos}
 import core.state.{default_state, fluid, has, replaceable, with_flag}
 import core.types.{BUCKET, Fluid, NO_FLUID}
@@ -151,6 +151,7 @@ fn put_down(w: mut World, at: usize, l: usize, f: Face, what: Fluid, really: boo
         return true
     }
     _ = set_block(mut w, l, p, if logged { with_flag(s, props.WATERLOGGED, true) } else { liquid(what.id) }, UPDATE_ALL)
+    if logged { schedule_fluid(w, l, p, 1) }
     return true
 }
 

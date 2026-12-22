@@ -1,0 +1,20 @@
+# Honey goes three blocks out from where it is, slowly, and chocolate and honey make stone with lava. It waits for a server that lets a plugin's fluids flow.
+forceload add -16 -16 31 31
+tick 20
+fill -8 78 -8 20 78 20 minecraft:stone
+setblock -4 79 -4 create:honey
+tick 40
+execute if block -3 79 -4 create:honey
+expect passed
+execute if block -2 79 -4 air
+expect passed
+tick 80
+execute if block -1 79 -4 create:honey
+expect passed
+execute if block 0 79 -4 air
+expect passed
+setblock 10 79 10 minecraft:lava
+setblock 11 79 10 create:chocolate
+tick 5
+execute if block 10 79 10 minecraft:obsidian
+expect passed

@@ -1,0 +1,50 @@
+# The mod's own fluids in the world: hose pulleys and pipes take them up and put them down, and items that land on a drain are emptied.
+forceload add -16 -16 31 31
+gamerule spawn_mobs false
+tick 20
+fill -8 78 -8 20 78 20 minecraft:stone
+# A hose pulley takes chocolate up into a tank.
+fill -2 78 4 2 80 8 minecraft:glass
+fill -1 79 5 1 80 7 create:chocolate
+setblock 0 84 6 create:hose_pulley[facing=south]
+setblock -1 84 6 create:creative_motor[facing=east]
+tick 200
+setblock 1 84 6 create:mechanical_pump[facing=east]
+setblock 2 84 6 create:fluid_tank
+setblock 1 85 6 create:cogwheel[axis=x]
+setblock 0 85 6 create:creative_motor[facing=east]
+tick 300
+data get block 2 84 6
+expect create:chocolate
+execute if block 0 79 6 create:chocolate[level=0]
+expect passed
+# Honey out of a tank through an open pipe, where it's put down as a source.
+setblock 10 80 0 create:creative_fluid_tank{Size:1,Height:1,Window:1b,Fluid:{id:"create:honey",amount:81000}}
+setblock 11 80 0 create:mechanical_pump[facing=east]
+setblock 12 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 11 81 0 create:cogwheel[axis=x]
+setblock 10 81 0 create:creative_motor[facing=east]
+setblock 13 79 0 stone
+tick 200
+execute if block 13 80 0 create:honey[level=0]
+expect passed
+# Water out of a pipe into a slab, which flows on out of it.
+setblock 10 80 10 create:creative_fluid_tank{Size:1,Height:1,Window:1b,Fluid:{id:"minecraft:water",amount:81000}}
+setblock 11 80 10 create:mechanical_pump[facing=east]
+setblock 12 80 10 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 11 81 10 create:cogwheel[axis=x]
+setblock 10 81 10 create:creative_motor[facing=east]
+setblock 13 80 10 minecraft:oak_slab[type=bottom]
+tick 200
+execute if block 13 80 10 minecraft:oak_slab[waterlogged=true]
+expect passed
+execute if block 14 80 10 minecraft:water
+expect passed
+# A bucket of honey that lands on a drain.
+setblock 16 79 0 create:item_drain
+summon item 16.5 80.2 0.5 {Motion:[0.05d,0.0d,0.0d],Item:{id:"create:honey_bucket",count:1}}
+tick 60
+data get block 16 79 0
+expect create:honey
+execute as @e[type=item,x=16,y=80,z=0,distance=..4] run data get entity @s Item
+expect minecraft:bucket

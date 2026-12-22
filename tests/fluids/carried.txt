@@ -1,0 +1,47 @@
+# Tanks keep what's in them as a piston moves them, joined ones too, and a pipe takes a bracket and gives it back.
+forceload add -16 -16 16 16
+gamerule spawn_mobs false
+tick 20
+setblock 0 80 3 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock -1 80 3 create:piston_extension_pole[facing=east]
+setblock -2 80 3 create:piston_extension_pole[facing=east]
+setblock -3 80 3 create:piston_extension_pole[facing=east]
+setblock 1 80 3 minecraft:slime_block
+setblock 1 81 3 create:fluid_tank
+setblock 1 82 3 create:fluid_tank
+tick 20
+data merge block 1 81 3 {Fluid:{id:"minecraft:lava",amount:1000000}}
+tick 5
+data get block 1 81 3
+expect Height: 2
+expect 1000000
+setblock 0 80 4 create:creative_motor[facing=north]
+tick 20
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+tick 130
+data get block 4 81 3
+expect Height: 2
+expect amount: 1000000, id: "minecraft:lava"
+data get block 4 82 3
+expect Controller: [I; 4, 81, 3]
+# A bracket by hand.
+fill 7 79 -1 10 79 2 stone
+setblock 8 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+join Bob
+gamemode survival Bob
+setblock 9 80 3 stone
+tp Bob 8 81 2
+tick 5
+item replace entity Bob weapon.mainhand with create:metal_bracket 2
+tick 2
+use 8 80 0 south
+tick 2
+data get block 8 80 0
+expect create:metal_bracket
+data get entity Bob SelectedItem
+expect count: 1
+setblock 8 80 0 air destroy
+tick 2
+execute as @e[type=item] run data get entity @s Item
+expect create:metal_bracket
