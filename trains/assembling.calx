@@ -7,7 +7,7 @@ import contraptions.contraption.{breaks_blocks, free_contraption, round_bounds, 
 import contraptions.entity.{disassemble, face, new_mover}
 import contraptions.mover.{move_to}
 import contraptions.storage.{new_store, set_cargo}
-import core.entity.{remove, ride, uuid as uuid_of, entity}
+import core.entity.{ride, uuid as uuid_of, entity}
 import core.level.{be_of, place_of}
 import core.nbt.{Uuid}
 import core.player.{player_of}
@@ -22,7 +22,7 @@ import gen.ids
 import trains.bogey.{WHEEL_SPACING, bogey_data, set_bogey_data}
 import trains.cab.{assemble as find_carriage, new_cab}
 import trains.carriage.{bogey_anchor, place_in}
-import trains.cars.{align, any_mover, bind, kept_player, movers_of, saved_rider, take_away}
+import trains.cars.{align, any_mover, bind, kept_player, movers_of, remove_all, saved_rider, take_away}
 import trains.fleet.{add_train, drop_store, hide_train, new_carriage, new_train, remove_train, show_train}
 import trains.graph.{dim_of, direction_of, graph_at, is_turn, links_from, new_uuid, node_at}
 import trains.passing.{find_blocks}
@@ -216,7 +216,7 @@ fn set_contraption(w: mut World, t: TrainH, i: usize, c: Con, l: usize) {
             continue
         }
         if let kept = saved_rider(w, who) { w.trains.trains[t].carriages[i].riders.insert(i32.wrap(n), kept) }
-        remove(w, who)
+        remove_all(w, who)
     }
     w.contraptions.all[c].sitting.clear()
     let place = place_in(mut w, t, i, dim)

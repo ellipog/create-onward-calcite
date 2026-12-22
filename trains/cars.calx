@@ -9,7 +9,7 @@ import contraptions.mover.{found, move_to, moving, show_all}
 import contraptions.passengers.{add_sitting, count_riders, get_off, rider_left, set_down}
 import core.awards.{award_player}
 import core.bytes.{Writer}
-import core.entity.{Crossed, IS_PLAYER, announce, by_uuid, entity, feet, is, kind, level_in as entity_level, read, remove, ride, set_synced, spawn, to_level}
+import core.entity.{Crossed, IS_PLAYER, announce, by_uuid, entity, feet, is, kind, level_in as entity_level, read, remove, ride, riders, set_synced, spawn, to_level}
 import core.level.{entities_tick, portal_exit, state}
 import core.nbt.{Nbt, Uuid}
 import core.player.{player_of}
@@ -33,6 +33,7 @@ const GRAPH_SLOT: u32 = 5
 const SCHEDULED_SLOT: u32 = 6
 
 const PLAYER: str = "PlayerPassenger"
+const PASSENGERS: str = "Passengers"
 
 // Its entities
 
@@ -154,7 +155,7 @@ pub fn keep_entity(w: mut World, t: TrainH, i: usize, m: Mover) {
     n.put_text("id", String("create:carriage_contraption"))
     n.put_vec("Pos", w.contraptions.movers[m].at)
     var blocks = n.compound("Contraption")
-    blocks.remove("Passengers")
+    blocks.remove(PASSENGERS)
     n.put_compound("Contraption", blocks)
     w.trains.trains[t].carriages[i].entity = n
 }
@@ -164,7 +165,7 @@ pub fn take_away(w: mut World, t: TrainH, i: usize, dim: u32, m: Mover, portal: 
     if let c = w.contraptions.movers[m].con {
         if w.contraptions.movers[m].entity != 0 { count_riders(mut w, m) }
         for (rider, (who, _)) in w.contraptions.movers[m].riders.copy() {
-            if let seat = w.contraptions.all[c].seated.get(who) { unseat(mut w, t, i, dim, m, rider, seat, portal) } else if player_of(w, rider) == 0 { remove(w, rider) }
+            if let seat = w.contraptions.all[c].seated.get(who) { unseat(mut w, t, i, dim, m, rider, seat, portal) } else if player_of(w, rider) == 0 { remove_all(w, rider) }
         }
     }
     keep_entity(mut w, t, i, m)
@@ -181,16 +182,27 @@ fn unseat(w: mut World, t: TrainH, i: usize, dim: u32, m: Mover, rider: u64, sea
     }
     if let n = saved_rider(w, rider) { w.trains.trains[t].carriages[i].riders.insert(seat, n) }
     _ = rider_left(mut w, m, rider)
-    remove(w, rider)
+    remove_all(w, rider)
 }
 
-/// `saveAsPassenger`.
+/// `saveAsPassenger`: with those who ride it, but for players.
 pub fn saved_rider(w: World, rider: u64) -> Nbt? {
     let now = entity(w, rider) else return none
     if is(now, IS_PLAYER) { return none }
     var n = read(w, rider)
     n.put_text("id", String(ENTITY_TYPES[usize(kind(now))]))
+    n.remove(PASSENGERS)
+    var theirs = List<Tag>()
+    for r in riders(w, rider) { if let one = saved_rider(w, r) { theirs.push(one.tag()) } }
+    if not theirs.is_empty() { n.put(PASSENGERS, Tag.List(theirs)) }
     return some(n)
+}
+
+/// Removes someone who's saved, with those who ride it. One that stayed would have the ID of the one that comes back.
+pub fn remove_all(w: World, rider: u64) {
+    if player_of(w, rider) != 0 { return }
+    for r in riders(w, rider) { remove_all(w, r) }
+    remove(w, rider)
 }
 
 /// How a player who's to sit on a seat later is kept.
@@ -291,6 +303,8 @@ fn load(w: mut World, t: TrainH, i: usize, dim: u32) {
                 add_sitting(mut w, m, e, usize.wrap(seat))
             }
         } else {
+            // It stays here until who has its ID, or one of its riders', is gone.
+            if is_taken(w, n) { continue }
             let e = brought_back(w, l, n, place.at ?? w.contraptions.movers[m].at)
             if e != 0 { add_sitting(mut w, m, e, usize.wrap(seat)) }
         }
@@ -306,6 +320,12 @@ fn load(w: mut World, t: TrainH, i: usize, dim: u32) {
     }
 }
 
+// Whether an entity in the world has the ID of someone who was on it.
+fn is_taken(w: World, n: Nbt) -> bool {
+    if let who = n.find_uuid("UUID") { if by_uuid(w, who) != 0 { return true } }
+    return n.compounds(PASSENGERS).any(|one| is_taken(w, one))
+}
+
 // `loadEntityRecursive` of someone who was on it.
 fn brought_back(w: World, l: usize, n: Nbt, at: Vec3) -> u64 {
     let id = n.text("id")
@@ -315,7 +335,15 @@ fn brought_back(w: World, l: usize, n: Nbt, at: Vec3) -> u64 {
         _ => 0.0f32,
     })
     let two = turned.len() == 2
-    return spawn(w, l, u32.wrap(number), at, if two { turned[0] } else { 0.0 }, if two { turned[1] } else { 0.0 }, n.bytes())
+    var owned = n.copy()
+    owned.remove(PASSENGERS)
+    let e = spawn(w, l, u32.wrap(number), at, if two { turned[0] } else { 0.0 }, if two { turned[1] } else { 0.0 }, owned.bytes())
+    if e == 0 { return 0 }
+    for one in n.compounds(PASSENGERS) {
+        let r = brought_back(w, l, one, at)
+        if r != 0 { _ = ride(w, r, e, true) }
+    }
+    return e
 }
 
 /// `alignEntity`: puts it where its wheels have it.

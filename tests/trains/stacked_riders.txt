@@ -1,0 +1,50 @@
+# A mob on a train's seat with another on its back: both are put away with the carriage and come back with it.
+forceload add -16 -16 48 32
+tick 20
+gamerule spawn_mobs false
+gamerule max_entity_cramming 0
+join Ann
+tp Ann 10.5 -60 8.5
+fill 0 -60 3 39 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+tick 2
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 4 -58 3 create:railway_casing
+setblock 4 -57 3 create:white_seat
+summon create:super_glue 3.0 -59 3.5 {Box:[0.0d,0.0d,-0.5d,2.0d,3.0d,0.5d]}
+summon minecraft:pig 4.5 -55.5 3.5 {Passengers:[{id:"minecraft:husk",PersistenceRequired:1b,CustomName:"Hugo"}]}
+tick 20
+execute as @e[type=minecraft:pig] on vehicle if entity @s[type=create:seat]
+expect Test passed
+payload create:configure_station 0000010000005fc4000001010000
+tick 5
+execute as @e[type=minecraft:pig] on vehicle if entity @s[type=create:carriage_contraption]
+expect Test passed
+execute as @e[type=minecraft:husk] on vehicle if entity @s[type=minecraft:pig]
+expect Test passed
+# Nobody's near, and it's put away.
+tp Ann 2000 -60 2000
+forceload remove all
+tick 100
+execute if entity @e[type=create:carriage_contraption]
+expect Test failed
+# And comes back.
+forceload add -16 -16 48 32
+tp Ann 10.5 -60 8.5
+tick 60
+execute if entity @e[type=minecraft:pig]
+expect Count: 1
+execute if entity @e[type=minecraft:husk]
+expect Count: 1
+execute as @e[type=minecraft:pig] on vehicle if entity @s[type=create:carriage_contraption]
+expect Test passed
+execute as @e[type=minecraft:husk] on vehicle if entity @s[type=minecraft:pig]
+expect Test passed
+data get entity @e[type=minecraft:husk,limit=1] CustomName
+expect Hugo
