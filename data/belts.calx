@@ -1,6 +1,7 @@
 /// What belts keep.
 module data.belts
 
+import core.marks.{marks}
 import core.pos.{Pos}
 import core.types.{Be, Slab, Transported}
 
@@ -10,6 +11,7 @@ pub const ANDESITE: i32 = 1
 pub const BRASS: i32 = 2
 
 /// `BeltBlockEntity`.
+@marks
 pub struct Belt {
     /// The dye's number, a place in `core.stack.COLORS`, or -1.
     pub color: i32 = -1
@@ -28,6 +30,7 @@ pub struct Belt {
 }
 
 /// `BeltInventory`: what lies on a whole belt, the furthest along first.
+@marks
 pub struct BeltInv {
     pub belt: Be
     pub items: List<Transported>
@@ -41,12 +44,14 @@ pub struct BeltInv {
 }
 
 /// `TransportedEntityInfo`: how long ago someone last touched the belt, and where.
+@marks
 pub struct Passenger {
     pub ticks: i32 = 0
     pub pos: Pos
     pub state: u32
 }
 
+@marks
 pub struct Belts {
     pub all: Slab<Belt>
     pub invs: SlotMap<BeltInv>

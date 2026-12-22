@@ -2,9 +2,11 @@
 module data.decoration
 
 import core.lerp.{Lerped}
+import core.marks.{marks}
 import core.types.{EMPTY, Slab, Stack}
 
 /// `BracketedBlockEntityBehaviour`: the bracket on a shaft, a cog or a pipe, 0 for none.
+@marks
 pub struct Bracket {
     pub state: u32 = 0
     /// Clients are to draw the block again.
@@ -12,23 +14,27 @@ pub struct Bracket {
 }
 
 /// `CopycatBlockEntity`: the state it looks like, and the item that was used up for it.
+@marks
 pub struct Copycat {
     pub material: u32
     pub item: Stack = EMPTY
 }
 
 /// `SlidingDoorBlockEntity`: how far it's open, and whether it looks for a signal once it's there.
+@marks
 pub struct Door {
     pub animation: Lerped
     pub deferred: bool = false
 }
 
 /// `PlacardBlockEntity`: what hangs on it, and for how long it still gives a signal.
+@marks
 pub struct Placard {
     pub held: Stack = EMPTY
     pub ticks: i32 = 0
 }
 
+@marks
 pub struct Decoration {
     pub brackets: Slab<Bracket>
     /// `DoorControlBehaviour`: which doors open, by its `DOORS_...` of `core.doors`.

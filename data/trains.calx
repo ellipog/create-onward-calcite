@@ -1,6 +1,7 @@
 /// What tracks, graphs, stations, signals and trains keep.
 module data.trains
 
+import core.marks.{marks}
 import core.nbt.{NIL, Nbt, Uuid}
 import core.pos.{Pos, Vec3}
 import core.types.{EMPTY, Slab, Stack}
@@ -43,6 +44,7 @@ pub type TrainH = Handle<Train>
 
 /// `TrackNodeLocation`: a place in half blocks, its dimension's place in `Trains.dims`, and
 /// `yOffsetPixels`.
+@marks
 pub struct Loc {
     pub x: i32
     pub y: i32
@@ -77,6 +79,7 @@ impl Loc {
 }
 
 /// `DimensionPalette`: the dimensions of what's saved or sent with it, places in `Trains.dims`.
+@marks
 pub struct Palette {
     pub dims: List<u32>
 }
@@ -98,6 +101,7 @@ impl Palette {
 }
 
 /// `TrackNode`.
+@marks
 pub struct Node {
     pub net: i32
     pub loc: Loc
@@ -105,6 +109,7 @@ pub struct Node {
 }
 
 /// `TrackEdge` with its `EdgeData`.
+@marks
 pub struct Edge {
     pub a: NodeH
     pub b: NodeH
@@ -118,6 +123,7 @@ pub struct Edge {
 }
 
 /// `TrackEdgeIntersection`.
+@marks
 pub struct Crossing {
     pub id: Uuid
     pub at: f64
@@ -127,6 +133,7 @@ pub struct Crossing {
 }
 
 /// `TrackGraph`.
+@marks
 pub struct Graph {
     pub id: Uuid
     pub net: i32
@@ -143,6 +150,7 @@ pub struct Graph {
 }
 
 /// One side of a `SignalBoundary`.
+@marks
 pub struct SignalSide {
     /// `blockEntities`: the signals there, and whether each is powered.
     pub blocks: LinkedMap<Pos, bool>
@@ -155,6 +163,7 @@ pub struct SignalSide {
 }
 
 /// `GlobalPackagePort`.
+@marks
 pub struct Port {
     pub address: String
     /// `offlineBuffer`, a place in `w.invs`.
@@ -164,6 +173,7 @@ pub struct Port {
 }
 
 /// A `TrackEdgePoint`: a `SignalBoundary`, a `GlobalStation` or a `TrackObserver`.
+@marks
 pub struct Point {
     pub id: Uuid
     pub kind: u32
@@ -184,6 +194,7 @@ pub struct Point {
 }
 
 /// `SignalEdgeGroup`.
+@marks
 pub struct Group {
     pub id: Uuid
     /// The number of an `EdgeGroupColor`.
@@ -198,6 +209,7 @@ pub struct Group {
 }
 
 /// `TrackGraphLocation`.
+@marks
 pub struct Spot {
     pub graph: GraphH
     pub edge: (Loc, Loc)
@@ -205,6 +217,7 @@ pub struct Spot {
 }
 
 /// `DiscoveredLocation`: a place tracks lead to.
+@marks
 pub struct Found {
     pub loc: Loc
     pub turn: Curve? = none
@@ -215,6 +228,7 @@ pub struct Found {
 }
 
 /// `TrackGraphSyncPacket`.
+@marks
 pub struct GraphPacket {
     pub graph: Uuid
     pub net: i32
@@ -232,6 +246,7 @@ pub struct GraphPacket {
 }
 
 /// `TravellingPoint`.
+@marks
 pub struct Travel {
     pub a: NodeH? = none
     pub b: NodeH? = none
@@ -241,6 +256,7 @@ pub struct Travel {
 }
 
 /// `TrainMigration`: where one of a train's wheels was as its track went.
+@marks
 pub struct Migration {
     pub ends: (Loc, Loc)
     /// `positionOnOldEdge`.
@@ -250,6 +266,7 @@ pub struct Migration {
 }
 
 /// `CarriageBogey`. Neither of the mod's bogeys can be upside down, so nothing here tells whether it is.
+@marks
 pub struct Bogey {
     /// Its block.
     pub kind: u32
@@ -259,6 +276,7 @@ pub struct Bogey {
 }
 
 /// `DimensionalCarriageEntity`: a carriage in one of the dimensions it's in.
+@marks
 pub struct Place {
     /// `positionAnchor` and `rotationAnchors`.
     pub at: Vec3? = none
@@ -273,6 +291,7 @@ pub struct Place {
 }
 
 /// `Carriage`.
+@marks
 pub struct Carriage {
     pub id: i32
     /// One or two, the first in front.
@@ -294,6 +313,7 @@ pub struct Carriage {
 }
 
 /// `TrainStatus`.
+@marks
 pub struct Status {
     pub navigation: bool = false
     pub track: bool = false
@@ -303,6 +323,7 @@ pub struct Status {
 }
 
 /// `Navigation`.
+@marks
 pub struct Navigation {
     pub destination: PointH? = none
     /// `distanceToDestination` and `distanceStartedAt`.
@@ -322,6 +343,7 @@ pub struct Navigation {
 }
 
 /// `DiscoveredPath`.
+@marks
 pub struct Route {
     pub destination: PointH
     /// Below 0 for one that's behind it.
@@ -336,6 +358,7 @@ pub const IN_TRANSIT: u8 = 1
 pub const POST_TRANSIT: u8 = 2
 
 /// `ScheduleRuntime`.
+@marks
 pub struct Runtime {
     pub schedule: Schedule? = none
     pub auto: bool = false
@@ -365,6 +388,7 @@ impl Runtime {
 pub const ICONS: [str; 3] = ["create:traditional", "create:electric", "create:modern"]
 
 /// `Train`.
+@marks
 pub struct Train {
     pub id: Uuid
     pub owner: Uuid? = none
@@ -425,6 +449,7 @@ pub struct Train {
 }
 
 /// `TrainDeparturePrediction`.
+@marks
 pub struct Departure {
     pub train: TrainH
     pub ticks: i32
@@ -433,6 +458,7 @@ pub struct Departure {
 }
 
 /// `TrackBlockEntity` and its `TrackBlockEntityTilt`.
+@marks
 pub struct Track {
     pub curves: LinkedMap<Pos, Curve>
     pub cancel_drops: bool = false
@@ -446,6 +472,7 @@ pub struct Track {
 }
 
 /// `TrackTargetingBehaviour`.
+@marks
 pub struct Aim {
     pub kind: u32
     /// `targetTrack`, from the block itself.
@@ -464,6 +491,7 @@ pub struct Aim {
 }
 
 /// `SignalBlockEntity`.
+@marks
 pub struct Signal {
     pub state: u8 = 3
     pub overlay: u8 = 1
@@ -472,6 +500,7 @@ pub struct Signal {
 }
 
 /// One bogey `StationBlockEntity.refreshAssemblyInfo` found.
+@marks
 pub struct FoundBogey {
     pub at: i32
     /// Its block.
@@ -479,6 +508,7 @@ pub struct FoundBogey {
 }
 
 /// `StationBlockEntity`.
+@marks
 pub struct Station {
     pub failed: i32 = -1
     /// `lastException`.
@@ -499,6 +529,7 @@ pub struct Station {
 
 /// `CarriageContraption` with its `ArrivalSoundQueue`, and the `CarriageContraptionEntity` that moves
 /// it: `Contraption.carriage` and `Moving.carriage` are its place.
+@marks
 pub struct Cab {
     /// `assemblyDirection`.
     pub side: i32 = 0
@@ -551,6 +582,7 @@ impl Cab {
 
 /// `ControlsServerHandler.ControlsContext`: the keys a player holds at controls, and how much longer each
 /// counts as held.
+@marks
 pub struct Pressed {
     pub mover: Mover
     pub pos: Pos
@@ -558,6 +590,7 @@ pub struct Pressed {
 }
 
 /// A player who's about to follow their seat into another level.
+@marks
 pub struct Follower {
     pub train: TrainH
     pub carriage: usize
@@ -570,6 +603,7 @@ pub struct Follower {
     pub left: i32
 }
 
+@marks
 pub struct Trains {
     pub graphs: SlotMap<Graph>
     pub nodes: SlotMap<Node>

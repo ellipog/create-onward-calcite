@@ -14,7 +14,7 @@ import core.player.{cooling, creative, facing, held, may_build}
 import core.pos.{Pos, Vec3}
 import core.serve.{serve}
 import core.settings
-import core.stack.{block_of_item, full_component, pack_all, tagged, unpack, unpack_all}
+import core.stack.{block_of_item, full_component, pack_all, sweep, tagged, unpack, unpack_all}
 import core.state.{block_named, block_of, named_values, placed_here}
 import core.types.{Stack}
 import core.world.{MAIN_HAND, OFF_HAND, PASS, TRY_EMPTY, Use, World, consumes}
@@ -47,6 +47,7 @@ pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
         see_placed(mut w)
         for f in w.hooks.server_tick.copy() { f(mut w) }
         flush(mut w)
+        sweep(mut w)
     } else if what == LIVE_CALL_START {
         start(mut w)
     } else if what == LIVE_CALL_STOP or what == LIVE_CALL_SAVE {

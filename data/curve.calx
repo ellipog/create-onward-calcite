@@ -4,6 +4,7 @@
 module data.curve
 
 import core.bytes.{Reader, Writer}
+import core.marks.{marks}
 import core.nbt.{Nbt, pos_of, pos_tag, text_tag, vec_of, vec_tag}
 import core.pos.{Aabb, Pos, Vec3}
 import std.java.math
@@ -13,6 +14,7 @@ import std.nbt.{Tag}
 pub const MATERIAL: str = "create:andesite"
 
 /// `BezierConnection`: a curve from one track to another.
+@marks
 pub struct Curve {
     /// Each pair has what's at its first end, then what's at the other.
     pub blocks: (Pos, Pos)
@@ -34,6 +36,7 @@ pub struct Curve {
 }
 
 /// `BezierConnection.Segment`.
+@marks
 pub struct CurveSegment {
     pub index: i32
     pub at: Vec3

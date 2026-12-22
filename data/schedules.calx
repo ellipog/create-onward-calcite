@@ -1,6 +1,7 @@
 /// What a train is told to do: `Schedule` and its parts.
 module data.schedules
 
+import core.marks.{marks}
 import core.nbt.{Nbt}
 import core.types.{EMPTY, Stack}
 
@@ -28,6 +29,7 @@ pub const WAITS: [str; 9] = [
 ]
 
 /// `ScheduleWaitCondition`.
+@marks
 pub struct Wait {
     pub kind: u32
     pub data: Nbt
@@ -37,6 +39,7 @@ pub struct Wait {
 }
 
 /// `ScheduleEntry`: an instruction, and what to wait for after it, all of one of the columns.
+@marks
 pub struct Entry {
     pub order: u32
     pub data: Nbt
@@ -52,6 +55,7 @@ impl Entry {
 }
 
 /// `Schedule`.
+@marks
 pub struct Schedule {
     pub entries: List<Entry>
     pub cyclic: bool = true
