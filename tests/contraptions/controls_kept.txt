@@ -1,0 +1,25 @@
+# Contraption controls that came along switched off: one for all of it, and one for its drills. Switching the drills on
+# again leaves them on, whichever of the two is asked first.
+gamerule spawn_mobs false
+forceload add -16 -16 32 32
+tick 20
+fill -1 78 -4 1 78 -2 minecraft:stone
+setworldspawn 0 79 -3
+join Ann
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+fill -1 81 0 1 81 0 minecraft:slime_block
+setblock -1 82 0 create:contraption_controls[facing=west]{Disabled:1b,Powered:0b}
+setblock 1 82 0 create:contraption_controls[facing=west]{Filter:{id:"create:mechanical_drill",count:1},Disabled:1b,Powered:0b}
+tick 5
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 20
+save-all
+tick 5
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect DisabledActors: [
+payload create:contraption_interact 0100000000020000004000000001
+tick 2
+save-all
+tick 5
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect-not DisabledActors: [{

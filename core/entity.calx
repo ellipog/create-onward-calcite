@@ -441,7 +441,11 @@ pub fn set_synced(w: World, e: u64, place_in: u32, value: List<u8>) {
 }
 
 /// `aboveGroundTickCount = 0`: a player who stands on what the server sees no block in isn't flying.
-pub fn not_floating(w: World, e: u64) { set_field(w, e, LIVE_FIELD_FLOAT_TICKS, 0.0) }
+/// Nothing for what isn't a player.
+pub fn not_floating(w: World, e: u64) {
+    let it = entity(w, e) else return
+    if is(it, IS_PLAYER) { set_field(w, e, LIVE_FIELD_FLOAT_TICKS, 0.0) }
+}
 
 /// `setNoActionTime`.
 pub fn set_no_action(w: World, e: u64, ticks: i32) { set_field(w, e, LIVE_FIELD_NO_ACTION_TIME, f64(ticks)) }

@@ -2,6 +2,7 @@
 module data.items
 
 import core.lerp.{Lerped}
+import core.marks.{marks}
 import core.pos.{Pos, Vec3}
 import core.types.{Be, EMPTY, Slab, Stack, Transported}
 import std.nbt.{Tag}
@@ -9,6 +10,7 @@ import std.regex.{Regex}
 
 /// `ItemAttribute`: which kind, an `ATTRIBUTE_...` of `items.attributes`, and its value as that kind
 /// has one: a text or a number.
+@marks
 pub struct Attribute {
     pub kind: u32
     pub text: String
@@ -16,6 +18,7 @@ pub struct Attribute {
 }
 
 /// `FilterItemStack`: what a filter item lets through.
+@marks
 pub struct ParsedFilter {
     /// A `FILTER_...` of `items.filters`.
     pub kind: u32
@@ -30,6 +33,7 @@ pub struct ParsedFilter {
 }
 
 /// `FunnelBlockEntity`.
+@marks
 pub struct Funnel {
     /// `extractionCooldown`.
     pub wait: i32 = 0
@@ -38,6 +42,7 @@ pub struct Funnel {
 }
 
 /// `ChuteBlockEntity`.
+@marks
 pub struct Chute {
     pub item: Stack = EMPTY
     /// `itemPosition`, now and a tick ago.
@@ -63,6 +68,7 @@ pub struct Chute {
 }
 
 /// `BeltTunnelBlockEntity` and `BrassTunnelBlockEntity`.
+@marks
 pub struct Tunnel {
     /// `flaps` and `sides`, a bit for each side.
     pub flaps: u32 = 0
@@ -90,6 +96,7 @@ pub struct Tunnel {
 }
 
 /// `ItemVaultBlockEntity`.
+@marks
 pub struct Vault {
     /// What this block of it holds, in `World.invs`.
     pub inv: usize
@@ -102,6 +109,7 @@ pub struct Vault {
 }
 
 /// `EntityLauncher`: how far across and up it throws, and the speeds and ticks that takes.
+@marks
 pub struct Launcher {
     pub across: i32
     pub up: i32
@@ -111,6 +119,7 @@ pub struct Launcher {
 }
 
 /// `EjectorBlockEntity`.
+@marks
 pub struct Ejector {
     pub launcher: Launcher
     pub lid: Lerped = Lerped {}
@@ -124,6 +133,7 @@ pub struct Ejector {
 }
 
 /// `EjectorItemEntity` on its way: from which block, toward which side, and for how many ticks.
+@marks
 pub struct Thrown {
     pub stack: Stack
     pub launcher: Launcher
@@ -133,6 +143,7 @@ pub struct Thrown {
 }
 
 /// What an open filter menu keeps besides its slots.
+@marks
 pub struct FilterMenu {
     pub respect: bool = false
     pub deny: bool = false
@@ -142,6 +153,7 @@ pub struct FilterMenu {
     pub address: String
 }
 
+@marks
 pub struct Items {
     /// The filters looked at so far, and where each is by its item (the upper half) and patch.
     pub filters: List<ParsedFilter>

@@ -110,7 +110,7 @@ fn begin(w: mut World, be: Be, m: Mover, distance: f32) {
     let i = w.bes[be].data
     let same = w.contraptions.interfaces.at[i].mover == some(m)
     w.contraptions.interfaces.at[i].mover = some(m)
-    tell_around(mut w, be)
+    if w.bes[be].kind == ids.BLOCK_ENTITY_PORTABLE_STORAGE_INTERFACE { tell_around(mut w, be) }
     if same or not w.bes.contains(be) { return }
     w.contraptions.interfaces.at[i].distance = distance.min(2.0)
     // `startConnecting`.

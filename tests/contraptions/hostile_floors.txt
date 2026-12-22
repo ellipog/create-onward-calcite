@@ -1,0 +1,70 @@
+# What clients shouldn't send an elevator does no harm: cut off, no such floor, no such cabin, too far away.
+gamerule spawn_mobs false
+forceload add -16 -16 32 32
+tick 20
+setblock 0 90 0 create:elevator_pulley[facing=north]
+setblock 0 70 0 minecraft:gold_block
+fill 0 71 0 1 71 0 minecraft:slime_block
+setblock 1 70 0 create:redstone_contact[facing=east]
+setblock 2 70 0 create:redstone_contact[facing=west]
+setblock 2 80 0 create:redstone_contact[facing=west]
+setblock 1 90 0 create:creative_motor[facing=west]
+fill 3 89 0 9 89 0 minecraft:stone
+setworldspawn 3 90 0
+join Lift
+tick 5
+as Lift
+use 0 90 0 up
+tick 5
+data get block 0 90 0
+expect Running: 1b
+tick 40
+# Nothing, half of it, numbers no entity has, the player itself, floors that aren't there.
+payload create:elevator_set_floor
+payload create:elevator_set_floor 000000
+payload create:elevator_set_floor 0000000200
+payload create:elevator_set_floor ffffffff00000050
+payload create:elevator_set_floor 7fffffff00000050
+payload create:elevator_set_floor 0000000100000050
+payload create:elevator_set_floor 0000000200000051
+payload create:elevator_set_floor 000000027fffffff
+payload create:elevator_set_floor 0000000280000000
+payload create:request_floor_list
+payload create:request_floor_list 0000
+payload create:request_floor_list ffffffff
+payload create:request_floor_list 0000000100000000
+tick 5
+execute if block 2 80 0 create:elevator_contact[calling=true]
+expect Test failed
+execute if block 2 70 0 create:elevator_contact[powering=true]
+expect passed
+# A name for a contact that's far away, isn't one, has too long a name, or doors there are none of.
+tp Lift 200 90 0
+tick 2
+payload create:configure_elevator_contact 00000080000000500158015900
+tp Lift 3 80 1
+payload create:configure_elevator_contact 000000800000004f0158015900
+payload create:configure_elevator_contact 7fffffffffffffff0158015900
+payload create:configure_elevator_contact 0000008000000050055858585858015900
+payload create:configure_elevator_contact 000000800000005001580159ff
+payload create:configure_elevator_contact 000000800000005001580159ffffffff0f
+payload create:configure_elevator_contact 0000008000000050ffffffff0f
+payload create:configure_elevator_contact 0000008000000050
+tick 2
+data get block 2 80 0
+expect ShortName: "1"
+expect-not LongName: "Y"
+# As it should be.
+tp Lift 3 80 1
+payload create:configure_elevator_contact 000000800000005003546f7004526f6f6600
+tick 2
+data get block 2 80 0
+expect ShortName: "Top"
+expect LongName: "Roof"
+payload create:elevator_set_floor 0000000200000050
+tick 3
+execute if block 2 80 0 create:elevator_contact[calling=true]
+expect passed
+tick 300
+execute if block 2 80 0 create:elevator_contact[powering=true]
+expect passed

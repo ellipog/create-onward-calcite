@@ -3,6 +3,7 @@
 module data.contraptions
 
 import core.lerp.{Lerped}
+import core.marks.{marks}
 import core.nbt.{NIL, Nbt, Uuid}
 import core.pos.{Aabb, Pos, UP, Vec3}
 import core.types.{Be, Slab, Stack}
@@ -39,12 +40,14 @@ pub const MOUNT_CREATIVE_FLUID_TANK: u8 = 1
 pub const MOUNTED_FLUIDS: [str; 2] = ["fluid_tank", "creative_fluid_tank"]
 
 /// `AssemblyException`: why something can't be moved, for the player's goggles.
+@marks
 pub struct Refusal {
     pub text: Nbt
     pub at: Pos? = none
 }
 
 /// What looking for a contraption's blocks came to: whether it's to be moved, or why it can't.
+@marks
 pub enum Tried {
     Yes
     No
@@ -52,6 +55,7 @@ pub enum Tried {
 }
 
 /// `StructureTransform`: where a contraption's blocks go in the world.
+@marks
 pub struct Transform {
     pub offset: Pos
     pub angle: i32 = 0
@@ -65,6 +69,7 @@ pub struct Transform {
 
 /// `MovementContext` and the block it's of: what a block that does something on a contraption knows.
 /// Its block entity's NBT is the contraption's own.
+@marks
 pub struct Actor {
     pub pos: Pos
     pub state: u32
@@ -85,6 +90,7 @@ impl Actor {
 }
 
 /// What `Contraption.capture` finds: a block's state, its block entity's NBT, and what clients are sent.
+@marks
 pub struct Captured {
     pub state: u32
     pub data: Nbt? = none
@@ -94,6 +100,7 @@ pub struct Captured {
 }
 
 /// `MovementContext.temporaryData`: what isn't saved. A behaviour that needs a kind of its own adds one.
+@marks
 pub enum Extra {
     Nothing
     Done
@@ -111,6 +118,7 @@ pub enum Extra {
 
 /// `MountedItemStorage` and `MountedFluidStorage`: its type, a `MOUNT_...`, and a place in `w.invs` or
 /// `w.tanks`.
+@marks
 pub struct Mounted {
     pub kind: u8
     pub at: usize
@@ -119,6 +127,7 @@ pub struct Mounted {
 }
 
 /// `MountedStorageManager`.
+@marks
 pub struct Storage {
     pub items: LinkedMap<Pos, Mounted>
     pub fluids: LinkedMap<Pos, Mounted>
@@ -138,6 +147,7 @@ pub struct Storage {
 }
 
 /// `Contraption`. Its blocks and their NBT are the level `level`, with positions from `anchor`.
+@marks
 pub struct Contraption {
     pub kind: u32
     pub level: usize
@@ -210,6 +220,7 @@ pub struct Contraption {
 }
 
 /// A floor of an elevator: its contact's height, short and long name.
+@marks
 pub struct Floor {
     pub y: i32
     pub short: String
@@ -223,6 +234,7 @@ pub const ON_GANTRY: u32 = 2
 pub const ON_TRACK: u32 = 3
 
 /// `AbstractContraptionEntity` and its kinds.
+@marks
 pub struct Moving {
     pub class: u32
     /// The entity's handle, 0 until it's in the level, its UUID and its network ID.
@@ -281,6 +293,7 @@ pub struct Moving {
 }
 
 /// `LinearActuatorBlockEntity`: a mechanical piston, a rope pulley or an elevator pulley.
+@marks
 pub struct Linear {
     pub offset: f32 = 0.0
     pub running: bool = false
@@ -308,6 +321,7 @@ pub struct Linear {
 }
 
 /// `MechanicalBearingBlockEntity`, `WindmillBearingBlockEntity` and `ClockworkBearingBlockEntity`.
+@marks
 pub struct Bearing {
     pub angle: f32 = 0.0
     pub running: bool = false
@@ -326,6 +340,7 @@ pub struct Bearing {
 }
 
 /// `ElevatorColumn.ColumnCoords` of a level.
+@marks
 pub struct ColumnAt {
     pub level: usize
     pub x: i32
@@ -334,6 +349,7 @@ pub struct ColumnAt {
 }
 
 /// `ElevatorColumn`: the contacts of a shaft, from the lowest up.
+@marks
 pub struct Column {
     pub contacts: List<i32>
     /// `targetedYLevel` and `targetAvailable`.
@@ -344,6 +360,7 @@ pub struct Column {
 }
 
 /// `ElevatorContactBlockEntity`.
+@marks
 pub struct Contact {
     pub column: ColumnAt? = none
     /// `activateBlock`.
@@ -358,6 +375,7 @@ pub struct Contact {
 }
 
 /// `GantryCarriageBlockEntity`.
+@marks
 pub struct Carriage {
     pub assemble: bool = false
     pub refusal: Refusal? = none
@@ -365,6 +383,7 @@ pub struct Carriage {
 
 /// `MinecartController.CouplingData`: the cart that leads, the other, how far apart they're held, and
 /// whether a contraption that stands on both does so.
+@marks
 pub struct Coupling {
     pub main: Uuid
     pub other: Uuid
@@ -373,6 +392,7 @@ pub struct Coupling {
 }
 
 /// `MinecartController.StallData`: how a cart that's held still was going.
+@marks
 pub struct Stall {
     pub at: Vec3
     pub motion: Vec3
@@ -381,6 +401,7 @@ pub struct Stall {
 }
 
 /// `MinecartController`.
+@marks
 pub struct Cart {
     pub entity: u64
     pub level: usize
@@ -395,6 +416,7 @@ pub struct Cart {
 }
 
 /// `CartAssemblerBlockEntity`.
+@marks
 pub struct Assembler {
     /// `ticksSinceMinecartUpdate` and `cartToAssemble`.
     pub since: i32 = 0
@@ -416,6 +438,7 @@ pub const INTERFACE_INV: u32 = 252
 pub const INTERFACE_TANKS: u32 = 252
 
 /// `PortableStorageInterfaceBlockEntity`.
+@marks
 pub struct Interface {
     /// `transferTimer`.
     pub timer: i32 = 0
@@ -426,6 +449,7 @@ pub struct Interface {
     pub mover: Mover? = none
 }
 
+@marks
 pub struct Contraptions {
     pub all: SlotMap<Contraption>
     pub movers: SlotMap<Moving>

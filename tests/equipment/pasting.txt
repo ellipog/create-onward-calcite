@@ -44,3 +44,29 @@ data get entity Ada Inventory
 expect create:filter_items_respect_nbt
 data get block 1 80 1 Filter
 expect create:filter
+# The message about a filter they don't have has the name of the one that's copied.
+clear Ada create:filter
+data modify block 1 80 1 Filter set value {}
+got system_chat
+hit 1 80 1 north
+tick 2
+got system_chat
+expect 4d696e65
+# One that's put over another in creative gives that back, unless they have the same.
+data modify block 1 80 1 Filter set value {id:"create:filter",count:1,components:{"minecraft:custom_name":"Old"}}
+gamemode creative Ada
+item replace entity Ada hotbar.1 with create:filter
+slot 1
+tick 2
+payload create:value_settings 00000040000010500000010100020001
+tick 2
+data get block 1 80 1 Filter
+expect create:filter
+expect-not Old
+execute if items entity Ada container.* create:filter[minecraft:custom_name="Old"]
+expect Count: 1
+data modify block 1 80 1 Filter set value {id:"create:filter",count:1,components:{"minecraft:custom_name":"Old"}}
+payload create:value_settings 00000040000010500000010100020001
+tick 2
+execute if items entity Ada container.* create:filter[minecraft:custom_name="Old"]
+expect Count: 1

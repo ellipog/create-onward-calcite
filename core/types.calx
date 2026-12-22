@@ -2,11 +2,13 @@
 /// so `data/` can build on it.
 module core.types
 
+import core.marks.{marks}
 import core.nbt.{Uuid}
 import core.pos.{Pos}
 
 /// An item stack: `Copy`, with what its components differ in from the item's own by the number
 /// `core.stack` keeps them under, 0 for nothing. A stack of nothing is `EMPTY`.
+@marks
 pub struct Stack {
     pub item: u32
     pub count: i32
@@ -39,6 +41,7 @@ impl Stack {
 }
 
 /// An amount of a fluid in droplets, 81,000 to a bucket.
+@marks
 pub struct Fluid {
     pub id: u32
     pub amount: i32
@@ -88,6 +91,7 @@ impl<T> Slab<T> {
 pub type Be = Handle<BlockEntity>
 
 /// What every block entity has. What only its kind has is in that kind's slab at `data`.
+@marks
 pub struct BlockEntity {
     pub level: usize
     pub pos: Pos
@@ -115,6 +119,7 @@ pub struct BlockEntity {
 }
 
 /// One behaviour of a block entity: which, a `BEHAVIOUR_...`, and its place in that kind's slab.
+@marks
 pub struct Behaviour {
     pub kind: u32
     pub at: usize
@@ -158,6 +163,7 @@ pub const BEHAVIOUR_KINETIC: u32 = 31
 pub const BEHAVIOURS: usize = 33
 
 /// What a kinetic block entity has, `KineticBlockEntity`; the rest leave it as it is.
+@marks
 pub struct Kinetic {
     pub network: u64? = none
     pub source: Pos? = none
@@ -182,12 +188,14 @@ pub struct Kinetic {
 }
 
 /// `SequencedGearshiftBlockEntity.SequenceContext`.
+@marks
 pub struct Sequence {
     pub instruction: i32
     pub ratio: f64
 }
 
 /// `TransportedItemStack`: an item on a belt or a depot.
+@marks
 pub struct Transported {
     /// Which one it is, as long as it lies there.
     pub id: u64

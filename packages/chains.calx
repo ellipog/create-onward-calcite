@@ -174,9 +174,9 @@ pub fn disconnect(w: mut World, be: Be, to: Pos) -> bool {
     return true
 }
 
-/// `drop`.
+/// `drop`. One on a chain that's gone falls at the wheel.
 pub fn drop_hung(w: mut World, be: Be, h: Hung, connection: Pos?) {
-    let at = package_place(mut w, be, h.at, connection) else return
+    let at = package_place(mut w, be, h.at, connection) ?? w.bes[be].pos.center()
     let l = w.bes[be].level
     _ = put_box(mut w, l, at - Vec3 { x: 0.0, y: 0.5, z: 0.0 }, h.box)
 }

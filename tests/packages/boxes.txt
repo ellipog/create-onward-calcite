@@ -23,4 +23,19 @@ execute if entity @e[type=item,nbt={Item:{id:"minecraft:dirt",count:5}}]
 expect Test passed
 execute if entity @e[type=item,nbt={Item:{id:"minecraft:stone",count:64}}]
 expect Test passed
+# A command that writes its box changes what's in it.
+setblock 2 -60 2 minecraft:air
+kill @e[type=item]
+summon create:package 2.5 -60 2.5 {Box:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:dirt",count:5}}]}}}
+tick 5
+data merge entity @e[type=create:package,limit=1] {Box:{id:"create:cardboard_package_10x8",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:sand",count:3}}]}}}
+tick 5
+data get entity @e[type=create:package,limit=1] Box
+expect create:cardboard_package_10x8
+setblock 2 -60 2 minecraft:water
+tick 5
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:sand",count:3}}]
+expect Test passed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:dirt"}}]
+expect Test failed
 stop

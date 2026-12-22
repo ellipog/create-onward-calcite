@@ -194,7 +194,7 @@ pub fn read_kept(w: mut World, p: mut Point, n: Nbt) {
         let at = pos_of(t) else continue
         if i >= values.len() { break }
         let kept = values[i].compound("offlineBuffer")
-        let inv = new_inv(mut w, usize.wrap(kept.i32("Size", 1)))
+        let inv = new_inv(mut w, usize.wrap(kept.i32("Size", 1).max(0).min(256)))
         load_slots(mut w, inv, kept.get("Stacks"))
         p.ports.insert(at, Port { address: values[i].text("address"), inv: inv, primed: values[i].bool("primed") })
     }

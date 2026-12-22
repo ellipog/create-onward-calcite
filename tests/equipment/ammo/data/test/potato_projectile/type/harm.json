@@ -1,0 +1,1 @@
+{"items":"minecraft:clay","velocity_multiplier":2.0,"gravity_multiplier":0.0,"damage":1,"on_entity_hit":{"type":"create:potion_effect","effect":"minecraft:instant_damage","level":1,"ticks":1,"recoverable":false}}

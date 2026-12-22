@@ -89,6 +89,16 @@ data get entity @e[tag=mark,limit=1] active_effects
 expect minecraft:regeneration
 expect minecraft:absorption
 kill @e[tag=mark]
+summon minecraft:cow -0.1 80 5 {Tags:["mark"],NoAI:1b}
+item replace entity Ada inventory.0 with minecraft:pufferfish
+tick 100
+use-item 0 0
+tick 8
+data get entity @e[tag=mark,limit=1] active_effects
+expect minecraft:poison
+expect minecraft:hunger
+expect minecraft:nausea
+kill @e[tag=mark]
 # A melon that hits a wall falls down from it.
 item replace entity Ada inventory.0 with minecraft:melon
 tick 100

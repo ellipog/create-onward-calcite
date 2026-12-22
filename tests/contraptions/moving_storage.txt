@@ -1,0 +1,45 @@
+# A barrel and a chest on a contraption that turns, opened and closed there: a barrel only sounds as it's opened. An
+# endless fluid tank holds nothing for the contraption.
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+fill -1 78 2 1 78 4 minecraft:stone
+setworldspawn 0 79 3
+join Ann
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+setblock 0 81 0 minecraft:slime_block
+setblock 1 81 0 minecraft:barrel{Items:[{Slot:0b,id:"minecraft:apple",count:3}]}
+setblock -1 81 0 minecraft:chest{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+setblock 0 81 1 create:creative_fluid_tank
+tick 5
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 20
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+# Ann is number 1, the contraption 2. The sounds have a volume of 0.75.
+got sound
+payload create:contraption_interact 0100000000020000004000000000
+got sound
+expect 3f4000003f800000
+click 0 0 1
+close
+tick 1
+got sound
+expect-not 3f4000003f800000
+payload create:contraption_interact 010000000002ffffffc000000000
+got sound
+expect 3f4000003f800000
+close
+tick 1
+got sound
+expect 3f4000003f800000
+save-all
+tick 5
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect fluids: []
+data get entity Ann Inventory
+expect minecraft:apple
+setblock 0 79 0 air
+tick 60
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed

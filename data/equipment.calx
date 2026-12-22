@@ -1,12 +1,14 @@
 /// What tools, armour, toolboxes, clipboards and symmetry wands keep.
 module data.equipment
 
+import core.marks.{marks}
 import core.nbt.{Nbt, Uuid}
 import core.pos.{Pos, Vec3}
 import core.types.{Slab, Stack}
 import std.nbt.{Tag}
 
 /// `AbstractBellBlockEntity`.
+@marks
 pub struct Bell {
     pub ringing: bool = false
     pub ticks: i32 = 0
@@ -18,12 +20,14 @@ pub struct Bell {
 }
 
 /// `HauntedBellPulser.WARMUP` of a player: ticks till the first pulse, and the tick they were last seen with a bell.
+@marks
 pub struct Pulser {
     pub left: i32
     pub seen: i64
 }
 
 /// `BacktankBlockEntity`.
+@marks
 pub struct Backtank {
     pub air: i32 = 0
     pub timer: i32 = 0
@@ -35,6 +39,7 @@ pub struct Backtank {
 }
 
 /// What a player wore at the last tick, and what came of it.
+@marks
 pub struct Worn {
     pub feet: Stack
     pub legs: Stack
@@ -48,6 +53,7 @@ pub struct Worn {
 }
 
 /// A block that an axe makes another of. Sandpaper does so where copper weathered or was waxed.
+@marks
 pub struct Sanding {
     pub from: u32
     pub to: u32
@@ -62,6 +68,7 @@ pub struct Sanding {
 }
 
 /// A player with an extendo grip in each hand.
+@marks
 pub struct Grips {
     /// The slot of the one with the double range.
     pub slot: u32
@@ -70,6 +77,7 @@ pub struct Grips {
 }
 
 /// `PotatoCannonProjectileType`.
+@marks
 pub struct PotatoType {
     pub id: String
     pub items: List<u32> = []
@@ -89,6 +97,7 @@ pub struct PotatoType {
 }
 
 /// `ToolboxBlockEntity`.
+@marks
 pub struct Toolbox {
     /// Its 32 slots, a place in `w.invs`.
     pub inv: usize
@@ -102,6 +111,7 @@ pub struct Toolbox {
 
 /// `AllSynchedDatas.TOOLBOX` of a player: the slots that are filled, from which toolbox and which of
 /// its compartments.
+@marks
 pub struct ToolSlots {
     pub slots: LinkedMap<u32, (Pos, usize)>
     /// The tick they came in.
@@ -110,6 +120,7 @@ pub struct ToolSlots {
 }
 
 /// `PotatoProjectileEntity`.
+@marks
 pub struct Shot {
     pub stack: Stack
     /// Its place in `potato_types`.
@@ -135,6 +146,7 @@ pub struct Shot {
 }
 
 /// `ClipboardBlockEntity`: the components its item had, and who last wrote on it.
+@marks
 pub struct Clipboard {
     pub components: Nbt
     pub editor: Uuid
@@ -142,6 +154,7 @@ pub struct Clipboard {
 
 /// Where a blueprint hangs: the block it's in, the side it faces, which way is up on one that lies,
 /// and how many blocks wide it is.
+@marks
 pub struct Hung {
     pub pos: Pos
     pub facing: i32
@@ -150,6 +163,7 @@ pub struct Hung {
 }
 
 /// `BlueprintEntity`.
+@marks
 pub struct Print {
     pub level: usize
     pub at: Hung
@@ -162,6 +176,7 @@ pub struct Print {
 }
 
 /// `BlueprintPreviewPacket`, as it was sent to a player who looks at a section, and when they last asked.
+@marks
 pub struct Preview {
     pub entity: u64
     pub index: i32
@@ -171,6 +186,7 @@ pub struct Preview {
     pub bytes: List<u8>
 }
 
+@marks
 pub struct Equipment {
     pub bells: Slab<Bell>
     pub backtanks: Slab<Backtank>

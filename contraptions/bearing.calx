@@ -162,7 +162,7 @@ fn read_con(w: mut World, c: Con, n: Nbt, client: bool) {
 
 fn write_side(w: World, c: Con, n: mut Nbt, _client: bool) { n.put_i32("Facing", w.contraptions.all[c].facing) }
 
-fn read_side(w: mut World, c: Con, n: Nbt, _client: bool) { w.contraptions.all[c].facing = n.i32("Facing").abs() % 6 }
+fn read_side(w: mut World, c: Con, n: Nbt, _client: bool) { w.contraptions.all[c].facing = (n.i32("Facing") % 6).abs() }
 
 // `ClockworkContraption`
 

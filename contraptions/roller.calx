@@ -2,7 +2,7 @@
 /// `RollerMovementBehaviour`. They clear what's above the ground and pave it as they roll along.
 module contraptions.roller
 
-import contraptions.actors.{collect, data_of, filter_of}
+import contraptions.actors.{cancel_stall, collect, data_of, filter_of}
 import contraptions.breakers.{Works, points_to, start, strike, tick as work, unstall, wait_for_more}
 import contraptions.harvester.{no_turning}
 import contraptions.storage.{all_items, store_of}
@@ -42,7 +42,8 @@ pub fn register(w: mut World) {
     w.items[usize(items.MECHANICAL_ROLLER)] = ItemClass { use_on: some(place_higher) }
     w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_ROLLER)] = KindClass { known: true, create: some(create), value_changed: some(value_changed) }
     w.movements[usize(blocks.MECHANICAL_ROLLER)] = MovementClass {
-        known: true, active: some(rolls), reach: some(reach), start: some(start), unstall: some(unstall), visit: some(visit), tick: some(tick), breaks: some(can_break),
+        known: true, active: some(rolls), reach: some(reach), start: some(start), stop: some(cancel_stall), unstall: some(unstall), visit: some(visit), tick: some(tick),
+        breaks: some(can_break),
     }
 }
 

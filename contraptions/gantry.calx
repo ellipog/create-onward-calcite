@@ -242,7 +242,10 @@ fn tick_mover(w: mut World, m: Mover) {
     }
     if not w.contraptions.movers[m].stalled and w.contraptions.movers[m].age > 2 {
         let limit = w.contraptions.movers[m].gantry_limit
-        if limit >= 0.0 { by = Vec3 { x: by.x.max(-limit).min(limit), y: by.y.max(-limit).min(limit), z: by.z.max(-limit).min(limit) } }
+        if limit >= 0.0 {
+            let most = f64(f32.nearest(limit))
+            by = Vec3 { x: by.x.max(-most).min(most), y: by.y.max(-most).min(most), z: by.z.max(-most).min(most) }
+        }
         shift(mut w, m, by)
         if limit > 0.0 { w.contraptions.movers[m].gantry_limit = (limit - by.length()).max(0.0) }
     }

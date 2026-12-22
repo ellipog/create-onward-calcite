@@ -61,3 +61,25 @@ data get block 0 80 0
 expect id: "create:potion"
 expect potion: "minecraft:swiftness"
 expect amount: 27000
+# Past a belt funnel that's switched off, and into one that isn't.
+kill @e[type=item]
+setblock 2 80 6 create:item_drain
+setblock 1 80 6 create:item_drain
+setblock 2 81 6 minecraft:chest[facing=north]
+setblock 1 81 6 create:andesite_belt_funnel[facing=west,shape=pulling]
+setblock 1 82 6 minecraft:redstone_block
+tick 2
+execute if block 1 81 6 create:andesite_belt_funnel[powered=true,shape=pulling]
+expect Test passed
+setblock -1 81 6 minecraft:chest[facing=north]{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}
+setblock 0 81 6 create:andesite_funnel[facing=east,extracting=true]
+setblock 0 80 6 create:item_drain
+tick 120
+execute positioned 3 80 6 if entity @e[type=item,distance=..3,nbt={Item:{id:"minecraft:apple"}}]
+expect Test passed
+kill @e[type=item]
+setblock 1 82 6 minecraft:air
+item replace block -1 81 6 container.0 with minecraft:apple
+tick 120
+data get block 2 81 6 Items
+expect minecraft:apple

@@ -1,11 +1,13 @@
 /// What crafters, deployers and arms keep.
 module data.crafting
 
+import core.marks.{marks}
 import core.pos.{Pos}
 import core.types.{EMPTY, Slab, Stack}
 import std.nbt.{Tag}
 
 /// `GroupedItems`: stacks by their place in a grid, X and Y.
+@marks
 pub struct Grid {
     pub cells: List<((i32, i32), Stack)>
 }
@@ -22,6 +24,7 @@ impl Grid {
 }
 
 /// `MechanicalCrafterBlockEntity`.
+@marks
 pub struct Crafter {
     /// A place in `w.invs`, of one slot.
     pub inv: usize
@@ -42,6 +45,7 @@ pub struct Crafter {
 }
 
 /// `DeployerBlockEntity`. What it holds is with its stand-in.
+@marks
 pub struct Deployer {
     /// Its stand-in's handle, `core.player`.
     pub player: u64
@@ -60,6 +64,7 @@ pub struct Deployer {
 }
 
 /// `ArmInteractionPoint`.
+@marks
 pub struct ArmPoint {
     /// An `ids.ARM_INTERACTION_POINT_...`.
     pub kind: u32
@@ -73,6 +78,7 @@ pub struct ArmPoint {
 }
 
 /// `ArmBlockEntity`.
+@marks
 pub struct Arm {
     pub inputs: List<ArmPoint>
     pub outputs: List<ArmPoint>
@@ -92,6 +98,7 @@ pub struct Arm {
     pub locked: bool = false
 }
 
+@marks
 pub struct Crafting {
     pub crafters: Slab<Crafter>
     pub deployers: Slab<Deployer>

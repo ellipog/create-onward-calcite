@@ -8,7 +8,7 @@ import core.entity.{IS_ITEM, block_pos, entity, is, item_in, pop, remove, scatte
 import core.inventory.{insert_all, mark, new_inv}
 import core.level.{add_behaviour, alive, be_at, behaviour, notify, place_of, send, state}
 import core.nbt.{Nbt}
-import core.player.{facing, give, hold}
+import core.player.{facing, give, held as in_hand, hold}
 import core.pos.{Vec3, Y, axis_of, from_y_rot, opposite}
 import core.sounds
 import core.stack.{load_tag, max_count, save_tag}
@@ -425,6 +425,8 @@ pub fn use_depot(w: mut World, u: Use) -> i32 {
     }
     if change { mark(mut w, Inv.Own(outputs)) }
     if puts {
+        // Some of what they were given may have gone on top of it.
+        hand = in_hand(mut w, u.player, u.hand)
         var t = transported(mut w, hand)
         let (yaw, _) = facing(w, u.player)
         t.from = from_y_rot(f64(yaw))

@@ -1,0 +1,37 @@
+# A menu that's open as its contraption comes apart closes, and what's on the cursor is the player's.
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+fill -4 79 2 4 79 6 minecraft:stone
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+setblock 0 81 0 minecraft:slime_block
+setblock 0 82 0 minecraft:barrel{Items:[{Slot:0b,id:"minecraft:diamond",count:40},{Slot:1b,id:"minecraft:emerald",count:9}]}
+setworldspawn 0 80 3
+join Ann
+tp Ann 0 80 3
+tick 5
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 5
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+# The barrel is at 0, 1, 0 of it.
+payload create:contraption_interact 0100000000020000000000000001
+tick 1
+click 0 0 0
+tick 1
+setblock 0 79 0 minecraft:air
+tick 5
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+# A click on what's gone.
+click 1 0 0
+click 1 0 1
+tick 2
+data get entity Ann Inventory
+expect count: 40
+expect-not minecraft:emerald
+data get block 0 82 0
+expect-not minecraft:diamond
+expect count: 9
+execute if entity @e[type=item]
+expect Test failed

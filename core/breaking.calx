@@ -7,10 +7,10 @@ import core.level.{set_block, state}
 import core.nbt.{Nbt}
 import core.player.{count_stat, creative, wear}
 import core.pos.{Pos, Vec3}
-import core.stack.{block_in_tag, enchantment, full_component, full_id, tagged}
+import core.stack.{block_in_tag, enchantment, full_component, full_id, item_name, tagged}
 import core.state.{AIR, block_name, block_of, default_state, fluid, hardness, is_air, needs_tool}
 import core.types.{EMPTY, Stack}
-import core.world.{World}
+import core.world.{MAIN_HAND, World}
 import gen.blocks
 import gen.entity_types
 import gen.fluids
@@ -26,6 +26,13 @@ pub fn is_liquid(s: u32) -> bool {
 /// `BlockBreakingKineticBlockEntity.isBreakable`.
 pub fn is_breakable(w: mut World, s: u32) -> bool { return not is_liquid(s) and not is_air(s) and hardness(s) != -1.0 and not block_in_tag(mut w, block_of(s), "create:non_breakable") }
 
+/// `ItemStack.mineBlock`: the tool a player holds wears by a block it broke, and counts as used.
+pub fn mine_with(w: mut World, player: u64, tool: Stack, s: u32) {
+    let rules = full_component(mut w, tool, "minecraft:tool") else return
+    if hardness(s) != 0.0 { wear(mut w, player, MAIN_HAND, Nbt.of(rules).i32("damage_per_block", 1)) }
+    count_stat(w, player, "minecraft:used", item_name(tool.item))
+}
+
 /// `destroyBlockAs`: breaks a block with a tool, for a player or with 0 for none, and gives what it
 /// drops, which is left to the caller. `chance` is how likely it shows particles.
 pub fn destroy_as(w: mut World, l: usize, p: Pos, player: u64 = 0, tool: Stack = EMPTY, chance: f32 = 1.0) -> List<Stack> {
@@ -33,10 +40,7 @@ pub fn destroy_as(w: mut World, l: usize, p: Pos, player: u64 = 0, tool: Stack =
     var left = fluid_block(s)
     if w.random_f32() < chance { level_event(w, l, p, 2001, i32.wrap(s)) }
     if player != 0 {
-        if hardness(s) != 0.0 {
-            let t = full_component(mut w, tool, "minecraft:tool")
-            if let rules = t { wear(mut w, player, 0, Nbt.of(rules.copy()).i32("damage_per_block", 1)) }
-        }
+        mine_with(mut w, player, tool, s)
         count_stat(w, player, "minecraft:mined", block_name(block_of(s)))
     }
     var out = List<Stack>()

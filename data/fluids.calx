@@ -2,6 +2,7 @@
 module data.fluids
 
 import core.lerp.{Lerped}
+import core.marks.{marks}
 import core.pos.{Pos}
 import core.types.{Fluid, NO_FLUID, Slab, Transported}
 
@@ -19,6 +20,7 @@ pub const SOURCE_PIPE: u8 = 3
 pub const SOURCE_BLOCKED: u8 = 4
 
 /// `PipeConnection.Flow`.
+@marks
 pub struct Flow {
     pub inbound: bool
     pub fluid: Fluid
@@ -27,6 +29,7 @@ pub struct Flow {
 }
 
 /// `OpenEndedPipe`: what's between a pipe's open end and the block before it.
+@marks
 pub struct OpenEnd {
     pub fluid: Fluid = NO_FLUID
     /// `previousAmount`.
@@ -38,6 +41,7 @@ pub struct OpenEnd {
 }
 
 /// `PipeConnection`: one side of a pipe.
+@marks
 pub struct PipeSide {
     /// Whether something can flow through it at all.
     pub has: bool = false
@@ -54,17 +58,20 @@ pub struct PipeSide {
 }
 
 /// `FluidTransportBehaviour`.
+@marks
 pub struct Pipe {
     pub phase: u8 = 0
     pub sides: [PipeSide; 6]
 }
 
 /// `BlockFace`.
+@marks
 pub struct Face {
     pub pos: Pos
     pub side: i32
 }
 
+@marks
 pub struct FaceSource {
     pub face: Face
     /// A `SOURCE_...`.
@@ -72,6 +79,7 @@ pub struct FaceSource {
 }
 
 /// `FluidNetwork`: what one side of a pipe that takes fluid in feeds.
+@marks
 pub struct FluidNetwork {
     pub level: usize
     pub start: Face
@@ -85,6 +93,7 @@ pub struct FluidNetwork {
 }
 
 /// `PumpBlockEntity`.
+@marks
 pub struct Pump {
     /// `sidesToUpdate`: in front and behind.
     pub front: bool = false
@@ -93,11 +102,13 @@ pub struct Pump {
 }
 
 /// `FluidValveBlockEntity`.
+@marks
 pub struct Valve {
     pub pointer: Lerped
 }
 
 /// `FluidTankBlockEntity`, its boiler too.
+@marks
 pub struct Vessel {
     /// `tankInventory`, a place in `w.tanks`.
     pub tanks: usize
@@ -112,6 +123,7 @@ pub struct Vessel {
 }
 
 /// `BoilerData`.
+@marks
 pub struct Boiler {
     /// `gatheredSupply`, `supplyOverTime`, `currentIndex` and `ticksUntilNextSample`.
     pub gathered: i32 = 0
@@ -128,6 +140,7 @@ pub struct Boiler {
 }
 
 /// `SpoutBlockEntity`.
+@marks
 pub struct Spout {
     pub ticks: i32 = -1
     pub splash: bool = false
@@ -139,11 +152,13 @@ pub struct Spout {
 }
 
 /// `WhistleBlockEntity`.
+@marks
 pub struct Whistle {
     pub pitch: i32 = 0
 }
 
 /// `PoweredShaftBlockEntity`.
+@marks
 pub struct PoweredShaft {
     /// `movementDirection` and `initialTicks`.
     pub direction: i32 = 1
@@ -156,6 +171,7 @@ pub struct PoweredShaft {
 }
 
 /// `ItemDrainBlockEntity`.
+@marks
 pub struct Drain {
     pub ticks: i32 = 0
     /// `heldItem`, and the fluid it holds, `getProcessedFluid`.
@@ -164,6 +180,7 @@ pub struct Drain {
 }
 
 /// `FluidManipulationBehaviour.BlockPosEntry`.
+@marks
 pub struct Spread {
     pub pos: Pos
     /// Blocks from where the search began, and the square of how far that is.
@@ -173,6 +190,7 @@ pub struct Spread {
 
 /// `FluidDrainingBehaviour`, or with `fills` `FluidFillingBehaviour`: fluids in the world being
 /// taken up or put down.
+@marks
 pub struct Reach {
     pub fills: bool
     /// `affectedArea`, its corners.
@@ -199,6 +217,7 @@ pub struct Reach {
 }
 
 /// `HosePulleyBlockEntity` and its `HosePulleyFluidHandler`.
+@marks
 pub struct Hose {
     pub offset: Lerped
     pub moving: bool = true
@@ -207,6 +226,7 @@ pub struct Hose {
     pub before: i32 = 0
 }
 
+@marks
 pub struct Fluids {
     pub pipes: Slab<Pipe>
     pub networks: Slab<FluidNetwork>

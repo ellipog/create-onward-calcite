@@ -711,12 +711,12 @@ fn repacked(w: mut World, order: i32, boxes: List<Stack>) -> List<Big> {
     return out
 }
 
-// `repackBasedOnRecipes`. In Java a craft that runs out of something halfway loses what it took so far, and one that can't
-// be made even once still gets a package with all it needs; here only what's there goes in.
+// `repackBasedOnRecipes`. In Java a craft that needs nothing, which a client can ask for, gets as many empty packages as it says.
 fn by_recipe(w: mut World, all: mut Summary, crafts: List<Craft>) -> List<Big> {
     var out = List<Big>()
     for c in crafts {
         let needs = c.pattern.map(|b| b.stack).filter(|s| not s.is_empty())
+        if needs.is_empty() { continue }
         var n = 0
         while n < c.count {
             var taken = List<Stack>()
