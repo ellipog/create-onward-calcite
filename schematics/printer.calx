@@ -1,0 +1,318 @@
+/// `SchematicPrinter`: goes over the blocks and the entities of a schematic, one after another, for a
+/// cannon or for a player in creative.
+module schematics.printer
+
+import calcite.{World as HostWorld}
+import contraptions.checks.{is_brittle}
+import core.level.{be_at, free_loose, host, loaded, loose_entity, saved, state, update_one}
+import core.nbt.{Nbt, pos_of}
+import core.pos.{Pos}
+import core.stack.{component, component_text}
+import core.state.{block_of, conductor, fluid, get, hardness, has, kind_of}
+import core.types.{Be, Stack}
+import core.world.{Need, VIRTUAL, World}
+import data.schematics.{Checklist, Printer, STAGE_BLOCKS, STAGE_DEFERRED, STAGE_ENTITIES, Template}
+import gen.blocks
+import gen.fluids
+import gen.props
+import gen.vanilla_blocks
+import schematics.checklist.{require}
+import schematics.placing.{safe_part, zero_age}
+import schematics.requirement.{needs_of, needs_of_entity}
+import schematics.store.{fetch}
+import schematics.template.{free_level, put_down, turned_pos}
+
+/// `PlacementPredicate`: whose cannon, where, the state, the state there now, that of the second block
+/// it takes the place of, whether it's a full cube, and the block entity and its data.
+pub type Predicate = fn(mut World, Be, Placing) -> bool
+
+pub struct Placing {
+    pub pos: Pos
+    pub state: u32
+    pub be: Be?
+    pub data: Nbt?
+    pub there: u32
+    pub other: u32?
+    pub whole: bool
+}
+
+pub fn new_printer(w: mut World) -> usize { return w.schematics.printers.add(Printer.new()) }
+
+pub fn free_printer(w: mut World, i: usize) {
+    reset(mut w, i)
+    w.schematics.printers.give_back(i)
+}
+
+/// `resetSchematic`.
+pub fn reset(w: mut World, i: usize) {
+    if let l = w.schematics.printers.at[i].level { free_level(mut w, l) }
+    w.schematics.printers.at[i] = Printer.new()
+}
+
+/// `Rotation` and `Mirror` as an item has them.
+pub const TURNS: [str; 4] = ["none", "clockwise_90", "180", "counterclockwise_90"]
+pub const MIRRORS: [str; 3] = ["none", "left_right", "front_back"]
+const STAGES: [str; 3] = ["blocks", "deferred_blocks", "entities"]
+
+/// `write`, of a cannon.
+pub fn write_printer(w: World, i: usize) -> Nbt {
+    let p = w.schematics.printers.at[i].copy()
+    var n = Nbt.new()
+    if let at = p.current { n.put_pos("CurrentPos", at) }
+    if let at = p.anchor { n.put_pos("Anchor", at) }
+    n.put_i32("EntityProgress", p.entity)
+    n.put_text("PrintStage", String(STAGES[usize(p.stage)]))
+    n.put_positions("DeferredBlocks", p.deferred)
+    return n
+}
+
+/// `read`: how far it was, which it forgets once it has the schematic again.
+pub fn read_printer(w: mut World, i: usize, n: Nbt) {
+    reset(mut w, i)
+    let stage = n.text("PrintStage")
+    w.schematics.printers.at[i].current = n.find_pos("CurrentPos")
+    w.schematics.printers.at[i].entity = n.i32("EntityProgress")
+    w.schematics.printers.at[i].stage = if stage == "entities" { STAGE_ENTITIES } else if stage == "deferred_blocks" { STAGE_DEFERRED } else { STAGE_BLOCKS }
+    w.schematics.printers.at[i].deferred = n.positions("DeferredBlocks")
+}
+
+fn place_of_name(names: List<str>, name: String?) -> i32 {
+    let given = name else return 0
+    for i in 0..names.len() { if given == names[i] { return i32.wrap(i) } }
+    return 0
+}
+
+/// `loadSchematic`: `checked` leaves out what someone who isn't an operator may not put down. False
+/// while its file is still read. It may not be loaded after: that's what `loaded` says.
+pub fn load(w: mut World, i: usize, blueprint: Stack, checked: bool) -> bool {
+    let at = component(w, blueprint, "create:schematic_anchor") else return true
+    let anchor = pos_of(at) else return true
+    if component(w, blueprint, "create:schematic_deployed") == none { return true }
+    var t = Template.empty()
+    if let owner = component_text(w, blueprint, "create:schematic_owner") {
+        if let file = component_text(w, blueprint, "create:schematic_file") {
+            match fetch(mut w, owner, file) {
+                Waiting => return false,
+                Missing => {},
+                Ready(found) => { t = found },
+            }
+        }
+    }
+    let quarters = place_of_name(TURNS.to_list(), component_text(w, blueprint, "create:schematic_rotation"))
+    let mirror = place_of_name(MIRRORS.to_list(), component_text(w, blueprint, "create:schematic_mirror"))
+    reset(mut w, i)
+    var p = Printer.new()
+    put_down(mut w, t, anchor, quarters, mirror, checked, mut p)
+    let far = turned_pos(t.size.offset(-1, -1, -1), quarters, mirror)
+    p.min = Pos { x: p.min.x.min(far.x), y: p.min.y.min(far.y), z: p.min.z.min(far.z) }
+    p.max = Pos { x: p.max.x.max(far.x), y: p.max.y.max(far.y), z: p.max.z.max(far.z) }
+    p.anchor = some(anchor)
+    p.current = some(p.min.offset(-1, 0, 0))
+    p.loaded = true
+    w.schematics.printers.at[i] = p
+    return true
+}
+
+pub fn is_loaded(w: World, i: usize) -> bool { return w.schematics.printers.at[i].loaded }
+
+/// `isWorldEmpty`.
+pub fn is_empty(w: World, i: usize) -> bool {
+    let l = w.schematics.printers.at[i].level else return true
+    return w.virtuals.at[l - VIRTUAL].blocks.is_empty()
+}
+
+/// `getCurrentTarget`.
+pub fn target(w: World, i: usize) -> Pos? {
+    if not w.schematics.printers.at[i].loaded { return none }
+    let anchor = w.schematics.printers.at[i].anchor else return none
+    let current = w.schematics.printers.at[i].current else return none
+    return some(anchor.plus(current))
+}
+
+/// The state the schematic has at a place in the world.
+pub fn planned(w: World, i: usize, p: Pos) -> u32 { return if let l = w.schematics.printers.at[i].level { state(w, l, p) } else { 0 } }
+
+/// Its block entity there, where it's one of the mod's, and its data. `free_loose` the first after.
+pub fn planned_entity(w: mut World, i: usize, p: Pos) -> (Be?, Nbt?) {
+    let l = w.schematics.printers.at[i].level else return (none, none)
+    let s = state(w, l, p)
+    if kind_of(block_of(s)) == none { return (none, none) }
+    let data = saved(w, l, p)
+    return (loose_entity(mut w, l, p, s, data.copy()), data)
+}
+
+/// The entity it's at, as it's saved.
+pub fn current_entity(w: World, i: usize) -> Nbt { return w.schematics.printers.at[i].entities[usize.wrap(w.schematics.printers.at[i].entity)].copy() }
+
+pub fn at_entities(w: World, i: usize) -> bool { return w.schematics.printers.at[i].stage == STAGE_ENTITIES }
+
+/// `shouldPlaceCurrent`.
+pub fn should_place_current(w: mut World, i: usize, l: usize, who: Be?, ask: Predicate?) -> bool {
+    if at_entities(w, i) { return true }
+    let p = target(w, i) else return false
+    return should_place(mut w, i, l, p, who, ask)
+}
+
+/// Whether a position is within the world border, `WorldBorder.isWithinBounds`.
+fn in_border(w: World, l: usize, p: Pos) -> bool {
+    let b = match w.ctx.world_border(HostWorld { raw: host(w, l).raw }) {
+        ok(now) => now,
+        err(_) => return true,
+    }
+    let half = b.diameter / 2.0
+    let (x, z) = (f64(p.x), f64(p.z))
+    return x >= b.center_x - half and x < b.center_x + half and z >= b.center_z - half and z < b.center_z + half
+}
+
+/// `shouldPlaceBlock`.
+pub fn should_place(w: mut World, i: usize, l: usize, p: Pos, who: Be?, ask: Predicate?) -> bool {
+    if not loaded(w, l, p) { return false }
+    let plan = planned(w, i, p)
+    let s = zero_age(mut w, plan)
+    let there = state(w, l, p)
+    var other: u32? = none
+    if has(s, props.PART) and has(s, props.FACING) and get(s, props.PART) == props.PART_FOOT { other = some(state(w, l, p.to(get(s, props.FACING)))) }
+    if has(s, props.HALF) and get(s, props.HALF) == props.HALF_LOWER { other = some(state(w, l, p.above())) }
+    if there == s {
+        // Tracks take over what the schematic has besides.
+        let be = be_at(w, l, p) else return false
+        if w.kinds[usize(w.bes[be].kind)].merge == none { return false }
+    }
+    if hardness(there) == -1.0 { return false }
+    if let o = other { if hardness(o) == -1.0 { return false } }
+    if not in_border(w, l, p) { return false }
+    let f = ask else return true
+    let cannon = who else return true
+    let (be, data) = planned_entity(mut w, i, p)
+    let yes = f(mut w, cannon, Placing { pos: p, state: s, be: be, data: data, there: there, other: other, whole: conductor(s) })
+    if let b = be { free_loose(mut w, b) }
+    return yes
+}
+
+/// `getCurrentRequirement`: none for what can't be placed.
+pub fn current_needs(w: mut World, i: usize) -> List<Need>? {
+    if at_entities(w, i) {
+        let e = current_entity(w, i)
+        return needs_of_entity(mut w, e)
+    }
+    let p = target(w, i) else return none
+    let plan = planned(w, i, p)
+    let s = zero_age(mut w, plan)
+    let (be, data) = planned_entity(mut w, i, p)
+    let safe = safe_part(mut w, s, be, data)
+    if let b = be { free_loose(mut w, b) }
+    let l = w.schematics.printers.at[i].level else return none
+    // One with only what's put down with it.
+    let bare: Be? = if be == none { none } else { loose_entity(mut w, l, p, s, safe.copy()) }
+    let needs = needs_of(mut w, s, bare, safe)
+    if let b = bare { free_loose(mut w, b) }
+    return needs
+}
+
+/// `markAllBlockRequirements`: gives how many blocks there are to place.
+pub fn mark_blocks(w: mut World, i: usize, l: usize, list: mut Checklist, who: Be?, ask: Predicate?) -> i32 {
+    let v = w.schematics.printers.at[i].level else return 0
+    var places: List<Pos> = []
+    for (p, _) in w.virtuals.at[v - VIRTUAL].blocks { places.push(p) }
+    var count = 0
+    for p in places {
+        if not loaded(w, l, p) {
+            list.not_loaded = true
+            continue
+        }
+        if not should_place(mut w, i, l, p, who, ask) { continue }
+        let (be, data) = planned_entity(mut w, i, p)
+        let plan = planned(w, i, p)
+        let needs = needs_of(mut w, plan, be, data)
+        if let b = be { free_loose(mut w, b) }
+        let all = needs else continue
+        if all.is_empty() { continue }
+        require(mut list, all)
+        count += 1
+    }
+    return count
+}
+
+/// `markAllEntityRequirements`, which stops at the first that needs nothing.
+pub fn mark_entities(w: mut World, i: usize, list: mut Checklist) {
+    for n in w.schematics.printers.at[i].entities.copy() {
+        let needs = needs_of_entity(mut w, n) else return
+        if needs.is_empty() { return }
+        require(mut list, needs)
+    }
+}
+
+/// Whether a place in the world is within its bounds.
+pub fn holds(w: World, i: usize, at: Pos) -> bool {
+    let anchor = w.schematics.printers.at[i].anchor else return false
+    return inside(w.schematics.printers.at[i], at.minus(anchor))
+}
+
+fn inside(p: Printer, at: Pos) -> bool { return at.x >= p.min.x and at.x <= p.max.x and at.y >= p.min.y and at.y <= p.max.y and at.z >= p.min.z and at.z <= p.max.z }
+
+/// `advanceCurrentPos`: goes on to the next. False at the end.
+pub fn advance(w: mut World, i: usize) -> bool {
+    loop {
+        if w.schematics.printers.at[i].stage == STAGE_BLOCKS {
+            while try_advance(mut w, i) {
+                if let now = w.schematics.printers.at[i].current { w.schematics.printers.at[i].deferred.push(now) }
+            }
+        }
+        if w.schematics.printers.at[i].stage == STAGE_DEFERRED {
+            if w.schematics.printers.at[i].deferred.is_empty() {
+                w.schematics.printers.at[i].stage = STAGE_ENTITIES
+            } else {
+                w.schematics.printers.at[i].current = some(w.schematics.printers.at[i].deferred.remove(0))
+            }
+        }
+        if w.schematics.printers.at[i].stage == STAGE_ENTITIES {
+            let next = w.schematics.printers.at[i].entity + 1
+            if usize.wrap(next) >= w.schematics.printers.at[i].entities.len() { return false }
+            w.schematics.printers.at[i].entity = next
+            let at = w.schematics.printers.at[i].entities[usize.wrap(next)].vec("Pos").block()
+            w.schematics.printers.at[i].current = some(at.minus(w.schematics.printers.at[i].anchor ?? Pos.zero()))
+        }
+        if let now = w.schematics.printers.at[i].current {
+            if inside(w.schematics.printers.at[i], now) { return true }
+        }
+    }
+}
+
+// `tryAdvanceCurrentPos`: true where the block it's at now has to wait till the others are there.
+fn try_advance(w: mut World, i: usize) -> bool {
+    let (min, max) = (w.schematics.printers.at[i].min, w.schematics.printers.at[i].max)
+    var now = (w.schematics.printers.at[i].current ?? min).offset(1, 0, 0)
+    // How far it's past the lowest corner, which is measured only once.
+    let (far_x, far_z) = (now.x - min.x > max.x - min.x + 1, now.z - min.z > max.z - min.z + 1)
+    if far_x { now = Pos { x: min.x - 1, y: now.y, z: now.z + 1 } }
+    if far_z { now = Pos { x: now.x - 1, y: now.y + 1, z: min.z } }
+    w.schematics.printers.at[i].current = some(now)
+    if now.y > max.y - min.y + 1 {
+        w.schematics.printers.at[i].stage = STAGE_DEFERRED
+        return false
+    }
+    let p = target(w, i) else return false
+    let plan = planned(w, i, p)
+    return should_wait(mut w, plan)
+}
+
+/// `shouldDeferBlock`.
+fn should_wait(w: mut World, s: u32) -> bool { return block_of(s) == blocks.GANTRY_CARRIAGE or block_of(s) == blocks.MECHANICAL_ARM or is_brittle(mut w, s) }
+
+/// `sendBlockUpdates`: the water around what was printed flows in.
+pub fn wake_water(w: mut World, i: usize, l: usize) {
+    let p = w.schematics.printers.at[i].copy()
+    let anchor = p.anchor else return
+    for z in p.min.z - 1..p.max.z + 2 {
+        for y in p.min.y - 1..p.max.y + 2 {
+            for x in p.min.x - 1..p.max.x + 2 {
+                let at = Pos { x: x, y: y, z: z }
+                if inside(p, at) { continue }
+                let there = anchor.plus(at)
+                if not loaded(w, l, there) { continue }
+                let s = state(w, l, there)
+                if fluid(s) == fluids.WATER and (block_of(s) != vanilla_blocks.WATER or get(s, props.LEVEL) == 0) { update_one(mut w, l, there, vanilla_blocks.AIR) }
+            }
+        }
+    }
+}

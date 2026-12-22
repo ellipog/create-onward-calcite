@@ -293,6 +293,14 @@ pub fn insert(w: mut World, inv: Inv, s: Stack) -> i32 { return put(mut w, inv, 
 /// `insert` into the slots from `from` up to `to`.
 pub fn insert_between(w: mut World, inv: Inv, s: Stack, from: usize, to: usize) -> i32 { return put(mut w, inv, s, true, from, to, false) }
 
+/// What's in the slots it can be reached at, in the order they're tried, whether or not that can be taken.
+pub fn reached(w: mut World, inv: Inv) -> List<(usize, Stack)> {
+    let there = stacks(mut w, inv)
+    var out = List<(usize, Stack)>()
+    for i in reach(w, inv, there.len()) { if i < there.len() and not there[i].is_empty() { out.push((i, there[i])) } }
+    return out
+}
+
 /// `insertExist`: onto stacks like it first, then into empty slots.
 pub fn insert_merging(w: mut World, inv: Inv, s: Stack) -> i32 { return put(mut w, inv, s, true, 0, ALL, true) }
 

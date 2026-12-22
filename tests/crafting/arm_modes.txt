@@ -1,0 +1,39 @@
+# The three ways an arm picks what's next: round robin, forced round robin, and the first that will do.
+forceload add -8 -8 40 16
+tick 20
+difficulty peaceful
+setblock -1 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock -1 -60 0 create:cogwheel[axis=y]
+setblock 0 -60 -1 minecraft:respawn_anchor[charges=0]
+setblock 1 -60 0 minecraft:respawn_anchor
+setblock 0 -60 1 create:depot{HeldItem:{Item:{id:"minecraft:glowstone",count:2},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 0 -60 0 create:mechanical_arm{ScrollValue:0,InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:respawn_anchor",Pos:[I;0,0,-1],Mode:"deposit"},{Type:"create:respawn_anchor",Pos:[I;1,0,0],Mode:"deposit"}]}
+setblock 7 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 7 -60 0 create:cogwheel[axis=y]
+setblock 8 -60 -1 minecraft:respawn_anchor[charges=4]
+setblock 9 -60 0 minecraft:respawn_anchor
+setblock 8 -60 1 create:depot{HeldItem:{Item:{id:"minecraft:glowstone",count:2},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 8 -60 0 create:mechanical_arm{ScrollValue:1,InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:respawn_anchor",Pos:[I;0,0,-1],Mode:"deposit"},{Type:"create:respawn_anchor",Pos:[I;1,0,0],Mode:"deposit"}]}
+setblock 15 -61 0 create:creative_motor[facing=up]{ScrollValue:256}
+setblock 15 -60 0 create:cogwheel[axis=y]
+setblock 16 -60 -1 minecraft:respawn_anchor[charges=0]
+setblock 17 -60 0 minecraft:respawn_anchor
+setblock 16 -60 1 create:depot{HeldItem:{Item:{id:"minecraft:glowstone",count:2},Pos:0.5f,PrevPos:0.5f,InSegment:0,InDirection:"south",Angle:0}}
+setblock 16 -60 0 create:mechanical_arm{ScrollValue:2,InteractionPoints:[{Type:"create:depot",Pos:[I;0,0,1],Mode:"take"},{Type:"create:respawn_anchor",Pos:[I;0,0,-1],Mode:"deposit"},{Type:"create:respawn_anchor",Pos:[I;1,0,0],Mode:"deposit"}]}
+tick 100
+# One each.
+execute if block 0 -60 -1 minecraft:respawn_anchor[charges=1]
+expect passed
+execute if block 1 -60 0 minecraft:respawn_anchor[charges=1]
+expect passed
+# It waits for the one whose turn it is, which is full.
+execute if block 9 -60 0 minecraft:respawn_anchor[charges=0]
+expect passed
+data get block 8 -60 0
+expect HeldItem: {count: 1, id: "minecraft:glowstone"}
+expect Phase: "search_outputs"
+# Both in the first.
+execute if block 16 -60 -1 minecraft:respawn_anchor[charges=2]
+expect passed
+execute if block 17 -60 0 minecraft:respawn_anchor[charges=0]
+expect passed

@@ -1,0 +1,280 @@
+/// `ServerSchematicLoader`: schematics players upload at a table, part by part and within limits; those
+/// they save with the quill in creative and get at once; and where they put theirs down.
+module schematics.loader
+
+import calcite.{LOG_LEVEL_INFO}
+import contraptions.glue.{glue_in}
+import core.bytes.{Reader}
+import core.level.{free_loose}
+import core.menu.{MENU_SCHEMATIC_TABLE, menu_of_kind}
+import core.nbt.{Nbt, pos_tag, text_tag}
+import core.player.{creative, game_master, hand_slot, held, hold, level_with, name, set_stack_in, stack_in, tell}
+import core.pos.{Aabb, Pos, Vec3}
+import core.stack.{unstream, with_component, without_component}
+import core.state.{is_air}
+import core.text.{joined, literal, translate}
+import core.types.{EMPTY}
+import core.world.{MAIN_HAND, World}
+import data.schematics.{SavedEntity, Template, Upload}
+import gen.items
+import schematics.item.{ANCHOR, DEPLOYED, HASH, MIRROR, ROTATION, new_schematic}
+import schematics.placing.{place_block, place_entity, safe_part, zero_age}
+import schematics.printer.{MIRRORS, TURNS, advance, at_entities, current_entity, free_printer, is_loaded, load, new_printer, planned, planned_entity, should_place_current, target}
+import schematics.store.{delete, disk_name, files_of, in_line, keep_newest, later, parse, path_of, save, save_bytes}
+import schematics.table.{finish_upload, start_upload, table_at}
+import schematics.template.{from_world, write_template}
+import std.nbt.{Tag}
+
+const UPLOAD: str = "create:upload_schematic"
+const PLACE: str = "create:place_schematic"
+const INSTANT: str = "create:instant_schematic"
+const SYNC: str = "create:sync_schematic"
+
+const BEGIN: i32 = 0
+const WRITE: i32 = 1
+
+pub fn register(w: mut World) {
+    w.packets.insert(UPLOAD, on_upload)
+    w.packets.insert(PLACE, on_place)
+    w.packets.insert(INSTANT, on_instant)
+    w.packets.insert(SYNC, on_sync)
+    w.hooks.server_tick.push(tick)
+}
+
+// Uploads
+
+/// `SchematicUploadPacket`.
+fn on_upload(w: mut World, p: u64, data: List<u8>) {
+    if in_line(mut w, p, UPLOAD, data) { return }
+    var r = Reader.new(data.copy())
+    let code = r.varint()
+    let size = r.varlong()
+    if not r.bool() { return }
+    let file = r.text()
+    if code == BEGIN {
+        begin(mut w, p, file, size, data)
+    } else if code == WRITE {
+        if not r.bool() { return }
+        let count = usize.wrap(r.varint().max(0))
+        let there = r.left()
+        let part = r.take(count.min(there))
+        let id = "{name(w, p)}/{file}"
+        receive(mut w, id, part)
+    } else { finish(mut w, p, file) }
+}
+
+// The file's path among all, where a player may put one there.
+fn allowed(w: World, owner: String, file: String) -> String? {
+    let path = path_of(owner, file) else {
+        w.say("Attempted Schematic Upload with path traversal: {owner}/{file}")
+        return none
+    }
+    if not file.ends_with(".nbt") {
+        w.say("Attempted Schematic Upload with non-supported Format: {owner}/{file}")
+        return none
+    }
+    return some(path)
+}
+
+/// `handleNewUpload`.
+fn begin(w: mut World, p: u64, file: String, size: i64, data: List<u8>) {
+    let owner = name(w, p)
+    let path = allowed(w, owner, file) else return
+    if not small_enough(w, p, size) or w.schematics.uploads.contains("{owner}/{file}") { return }
+    let m = menu_of_kind(w, p, MENU_SCHEMATIC_TABLE) else return
+    let be = w.menus[m].be else return
+    let (l, at, i) = (w.bes[be].level, w.bes[be].pos, w.bes[be].data)
+    if files_of(mut w, owner) == none {
+        later(mut w, p, UPLOAD, data)
+        return
+    }
+    delete(mut w, path)
+    delete_oldest(mut w, owner)
+    w.schematics.uploads.insert("{owner}/{file}", Upload { level: l, table: at, bytes: [], total: size })
+    keep_newest(mut w, disk_name(owner) ?? "", disk_name(file) ?? "")
+    start_upload(mut w, i, file)
+}
+
+// Makes room for another file, where there are as many as a player may have.
+fn delete_oldest(w: mut World, owner: String) {
+    let all = files_of(mut w, owner) ?? List<String>()
+    if all.is_empty() or i32.wrap(all.len()) < w.config.max_schematics { return }
+    let folder = disk_name(owner) else return
+    delete(mut w, "{folder}/{all[0]}")
+}
+
+/// `validateSchematicSizeOnServer`.
+fn small_enough(w: World, p: u64, size: i64) -> bool {
+    let most = i64(w.config.max_total_schematic_size)
+    if size <= most * 1000 { return true }
+    tell(w, p, joined(translate("create.schematics.uploadTooLarge"), literal(" ({size / 1000} KB).")))
+    tell(w, p, joined(translate("create.schematics.maxAllowedSize"), literal(" {most} KB")))
+    return false
+}
+
+/// `handleWriteRequest`.
+fn receive(w: mut World, id: String, part: List<u8>) {
+    if not w.schematics.uploads.contains(id) { return }
+    let most = usize.wrap(w.config.max_schematic_packet_size)
+    var (come, total, l, at) = (0i64, 0i64, 0usize, Pos.zero())
+    if let u = mut w.schematics.uploads.find(id) {
+        come = i64.wrap(u.bytes.len() + part.len())
+        total = u.total
+        l = u.level
+        at = u.table
+        if part.len() <= most and come <= total {
+            u.bytes.extend(part)
+            u.idle = 0
+        }
+    }
+    if part.len() > most or come > total {
+        w.say(if part.len() > most { "Oversized Upload Packet received: {id}" } else { "Received more data than Expected: {id}" })
+        cancel(mut w, id)
+        return
+    }
+    let i = table_at(w, l, at) else return
+    w.schematics.tables.at[i].progress = f32.nearest(f64.nearest(come) / f64.nearest(total))
+    w.schematics.tables.at[i].sends = true
+}
+
+/// `cancelUpload`.
+fn cancel(w: mut World, id: String) {
+    let u = w.schematics.uploads.remove(id) else return
+    let cut = id.find("/") ?? 0
+    if let path = path_of(id[..cut], id[cut + 1..]) { delete(mut w, path) }
+    w.say("Cancelled Schematic Upload: {id}")
+    if let i = table_at(w, u.level, u.table) { finish_upload(mut w, i) }
+}
+
+/// `handleFinishedUpload`.
+fn finish(w: mut World, p: u64, file: String) {
+    let owner = name(w, p)
+    let u = w.schematics.uploads.remove("{owner}/{file}") else return
+    let path = path_of(owner, file) else return
+    save_bytes(mut w, path, u.bytes)
+    if let err(e) = w.ctx.log(LOG_LEVEL_INFO, "New Schematic Uploaded: {owner}/{file}") { w.failed("log", e) }
+    let i = table_at(w, u.level, u.table) else return
+    finish_upload(mut w, i)
+    let found = parse(mut w, path, u.bytes) ?? Template.empty()
+    let inv = w.schematics.tables.at[i].inv
+    w.invs.at[inv].slots[1] = new_schematic(mut w, file, owner, found.size)
+}
+
+// Those nothing came of for a while are given up.
+fn tick(w: mut World) {
+    let timeout = w.config.schematic_idle_timeout
+    var dead: List<String> = []
+    for (id, u) in w.schematics.uploads {
+        if u.idle > timeout { dead.push(id.copy()) }
+    }
+    for u in mut w.schematics.uploads.values() { u.idle += 1 }
+    for id in dead {
+        w.say("Schematic Upload timed out: {id}")
+        cancel(mut w, id)
+    }
+}
+
+// The quill
+
+/// `handleInstantSchematic`.
+fn on_instant(w: mut World, p: u64, data: List<u8>) {
+    if in_line(mut w, p, INSTANT, data) { return }
+    var r = Reader.new(data.copy())
+    let file = r.text()
+    let (origin, bounds) = (r.pos(), r.pos())
+    let owner = name(w, p)
+    let path = allowed(w, owner, file) else return
+    if not held(mut w, p, MAIN_HAND).is(items.SCHEMATIC_AND_QUILL) { return }
+    if files_of(mut w, owner) == none {
+        later(mut w, p, INSTANT, data)
+        return
+    }
+    delete_oldest(mut w, owner)
+    let l = level_with(mut w, p)
+    let far = origin.plus(bounds).offset(-1, -1, -1)
+    let min = Pos { x: origin.x.min(far.x), y: origin.y.min(far.y), z: origin.z.min(far.z) }
+    let max = Pos { x: origin.x.max(far.x), y: origin.y.max(far.y), z: origin.z.max(far.z) }
+    let t = export(w, l, min, max.minus(min).offset(1, 1, 1))
+    save(mut w, path, write_template(t))
+    let s = new_schematic(mut w, file, owner, t.size)
+    hold(mut w, p, MAIN_HAND, s)
+}
+
+/// `SchematicExport.saveSchematic`, but for writing it: `clampGlueBoxes` leaves of super glue what's
+/// in the area.
+fn export(w: World, l: usize, min: Pos, size: Pos) -> Template {
+    var t = from_world(w, l, min, size)
+    t.entities.retain(|e| e.data.text("id") != "create:super_glue")
+    let area = Aabb { min: min.corner(), max: min.plus(size).corner() }
+    for box in glue_in(w, l, area) {
+        let part = Aabb.new(box.min.x.max(area.min.x), box.min.y.max(area.min.y), box.min.z.max(area.min.z), box.max.x.min(area.max.x), box.max.y.min(area.max.y), box.max.z.min(area.max.z))
+        let across = part.size()
+        if across.x * across.y * across.z == 0.0 or ((across.x + across.y + across.z) / 3.0 - 1.0).abs() < 0.00001 { continue }
+        let at = Vec3 { x: part.center().x, y: part.min.y, z: part.center().z }
+        var n = Nbt.new()
+        n.put("id", text_tag("create:super_glue"))
+        n.put_vec("Pos", at)
+        n.put_box("Box", part.moved(-at))
+        t.entities.push(SavedEntity { at: at - area.min, block: (at - area.min).block(), data: n })
+    }
+    return t
+}
+
+// The item in hand
+
+/// `SchematicSyncPacket`: where they put it.
+fn on_sync(w: mut World, p: u64, data: List<u8>) {
+    if in_line(mut w, p, SYNC, data) { return }
+    var r = Reader.new(data.copy())
+    let given = r.varint()
+    let deployed = r.bool()
+    let anchor = r.pos()
+    let (turn, mirror) = (usize.wrap(r.varint()), usize.wrap(r.varint()))
+    let slot = if given == -1 { hand_slot(w, p, MAIN_HAND) } else { u32.wrap(given) }
+    var s = stack_in(mut w, p, slot)
+    if not s.is(items.SCHEMATIC) { return }
+    s = with_component(mut w, s, DEPLOYED, Tag.Byte(if deployed { 1 } else { 0 }))
+    s = with_component(mut w, s, ANCHOR, pos_tag(anchor))
+    s = with_component(mut w, s, ROTATION, text_tag(TURNS[if turn < 4 { turn } else { 0 }]))
+    s = with_component(mut w, s, MIRROR, text_tag(MIRRORS[if mirror < 3 { mirror } else { 0 }]))
+    s = without_component(mut w, s, HASH)
+    set_stack_in(mut w, p, slot, s)
+}
+
+
+/// `SchematicPlacePacket`: prints all of it at once, in creative.
+fn on_place(w: mut World, p: u64, data: List<u8>) {
+    if in_line(mut w, p, PLACE, data) or not creative(w, p) { return }
+    var r = Reader.new(data.copy())
+    let s = unstream(mut w, mut r)
+    if not s.is(items.SCHEMATIC) { return }
+    let l = level_with(mut w, p)
+    let i = new_printer(mut w)
+    let checked = not game_master(w, p)
+    if not load(mut w, i, s, checked) {
+        free_printer(mut w, i)
+        later(mut w, p, PLACE, data)
+        return
+    }
+    if is_loaded(w, i) { print_all(mut w, i, l) }
+    free_printer(mut w, i)
+}
+
+fn print_all(w: mut World, i: usize, l: usize) {
+    while advance(mut w, i) {
+        if not should_place_current(mut w, i, l, none, none) { continue }
+        if at_entities(w, i) {
+            let n = current_entity(w, i)
+            place_entity(mut w, l, n)
+            continue
+        }
+        let at = target(w, i) else return
+        let plan = planned(w, i, at)
+        let s = zero_age(mut w, plan)
+        if is_air(s) and not w.config.creative_print_includes_air { continue }
+        let (be, data) = planned_entity(mut w, i, at)
+        let kept = safe_part(mut w, s, be, data)
+        if let there = be { free_loose(mut w, there) }
+        place_block(mut w, l, at, s, EMPTY, kept)
+    }
+}

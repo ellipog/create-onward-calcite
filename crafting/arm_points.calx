@@ -1,0 +1,211 @@
+/// What a mechanical arm takes from and puts into: `ArmInteractionPoint` and
+/// `AllArmInteractionPointTypes`.
+module crafting.arm_points
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import belts.shape.{carries, is_belt}
+import core.effects.{game_event, sound_named}
+import core.inventory.{container_at, insert, is_nothing, mark, may_take, reached, set, space}
+import core.level.{UPDATE_ALL, be_at, be_of, saved, set_block, state}
+import core.nbt.{Nbt}
+import core.pos.{DOWN, Pos, UP}
+import core.recipes.{RECIPE_CAMPFIRE, recipe_for}
+import core.stack.{full_component, remainder}
+import core.state.{block_of, get, has, on, with}
+import core.transported.{lying_near, stays, work_on}
+import core.types.{EMPTY, Stack}
+import core.world.{Inv, World}
+import crafting.handler.{use_by_nobody}
+import data.crafting.{ArmPoint}
+import gen.blocks
+import gen.ids
+import gen.props
+import gen.vanilla_blocks
+import gen.vanilla_items
+import items.chutes.{is_chute}
+import items.funnel_states.{is_funnel}
+import items.funnels.{insert_at}
+import kinetics.network.{speed}
+import processing.basin.{is_basin}
+import processing.burner.{FED_NOT, FED_ONE, feed}
+
+const NAMES: [str; 16] = ["create:basin", "create:belt", "create:blaze_burner", "create:chute", "create:crafter", "create:crushing_wheels", "create:deployer", "create:depot", "create:funnel", "create:millstone", "create:packager", "create:saw", "create:campfire", "create:composter", "create:jukebox", "create:respawn_anchor"]
+
+// `canCreatePoint`.
+fn suits(w: World, kind: u32, l: usize, p: Pos, s: u32) -> bool {
+    let b = block_of(s)
+    if kind == ids.ARM_INTERACTION_POINT_BASIN { return is_basin(w, l, p) }
+    if kind == ids.ARM_INTERACTION_POINT_BELT {
+        let above = block_of(state(w, l, p.above()))
+        return is_belt(s) and above != blocks.ANDESITE_TUNNEL and above != blocks.BRASS_TUNNEL and carries(s)
+    }
+    if kind == ids.ARM_INTERACTION_POINT_BLAZE_BURNER { return b == blocks.BLAZE_BURNER }
+    if kind == ids.ARM_INTERACTION_POINT_CHUTE { return is_chute(s) }
+    if kind == ids.ARM_INTERACTION_POINT_CRAFTER { return b == blocks.MECHANICAL_CRAFTER }
+    if kind == ids.ARM_INTERACTION_POINT_CRUSHING_WHEELS { return b == blocks.CRUSHING_WHEEL_CONTROLLER }
+    if kind == ids.ARM_INTERACTION_POINT_DEPLOYER { return b == blocks.DEPLOYER }
+    if kind == ids.ARM_INTERACTION_POINT_DEPOT { return b == blocks.DEPOT or b == blocks.WEIGHTED_EJECTOR or b == blocks.TRACK_STATION }
+    if kind == ids.ARM_INTERACTION_POINT_FUNNEL {
+        if not is_funnel(s) or (has(s, props.EXTRACTING) and on(s, props.EXTRACTING)) { return false }
+        return not has(s, props.SHAPE) or get(s, props.SHAPE) != props.SHAPE_PUSHING
+    }
+    if kind == ids.ARM_INTERACTION_POINT_MILLSTONE { return b == blocks.MILLSTONE }
+    if kind == ids.ARM_INTERACTION_POINT_PACKAGER { return b == blocks.PACKAGER or b == blocks.REPACKAGER }
+    if kind == ids.ARM_INTERACTION_POINT_SAW {
+        if b != blocks.MECHANICAL_SAW or get(s, props.FACING) != UP { return false }
+        return if let be = be_at(w, l, p) { speed(w, be) != 0.0 } else { false }
+    }
+    if kind == ids.ARM_INTERACTION_POINT_CAMPFIRE { return b == vanilla_blocks.CAMPFIRE or b == vanilla_blocks.SOUL_CAMPFIRE }
+    if kind == ids.ARM_INTERACTION_POINT_COMPOSTER { return b == vanilla_blocks.COMPOSTER }
+    if kind == ids.ARM_INTERACTION_POINT_JUKEBOX { return b == vanilla_blocks.JUKEBOX }
+    return kind == ids.ARM_INTERACTION_POINT_RESPAWN_ANCHOR and b == vanilla_blocks.RESPAWN_ANCHOR
+}
+
+/// `isInteractable`.
+pub fn is_interactable(w: World, l: usize, p: Pos) -> bool {
+    let s = state(w, l, p)
+    for kind in 0..NAMES.len() { if suits(w, u32.wrap(kind), l, p, s) { return true } }
+    return false
+}
+
+/// `isValid`, which looks at the block again.
+pub fn is_valid(w: World, l: usize, p: mut ArmPoint) -> bool {
+    p.state = state(w, l, p.pos)
+    return suits(w, p.kind, l, p.pos, p.state)
+}
+
+/// Its codec, from where the arm is.
+pub fn save_point(p: ArmPoint, arm: Pos) -> Nbt {
+    var n = Nbt.new()
+    n.put_text("Type", String(NAMES[usize(p.kind)]))
+    n.put_pos("Pos", p.pos.minus(arm))
+    n.put_text("Mode", String(if p.takes { "take" } else { "deposit" }))
+    return n
+}
+
+/// None where there's no such thing at that place.
+pub fn load_point(w: World, l: usize, n: Nbt, arm: Pos) -> ArmPoint? {
+    let name = n.text("Type")
+    let kind = NAMES[..].position(|one| name == one) else return none
+    let at = n.find_pos("Pos") else return none
+    let mode = n.text("Mode")
+    if mode != "take" and mode != "deposit" { return none }
+    let p = at.plus(arm)
+    let s = state(w, l, p)
+    return if suits(w, u32.wrap(kind), l, p, s) { some(ArmPoint { kind: u32.wrap(kind), pos: p, takes: mode == "take", state: s }) } else { none }
+}
+
+// `DepositOnlyArmInteractionPoint`.
+fn only_takes_in(kind: u32) -> bool {
+    return kind == ids.ARM_INTERACTION_POINT_BLAZE_BURNER or kind == ids.ARM_INTERACTION_POINT_FUNNEL or kind == ids.ARM_INTERACTION_POINT_CAMPFIRE or
+        kind == ids.ARM_INTERACTION_POINT_RESPAWN_ANCHOR or kind == ids.ARM_INTERACTION_POINT_CRUSHING_WHEELS
+}
+
+/// `keepAlive`: an item on a belt waits for the arm that comes for it.
+pub fn keep_alive(w: mut World, l: usize, p: ArmPoint) {
+    if p.kind != ids.ARM_INTERACTION_POINT_BELT { return }
+    let be = be_of(w, l, p.pos, ids.BLOCK_ENTITY_BELT) else return
+    let there = lying_near(mut w, be)
+    if there.is_empty() { return }
+    var t = there[0]
+    t.locked_outside = true
+    work_on(mut w, be, t, stays())
+}
+
+/// `countSpace`: how much of up to `most` of a stack it would take.
+pub fn count_space(w: mut World, l: usize, p: ArmPoint, s: Stack, most: i32) -> i32 {
+    if most <= 0 or s.is_empty() { return 0 }
+    let k = p.kind
+    if k == ids.ARM_INTERACTION_POINT_BLAZE_BURNER { return if feed(mut w, l, p.pos, s.of_count(most), false, true) == FED_ONE { 1 } else { 0 } }
+    if k == ids.ARM_INTERACTION_POINT_FUNNEL {
+        if is_powered(p.state) { return 0 }
+        return most - insert_at(mut w, l, p.pos, s.of_count(most), true).count
+    }
+    if k == ids.ARM_INTERACTION_POINT_CAMPFIRE { return if has_room_to_cook(w, l, p.pos, s) { 1 } else { 0 } }
+    if k == ids.ARM_INTERACTION_POINT_JUKEBOX { return if takes_disc(mut w, l, p, s) { 1 } else { 0 } }
+    if k == ids.ARM_INTERACTION_POINT_RESPAWN_ANCHOR { return if takes_glowstone(p, s) { 1 } else { 0 } }
+    let inv = container_at(mut w, l, p.pos, UP)
+    if is_nothing(inv) { return 0 }
+    return space(mut w, inv, s.of_count(if k == ids.ARM_INTERACTION_POINT_COMPOSTER { 1 } else { most }))
+}
+
+/// `insert`: puts up to `most` of a stack in, and gives how much went in. What came back for it is its `rest`.
+pub fn put_in(w: mut World, l: usize, p: mut ArmPoint, s: Stack, most: i32) -> i32 {
+    let k = p.kind
+    if k == ids.ARM_INTERACTION_POINT_BLAZE_BURNER {
+        let fed = feed(mut w, l, p.pos, s.of_count(most), false, false)
+        if fed == FED_NOT { return 0 }
+        p.rest = if fed == FED_ONE { remainder(s) } else { EMPTY }
+        return if fed == FED_ONE { 1 } else { 0 }
+    }
+    if k == ids.ARM_INTERACTION_POINT_FUNNEL {
+        if is_powered(p.state) { return 0 }
+        return most - insert_at(mut w, l, p.pos, s.of_count(most), false).count
+    }
+    if k == ids.ARM_INTERACTION_POINT_CAMPFIRE {
+        if not has_room_to_cook(w, l, p.pos, s) { return 0 }
+        return if use_by_nobody(mut w, l, p.pos, s.of_count(1)) { 1 } else { 0 }
+    }
+    if k == ids.ARM_INTERACTION_POINT_JUKEBOX {
+        if not takes_disc(mut w, l, p, s) { return 0 }
+        set(mut w, Inv.Block(l, p.pos, -1), 0, s.of_count(1))
+        return 1
+    }
+    if k == ids.ARM_INTERACTION_POINT_RESPAWN_ANCHOR {
+        if not takes_glowstone(p, s) { return 0 }
+        _ = set_block(mut w, l, p.pos, with(p.state, props.CHARGES, get(p.state, props.CHARGES) + 1), UPDATE_ALL)
+        game_event(w, l, p.pos.center(), "minecraft:block_change")
+        sound_named(w, l, p.pos.center(), "minecraft:block.respawn_anchor.charge", SOUND_SOURCE_BLOCKS)
+        return 1
+    }
+    let inv = container_at(mut w, l, p.pos, UP)
+    if is_nothing(inv) { return 0 }
+    return insert(mut w, inv, s.of_count(if k == ids.ARM_INTERACTION_POINT_COMPOSTER { 1 } else { most }))
+}
+
+/// What could be taken from it: each stack with its container and slot.
+pub fn offered(w: mut World, l: usize, p: ArmPoint) -> List<(Inv, usize, Stack)> {
+    var out = List<(Inv, usize, Stack)>()
+    if only_takes_in(p.kind) { return out }
+    if p.kind == ids.ARM_INTERACTION_POINT_CRAFTER {
+        let be = be_of(w, l, p.pos, ids.BLOCK_ENTITY_MECHANICAL_CRAFTER) else return out
+        let i = w.crafting.crafters.at[w.bes[be].data].inv
+        let s = w.invs.at[i].slots[0]
+        if not s.is_empty() { out.push((Inv.Own(i), 0, s)) }
+        return out
+    }
+    if p.kind == ids.ARM_INTERACTION_POINT_JUKEBOX {
+        if not on(p.state, props.HAS_RECORD) { return out }
+        let inv = Inv.Block(l, p.pos, -1)
+        for (slot, s) in reached(mut w, inv) { out.push((inv, slot, s)) }
+        return out
+    }
+    let inv = container_at(mut w, l, p.pos, if p.kind == ids.ARM_INTERACTION_POINT_COMPOSTER { DOWN } else { UP })
+    if is_nothing(inv) { return out }
+    for (slot, s) in reached(mut w, inv) { if may_take(mut w, inv, slot, s) { out.push((inv, slot, s)) } }
+    return out
+}
+
+/// Takes `n` of what `offered` gave.
+pub fn take_out(w: mut World, from: (Inv, usize, Stack), n: i32) -> Stack {
+    let (inv, slot, s) = from
+    set(mut w, inv, slot, s.less(n))
+    mark(mut w, inv)
+    return s.of_count(n)
+}
+
+fn is_powered(s: u32) -> bool { return has(s, props.POWERED) and on(s, props.POWERED) }
+
+// `placeFood` would find a place for it: it has four.
+fn has_room_to_cook(w: World, l: usize, p: Pos, s: Stack) -> bool {
+    if recipe_for(w, RECIPE_CAMPFIRE, s) == none { return false }
+    let n = saved(w, l, p) else return false
+    return n.compounds("Items").len() < 4
+}
+
+fn takes_disc(w: mut World, l: usize, p: ArmPoint, s: Stack) -> bool {
+    if full_component(mut w, s, "minecraft:jukebox_playable") == none or on(p.state, props.HAS_RECORD) { return false }
+    return reached(mut w, Inv.Block(l, p.pos, -1)).is_empty()
+}
+
+fn takes_glowstone(p: ArmPoint, s: Stack) -> bool { return s.is(vanilla_items.GLOWSTONE) and get(p.state, props.CHARGES) < 4 }

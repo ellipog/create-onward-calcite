@@ -1,0 +1,472 @@
+/// `StructureUpdater`: brings schematics of older versions up to date. The server's data fixers handle
+/// all but the data of the mod's own blocks, which Create for NeoForge saves differently.
+module schematics.updater
+
+import core.nbt.{Nbt, pos_tag}
+import core.pos.{DIRECTION_NAMES, Pos}
+import std.nbt.{Tag}
+
+/// The newest version Create for NeoForge runs on, 1.21.1.
+const LAST_NEOFORGE: i32 = 3955
+/// Items have components from this one on, 1.20.5.
+const COMPONENTS: i32 = 3837
+/// The version the server is, `SharedConstants`' data version.
+pub const DATA_VERSION: i32 = 5141
+
+const DROPLETS: i64 = 81
+const CHEST: f32 = 1728.0
+
+const ITEMS: [str; 9] = ["Item", "HeldItem", "Filter", "StackToDistribute", "HeldBox", "InsertedBox", "FrequencyFirst", "FrequencyLast", "MissingItem"]
+const ITEM_LISTS: [str; 4] = ["Items", "Overflow", "Categories", "Compartments"]
+const GAUGES: [str; 2] = ["LinkedGauges", "Targeting"]
+const GAUGE_CONNECTIONS: [str; 2] = ["TargetedBy", "TargetedByLinks"]
+const TEXTS: [str; 2] = ["Text", "CustomText"]
+const DIRECTIONS: [str; 5] = ["Side", "InDirection", "StackEnteredFrom", "PreferredSpoutput", "Ringing"]
+const DIRECTION_LISTS: [str; 3] = ["Flaps", "Sides", "DisabledSpoutput"]
+const ENUMS: [str; 9] = ["Animation", "Casing", "DoorControl", "Dye", "Mode", "Modifier", "Overlay", "PrintStage", "State"]
+// Worked out again within a tick or two of loading, or only of use in the world they were saved in.
+const DROPPED: [str; 7] = ["Targets", "FilteredTargets", "RawCustomText", "OpenEnd", "GroupedItems", "LastSummary", "Migrate"]
+
+const PANEL_SLOTS: [str; 4] = ["top_left", "top_right", "bottom_left", "bottom_right"]
+// `Direction.from2DDataValue`.
+const TURNS: [str; 4] = ["south", "west", "north", "east"]
+
+/// `StructureUpdater.update`: `version` saved it.
+pub fn update(structure: own Nbt, version: i32) -> Nbt {
+    let was = Nbt.of(fix("structure", structure.tag(), version))
+    var n = was.copy()
+    if version <= LAST_NEOFORGE {
+        var blocks: List<Nbt> = []
+        for b in was.list("blocks") { blocks.push(with_data(Nbt.of(updated_components(b)), version)) }
+        if was.has("blocks") { n.put_compounds("blocks", blocks) }
+        if was.has("entities") { n.put_list("entities", was.list("entities").map(|e| updated_components(e))) }
+        change_all(mut n, "entities", |e| with_entity(e))
+    }
+    n.put_i32("DataVersion", DATA_VERSION)
+    return n
+}
+
+// The server's data fixers for a type of data. They can't be asked yet, so what they'd change stays.
+fn fix(_kind: str, t: own Tag, _version: i32) -> Tag { return t }
+
+// Changes each compound of a list.
+fn change_all(n: mut Nbt, key: str, how: fn(Nbt) -> Nbt) {
+    if not n.has(key) { return }
+    let all = n.compounds(key)
+    n.put_compounds(key, all.map(|c| how(c)))
+}
+
+fn with_data(block: Nbt, version: i32) -> Nbt {
+    var out = block.copy()
+    if let data = block.find_compound("nbt") { out.put_compound("nbt", block_entity(data, version)) }
+    return out
+}
+
+fn with_entity(e: Nbt) -> Nbt {
+    var out = e.copy()
+    var n = e.find_compound("nbt") else return out
+    if n.text("id") == "create:super_glue" and n.has("From") {
+        var box = n.list("From")
+        box.extend(n.list("To"))
+        n.put_list("Box", box)
+        n.remove("From")
+        n.remove("To")
+        out.put_compound("nbt", n)
+    }
+    return out
+}
+
+fn lower(n: Nbt, key: str) -> Nbt {
+    var out = n.copy()
+    out.put_text(key, n.text(key).to_lower_root())
+    return out
+}
+
+// `updateBlockEntity`.
+fn block_entity(data: Nbt, version: i32) -> Nbt {
+    let id = data.text("id")
+    if not id.starts_with("create:") { return data.copy() }
+    let was = values(data, version)
+    var n = was.copy()
+    match id {
+        "create:fluid_tank" | "create:creative_fluid_tank" => replace(mut n, "TankContent", "Fluid", fluid(was.compound("TankContent")).tag()),
+        "create:hose_pulley" => replace(mut n, "Tank", "Fluid", fluid(was.compound("Tank")).tag()),
+        "create:depot" | "create:weighted_ejector" | "create:track_station" => replace(mut n, "OutputBuffer", "Inventory", Tag.List(items(was, "OutputBuffer"))),
+        "create:item_vault" => n.put_list("Inventory", items(was, "Inventory")),
+        "create:schematicannon" => cannon(was, mut n),
+        "create:schematic_table" => n.put_list("Inventory", slots(was, "Inventory")),
+        "create:stock_ticker" => ticker(was, mut n),
+        "create:redstone_link" => {
+            if let at = n.find_i64("LastKnownPosition") { n.put_pos("LastKnownPosition", Pos.unpacked(at)) }
+        },
+        "create:redstone_requester" => {
+            // Saved like this before 1.21, and not read anymore.
+            if n.compound("EncodedRequest").has("Entries") { n.remove("EncodedRequest") }
+        },
+        "create:track" => change_all(mut n, "Connections", |c| connection(c)),
+        "create:package_frogport" | "create:package_postbox" => n.put_list("Inventory", was.compound("Inventory").list("Items")),
+        "create:toolbox" => toolbox(was, mut n),
+        "create:chain_conveyor" => conveyor(was, mut n),
+        "create:mechanical_crafter" => {
+            let all = items(n, "Inventory")
+            replace(mut n, "Inventory", "Stack", if all.is_empty() { Nbt.new().tag() } else { all[0].copy() })
+        },
+        "create:deployer" => {
+            var inside = Nbt.new()
+            inside.put_list("Inventory", n.list("Inventory"))
+            n.put_compound("Inventory", inside)
+        },
+        "create:millstone" => {
+            var all = items(n, "InputInventory")
+            if all.is_empty() { all.push(Nbt.new().tag()) }
+            all.extend(items(n, "OutputInventory"))
+            n.remove("InputInventory")
+            replace(mut n, "OutputInventory", "Inventory", Tag.List(all))
+        },
+        "create:crushing_wheel_controller" | "create:saw" => {
+            let before = n.compound("Inventory")
+            n.put_list("Inventory", slots(was, "Inventory"))
+            for key in ["ProcessingTime", "RecipeTime", "AppliedRecipe"] {
+                if let t = before.get(key) { n.put(key, t) }
+            }
+        },
+        "create:basin" => {
+            var inside = Nbt.new()
+            inside.put_list("Input", items(n, "InputItems"))
+            inside.put_list("Output", items(n, "OutputItems"))
+            n.remove("OutputItems")
+            replace(mut n, "InputItems", "Inventory", inside.tag())
+        },
+        "create:display_link" => {
+            if let from = n.find_compound("Source") {
+                let kind = from.text("Id").replace("create:", "")
+                // Those that were renamed.
+                let now = if kind == "depot_source_combine_item_names" { "item_names" } else if kind == "content_observer_source_count_items" { "count_items" } else { "" }
+                if now != "" {
+                    var source = from
+                    source.put_text("Id", "create:{now}")
+                    n.put_compound("Source", source)
+                }
+            }
+        },
+        "create:flap_display" => {
+            for (key, t) in n.tags.copy() {
+                if key.starts_with("Dye") { n.tags.insert(key.copy(), Tag.String((t.as_str() ?? String()).to_lower_root())) }
+            }
+        },
+        "create:mechanical_arm" => {
+            if was.has("Phase") { n = lower(was, "Phase") }
+        },
+        "create:sequenced_gearshift" => change_all(mut n, "Instructions", |i| lower(i, "Type")),
+        "create:stockpile_switch" => threshold(was, mut n),
+        "create:table_cloth" => n.put_text("Facing", String(TURNS[usize.wrap(was.i32("Facing") & 3)])),
+        _ => {},
+    }
+    for key in ["Tanks", "InputTanks", "OutputTanks"] {
+        change_all(mut n, key, |tank| with_fluid(tank))
+    }
+    for side in DIRECTION_NAMES {
+        var pipe = n.find_compound(side) else continue
+        var flow = pipe.find_compound("Flow") else continue
+        let holds = fluid(flow)
+        flow.remove("FluidName")
+        flow.remove("Amount")
+        replace(mut flow, "Fluid", "Fluid", holds.tag())
+        pipe.put_compound("Flow", flow)
+        n.put_compound(side, pipe)
+    }
+    return n
+}
+
+fn with_fluid(tank: Nbt) -> Nbt {
+    var out = tank.copy()
+    out.put_compound("TankContent", fluid(tank.compound("TankContent")))
+    return out
+}
+
+fn cannon(was: Nbt, n: mut Nbt) {
+    n.put_list("Inventory", slots(was, "Inventory"))
+    let before = was.compound("Options")
+    // Saved like this before 1.21.
+    if not before.has("ReplaceMode") { return }
+    var options = Nbt.new()
+    options.put_i32("replace_mode", before.i32("ReplaceMode"))
+    options.put_bool("skip_missing", before.bool("SkipMissing"))
+    options.put_bool("replace_block_entities", before.bool("ReplaceTileEntities"))
+    n.put_compound("Options", options)
+}
+
+fn ticker(was: Nbt, n: mut Nbt) {
+    replace(mut n, "ReceivedPayments", "Inventory", Tag.List(items(was, "ReceivedPayments")))
+    var hidden = Nbt.new()
+    for entry in was.compounds("HiddenCategories") {
+        let id = entry.find_uuid("Id") else continue
+        var places: List<Tag> = []
+        if let t = entry.get("Indices") {
+            for i in numbers(t) { places.push(Tag.Int(i)) }
+        }
+        hidden.tags.insert(id.text(), Tag.List(places))
+    }
+    n.put_compound("HiddenCategories", hidden)
+}
+
+fn connection(c: Nbt) -> Nbt {
+    var out = c.copy()
+    for key in ["Positions", "Starts", "Axes", "Normals", "Smoothing"] {
+        if not c.has(key) { continue }
+        out.put_list(key, c.list(key).map(|t| unwrapped(t)))
+    }
+    return out
+}
+
+// Each of a pair was in a compound of its own.
+fn unwrapped(t: Tag) -> Tag {
+    if let Compound(m) = t {
+        if m.len() == 1 {
+            for (_, inside) in m { return inside.copy() }
+        }
+    }
+    return t.copy()
+}
+
+fn toolbox(was: Nbt, n: mut Nbt) {
+    var inside = was.compound("Inventory")
+    var stacks = Nbt.new()
+    for one in inside.compounds("Items") {
+        var stack = one.copy()
+        stack.remove("Slot")
+        stacks.tags.insert("{one.i32("Slot")}", stack.tag())
+    }
+    var all = Nbt.new()
+    all.put_compound("items", stacks)
+    all.put_i32("size", inside.i32("Size"))
+    inside.put_compound("Items", all)
+    inside.remove("Size")
+    n.put_compound("Inventory", inside)
+}
+
+fn conveyor(was: Nbt, n: mut Nbt) {
+    var (targets, packages) = (List<Tag>(), List<Tag>())
+    for one in was.compounds("TravellingPackages") {
+        let to = one.get("Target") else continue
+        targets.push(to)
+        packages.push(Tag.List(one.list("Packages")))
+    }
+    var now = Nbt.new()
+    now.put_list("Keys", targets)
+    now.put_list("Values", packages)
+    n.put_compound("TravellingPackages", now)
+}
+
+fn threshold(was: Nbt, n: mut Nbt) {
+    // Saved as a share of the inventory before amounts were used, and only for a chest.
+    if was.find_f64("OnAbove") != none { n.put_i32("OnAboveAmount", i32.saturate(was.f32("OnAbove") * CHEST)) }
+    if was.find_f64("OffBelow") != none { n.put_i32("OffBelowAmount", i32.saturate(was.f32("OffBelow") * CHEST)) }
+    n.remove("OnAbove")
+    n.remove("OffBelow")
+    // Only a tank reaches 8000 here, the other switches watch items.
+    if n.i32("CurrentMaxAmount") != 8000 { return }
+    for key in ["OnAboveAmount", "OffBelowAmount", "CurrentAmount", "CurrentMaxAmount"] {
+        let amount = n.i64(key)
+        n.put_i32(key, i32.wrap(amount * DROPLETS))
+    }
+}
+
+
+fn numbers(t: Tag) -> List<i32> {
+    return match t {
+        List(all) => all.map(|e| i32.wrap(e.as_int() ?? 0)),
+        ByteArray(all) => all.map(|e| i32(e)),
+        IntArray(all) => all.copy(),
+        LongArray(all) => all.map(|e| i32.wrap(e)),
+        _ => List<i32>(),
+    }
+}
+
+// `Direction.from3DDataValue`.
+fn side_name(i: i64) -> String { return String(DIRECTION_NAMES[usize.wrap((i % 6).abs())]) }
+
+// `updateValues`.
+fn values(given: Nbt, version: i32) -> Nbt {
+    var n = Nbt.new()
+    for (key, value) in given.tags {
+        if DROPPED.any(|k| key == k) { continue }
+        let now = changed(key, value, version) else continue
+        n.tags.insert(key.copy(), now)
+    }
+    return n
+}
+
+// What a value becomes. None for nothing.
+fn changed(key: String, value: Tag, version: i32) -> Tag? {
+    if let Compound(m) = value {
+        if ITEMS.any(|k| key == k) and not m.contains("Item") {
+            let stack = Nbt.of(value.copy())
+            if stack.is_empty() or stack.text("id") == "minecraft:air" { return none }
+            return some(item(stack, version))
+        }
+    }
+    if let List(all) = value {
+        if key == "Inventory" or (ITEM_LISTS.any(|k| key == k) and is_item_list(all)) { return some(Tag.List(all.map(|t| item(Nbt.of(t.copy()), version)))) }
+        if GAUGES.any(|k| key == k) { return some(Tag.List(all.map(|t| gauge_place(Nbt.of(t.copy())).tag()))) }
+        if GAUGE_CONNECTIONS.any(|k| key == k) { return some(Tag.List(all.map(|t| gauge_connection(Nbt.of(t.copy())).tag()))) }
+    }
+    if let String(name) = value {
+        if TEXTS.any(|k| key == k) { return some(fix("text_component", value.copy(), version)) }
+        if ENUMS.any(|k| key == k) or DIRECTIONS.any(|k| key == k) { return some(Tag.String(name.to_lower_root())) }
+    }
+    if DIRECTIONS.any(|k| key == k) {
+        if let i = value.as_float() { return some(Tag.String(side_name(i64.saturate(i)))) }
+    }
+    if DIRECTION_LISTS.any(|k| key == k) {
+        let listed = match value {
+            List(_) | ByteArray(_) | IntArray(_) | LongArray(_) => true,
+            _ => false,
+        }
+        if listed { return some(Tag.List(numbers(value).map(|i| Tag.String(side_name(i64(i)))))) }
+    }
+    return some(nested(value, version))
+}
+
+// `updateNested`.
+fn nested(value: Tag, version: i32) -> Tag {
+    match value {
+        Compound(m) => {
+            if m.len() == 3 and m.contains("X") and m.contains("Y") and m.contains("Z") { return pos_tag(old_pos(Nbt.of(value.copy()))) }
+            if m.contains("Name") and (m.len() == 1 or (m.len() == 2 and m.contains("Properties"))) { return fix("block_state", value.copy(), version) }
+            return values(Nbt.of(value.copy()), version).tag()
+        },
+        List(all) => return Tag.List(all.map(|t| nested(t, version))),
+        _ => return value.copy(),
+    }
+}
+
+fn old_pos(n: Nbt) -> Pos { return Pos { x: n.i32("X"), y: n.i32("Y"), z: n.i32("Z") } }
+
+fn gauge_place(gauge: Nbt) -> Nbt {
+    // Saved like this before 1.21.
+    if not gauge.has("Slot") { return gauge.copy() }
+    var out = Nbt.new()
+    out.put_pos("pos", old_pos(gauge))
+    out.put_text("slot", String(PANEL_SLOTS[usize.wrap(gauge.i32("Slot") & 3)]))
+    return out
+}
+
+fn gauge_connection(gauge: Nbt) -> Nbt {
+    if not gauge.has("Slot") { return gauge.copy() }
+    var out = Nbt.new()
+    out.put_compound("position", gauge_place(gauge))
+    out.put_i32("amount", gauge.i32("Amount"))
+    out.put_i32("arrow_bending", gauge.i32("ArrowBending"))
+    return out
+}
+
+fn is_item_list(all: List<Tag>) -> bool {
+    return all.all(|t| if let Compound(m) = t { m.is_empty() or m.contains("id") } else { false })
+}
+
+fn item(stack: own Nbt, version: i32) -> Tag {
+    if stack.text("id") == "minecraft:air" { return Nbt.new().tag() }
+    if stack.is_empty() { return stack.tag() }
+    var n = stack
+    if version >= COMPONENTS {
+        let count = n.i32("Count", 1)
+        if not n.has("count") { n.put_i32("count", count) }
+        n.remove("Count")
+        n.remove("tag")
+    }
+    return fix("item_stack", n.tag(), version)
+}
+
+// `updateComponents`: the mod's own of every item in a tag, those in the server's containers and in
+// other items too.
+fn updated_components(t: Tag) -> Tag {
+    match t {
+        List(all) => return Tag.List(all.map(|e| updated_components(e))),
+        Compound(m) => {
+            var n = Nbt.new()
+            for (key, value) in m { n.tags.insert(key.copy(), updated_components(value)) }
+            var parts = n.find_compound("components") else return n.tag()
+            change_all(mut parts, "create:attribute_filter_matched_attributes", |entry| with_tag(entry))
+            if let there = parts.find_compound("create:train_schedule") {
+                var plan = there
+                change_all(mut plan, "Entries", |entry| with_columns(entry))
+                parts.put_compound("create:train_schedule", plan)
+            }
+            n.put_compound("components", parts)
+            return n.tag()
+        },
+        _ => return t.copy(),
+    }
+}
+
+// The port saves item tags with their #.
+fn with_tag(entry: Nbt) -> Nbt {
+    var out = entry.copy()
+    let before = entry.compound("attribute")
+    if before.text("type") != "create:in_tag" { return out }
+    var what = before.copy()
+    what.put_text("value", "#{before.text("value")}")
+    out.put_compound("attribute", what)
+    return out
+}
+
+fn with_columns(entry: Nbt) -> Nbt {
+    var out = entry.copy()
+    if not entry.has("Conditions") { return out }
+    var columns: List<Nbt> = []
+    for column in entry.list("Conditions") {
+        var one = Nbt.new()
+        one.put("Column", column.copy())
+        columns.push(one)
+    }
+    out.put_compounds("Conditions", columns)
+    return out
+}
+
+// In droplets, and with the mod's own milk.
+fn fluid(tank: Nbt) -> Nbt {
+    var out = tank.compound("Fluid")
+    if tank.has("FluidName") {
+        // Saved like this before 1.21.
+        out = Nbt.new()
+        out.put_text("id", tank.text("FluidName"))
+        out.put_i32("amount", tank.i32("Amount"))
+        if out.text("id") == "minecraft:empty" or out.i32("amount") == 0 { return Nbt.new() }
+    }
+    let amount = out.i64("amount")
+    if out.has("amount") { out.put_i32("amount", i32.wrap(amount * DROPLETS)) }
+    if out.text("id") == "minecraft:milk" { out.put_text("id", String("create:milk")) }
+    return out
+}
+
+fn items(n: Nbt, key: str) -> List<Tag> {
+    var out: List<Tag> = []
+    for one in n.compound(key).compounds("Items") {
+        var stack = one.copy()
+        stack.remove("Slot")
+        out.push(stack.tag())
+    }
+    return out
+}
+
+// `items`, with each at the index of its slot.
+fn slots(n: Nbt, key: str) -> List<Tag> {
+    var out: List<Tag> = []
+    for one in n.compound(key).compounds("Items") {
+        let slot = usize.wrap(one.i32("Slot") & 255)
+        var stack = one.copy()
+        stack.remove("Slot")
+        while out.len() <= slot { out.push(Nbt.new().tag()) }
+        out[slot] = stack.tag()
+    }
+    return out
+}
+
+fn replace(n: mut Nbt, key: str, new_key: str, value: own Tag) {
+    n.remove(key)
+    if let Compound(m) = value {
+        if m.is_empty() { return }
+    }
+    n.put(new_key, value)
+}

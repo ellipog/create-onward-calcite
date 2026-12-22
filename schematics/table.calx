@@ -1,0 +1,119 @@
+/// The schematic table, which schematics are uploaded at.
+module schematics.table
+
+import core.inventory.{load_slots, new_inv, save_slots}
+import core.level.{be_of, changed, send}
+import core.menu.{MENU_SCHEMATIC_TABLE, move_to, open_block_menu, set_slot, slot_stack}
+import core.nbt.{Nbt}
+import core.pos.{Pos, from_y_rot, opposite}
+import core.state.{default_state, with}
+import core.types.{Be, EMPTY, Stack}
+import core.world.{BlockClass, Inv, InvKind, KindClass, MenuKind, SUCCESS, Use, World}
+import data.schematics.{Table}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import processing.common.{drop_all, owner}
+
+const INV: u32 = 431
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.SCHEMATIC_TABLE)] = BlockClass { placement: some(place), use_empty: some(use_empty) }
+    w.kinds[usize(ids.BLOCK_ENTITY_SCHEMATIC_TABLE)] = KindClass {
+        known: true, create: some(create), free: some(free), tick: some(tick), destroyed: some(destroyed), write: some(write), read: some(read),
+    }
+    w.inv_kinds[usize(INV)] = InvKind { changed: some(touched) }
+    w.menu_kinds[usize(MENU_SCHEMATIC_TABLE)] = MenuKind { may_put: some(may_put), quick: some(quick) }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with(default_state(blocks.SCHEMATIC_TABLE), props.FACING, opposite(from_y_rot(f64(u.yaw))))
+}
+
+fn use_empty(w: mut World, u: Use) -> i32 {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_SCHEMATIC_TABLE) else return SUCCESS
+    let inv = w.schematics.tables.at[w.bes[be].data].inv
+    open_block_menu(mut w, u.player, be, MENU_SCHEMATIC_TABLE, inv, "create.gui.schematicTable.title")
+    return SUCCESS
+}
+
+fn create(w: mut World, be: Be) {
+    let inv = new_inv(mut w, 2, INV, some(be))
+    w.bes[be].data = w.schematics.tables.add(Table { inv: inv })
+}
+
+fn free(w: mut World, i: usize) {
+    w.invs.give_back(w.schematics.tables.at[i].inv)
+    w.schematics.tables.give_back(i)
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let inv = w.schematics.tables.at[w.bes[be].data].inv
+    drop_all(mut w, be, inv)
+}
+
+fn touched(w: mut World, inv: Inv) { if let be = owner(w, inv) { changed(mut w, be) } }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if not w.schematics.tables.at[i].sends { return }
+    w.schematics.tables.at[i].sends = false
+    w.bes[be].changed = true
+    send(mut w, be)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let t = w.schematics.tables.at[w.bes[be].data].copy()
+    n.put("Inventory", save_slots(w, t.inv))
+    if not client { return }
+    if let file = t.uploading {
+        n.put_bool("Uploading", true)
+        n.put_text("Schematic", file.copy())
+        n.put_f32("Progress", t.progress)
+    }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let inv = w.schematics.tables.at[w.bes[be].data].inv
+    load_slots(mut w, inv, n.get("Inventory"))
+}
+
+/// The table at a place, a place in `w.schematics.tables`.
+pub fn table_at(w: World, l: usize, p: Pos) -> usize? {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_SCHEMATIC_TABLE) else return none
+    return some(w.bes[be].data)
+}
+
+/// `startUpload`.
+pub fn start_upload(w: mut World, i: usize, file: String) {
+    w.schematics.tables.at[i].uploading = some(file.copy())
+    w.schematics.tables.at[i].progress = 0.0
+    w.schematics.tables.at[i].sends = true
+    let inv = w.schematics.tables.at[i].inv
+    w.invs.at[inv].slots[0] = EMPTY
+}
+
+/// `finishUpload`.
+pub fn finish_upload(w: mut World, i: usize) {
+    w.schematics.tables.at[i].uploading = none
+    w.schematics.tables.at[i].progress = 0.0
+    w.schematics.tables.at[i].sends = true
+}
+
+// The menu
+
+fn may_put(w: mut World, _m: usize, slot: usize, s: Stack) -> bool {
+    w.same()
+    return slot == 0 and (s.is(items.EMPTY_SCHEMATIC) or s.is(items.SCHEMATIC_AND_QUILL) or s.is(items.SCHEMATIC))
+}
+
+fn quick(w: mut World, m: usize, slot: usize) -> Stack {
+    let s = slot_stack(mut w, m, slot)
+    if s.is_empty() { return EMPTY }
+    let end = w.menus[m].slots.len()
+    let left = if slot < 2 { move_to(mut w, m, s, 2, end, true) } else { move_to(mut w, m, s, 0, 1, false) }
+    if left.count != s.count { set_slot(mut w, m, slot, left) }
+    return EMPTY
+}

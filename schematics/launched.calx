@@ -1,0 +1,184 @@
+/// `LaunchedItem`: what a schematicannon shot, on its way to where it's put down.
+module schematics.launched
+
+import belts.connector.{make_belts}
+import belts.entity.{set_casing}
+import belts.shape.{belt_axis, is_belt, next_segment}
+import core.effects.{sound_at}
+import core.level.{UPDATE_ALL, alive, be_of, free_loose, set_block}
+import core.nbt.{Nbt}
+import core.pos.{Pos, is_positive}
+import core.sounds.{SCHEMATICANNON_LAUNCH_BLOCK}
+import core.stack.{load, save_tag}
+import core.state.{AIR, default_state, get, is_air, state_tag, tag_state, with}
+import core.types.{Be, Stack}
+import core.world.{World}
+import data.belts.{BRASS, NO_CASING}
+import data.schematics.{Launched}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import schematics.placing.{place_block, place_entity}
+import schematics.printer.{planned, planned_entity}
+import schematics.template.{type_of}
+import std.nbt.{Tag}
+
+// `ticksForDistance`.
+fn flight(from: Pos, to: Pos) -> i32 { return i32.saturate(to.distance_squared(from).sqrt().sqrt() * 4.0).max(10) }
+
+fn shoot(w: mut World, be: Be, what: own Launched) {
+    var one = what
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    one.total = flight(p, one.target)
+    one.left = one.total
+    w.schematics.cannons.at[w.bes[be].data].flying.push(one)
+    sound_at(w, l, p, SCHEMATICANNON_LAUNCH_BLOCK)
+}
+
+/// `launchBlock`.
+pub fn launch_block(w: mut World, be: Be, at: Pos, icon: Stack, s: u32, data: Nbt?) {
+    if not is_air(s) { w.schematics.cannons.at[w.bes[be].data].placed += 1 }
+    shoot(mut w, be, Launched { total: 0, left: 0, target: at, stack: icon, state: s, data: data.copy(), casings: [] })
+}
+
+/// `launchEntity`.
+pub fn launch_entity(w: mut World, be: Be, at: Pos, icon: Stack, n: Nbt) {
+    w.schematics.cannons.at[w.bes[be].data].placed += 1
+    shoot(mut w, be, Launched { total: 0, left: 0, target: at, stack: icon, casings: [], entity: some(n.copy()) })
+}
+
+/// `launchBlockOrBelt` of a belt: the whole of it with its last block, a shaft for each other one
+/// that has one. `i` is the cannon's printer.
+pub fn launch_belt(w: mut World, be: Be, i: usize, at: Pos, icon: Stack, s: u32) {
+    let kept = last_only(s)
+    if not is_belt(kept) {
+        if kept != AIR { launch_block(mut w, be, at, icon, kept, none) }
+        return
+    }
+    var casings: List<i32> = [NO_CASING; usize.wrap(length_at(mut w, i, at).max(0))]
+    let forward = get(kept, props.PART) != props.PART_END
+    var p = at
+    for n in 0..casings.len() {
+        let there = planned(w, i, p)
+        if not is_belt(there) { break }
+        let (belt, _) = planned_entity(mut w, i, p)
+        let one = belt else break
+        casings[n] = w.belts.all.at[w.bes[one].data].casing
+        free_loose(mut w, one)
+        let next = next_segment(there, p, forward) else break
+        p = next
+    }
+    w.schematics.cannons.at[w.bes[be].data].placed += 1
+    shoot(mut w, be, Launched { total: 0, left: 0, target: at, stack: Stack.new(items.BELT_CONNECTOR), state: kept, belt: true, casings: casings })
+}
+
+fn length_at(w: mut World, i: usize, p: Pos) -> i32 {
+    let (belt, _) = planned_entity(mut w, i, p)
+    let one = belt else return 0
+    let n = w.belts.all.at[w.bes[one].data].length
+    free_loose(mut w, one)
+    return n
+}
+
+/// `stripBeltIfNotLast`.
+fn last_only(s: u32) -> u32 {
+    let (part, slope) = (get(s, props.PART), get(s, props.SLOPE))
+    if part == props.PART_MIDDLE { return AIR }
+    let last = if slope == props.SLOPE_DOWNWARD {
+        part == props.PART_START
+    } else if slope == props.SLOPE_UPWARD {
+        part == props.PART_END
+    } else if is_positive(get(s, props.FACING)) { part == props.PART_END } else { part == props.PART_START }
+    return if last { s } else { with(default_state(blocks.SHAFT), props.AXIS, belt_axis(s)) }
+}
+
+/// `tickFlyingBlocks`.
+pub fn tick_flying(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let l = w.bes[be].level
+    if w.schematics.cannons.at[i].flying.is_empty() { return }
+    var there: List<Launched> = []
+    var n = 0usize
+    while n < w.schematics.cannons.at[i].flying.len() {
+        if w.schematics.cannons.at[i].flying[n].left > 0 {
+            w.schematics.cannons.at[i].flying[n].left -= 1
+            n += 1
+        } else { there.push(w.schematics.cannons.at[i].flying.remove(n)) }
+    }
+    for one in there {
+        land(mut w, l, one)
+        // One of them may have taken its place.
+        if not alive(w, be) { return }
+    }
+}
+
+// `place`.
+fn land(w: mut World, l: usize, one: Launched) {
+    if let n = one.entity {
+        place_entity(mut w, l, n)
+        return
+    }
+    if not one.belt {
+        place_block(mut w, l, one.target, one.state, one.stack, one.data)
+        return
+    }
+    let (start, s) = (one.target, one.state)
+    let step = next_segment(s, Pos.zero(), get(s, props.PART) == props.PART_START) ?? Pos.zero()
+    _ = set_block(mut w, l, start, with(default_state(blocks.SHAFT), props.AXIS, belt_axis(s)), UPDATE_ALL)
+    make_belts(mut w, l, start, start.plus(step.times(i32.wrap(one.casings.len()) - 1)))
+    for (n, casing) in one.casings.enumerate() {
+        if casing == NO_CASING { continue }
+        if let belt = be_of(w, l, start.plus(step.times(i32.wrap(n))), ids.BLOCK_ENTITY_BELT) { set_casing(mut w, belt, casing) }
+    }
+}
+
+/// `write`.
+pub fn write_flying(w: World, one: Launched) -> Nbt {
+    var n = Nbt.new()
+    n.put_i32("TotalTicks", one.total)
+    n.put_i32("TicksLeft", one.left)
+    if not one.stack.is_empty() { n.put("Stack", save_tag(w, one.stack)) }
+    n.put_pos("Target", one.target)
+    if let e = one.entity {
+        n.put_compound("Entity", e.copy())
+        return n
+    }
+    n.put("BlockState", state_tag(one.state))
+    if let data = one.data {
+        var kept = data.copy()
+        for key in ["x", "y", "z", "id"] { kept.remove(key) }
+        n.put_compound("Data", kept)
+    }
+    if one.belt {
+        n.put_i32("Length", i32.wrap(one.casings.len()))
+        n.put("Casing", Tag.IntArray(one.casings.copy()))
+    }
+    return n
+}
+
+/// `from` for each. An entity of a kind that isn't there is left out.
+pub fn read_flying(w: mut World, all: List<Nbt>) -> List<Launched> {
+    var out: List<Launched> = []
+    for n in all {
+        let stack = load(mut w, n.compound("Stack"))
+        var one = Launched { total: n.i32("TotalTicks"), left: n.i32("TicksLeft"), target: n.pos("Target"), stack: stack, casings: [] }
+        let belt = n.has("Length")
+        if not belt and not n.has("BlockState") {
+            let e = n.find_compound("Entity") else continue
+            if type_of(w, e) == none { continue }
+            one.entity = some(e)
+            out.push(one)
+            continue
+        }
+        one.state = if let t = n.get("BlockState") { tag_state(t) } else { AIR }
+        one.data = n.find_compound("Data")
+        if belt {
+            one.belt = true
+            let given = if let Tag.IntArray(numbers) = n.get("Casing") ?? Tag.Int(0) { numbers.copy() } else { List<i32>() }
+            for i in 0..usize.wrap(n.i32("Length").max(0).min(1001)) { one.casings.push(if i < given.len() { given[i].max(NO_CASING).min(BRASS) } else { NO_CASING }) }
+        }
+        out.push(one)
+    }
+    return out
+}

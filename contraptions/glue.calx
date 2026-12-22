@@ -75,6 +75,15 @@ pub fn remove_glue(w: mut World, e: u64) {
     entity.remove(w, e)
 }
 
+/// The boxes of the glue that's in an area.
+pub fn glue_in(w: World, l: usize, area: Aabb) -> List<Aabb> {
+    var out: List<Aabb> = []
+    for (_, (level, box)) in w.contraptions.glue {
+        if level == l and box.intersects(area) { out.push(box) }
+    }
+    return out
+}
+
 /// `isGlued`: whether glue holds a block to the one at its side. `found` keeps the glue that does.
 pub fn glued(w: World, l: usize, p: Pos, d: i32, found: mut List<u64>) -> bool {
     let (a, b) = (p.center(), p.to(d).center())

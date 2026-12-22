@@ -62,6 +62,28 @@ pub struct Level {
 pub struct Virtual {
     pub blocks: LinkedMap<Pos, u32>
     pub data: LinkedMap<Pos, Nbt>
+    /// The Y at which there's dirt everywhere: what a schematic stands on.
+    pub floor: i32 = -2147483648
+}
+
+/// A file the server reads or writes for the mod, and who waits for it.
+pub struct FileWait {
+    /// Told once it's done: the path, the number given with it, what was read, or none where it failed.
+    pub then: fn(mut World, String, i64, List<u8>?)?
+    pub path: String
+    pub number: i64
+}
+
+/// One that's done, till the end of the tick.
+pub struct FileDone {
+    pub wait: FileWait
+    pub data: List<u8>?
+}
+
+/// `core.files`: what's under way with the files in the plugin's folder, by the server's number for it.
+pub struct Files {
+    pub waits: Map<u64, FileWait>
+    pub done: List<FileDone>
 }
 
 pub const VIRTUAL: usize = 1000
@@ -204,6 +226,8 @@ pub struct Need {
     pub damages: bool = false
     /// `StrictNbtStackRequirement`: its components have to be the same.
     pub strict: bool = false
+    /// `PartialStrictNbtStackRequirement`: but for these, a space between their IDs.
+    pub loose: List<str> = []
 }
 
 /// What an item of the mod's, or a vanilla one the mod adds to, does.
@@ -276,6 +300,12 @@ pub struct EntityClass {
     /// payload, `getAddEntityPacket`.
     pub shown: (fn(mut World, usize, u64) -> List<u8>)? = none
     pub channel: str = ""
+    /// `SpecialEntityItemRequirement.getRequiredItems` of one that was saved as this. The same as a
+    /// block's `needs`.
+    pub needs: (fn(mut World, Nbt) -> List<Need>?)? = none
+    /// `rotate` and `mirror`: what one saved as this is saved as once a structure turns it by quarters
+    /// clockwise, and mirrors it, 1 left to right and 2 front to back.
+    pub turned: (fn(World, own Nbt, i32, i32) -> Nbt)? = none
 }
 
 /// What a menu of the mod's a player has open is told: the player, the slot or button, the mouse
@@ -422,6 +452,10 @@ pub struct KindClass {
     pub multi: MultiClass? = none
     /// `TransformableBlockEntity.transform`: a contraption or a schematic put it down turned.
     pub transform: fn(mut World, Be, Transform)? = none
+    /// `SpecialBlockEntityItemRequirement.getRequiredItems`, in place of what its behaviours need.
+    pub needs: (fn(mut World, Be) -> List<Need>)? = none
+    /// `IMergeableBE.accept`: a schematic puts another with this data where it is.
+    pub merge: fn(mut World, Be, Nbt)? = none
     /// What it does with items on belts and depots, `core.transported`.
     pub transported: TransportedClass? = none
     pub belt_work: BeltWorkClass? = none
@@ -463,6 +497,8 @@ pub struct BehaviourClass {
     pub write: fn(World, Be, usize, mut Nbt, bool)? = none
     pub read: fn(mut World, Be, usize, Nbt, bool)? = none
     pub safe: bool = false
+    /// `getRequiredItems`: what a schematic needs for it besides its block.
+    pub needs: (fn(mut World, Be, usize) -> List<Need>)? = none
     /// `ClipboardCloneable`: puts its settings in, under its own key, and takes them over from what
     /// a player copied. The last is the side that's clicked.
     pub copies: (fn(mut World, Be, usize, mut Nbt, i32) -> bool)? = none
@@ -1310,6 +1346,7 @@ pub struct World {
     pub redstone: Redstone
     pub schematics: Schematics
     pub trains: Trains
+    pub files: Files
 }
 
 impl World {
@@ -1323,6 +1360,7 @@ impl World {
             config: Config {},
             levels: [],
             virtuals: Slab.new(),
+            files: Files { waits: Map<u64, FileWait>(), done: [] },
             bes: SlotMap<BlockEntity>(),
             stale: [],
             blocks: [],

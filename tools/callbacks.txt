@@ -25,6 +25,7 @@ block drops: white_table_cloth orange_table_cloth magenta_table_cloth light_blue
     brass_table_cloth copper_table_cloth white_toolbox orange_toolbox magenta_toolbox light_blue_toolbox yellow_toolbox
     lime_toolbox pink_toolbox gray_toolbox light_gray_toolbox cyan_toolbox purple_toolbox blue_toolbox brown_toolbox
     green_toolbox red_toolbox black_toolbox cart_assembler copper_backtank netherite_backtank clipboard belt gearbox
+    schematicannon
 block pick: white_toolbox orange_toolbox magenta_toolbox light_blue_toolbox yellow_toolbox lime_toolbox pink_toolbox
     gray_toolbox light_gray_toolbox cyan_toolbox purple_toolbox blue_toolbox brown_toolbox green_toolbox red_toolbox
     black_toolbox copper_backtank netherite_backtank clipboard copycat_step copycat_panel gearbox andesite_encased_shaft
@@ -32,7 +33,7 @@ block pick: white_toolbox orange_toolbox magenta_toolbox light_blue_toolbox yell
     brass_encased_large_cogwheel water_wheel_structure white_nixie_tube nixie_tube magenta_nixie_tube
     light_blue_nixie_tube yellow_nixie_tube lime_nixie_tube pink_nixie_tube gray_nixie_tube light_gray_nixie_tube
     cyan_nixie_tube purple_nixie_tube blue_nixie_tube brown_nixie_tube green_nixie_tube red_nixie_tube black_nixie_tube
-    lectern_controller rope pulley_magnet elevator_contact
+    lectern_controller rope pulley_magnet elevator_contact schematicannon
 
 item use_tick: sand_paper red_sand_paper
 item finish: sand_paper red_sand_paper builders_tea

@@ -1,0 +1,173 @@
+/// `MaterialChecklist`: what a cannon needs for its schematic and what there is of it, and the book or
+/// the clipboard it's written in.
+module schematics.checklist
+
+import core.nbt.{Nbt, text_tag}
+import core.stack.{description_id, full_component, item_name, max_count, max_damage, save_tag, with_component}
+import core.text.{colored, joined, literal, translate}
+import core.types.{Stack}
+import core.world.{Need, World}
+import data.schematics.{Checklist}
+import gen.english
+import gen.items
+import gen.vanilla_items
+import std.nbt.{Tag}
+
+const PER_PAGE: i32 = 5
+const PER_CLIPBOARD_PAGE: i32 = 7
+
+fn add(all: mut LinkedMap<u32, i32>, s: Stack) {
+    if s.item == 0 { return }
+    all.insert(s.item, (all.get(s.item) ?? 0) + s.count)
+}
+
+pub fn require(list: mut Checklist, needs: List<Need>) {
+    for n in needs {
+        if n.damages { add(mut list.damaged, n.stack) } else { add(mut list.required, n.stack) }
+    }
+}
+
+/// Counts a stack in a container beside the cannon, if it's needed.
+pub fn collect(list: mut Checklist, s: Stack) {
+    if not s.is_empty() and (list.required.contains(s.item) or list.damaged.contains(s.item)) { add(mut list.gathered, s) }
+}
+
+fn amount_of(w: mut World, list: Checklist, item: u32) -> i32 {
+    var n = list.required.get(item) ?? 0
+    if let wear = list.damaged.get(item) { n += i32.saturate((f32.nearest(wear) / f32.nearest(max_damage(mut w, Stack.new(item)))).ceil()) }
+    return n
+}
+
+// The name an item is sorted by: the server knows the English ones of its own items, and for the mod's
+// only their keys.
+fn sort_name(w: mut World, item: u32) -> String {
+    let given = full_component(mut w, Stack.new(item), "minecraft:item_name") ?? text_tag("")
+    var key = description_id(item)
+    match given {
+        Compound(m) => {
+            if let t = m.find("translate") { if let String(k) = t { key = k.copy() } }
+        },
+        String(t) => return t.to_lower_root(),
+        _ => {},
+    }
+    var (low, high) = (0usize, english.NAMES.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if key == english.NAMES[mid].0 { return english.NAMES[mid].1.to_lower_root() }
+        if key < english.NAMES[mid].0 { high = mid } else { low = mid + 1 }
+    }
+    return key.to_lower_root()
+}
+
+// Those that are still missing, each with how many, and those that aren't.
+fn sorted(w: mut World, list: Checklist) -> (List<(u32, i32)>, List<(u32, i32)>) {
+    var keys: List<(String, u32)> = []
+    for (item, _) in list.required { keys.push((sort_name(mut w, item), item)) }
+    for (item, _) in list.damaged {
+        if not list.required.contains(item) { keys.push((sort_name(mut w, item), item)) }
+    }
+    keys.sort_by(|a, b| a.0.cmp(b.0))
+    var (missing, done) = (List<(u32, i32)>(), List<(u32, i32)>())
+    for (_, item) in keys {
+        let all = amount_of(mut w, list, item)
+        let left = all - (list.gathered.get(item) ?? 0)
+        if left <= 0 { done.push((item, all)) } else { missing.push((item, left)) }
+    }
+    return (missing, done)
+}
+
+fn entry(w: World, item: u32, amount: i32, unfinished: bool, for_book: bool) -> Nbt {
+    let size = max_count(w, Stack.new(item))
+    var hover = Nbt.new()
+    hover.put("action", text_tag("show_item"))
+    hover.put_text("id", item_name(item))
+    var name = translate(description_id(item))
+    name.put_compound("hover_event", hover)
+    var text = joined(literal(""), name)
+    if not unfinished and for_book { text = joined(text, literal(" ✔")) }
+    if not unfinished or for_book { text = colored(text, if unfinished { "blue" } else { "dark_green" }) }
+    text = joined(text, colored(literal("\n x{amount}"), "black"))
+    return joined(text, colored(literal(" | {amount / size}▤ +{amount % size}{if for_book { "\n" } else { "" }}"), "gray"))
+}
+
+fn raw(t: Nbt) -> Tag {
+    var n = Nbt.new()
+    n.put_compound("raw", t.copy())
+    return n.tag()
+}
+
+/// `createWrittenBook`.
+pub fn written_book(w: mut World, list: Checklist) -> Stack {
+    var pages: List<Tag> = []
+    if list.not_loaded { pages.push(raw(joined(literal("\n§c"), translate("create.materialChecklist.blocksNotLoaded")))) }
+    let (missing, done) = sorted(mut w, list)
+    var page = literal("")
+    var written = 0
+    for (all, unfinished) in [(missing, true), (done, false)] {
+        for (item, amount) in all {
+            if written == PER_PAGE {
+                written = 0
+                pages.push(raw(joined(page, colored(literal("\n >>>"), if unfinished { "blue" } else { "dark_green" }))))
+                page = literal("")
+            }
+            written += 1
+            page = joined(page, entry(w, item, amount, unfinished, true))
+        }
+    }
+    pages.push(raw(page))
+
+    var title = Nbt.new()
+    title.put("raw", text_tag("§9Material Checklist"))
+    var content = Nbt.new()
+    content.put_compound("title", title)
+    content.put("author", text_tag("Schematicannon"))
+    content.put_i32("generation", 0)
+    content.put_list("pages", pages)
+    content.put_bool("resolved", true)
+    var name = colored(translate("create.materialChecklist"), "blue")
+    name.put_bool("italic", false)
+    let book = with_component(mut w, Stack.new(vanilla_items.WRITTEN_BOOK), "minecraft:written_book_content", content.tag())
+    return with_component(mut w, book, "minecraft:custom_name", name.tag())
+}
+
+fn line(w: World, checked: bool, text: Nbt, icon: Stack, amount: i32) -> Tag {
+    var n = Nbt.new()
+    n.put_bool("checked", checked)
+    n.put_compound("text", text.copy())
+    n.put("icon", if icon.is_empty() { Nbt.new().tag() } else { save_tag(w, icon) })
+    n.put_i32("item_amount", amount)
+    return n.tag()
+}
+
+/// `createWrittenClipboard`.
+pub fn written_clipboard(w: mut World, list: Checklist) -> Stack {
+    let nothing = Stack.new(0)
+    var pages: List<Tag> = []
+    var page: List<Tag> = []
+    if list.not_loaded { page.push(line(w, false, colored(translate("create.materialChecklist.blocksNotLoaded"), "red"), nothing, 0)) }
+    let (missing, done) = sorted(mut w, list)
+    var written = 0
+    for (all, unfinished) in [(missing, true), (done, false)] {
+        for (item, amount) in all {
+            if written == PER_CLIPBOARD_PAGE {
+                written = 0
+                page.push(line(w, not unfinished, colored(literal(">>>"), if unfinished { "dark_gray" } else { "dark_green" }), nothing, 0))
+                pages.push(Tag.List(page.copy()))
+                page.clear()
+            }
+            written += 1
+            page.push(line(w, not unfinished, entry(w, item, amount, unfinished, false), Stack.new(item), if unfinished { amount } else { 0 }))
+        }
+    }
+    pages.push(Tag.List(page))
+
+    var content = Nbt.new()
+    content.put("type", text_tag("written"))
+    content.put_list("pages", pages)
+    content.put_bool("read_only", true)
+    content.put_i32("previously_opened_page", 0)
+    var name = translate("create.materialChecklist")
+    name.put_bool("italic", false)
+    let clipboard = with_component(mut w, Stack.new(items.CLIPBOARD), "create:clipboard_content", content.tag())
+    return with_component(mut w, clipboard, "minecraft:custom_name", name.tag())
+}

@@ -1,0 +1,427 @@
+/// The mechanical arm: `ArmBlock`, `ArmItem`, `ArmBlockEntity` and the packet that says what it
+/// works on. `crafting.arm_points` has those.
+module crafting.arm
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import contraptions.transform.{apply_in_place}
+import core.awards.{award}
+import core.bytes.{Reader, Writer}
+import core.effects.{sound_named}
+import core.entity.{pop, scatter}
+import core.level.{be_of, changed, loaded, notify, place_of, powered, send, state}
+import core.nbt.{Nbt}
+import core.placing.{place_item}
+import core.player.{give, held, level_with, send_payload}
+import core.pos.{DOWN, Pos, Y}
+import core.stack.{load_tag, save_tag}
+import core.state.{default_state, has, on, with_flag}
+import core.types.{Be, EMPTY, Stack}
+import core.values.{add_scroll, scroll}
+import core.world.{BlockClass, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import crafting.arm_points.{count_space, is_interactable, is_valid, keep_alive, load_point, offered, put_in, save_point, take_out}
+import data.contraptions.{Transform}
+import data.crafting.{Arm, ArmPoint}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.network.{speed}
+import std.nbt.{Tag}
+
+/// `Phase`, by the place in `PHASES`.
+const PHASE_SEARCH_INPUTS: usize = 0
+const PHASE_MOVE_TO_INPUT: usize = 1
+const PHASE_SEARCH_OUTPUTS: usize = 2
+const PHASE_MOVE_TO_OUTPUT: usize = 3
+const PHASE_DANCING: usize = 4
+const PHASES: [str; 5] = ["search_inputs", "move_to_input", "search_outputs", "move_to_output", "dancing"]
+
+/// `SelectionMode`.
+const ROUND_ROBIN: i32 = 0
+const FORCED_ROUND_ROBIN: i32 = 1
+const PREFER_FIRST: i32 = 2
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.MECHANICAL_ARM)] = BlockClass {
+        placement: some(place),
+        placed_by: some(ask_points),
+        placed: some(put_there),
+        neighbor: some(neighbor),
+        use_item: some(use_item),
+        wrenchable: true,
+        axis: some(axis),
+        cog: 1,
+        impact: 2.0,
+    }
+    w.items[usize(items.MECHANICAL_ARM)].use_on = some(use_arm)
+    w.hooks.attack_block.push(keeps_block)
+    w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_ARM)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        lazy_tick: some(lazy_tick),
+        destroyed: some(destroyed),
+        write: some(write),
+        safe: some(write_points),
+        read: some(read),
+        transform: some(transform),
+    }
+    w.packets.insert("create:place_arm", points_packet)
+}
+
+// The block and its item
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_flag(default_state(blocks.MECHANICAL_ARM), props.CEILING, u.face == DOWN)
+}
+
+fn axis(_s: u32) -> i32 { return Y }
+
+// `setPlacedBy`: the client answers with what its player picked.
+fn ask_points(w: mut World, u: Use) {
+    w.same()
+    if u.player == 0 { return }
+    var out = Writer.new()
+    out.pos(u.pos)
+    send_payload(w, u.player, "create:s_place_arm", out.bytes)
+}
+
+fn arm_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_MECHANICAL_ARM) }
+
+fn put_there(w: mut World, l: usize, p: Pos, _s: u32, _was: u32) { hear_power(mut w, l, p) }
+
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _source: u32, _from: Pos) { hear_power(mut w, l, p) }
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    let be = arm_at(w, u.level, u.pos) else return TRY_EMPTY
+    let at = w.bes[be].data
+    if u.stack.is(items.GOGGLES) and not w.crafting.arms.at[at].goggles {
+        w.crafting.arms.at[at].goggles = true
+        notify(mut w, be)
+        return SUCCESS
+    }
+    let s = w.crafting.arms.at[at].held
+    if s.is_empty() { return TRY_EMPTY }
+    give(mut w, u.player, s)
+    w.crafting.arms.at[at].held = EMPTY
+    w.crafting.arms.at[at].phase = PHASE_SEARCH_INPUTS
+    changed(mut w, be)
+    send(mut w, be)
+    return SUCCESS
+}
+
+// `ArmItem.useOn`: on something it can work on it picks that, which clients do.
+fn use_arm(w: mut World, u: Use) -> i32 { return if is_interactable(w, u.level, u.pos) { SUCCESS } else { place_item(mut w, u) } }
+
+// `canDestroyBlock`.
+fn keeps_block(w: mut World, u: Use) -> bool { return held(mut w, u.player).is(items.MECHANICAL_ARM) and is_interactable(w, u.level, u.pos) }
+
+// `AllHandle.onArmPlacement`.
+fn points_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    var given = List<Tag>()
+    for _ in 0..r.varint() {
+        if r.short { return }
+        given.push(r.nbt().tag())
+    }
+    let p = r.pos()
+    if r.short { return }
+    let l = level_with(mut w, player)
+    if not loaded(w, l, p) { return }
+    let be = arm_at(w, l, p) else return
+    w.crafting.arms.at[w.bes[be].data].given = some(given)
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.crafting.arms.add(Arm { inputs: [], outputs: [] })
+    add_scroll(mut w, be, ROUND_ROBIN, PREFER_FIRST)
+}
+
+fn free(w: mut World, at: usize) { w.crafting.arms.give_back(at) }
+
+fn destroyed(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let s = w.crafting.arms.at[w.bes[be].data].held
+    pop(mut w, l, p, s)
+}
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    read_points(mut w, be)
+    let there = w.crafting.arms.at[at].progress >= 1.0
+    w.crafting.arms.at[at].progress = (w.crafting.arms.at[at].progress + speed(w, be).abs().min(256.0) / 1024.0).min(1.0)
+    let phase = w.crafting.arms.at[at].phase
+    if w.crafting.arms.at[at].progress < 1.0 {
+        if phase != PHASE_MOVE_TO_INPUT { return }
+        let l = w.bes[be].level
+        if let p = target(w, at) { keep_alive(mut w, l, p) }
+        return
+    }
+    if phase == PHASE_MOVE_TO_INPUT { collect(mut w, be) } else if phase == PHASE_MOVE_TO_OUTPUT { deposit(mut w, be) } else if phase == PHASE_SEARCH_INPUTS or phase == PHASE_DANCING { find_input(mut w, be) }
+    if not there and w.bes.contains(be) { lazy_tick(mut w, be) }
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if w.crafting.arms.at[at].progress < 0.5 { return }
+    let phase = w.crafting.arms.at[at].phase
+    if phase == PHASE_SEARCH_INPUTS or phase == PHASE_DANCING { listen(mut w, be) }
+    if w.crafting.arms.at[at].phase == PHASE_SEARCH_OUTPUTS { find_output(mut w, be) }
+}
+
+// `checkForMusic`.
+fn listen(w: mut World, be: Be) {
+    let (l, at) = (w.bes[be].level, w.bes[be].data)
+    var plays = false
+    for list in [w.crafting.arms.at[at].inputs.copy(), w.crafting.arms.at[at].outputs.copy()] {
+        for p in list {
+            if p.kind != ids.ARM_INTERACTION_POINT_JUKEBOX { continue }
+            let s = state(w, l, p.pos)
+            if has(s, props.HAS_RECORD) and on(s, props.HAS_RECORD) { plays = true }
+        }
+    }
+    if plays == (w.crafting.arms.at[at].phase == PHASE_DANCING) { return }
+    w.crafting.arms.at[at].phase = if plays { PHASE_DANCING } else { PHASE_SEARCH_INPUTS }
+    changed(mut w, be)
+    send(mut w, be)
+}
+
+// `getTargetedInteractionPoint`.
+fn target(w: World, at: usize) -> ArmPoint? {
+    let i = w.crafting.arms.at[at].index
+    if i < 0 { return none }
+    let phase = w.crafting.arms.at[at].phase
+    if phase != PHASE_MOVE_TO_INPUT and phase != PHASE_MOVE_TO_OUTPUT { return none }
+    let list = if phase == PHASE_MOVE_TO_INPUT { w.crafting.arms.at[at].inputs.copy() } else { w.crafting.arms.at[at].outputs.copy() }
+    return if usize.wrap(i) < list.len() { some(list[usize.wrap(i)]) } else { none }
+}
+
+// Whether any of its outputs would take one of a stack.
+fn goes_somewhere(w: mut World, be: Be, s: Stack) -> bool {
+    let (l, at) = (w.bes[be].level, w.bes[be].data)
+    for i in 0..w.crafting.arms.at[at].outputs.len() {
+        var p = w.crafting.arms.at[at].outputs[i]
+        let there = is_valid(w, l, mut p)
+        w.crafting.arms.at[at].outputs[i] = p
+        if there and count_space(mut w, l, p, s, 1) == 1 { return true }
+    }
+    return false
+}
+
+// Where a search starts and ends, by the `SelectionMode`.
+fn range(w: World, be: Be, last: i32, many: i32) -> (i32, i32) {
+    let mode = scroll(w, be)
+    return (if mode == PREFER_FIRST { 0 } else { last + 1 }, if mode == FORCED_ROUND_ROBIN { (last + 2).min(many) } else { many })
+}
+
+/// `searchForItem`.
+fn find_input(w: mut World, be: Be) {
+    let (l, at) = (w.bes[be].level, w.bes[be].data)
+    if w.crafting.arms.at[at].locked { return }
+    let many = i32.wrap(w.crafting.arms.at[at].inputs.len())
+    let (from, to) = range(w, be, w.crafting.arms.at[at].last_input, many)
+    for i in from..to {
+        var p = w.crafting.arms.at[at].inputs[usize.wrap(i)]
+        let there = is_valid(w, l, mut p)
+        w.crafting.arms.at[at].inputs[usize.wrap(i)] = p
+        if not there { continue }
+        var found = false
+        for (_, _, s) in offered(mut w, l, p) { if goes_somewhere(mut w, be, s) {
+            found = true
+            break
+        } }
+        if not found { continue }
+        select(mut w, be, true, i)
+        if w.crafting.arms.at[at].last_input == many - 1 { w.crafting.arms.at[at].last_input = -1 }
+        return
+    }
+    if scroll(w, be) == ROUND_ROBIN or w.crafting.arms.at[at].last_input == many - 1 { w.crafting.arms.at[at].last_input = -1 }
+}
+
+/// `searchForDestination`.
+fn find_output(w: mut World, be: Be) {
+    let (l, at) = (w.bes[be].level, w.bes[be].data)
+    let many = i32.wrap(w.crafting.arms.at[at].outputs.len())
+    let (from, to) = range(w, be, w.crafting.arms.at[at].last_output, many)
+    let s = w.crafting.arms.at[at].held
+    var found = false
+    for i in from..to {
+        var p = w.crafting.arms.at[at].outputs[usize.wrap(i)]
+        let there = is_valid(w, l, mut p)
+        w.crafting.arms.at[at].outputs[usize.wrap(i)] = p
+        if not there or count_space(mut w, l, p, s, 1) != 1 { continue }
+        select(mut w, be, false, i)
+        found = true
+        break
+    }
+    if (not found and scroll(w, be) == ROUND_ROBIN) or w.crafting.arms.at[at].last_output == many - 1 { w.crafting.arms.at[at].last_output = -1 }
+}
+
+// `selectIndex`.
+fn select(w: mut World, be: Be, input: bool, i: i32) {
+    let at = w.bes[be].data
+    w.crafting.arms.at[at].phase = if input { PHASE_MOVE_TO_INPUT } else { PHASE_MOVE_TO_OUTPUT }
+    w.crafting.arms.at[at].index = i
+    w.crafting.arms.at[at].progress = 0.0
+    if input { w.crafting.arms.at[at].last_input = i } else { w.crafting.arms.at[at].last_output = i }
+    send(mut w, be)
+    changed(mut w, be)
+}
+
+// Turns to something else, and tells clients.
+fn next(w: mut World, be: Be, phase: usize) {
+    let at = w.bes[be].data
+    w.crafting.arms.at[at].phase = phase
+    w.crafting.arms.at[at].progress = 0.0
+    w.crafting.arms.at[at].index = -1
+    send(mut w, be)
+    changed(mut w, be)
+}
+
+/// `depositItem`.
+fn deposit(w: mut World, be: Be) {
+    let (l, at) = (w.bes[be].level, w.bes[be].data)
+    if let found = target(w, at) {
+        var p = found
+        let s = w.crafting.arms.at[at].held
+        if is_valid(w, l, mut p) {
+            let i = usize.wrap(w.crafting.arms.at[at].index)
+            let n = put_in(mut w, l, mut p, s, s.count)
+            if not w.bes.contains(be) { return }
+            if n == s.count {
+                w.crafting.arms.at[at].held = p.rest
+                p.rest = EMPTY
+            } else {
+                w.crafting.arms.at[at].held = s.less(n)
+                scatter(mut w, l, p.pos, p.rest)
+            }
+            if i < w.crafting.arms.at[at].outputs.len() { w.crafting.arms.at[at].outputs[i] = p }
+            if p.kind == ids.ARM_INTERACTION_POINT_JUKEBOX and n == s.count { award(mut w, be, "musical_arm") }
+        }
+    }
+    let phase = if w.crafting.arms.at[at].held.is_empty() { PHASE_SEARCH_INPUTS } else { PHASE_SEARCH_OUTPUTS }
+    next(mut w, be, phase)
+    award(mut w, be, "mechanical_arm")
+}
+
+/// `collectItem`: as much as its outputs have room for.
+fn collect(w: mut World, be: Be) {
+    let (l, at) = (w.bes[be].level, w.bes[be].data)
+    if let found = target(w, at) {
+        var p = found
+        if is_valid(w, l, mut p) {
+            for one in offered(mut w, l, p) {
+                let (_, _, s) = one
+                var left = s.count
+                for o in w.crafting.arms.at[at].outputs.copy() { left -= count_space(mut w, l, o, s, left) }
+                if left == s.count { continue }
+                let got = take_out(mut w, one, s.count - left)
+                if not w.bes.contains(be) { return }
+                let before = w.crafting.arms.at[at].held
+                w.crafting.arms.at[at].held = got
+                next(mut w, be, PHASE_SEARCH_OUTPUTS)
+                if before.is_empty() or before.item != got.item {
+                    let pitch = 0.5 + w.random_f32() * 0.25
+                    sound_named(w, l, w.bes[be].pos.center(), "minecraft:entity.item.pickup", SOUND_SOURCE_BLOCKS, 0.125, pitch)
+                }
+                return
+            }
+        }
+    }
+    next(mut w, be, PHASE_SEARCH_INPUTS)
+}
+
+/// `redstoneUpdate`.
+fn hear_power(w: mut World, l: usize, p: Pos) {
+    let be = arm_at(w, l, p) else return
+    let now = powered(w, l, p)
+    let at = w.bes[be].data
+    if now == w.crafting.arms.at[at].locked { return }
+    w.crafting.arms.at[at].locked = now
+    send(mut w, be)
+    if not now { find_input(mut w, be) }
+}
+
+/// `initInteractionPoints`, once all it could reach is loaded.
+fn read_points(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if not w.crafting.arms.at[at].unread { return }
+    let given = w.crafting.arms.at[at].given.copy() else return
+    let (l, here) = place_of(w, be)
+    let far = w.config.mechanical_arm_range + 1
+    for x in (here.x - far) >> 4..=(here.x + far) >> 4 {
+        for z in (here.z - far) >> 4..=(here.z + far) >> 4 { if not loaded(w, l, Pos.new(x << 4, here.y, z << 4)) { return } }
+    }
+    var (inputs, outputs) = (List<ArmPoint>(), List<ArmPoint>())
+    var burner = false
+    for t in given {
+        let p = load_point(w, l, Nbt.of(t.copy()), here) else continue
+        if p.takes { inputs.push(p) } else { outputs.push(p) }
+        burner = burner or p.kind == ids.ARM_INTERACTION_POINT_BLAZE_BURNER
+    }
+    let many = outputs.len() >= 10
+    w.crafting.arms.at[at].inputs = inputs
+    w.crafting.arms.at[at].outputs = outputs
+    if many { award(mut w, be, "arm_many_targets") }
+    if burner { award(mut w, be, "arm_blaze_burner") }
+    w.crafting.arms.at[at].unread = false
+    send(mut w, be)
+    changed(mut w, be)
+}
+
+// `writeInteractionPoints`.
+fn write_points(w: World, be: Be, n: mut Nbt) {
+    let a = w.crafting.arms.at[w.bes[be].data].copy()
+    if a.unread {
+        if let given = a.given {
+            n.put("InteractionPoints", Tag.List(given.copy()))
+            return
+        }
+    }
+    var all = List<Nbt>()
+    for list in [a.inputs, a.outputs] { for p in list { all.push(save_point(p, w.bes[be].pos)) } }
+    n.put_compounds("InteractionPoints", all)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    write_points(w, be, mut n)
+    let at = w.bes[be].data
+    n.put_text("Phase", String(PHASES[w.crafting.arms.at[at].phase]))
+    n.put_bool("Powered", w.crafting.arms.at[at].locked)
+    n.put_bool("Goggles", w.crafting.arms.at[at].goggles)
+    if not w.crafting.arms.at[at].held.is_empty() { n.put("HeldItem", save_tag(w, w.crafting.arms.at[at].held)) }
+    n.put_i32("TargetPointIndex", w.crafting.arms.at[at].index)
+    n.put_f32("MovementProgress", w.crafting.arms.at[at].progress)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    let phase = n.text("Phase")
+    w.crafting.arms.at[at].held = if let t = n.get("HeldItem") { load_tag(mut w, t) } else { EMPTY }
+    w.crafting.arms.at[at].phase = PHASES[..].position(|p| phase == p) ?? PHASE_SEARCH_INPUTS
+    w.crafting.arms.at[at].index = n.i32("TargetPointIndex")
+    w.crafting.arms.at[at].progress = n.f32("MovementProgress")
+    w.crafting.arms.at[at].given = some(n.list("InteractionPoints"))
+    w.crafting.arms.at[at].locked = n.bool("Powered")
+    w.crafting.arms.at[at].goggles = n.bool("Goggles")
+}
+
+// `TransformableBlockEntity.transform`: what it works on turns with it.
+fn transform(w: mut World, be: Be, by: Transform) {
+    let at = w.bes[be].data
+    let given = w.crafting.arms.at[at].given.copy() else return
+    var all = List<Tag>()
+    for t in given {
+        var n = Nbt.of(t.copy())
+        let turned = apply_in_place(by, n.pos("Pos").center()).block()
+        n.put_pos("Pos", turned)
+        all.push(n.tag())
+    }
+    w.crafting.arms.at[at].given = some(all)
+    notify(mut w, be)
+}

@@ -8,6 +8,7 @@ import contraptions.area as contraption_area
 import core.acts
 import core.calls.{handle}
 import core.doors
+import core.files
 import core.menu
 import core.multi
 import core.recipes
@@ -45,6 +46,7 @@ fn call(token: u64, kind: u32, target: u64, input_len: u32) -> i32 {
 fn create() -> dyn abi.LiveInstance {
     var w = World.new()
     acts.register(mut w)
+    files.register(mut w)
     recipes.register(mut w)
     values.register(mut w)
     smart_tanks.register(mut w)

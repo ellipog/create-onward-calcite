@@ -1,0 +1,79 @@
+# The schematicannon prints with a creative crate beside it, belts and entities too, and gives the empty schematic back.
+forceload add -16 -16 47 47
+tick 20
+setblock 20 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 21 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 22 80 0 create:belt[facing=east,part=pulley,slope=horizontal]
+setblock 23 80 0 create:belt[facing=east,part=end,slope=horizontal]
+setblock 22 80 1 create:creative_motor[facing=north]
+fill 25 80 0 26 80 2 oak_planks
+setblock 25 81 0 oak_door[facing=east,half=lower]
+setblock 25 82 0 oak_door[facing=east,half=upper]
+setblock 25 81 1 torch
+setblock 25 81 2 red_bed[facing=east,part=foot]
+setblock 26 81 2 red_bed[facing=east,part=head]
+setblock 26 81 0 cobblestone_slab[type=double]
+summon armor_stand 26.5 81 1.5 {NoGravity:1b}
+tick 40
+setblock 8 80 6 create:schematicannon
+setblock 9 80 6 create:creative_crate
+setblock 7 80 6 stone
+join Ann
+tp Ann 8 82 8
+give Ann create:schematic_and_quill
+tick 5
+payload create:instant_schematic 086d696c6c2e6e62740000050000000050000001c000003003
+tick 20
+use 8 80 6 up
+# One that isn't put down anywhere stops it.
+click 32 0 1
+tick 20
+data get block 8 80 6
+expect schematicNotPlaced
+expect create:schematic"
+click 0 0 1
+tick 2
+close
+payload create:sync_schematic 080100000000000000500000
+tick 2
+use 8 80 6 up
+click 40 0 1
+tick 20
+data get block 8 80 6
+expect AmountToPlace: 14
+expect Status: "placing"
+expect State: "running"
+expect FlyingBlocks: [{
+# Broken, it keeps how it was set.
+payload create:configure_schematicannon 0001
+payload create:configure_schematicannon 0401
+tick 2
+data get block 8 80 6
+expect replace_mode: 0
+expect skip_missing: 1b
+payload create:configure_schematicannon 0201
+payload create:configure_schematicannon 0400
+tick 400
+data get block 8 80 6
+expect Status: "finished"
+expect create:empty_schematic
+expect-not create:schematic"
+execute if blocks 25 80 0 26 82 2 5 80 0 all
+expect Count: 18
+# The belt comes last, from its far end on, so it's laid the other way round.
+execute if block 0 80 0 create:belt[facing=west,part=end,slope=horizontal]
+expect passed
+execute if block 2 80 0 create:belt[facing=west,part=pulley,slope=horizontal]
+expect passed
+execute if block 3 80 0 create:belt[facing=west,part=start,slope=horizontal]
+expect passed
+execute if block 2 80 1 create:creative_motor[facing=north]
+expect passed
+execute if entity @e[type=armor_stand,x=6,y=81,z=1,distance=..2]
+expect passed
+data get block 0 80 0
+expect Length: 4
+setblock 8 80 6 air destroy
+tick 2
+execute as @e[type=item] run data get entity @s Item
+expect create:schematicannon

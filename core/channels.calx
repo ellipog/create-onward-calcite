@@ -1,0 +1,17 @@
+/// The channels of the mod's packets to clients, as `AllPackets.S2C` has them. The server only sends
+/// what's on a channel it was told of, to clients that said they know it.
+module core.channels
+
+import calcite.{AbiError, GlobalCtx, PROTOCOL_STATE_PLAY}
+
+const TO_CLIENTS: [str; 50] = [
+    "symmetry_effect", "server_speed", "beam_effect", "contraption_stall", "contraption_disassemble", "contraption_block_changed", "glue_effect",
+    "contraption_seat_mapping", "limbswing_update", "fluid_splash", "mounted_storage_sync", "gantry_update", "block_highlight", "tunnel_flap",
+    "funnel_flap", "potato_cannon", "soul_pulse", "sync_edge_group", "remove_train", "remove_te", "s_configure_train", "controls_abort", "s_train_hud",
+    "s_train_honk", "s_train_prompt", "contraption_relocation", "track_graph_roll_call", "s_place_arm", "s_place_ejector", "s_place_package_port",
+    "update_elevator_floors", "contraption_actor_toggle", "contraption_collider_lock", "attached_computer", "server_debug_info", "package_destroyed",
+    "logistics_stock_response", "factory_panel_effect", "packager_link_effect", "redstone_requester_effect", "clientbound_chain_conveyor", "shop_update",
+    "sync_rail_graph", "add_train", "open_screen", "blueprint_preview", "super_glue_spawn", "nbt_spawn", "ejector_item_spawn", "package_spawn"
+]
+
+pub fn register(ctx: GlobalCtx) ! AbiError { for name in TO_CLIENTS { try ctx.channel_register("create:{name}", 1u32 << PROTOCOL_STATE_PLAY) } }

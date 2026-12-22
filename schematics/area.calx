@@ -2,7 +2,22 @@
 module schematics.area
 
 import core.world.{World}
+import schematics.cannon
+import schematics.instances
+import schematics.item
+import schematics.loader
+import schematics.requirement
+import schematics.safe
+import schematics.store
+import schematics.table
 
 pub fn register(w: mut World) {
-    w.same()
+    safe.register(mut w)
+    store.register(mut w)
+    requirement.register(mut w)
+    item.register(mut w)
+    table.register(mut w)
+    loader.register(mut w)
+    cannon.register(mut w)
+    instances.register(mut w)
 }

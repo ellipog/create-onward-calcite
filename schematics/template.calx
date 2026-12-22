@@ -1,0 +1,366 @@
+/// `StructureTemplate`: a schematic read from its file and written to one, filled from the world, and
+/// put down in a level in memory as `SchematicLevel` keeps it.
+module schematics.template
+
+import calcite.{BlockBox, REGISTRY_ENTITY_TYPE, RegistryEntry}
+import contraptions.transform.{apply_entity, by_quarters}
+import core.entity.{EVERY, IS_PLAYER, entities_in, feet, is, kept, read}
+import core.level.{free_loose, host, loose_entity, saved, set_block, shaped, state, write}
+import core.nbt.{Nbt}
+import core.pos.{Aabb, DOWN, EAST, NORTH, Pos, SOUTH, UP, Vec3, WEST, Y, axis_of, data_2d, from_2d, opposite}
+import core.stack.{load, save_tag}
+import core.state.{block_of, collision, kind_of, state_tag, tag_state, with_flag}
+import core.turning.{mirrored, rotated, turned_side}
+import core.world.{VIRTUAL, Virtual, World}
+import data.contraptions.{Transform}
+import data.schematics.{Printer, SavedBlock, SavedEntity, Template}
+import gen.entity_types
+import gen.props
+import gen.vanilla_blocks
+import schematics.safe.{safe_data, safe_stack}
+import schematics.updater.{DATA_VERSION}
+import std.bytes.{u32_le}
+import std.nbt.{Tag}
+
+
+// `UPDATE_SHAPE_ORDER`.
+const SHAPE_ORDER: [i32; 6] = [WEST, EAST, NORTH, SOUTH, DOWN, UP]
+
+// Files
+
+/// `StructureTemplate.load`.
+pub fn read_template(n: Nbt) -> Template {
+    var t = Template { size: n.pos("size"), blocks: [], entities: [] }
+    var palette: List<u32> = []
+    // `getRandomPalette`: a schematic has but one, as a structure block saves it.
+    let states = if let List(all) = n.get("palettes") ?? Tag.Int(0) {
+        if all.is_empty() { return t }
+        match all[0] {
+            List(first) => first.copy(),
+            _ => List<Tag>(),
+        }
+    } else { n.list("palette") }
+    for s in states { palette.push(tag_state(s)) }
+    var blocks: List<SavedBlock> = []
+    for b in n.compounds("blocks") {
+        let i = b.i32("state")
+        let s = if i >= 0 and usize.wrap(i) < palette.len() { palette[usize.wrap(i)] } else { 0 }
+        blocks.push(SavedBlock { pos: b.pos("pos"), state: s, data: b.find_compound("nbt") })
+    }
+    t.blocks = in_order(blocks)
+    for e in n.compounds("entities") {
+        let data = e.find_compound("nbt") else continue
+        t.entities.push(SavedEntity { at: e.vec("pos"), block: e.pos("blockPos"), data: data })
+    }
+    return t
+}
+
+// `addToLists` and `buildInfoList`: whole blocks first, those with data last, each from the bottom up.
+fn in_order(all: List<SavedBlock>) -> List<SavedBlock> {
+    var parts: [List<SavedBlock>; 3] = [[], [], []]
+    for b in all {
+        let part = if b.data != none { 2usize } else if is_whole(b.state) { 0 } else { 1 }
+        parts[part].push(b.copy())
+    }
+    var out: List<SavedBlock> = []
+    for i in 0..3usize {
+        parts[i].sort_by(|a, b| place_key(a.pos).cmp(place_key(b.pos)))
+        out.extend(parts[i])
+    }
+    return out
+}
+
+fn place_key(p: Pos) -> (i32, i32, i32) { return (p.y, p.x, p.z) }
+
+fn is_whole(s: u32) -> bool {
+    let boxes = collision(s)
+    return boxes.len() == 1 and boxes[0] == Aabb.new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+}
+
+fn numbers(p: Pos) -> Tag { return Tag.List([Tag.Int(p.x), Tag.Int(p.y), Tag.Int(p.z)]) }
+
+/// `StructureTemplate.save`.
+pub fn write_template(t: Template) -> Nbt {
+    var n = Nbt.new()
+    var blocks: List<Nbt> = []
+    var palette: List<Tag> = []
+    var places = Map<u32, i32>()
+    for b in t.blocks {
+        let id = places.get(b.state) ?? i32.wrap(palette.len())
+        if not places.contains(b.state) {
+            places.insert(b.state, id)
+            palette.push(state_tag(b.state))
+        }
+        var one = Nbt.new()
+        one.put("pos", numbers(b.pos))
+        one.put_i32("state", id)
+        if let data = b.data { one.put_compound("nbt", data.copy()) }
+        blocks.push(one)
+    }
+    n.put_compounds("blocks", blocks)
+    n.put_list("palette", palette)
+    n.put_compounds("entities", t.entities.map(|e| entity_tag(e)))
+    n.put("size", numbers(t.size))
+    n.put_i32("DataVersion", DATA_VERSION)
+    return n
+}
+
+fn entity_tag(e: SavedEntity) -> Nbt {
+    var one = Nbt.new()
+    one.put_vec("pos", e.at)
+    one.put("blockPos", numbers(e.block))
+    one.put_compound("nbt", e.data.copy())
+    return one
+}
+
+// The world
+
+/// `fillFromWorld` with the entities, of all but air. `min` is the lowest corner.
+pub fn from_world(w: World, l: usize, min: Pos, size: Pos) -> Template {
+    var t = Template { size: size, blocks: [], entities: [] }
+    if size.x < 1 or size.y < 1 or size.z < 1 { return t }
+    var blocks: List<SavedBlock> = []
+    for y0 in steps(size.y) {
+        for z0 in steps(size.z) {
+            for x0 in steps(size.x) {
+                let box = BlockBox {
+                    min_x: min.x + x0, min_y: min.y + y0, min_z: min.z + z0,
+                    max_x: min.x + (x0 + 15).min(size.x - 1), max_y: min.y + (y0 + 15).min(size.y - 1), max_z: min.z + (z0 + 15).min(size.z - 1),
+                }
+                read_box(w, l, min, box, mut blocks)
+            }
+        }
+    }
+    t.blocks = in_order(blocks)
+    let area = Aabb { min: min.corner(), max: min.plus(size).corner() }
+    for e in entities_in(w, l, area, EVERY) {
+        if is(e, IS_PLAYER) { continue }
+        let at = feet(e) - min.corner()
+        var data = read(w, e.entity)
+        data.merge(kept(w, e.entity))
+        if not data.has("id") {
+            let name = match w.ctx.id_name(RegistryEntry { raw: e.kind }) {
+                ok(id) => id,
+                err(_) => continue,
+            }
+            data.put_text("id", name)
+        }
+        // A painting is where it hangs.
+        let block = if data.text("id") == "minecraft:painting" { data.pos("block_pos").minus(min) } else { at.block() }
+        t.entities.push(SavedEntity { at: at, block: block, data: data })
+    }
+    return t
+}
+
+fn steps(size: i32) -> List<i32> {
+    var out: List<i32> = []
+    var at = 0
+    while at < size {
+        out.push(at)
+        at += 16
+    }
+    return out
+}
+
+fn read_box(w: World, l: usize, min: Pos, box: BlockBox, out: mut List<SavedBlock>) {
+    let bytes = match w.ctx.live_blocks_read(host(w, l), box) {
+        ok(b) => b,
+        err(_) => return,
+    }
+    var at = 0usize
+    for y in box.min_y..box.max_y + 1 {
+        for z in box.min_z..box.max_z + 1 {
+            for x in box.min_x..box.max_x + 1 {
+                if at + 4 > bytes.len() { return }
+                let s = u32_le(bytes, at)
+                at += 4
+                if block_of(s) == vanilla_blocks.AIR { continue }
+                let p = Pos { x: x, y: y, z: z }
+                var data = if kind_of(block_of(s)) != none { saved(w, l, p) } else { none }
+                // `saveWithId`: without where it is.
+                if let n = mut data { for key in ["x", "y", "z"] { n.remove(key) } }
+                out.push(SavedBlock { pos: p.minus(min), state: s, data: data })
+            }
+        }
+    }
+}
+
+// Down in a level in memory
+
+/// `calculateRelativePosition`: turned by quarters clockwise after it's mirrored, 1 left to right and
+/// 2 front to back.
+pub fn turned_pos(p: Pos, quarters: i32, mirror: i32) -> Pos {
+    let x = if mirror == 2 { -p.x } else { p.x }
+    let z = if mirror == 1 { -p.z } else { p.z }
+    return match quarters & 3 {
+        1 => Pos { x: -z, y: p.y, z: x },
+        2 => Pos { x: -x, y: p.y, z: -z },
+        3 => Pos { x: z, y: p.y, z: -x },
+        _ => Pos { x: x, y: p.y, z: z },
+    }
+}
+
+fn turned_point(p: Vec3, quarters: i32, mirror: i32) -> Vec3 {
+    let x = if mirror == 2 { 1.0 - p.x } else { p.x }
+    let z = if mirror == 1 { 1.0 - p.z } else { p.z }
+    return match quarters & 3 {
+        1 => Vec3 { x: 1.0 - z, y: p.y, z: x },
+        2 => Vec3 { x: 1.0 - x, y: p.y, z: 1.0 - z },
+        3 => Vec3 { x: z, y: p.y, z: 1.0 - x },
+        _ => Vec3 { x: x, y: p.y, z: z },
+    }
+}
+
+/// `placeInWorld` in a new `SchematicLevel` at the anchor, whose blocks' data is turned along.
+/// `checked` leaves out what someone who isn't an operator may not put down, `SchematicProcessor`.
+pub fn put_down(w: mut World, t: Template, anchor: Pos, quarters: i32, mirror: i32, checked: bool, out: mut Printer) {
+    let row = w.virtuals.add(Virtual { blocks: LinkedMap<Pos, u32>(), data: LinkedMap<Pos, Nbt>(), floor: anchor.y - 1 })
+    let l = VIRTUAL + row
+    out.level = some(l)
+    out.min = Pos.zero()
+    out.max = Pos.zero()
+    out.entities.clear()
+    if t.size.x < 1 or t.size.y < 1 or t.size.z < 1 { return }
+    for b in t.blocks {
+        let rel = turned_pos(b.pos, quarters, mirror)
+        let p = rel.plus(anchor)
+        let turned = rotated(w, mirrored(w, b.state, mirror), quarters)
+        _ = set_block(mut w, l, p, unlit(turned))
+        out.min = Pos { x: out.min.x.min(rel.x), y: out.min.y.min(rel.y), z: out.min.z.min(rel.z) }
+        out.max = Pos { x: out.max.x.max(rel.x), y: out.max.y.max(rel.y), z: out.max.z.max(rel.z) }
+        let data = b.data else continue
+        if kind_of(block_of(b.state)) == none { continue }
+        if checked {
+            if let safe = safe_data(mut w, b.state, data) { w.virtuals.at[row].data.insert(p, safe) }
+        } else { w.virtuals.at[row].data.insert(p, data.copy()) }
+    }
+    fit(mut w, l, t.blocks.map(|b| turned_pos(b.pos, quarters, mirror).plus(anchor)))
+    if quarters != 0 or mirror != 0 { turn_data(mut w, l, by_quarters(Pos.zero(), Y, quarters, mirror)) }
+    for e in t.entities {
+        if let n = put_entity(mut w, e, anchor, quarters, mirror, checked) { out.entities.push(n) }
+    }
+}
+
+/// Frees a level `put_down` made.
+pub fn free_level(w: mut World, l: usize) {
+    let row = l - VIRTUAL
+    w.virtuals.at[row].blocks.clear()
+    w.virtuals.at[row].data.clear()
+    w.virtuals.at[row].floor = i32.MIN
+    w.virtuals.give_back(row)
+}
+
+// `processBlockStateForPrinting`.
+fn unlit(s: u32) -> u32 {
+    let b = block_of(s)
+    return if b == vanilla_blocks.FURNACE or b == vanilla_blocks.BLAST_FURNACE or b == vanilla_blocks.SMOKER { with_flag(s, props.LIT, false) } else { s }
+}
+
+// `updateShapeAtEdge` and `updateFromNeighbourShapes`.
+fn fit(w: mut World, l: usize, places: List<Pos>) {
+    let row = l - VIRTUAL
+    for edges in [true, false] {
+        for p in places {
+            let before = state(w, l, p)
+            var s = before
+            for side in SHAPE_ORDER {
+                if edges and w.virtuals.at[row].blocks.contains(p.to(side)) { continue }
+                s = shaped(mut w, l, p, s, side)
+            }
+            if s != before { _ = set_block(mut w, l, p, unlit(s)) }
+        }
+    }
+}
+
+// `StructureTransform.apply` of the block entities.
+fn turn_data(w: mut World, l: usize, how: Transform) {
+    let row = l - VIRTUAL
+    var places: List<Pos> = []
+    for (p, _) in w.virtuals.at[row].data { places.push(p) }
+    for p in places {
+        let s = state(w, l, p)
+        let kind = kind_of(block_of(s)) else continue
+        if usize(kind) >= w.kinds.len() or w.kinds[usize(kind)].transform == none { continue }
+        let data = w.virtuals.at[row].data[p].copy()
+        let be = loose_entity(mut w, l, p, s, some(data.copy())) else continue
+        apply_entity(mut w, how, be)
+        var now = write(w, be, false)
+        for key in ["id", "components"] {
+            if let t = data.get(key) { now.put(key, t) }
+        }
+        free_loose(mut w, be)
+        w.virtuals.at[row].data.insert(p, now)
+    }
+}
+
+/// `EntityType` of saved data, its number. None where there's no such type.
+pub fn type_of(w: World, n: Nbt) -> u32? {
+    let id = n.find_text("id") else return none
+    return match w.ctx.id_resolve(REGISTRY_ENTITY_TYPE, if id.contains(":") { id } else { "minecraft:{id}" }) {
+        ok(e) => some(u32.wrap(e.raw)),
+        err(_) => none,
+    }
+}
+
+// `placeEntities` for one: what it's saved as where it goes.
+fn put_entity(w: mut World, e: SavedEntity, anchor: Pos, quarters: i32, mirror: i32, checked: bool) -> Nbt? {
+    let kind = type_of(w, e.data) else return none
+    // `onlyOpCanSetNbt`.
+    if checked and [entity_types.FALLING_BLOCK, entity_types.COMMAND_BLOCK_MINECART, entity_types.SPAWNER_MINECART].contains(kind) { return none }
+    var n = e.data.copy()
+    let at = turned_point(e.at, quarters, mirror) + anchor.corner()
+    n.put_vec("Pos", at)
+    n.remove("UUID")
+    n.remove("Passengers")
+    if n.has("block_pos") { n.put_pos("block_pos", turned_pos(e.block, quarters, mirror).plus(anchor)) }
+    if let f = w.entities[usize(kind)].turned { n = f(w, n, quarters, mirror) }
+    turn_hanging(mut n, quarters, mirror)
+    turn_yaw(mut n, quarters, mirror)
+    clean_entity(mut w, kind, mut n)
+    return some(n)
+}
+
+// `HangingEntity.rotate` and `mirror`.
+fn turn_hanging(n: mut Nbt, quarters: i32, mirror: i32) {
+    if let d = n.find_i64("facing") {
+        n.put("facing", Tag.Byte(i8.wrap(data_2d(turned_twice(from_2d(i32.wrap(d) & 3), quarters, mirror)))))
+    }
+    if let d = n.find_i64("Facing") {
+        n.put("Facing", Tag.Byte(i8.wrap(turned_twice(i32.wrap(d) % 6, quarters, mirror))))
+    }
+}
+
+fn turned_twice(d: i32, quarters: i32, mirror: i32) -> i32 {
+    let turned = turned_side(d, quarters)
+    let flips = (mirror == 1 and axis_of(turned) == axis_of(NORTH)) or (mirror == 2 and axis_of(turned) == axis_of(EAST))
+    return if flips { opposite(turned) } else { turned }
+}
+
+// `Entity.rotate` and `mirror`, as `placeEntities` adds them up.
+fn turn_yaw(n: mut Nbt, quarters: i32, mirror: i32) {
+    let List(turn) = n.get("Rotation") ?? Tag.Int(0) else return
+    if turn.len() != 2 { return }
+    let yaw = f32.nearest(turn[0].as_float() ?? 0.0)
+    let by = if mirror == 1 { 180.0 - yaw } else if mirror == 2 { -yaw } else { yaw }
+    let now = yaw + f32.nearest((quarters & 3) * 90) + by - yaw
+    n.put("Rotation", Tag.List([Tag.Float(now), turn[1].copy()]))
+}
+
+// `SchematicLevel.addFreshEntity`: only safe components on what's in item frames and on armor stands.
+fn clean_entity(w: mut World, kind: u32, n: mut Nbt) {
+    if kind == entity_types.ITEM_FRAME or kind == entity_types.GLOW_ITEM_FRAME {
+        if let item = n.find_compound("Item") {
+            let s = load(mut w, item)
+            let safe = safe_stack(mut w, s)
+            n.put("Item", save_tag(w, safe))
+        }
+    } else if kind == entity_types.ARMOR_STAND {
+        var worn = n.find_compound("equipment") else return
+        for (slot, one) in worn.tags.copy() {
+            let s = load(mut w, Nbt.of(one.copy()))
+            let safe = safe_stack(mut w, s)
+            worn.tags.insert(slot.copy(), save_tag(w, safe))
+        }
+        n.put_compound("equipment", worn)
+    }
+}

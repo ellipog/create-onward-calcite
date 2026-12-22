@@ -1,0 +1,61 @@
+/// Files in the plugin's own folder, `plugins/create/files`. The server reads and writes them off the
+/// tick, one after another, and what's done is told at the end of a tick.
+module core.files
+
+import calcite.{AsyncOp, FILE_OP_DELETE, FILE_OP_LIST, FILE_OP_READ, FILE_OP_WRITE}
+import core.nbt.{Nbt}
+import core.world.{FileDone, FileWait, World}
+import std.bytes.{u64_le}
+import std.nbt.{Tag}
+
+pub fn register(w: mut World) { w.hooks.server_tick.push(tell) }
+
+/// Reads a file, and tells `then` with the number.
+pub fn read(w: mut World, path: String, number: i64, then: fn(mut World, String, i64, List<u8>?)) { start(mut w, FILE_OP_READ, path, [], number, some(then)) }
+
+/// The names in a folder, one a line, as what's read.
+pub fn list(w: mut World, path: String, number: i64, then: fn(mut World, String, i64, List<u8>?)) { start(mut w, FILE_OP_LIST, path, [], number, some(then)) }
+
+/// Writes a whole file, with the folders it's in.
+pub fn write(w: mut World, path: String, data: List<u8>) { start(mut w, FILE_OP_WRITE, path, data, 0, none) }
+
+pub fn delete(w: mut World, path: String) { start(mut w, FILE_OP_DELETE, path, [], 0, none) }
+
+fn start(w: mut World, what: u32, path: String, data: List<u8>, number: i64, then: fn(mut World, String, i64, List<u8>?)?) {
+    let wait = FileWait { then: then, path: path.copy(), number: number }
+    match w.ctx.async_file(what, path.copy(), data, 0) {
+        ok(op) => { w.files.waits.insert(op.raw, wait) },
+        err(e) => {
+            w.failed("async_file", e)
+            w.files.done.push(FileDone { wait: wait, data: none })
+        },
+    }
+}
+
+/// The server's done with one: `CALL_KIND_ASYNC`. Its answer can only be read now, but the world only
+/// changed later.
+pub fn arrived(w: mut World, input: List<u8>) {
+    let op = u64_le(input, 0)
+    let wait = w.files.waits.remove(op) else return
+    let n = match w.ctx.async_result(AsyncOp { raw: op }) {
+        ok(bytes) => Nbt.read(bytes),
+        err(_) => Nbt.new(),
+    }
+    let data = if n.bool("ok") { some(bytes_of(n.get("data") ?? Tag.Int(0))) } else { none }
+    w.files.done.push(FileDone { wait: wait, data: data })
+}
+
+fn bytes_of(t: Tag) -> List<u8> {
+    return match t {
+        ByteArray(all) => all.map(|b| u8.wrap(b)),
+        _ => List<u8>(),
+    }
+}
+
+fn tell(w: mut World) {
+    let done = w.files.done.copy()
+    w.files.done.clear()
+    for one in done {
+        if let f = one.wait.then { f(mut w, one.wait.path, one.wait.number, one.data) }
+    }
+}

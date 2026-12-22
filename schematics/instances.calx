@@ -1,0 +1,107 @@
+/// `SchematicInstances`: schematics that are kept as they go in the world, for what looks up single
+/// blocks of them, and deployers on contraptions that print with them.
+module schematics.instances
+
+import contraptions.storage.{all_items, store_of}
+import core.inventory.{extract_slot, stacks}
+import core.level.{free_loose, state}
+import core.pos.{Pos}
+import core.stack.{block_in_tag, component}
+import core.state.{block_of, replaceable}
+import core.types.{Stack}
+import core.world.{Inv, Need, World}
+import data.contraptions.{Con}
+import data.schematics.{Instance, ToPrint}
+import gen.blocks
+import schematics.item.{ANCHOR, DEPLOYED, FILE}
+import schematics.placing.{place_block, safe_part}
+import schematics.printer.{free_printer, holds, is_loaded, load, new_printer, planned, planned_entity}
+import schematics.requirement.{fits, needs_of}
+import trains.walk.{is_track}
+
+/// For how long one is kept that nothing asks for: five minutes.
+const KEPT: i64 = 6000
+
+pub fn register(w: mut World) {
+    w.links.print_schematic = some(print_block)
+    w.hooks.server_tick.push(tick)
+}
+
+// `get`: a printer with it. None while its file is read, and none in it where there's nothing.
+fn instance(w: mut World, l: usize, s: Stack) -> (bool, usize?) {
+    if let i = w.schematics.instances.position(|one| one.level == l and one.patch == s.patch) {
+        w.schematics.instances[i].used = w.ticks
+        return (true, some(w.schematics.instances[i].printer))
+    }
+    if component(w, s, FILE) == none { return (true, none) }
+    let p = new_printer(mut w)
+    let ready = load(mut w, p, s, true)
+    if not ready or not is_loaded(w, p) {
+        free_printer(mut w, p)
+        return (ready, none)
+    }
+    w.schematics.instances.push(Instance { level: l, patch: s.patch, printer: p, used: w.ticks })
+    return (true, some(p))
+}
+
+/// `activateAsSchematicPrinter`.
+fn print_block(w: mut World, c: Con, at: Pos, s: Stack) -> bool {
+    let l = w.contraptions.all[c].world
+    if component(w, s, ANCHOR) == none or not replaceable(state(w, l, at)) { return false }
+    let deployed = if let t = component(w, s, DEPLOYED) { t.as_int() == some(1) } else { false }
+    if not deployed { return false }
+    let (ready, found) = instance(mut w, l, s)
+    if not ready {
+        w.schematics.to_print.push(ToPrint { contraption: c, at: at, stack: s })
+        return false
+    }
+    let i = found else return false
+    if not holds(w, i, at) { return false }
+    let plan = planned(w, i, at)
+    let (be, data) = planned_entity(mut w, i, at)
+    let needs = needs_of(mut w, plan, be, data)
+    let kept = safe_part(mut w, plan, be, data)
+    if let there = be { free_loose(mut w, there) }
+    let all = needs else return false
+    if all.is_empty() or block_of(plan) == blocks.BELT { return false }
+    var icon = all[0].stack
+    if not w.contraptions.all[c].bottomless {
+        let store = store_of(w, c)
+        let from = all_items(mut w, store)
+        for need in all { if take(mut w, from, need, true) != need.stack.count { return false } }
+        for need in all {
+            icon = need.stack
+            _ = take(mut w, from, need, false)
+        }
+    }
+    place_block(mut w, l, at, plan, icon, kept)
+    return block_in_tag(mut w, block_of(plan), "minecraft:rails") or is_track(plan)
+}
+
+fn take(w: mut World, from: Inv, need: Need, simulate: bool) -> i32 {
+    var got = 0
+    for (slot, s) in stacks(mut w, from).enumerate() {
+        let left = need.stack.count - got
+        if left <= 0 { break }
+        if s.is_empty() or not fits(mut w, need, s) { continue }
+        got += if simulate { s.count.min(left) } else { extract_slot(mut w, from, slot, left, false).count }
+    }
+    return got
+}
+
+fn tick(w: mut World) {
+    let waiting = w.schematics.to_print.copy()
+    w.schematics.to_print.clear()
+    for one in waiting {
+        if w.contraptions.all.contains(one.contraption) { _ = print_block(mut w, one.contraption, one.at, one.stack) }
+    }
+    var i = 0usize
+    while i < w.schematics.instances.len() {
+        if w.ticks - w.schematics.instances[i].used <= KEPT {
+            i += 1
+            continue
+        }
+        let old = w.schematics.instances.remove(i)
+        free_printer(mut w, old.printer)
+    }
+}

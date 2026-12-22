@@ -16,6 +16,9 @@ import std.math.{cos, sin}
 
 pub const STAND_IN: u64 = 1u64 << 63
 
+/// The permission of those who may use command blocks, `create.game_master`: operators of level 2.
+pub const GAME_MASTER: str = "create.game_master"
+
 /// The bits of `LivePlayer.flags`.
 pub const SNEAKING: u32 = 1
 pub const SPRINTING: u32 = 2
@@ -96,6 +99,15 @@ pub fn sneaking(w: World, p: u64) -> bool { return flag(w, p, SNEAKING) }
 
 /// `hasInfiniteMaterials`: what they place or use isn't used up.
 pub fn creative(w: World, p: u64) -> bool { return flag(w, p, INSTABUILD) }
+
+/// `canUseGameMasterBlocks`: an operator in creative.
+pub fn game_master(w: World, p: u64) -> bool {
+    if not creative(w, p) { return false }
+    return match w.ctx.permission_check(Player { raw: p }, GAME_MASTER) {
+        ok(yes) => yes,
+        err(_) => false,
+    }
+}
 
 pub fn may_build(w: World, p: u64) -> bool { return flag(w, p, MAY_BUILD) }
 
