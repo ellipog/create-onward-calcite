@@ -3,6 +3,7 @@
 module core.stack
 
 import core.bytes.{Reader}
+import core.marks.{Marks}
 import core.nbt.{Nbt, text_tag}
 import core.text.{literal}
 import core.types.{EMPTY, Stack}
@@ -28,11 +29,41 @@ pub fn patch_of(w: mut World, tags: LinkedMap<String, Tag>) -> u32 {
     var bytes = List<u8>()
     encode_any(Tag.Compound(sorted.copy()), mut bytes)
     if let n = w.patches.by_bytes.get(bytes) { return n }
-    let n = u32.wrap(w.patches.rows.len())
     w.patches.size += bytes.len() + 200
+    if let n = w.patches.free.pop() {
+        w.patches.by_bytes.insert(bytes.copy(), n)
+        w.patches.rows[usize(n)] = Patch { tags: sorted, bytes: bytes }
+        return n
+    }
+    let n = u32.wrap(w.patches.rows.len())
     w.patches.by_bytes.insert(bytes.copy(), n)
     w.patches.rows.push(Patch { tags: sorted, bytes: bytes })
     return n
+}
+
+/// Forgets the components nothing has any more, once there's a lot of them: every package, clipboard
+/// and half-done item brings its own. Only between calls, as it sees what the `World` keeps and not
+/// the stacks a function has at hand.
+pub fn sweep(w: mut World) {
+    if w.patches.size < w.patches.sweep_at { return }
+    let before = w.patches.size
+    // What filters say is read again as they're used.
+    w.goods.filter_at.clear()
+    w.goods.filters.clear()
+    w.goods.attributes.clear()
+    var m = Marks { seen: [false; w.patches.rows.len()] }
+    m.see(0)
+    w.mark(mut m)
+    for i in 1..w.patches.rows.len() {
+        if m.seen[i] or w.patches.rows[i].bytes.is_empty() { continue }
+        let bytes = w.patches.rows[i].bytes.copy()
+        _ = w.patches.by_bytes.remove(bytes)
+        w.patches.size -= bytes.len() + 200
+        w.patches.rows[i] = Patch { tags: LinkedMap<String, Tag>(), bytes: [] }
+        w.patches.free.push(u32.wrap(i))
+    }
+    w.patches.sweep_at = (w.patches.size * 2).max(32 << 20)
+    if before > 64 << 20 { w.say("{before >> 20} MB of items' components, {w.patches.size >> 20} MB still in use") }
 }
 
 /// The same NBT with the keys of its compounds in one order, for comparing.

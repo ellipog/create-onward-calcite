@@ -22,10 +22,11 @@ call out), and say so in your report.
 | Folder | Holds |
 | --- | --- |
 | `gen/` | Generated numbers and tables of every block, item, state, property. Never edit; `tools/gen.calx` writes it |
+| `pack/` | The data pack, `data/` in the plugin's folder on a server, which `tools/pack.calx` writes. `pack.mcmeta` goes beside it, and has it lie below the world's own packs |
 | `core/` | What every area uses. You may add functions; don't change what's there in a way that breaks others |
 | `data/AREA.calx` | The structs an area keeps, with slabs of them, in `w.AREA`. No functions that take `World` |
 | `AREA/` | The code. `AREA/area.calx` has `register(w)`, which calls the `register` of each of its modules |
-| `tests/AREA/*.txt` | Test scripts |
+| `tests/AREA/*.txt` | Test scripts. A folder with a script's name is a data pack of the world's for it |
 
 Modules can't import each other in a circle. `core` can't import an area, so an area gives its functions to `core` through the tables in
 `core/world.calx`. Where two areas need each other, the one that's imported less puts a function in `Links` in `core/world.calx`
@@ -166,9 +167,12 @@ Docs are in `/home/elliot/Documents/Github/calx/docs`; start with `guide/from-py
 
 - One worktree and branch an area: `git -C /home/elliot/Documents/Github/gearwright-calcite worktree add /home/elliot/.t3/worktrees/gearwright-calcite/AREA -b AREA main`.
 - `bash /home/elliot/.cache/gearwright-sw/j.sh NAME...` prints classes of the port without imports.
-- `bash /home/elliot/.cache/gearwright-sw/build.sh` in your worktree builds the plugin to `run/plugins/create.so`.
+- `bash /home/elliot/.cache/gearwright-sw/build.sh` in your worktree builds the plugin to `run/plugins/create.so`, a debug build. What
+  a server runs and what's timed is built with `calx build --plugin --release create.calx -o create.so`: it's five times as fast.
 - `bash /home/elliot/.cache/gearwright-sw/try.sh tests/AREA/*.txt` runs test scripts on a real Calcite server in one process, with the
   log of each in `run/logs/`.
+- Everything the `World` keeps has `@marks` (`core/marks.calx`), which finds the components of stacks that are still used. A new struct
+  or enum in `data/` needs it. A patch's number goes in a field named `patch`, never in one of another name or in a key.
 - Commit small, on your branch, with a plain message ("Add the mechanical press"). To land: rebase on `main`, build, run your tests and
   those in `tests/core`, then `git -C /home/elliot/Documents/Github/gearwright-calcite merge --ff-only AREA`. If `main` moved, rebase
   again. Land whenever a piece works; don't hold everything back to the end. Never leave `main` not building. Nothing is pushed.
@@ -187,7 +191,7 @@ Each line is one of these; `#` starts a comment. The world is flat, its ground a
 | `until TEXT N` | Ticks till the plugin logs TEXT, at most N ticks |
 | any console command | Runs it and keeps its answer: `setblock 0 80 0 create:shaft[axis=x]`, `data get block 0 80 0` |
 | `expect TEXT`, `expect-not TEXT` | Fails if the last answer doesn't (does) contain TEXT |
-| `join NAME` | A player joins, op and in creative, and is who the next lines are about; `as NAME` changes that |
+| `join NAME` | A player with the mod joins, op and in creative, and is who the next lines are about; `as NAME` changes that |
 | `look YAW PITCH`, `slot N`, `sneak on` | Turns them, picks a hotbar slot, sneaks |
 | `use X Y Z SIDE [HX HY HZ] [off]` | Uses what they hold on a block's side, `up` or 1; where it hits is the side's middle or given from 0 to 1 |
 | `use-item [YAW PITCH] [off]`, `release` | Uses what they hold in the air, and lets go |
@@ -201,4 +205,7 @@ Put players near what they use first (`tp NAME 0 81 2`). Force the chunks loaded
 `tick 20`. `data get block` shows what's saved, with what clients are sent under `"calcite:client"`.
 
 The port's own game tests, `/home/elliot/Documents/Github/gearwright/src/gametest/java`, say what's expected of many machines: use them
-as a source for your scripts.
+as a source for your scripts. `tools/gametests.calx` turns them into scripts.
+
+With `GW_PACKETS=FILE` the test server adds every packet its players are sent to FILE. `packets.sh FOLDER` beside `try.sh` reads all
+`FOLDER/*.bin` with the port's own codecs and says which a real client couldn't read.

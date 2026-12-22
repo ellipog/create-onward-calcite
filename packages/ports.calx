@@ -137,6 +137,15 @@ pub fn destroyed(w: mut World, be: Be) {
     scatter_all(mut w, l, p, there)
 }
 
+/// `remove` of a postbox: its station forgets it, also where a contraption takes it along. The port only does as it's broken, so
+/// trains get what the postbox holds from its station too.
+pub fn removed(w: mut World, be: Be) {
+    let station = w.packages.ports.at[w.bes[be].data].tracked else return
+    let class = w.links.mail else return
+    let p = w.bes[be].pos
+    if w.trains.points.contains(station) { (class.remove)(mut w, station, p) }
+}
+
 /// `write` of a `PackagePortBlockEntity`.
 pub fn write(w: World, be: Be, n: mut Nbt) {
     let i = w.bes[be].data

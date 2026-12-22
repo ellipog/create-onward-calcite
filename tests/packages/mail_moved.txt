@@ -1,0 +1,57 @@
+# A postbox on a contraption has its packages with it, and a train gets none of them from the station.
+gamerule spawn_mobs false
+forceload add -16 -16 255 16
+forceload add 256 -16 420 16
+tick 40
+join Ann
+tp Ann 10.5 -60 8.5
+fill 0 -60 3 199 -60 3 create:track[shape=xo]
+fill 200 -60 3 399 -60 3 create:track[shape=xo]
+setblock 4 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+setblock 390 -60 5 create:track_station{TargetTrack:[I;0,0,-2],TargetDirection:0b}
+tick 20
+payload create:configure_station 0000010000005fc40000000001055374617274
+tp Ann 388.5 -60 8.5
+tick 5
+payload create:configure_station 0000618000005fc4000000000103456e64
+setblock 390 -60 9 create:mechanical_bearing[facing=up]
+fill 390 -59 9 391 -59 9 minecraft:slime_block
+setblock 391 -58 9 create:white_postbox{AddressFilter:"old",AcceptsPackages:1b,Target:{type:"create:train_station",relative_pos:[I;-1,-2,-4]},Inventory:[{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"elsewhere","create:package_contents":[{slot:0,item:{id:"minecraft:flint",count:3}}]}}]}
+tick 25
+payload create:package_port_configuration 000061c000009fc604736865640100
+tick 2
+setblock 390 -61 9 create:creative_motor[facing=up]{ScrollValue:16}
+tick 2
+execute if entity @e[type=create:stationary_contraption]
+expect Count: 1
+execute if block 391 -58 9 minecraft:air
+expect passed
+tp Ann 10.5 -60 8.5
+tick 5
+payload create:configure_station 0000010000005fc40001000000
+tick 2
+setblock 3 -59 3 create:small_bogey[axis=x]
+setblock 3 -58 3 create:railway_casing
+setblock 3 -57 3 create:controls[facing=west]
+setblock 2 -58 3 create:railway_casing
+setblock 2 -57 3 create:blaze_burner[blaze=kindled,facing=east]
+setblock 2 -59 3 minecraft:chest
+item replace block 2 -59 3 container.0 with create:cardboard_package_12x12[create:package_address="shed",create:package_contents=[{slot:0,item:{id:"minecraft:apple",count:3}}]]
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,3.0d,0.5d]}
+tick 5
+payload create:configure_station 0000010000005fc4000001010000
+tick 20
+data merge block 4 -60 5 {HeldItem:{Item:{id:"create:schedule",count:1,components:{"create:train_schedule":{Entries:[{Instruction:{Id:"create:destination",Data:{Text:"End"}}}],Cyclic:0b}}},InDirection:"up"}}
+tick 5
+forceload remove all
+tick 700
+tp Ann 388.5 -60 6.5
+tick 60
+data get block 390 -60 5
+expect TrainPresent: 1b
+payload create:configure_station 0000618000005fc40001000000
+tick 2
+data get block 388 -59 3
+expect minecraft:apple
+expect-not minecraft:flint
+stop

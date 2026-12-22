@@ -1,11 +1,13 @@
 /// What millstones, crushers, presses, mixers, basins, saws and burners keep.
 module data.processing
 
+import core.marks.{marks}
 import core.nbt.{NIL, Uuid}
 import core.pos.{Aabb, Pos, Vec3}
 import core.types.{Be, EMPTY, Fluid, Slab, Stack}
 
 /// `MillstoneBlockEntity`.
+@marks
 pub struct Mill {
     /// A place in `w.invs`: slot 0 is the input.
     pub inv: usize
@@ -17,6 +19,7 @@ pub struct Mill {
 }
 
 /// `ProcessingInventory` beside its slots: a place that works on one stack at a time.
+@marks
 pub struct Work {
     /// `remainingTime`, `recipeDuration` and `appliedRecipe`.
     pub left: f32 = 0.0
@@ -27,6 +30,7 @@ pub struct Work {
 }
 
 /// `CrushingWheelControllerBlockEntity`.
+@marks
 pub struct Crusher {
     pub inv: usize
     pub work: Work = Work {}
@@ -38,6 +42,7 @@ pub struct Crusher {
     pub search: bool = false
 }
 
+@marks
 pub struct Processing {
     pub mills: Slab<Mill>
     pub crushers: Slab<Crusher>
@@ -58,6 +63,7 @@ impl Processing {
 }
 
 /// `BasinBlockEntity`, whose tanks are behaviours.
+@marks
 pub struct Basin {
     /// Slots 0 to 8 take ingredients, 9 to 17 hold results.
     pub inv: usize
@@ -78,6 +84,7 @@ pub struct Basin {
 }
 
 /// `BasinOperatingBlockEntity`: a press or a mixer.
+@marks
 pub struct Operator {
     /// `basinRemoved`.
     pub removed: bool = false
@@ -97,6 +104,7 @@ pub struct Operator {
 }
 
 /// `BlazeBurnerBlockEntity`.
+@marks
 pub struct Burner {
     /// `activeFuel`: 0 nothing, 1 normal, 2 special.
     pub fuel: i32 = 0
@@ -110,6 +118,7 @@ pub struct Burner {
 }
 
 /// `BlockBreakingKineticBlockEntity`: a saw or a drill at work on the block in front of it.
+@marks
 pub struct Breaker {
     /// `ticksUntilNextProgress`, `destroyProgress`, `breakerId` and `breakingPos`.
     pub next: i32 = 0
@@ -119,6 +128,7 @@ pub struct Breaker {
 }
 
 /// `SawBlockEntity`.
+@marks
 pub struct Saw {
     pub inv: usize
     pub work: Work
@@ -131,6 +141,7 @@ pub struct Saw {
 }
 
 /// `DrillBlockEntity`.
+@marks
 pub struct Drill {
     pub breaker: Breaker
     /// `currentConfig`, the states around what it breaks, and `currentOutput`.
@@ -139,6 +150,7 @@ pub struct Drill {
 }
 
 /// `AirCurrent`.
+@marks
 pub struct Air {
     /// `bounds`, `direction` and `maxDistance`.
     pub box: Aabb = Aabb { min: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, max: Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
@@ -152,12 +164,14 @@ pub struct Air {
 }
 
 /// `AirCurrentSegment`: a `FAN_...`, and how far from the source it ends.
+@marks
 pub struct Segment {
     pub kind: u32
     pub end: i32
 }
 
 /// `EncasedFanBlockEntity`.
+@marks
 pub struct Fan {
     pub air: Air
     /// `airCurrentUpdateCooldown`, `entitySearchCooldown` and `updateAirFlow`.
@@ -167,6 +181,7 @@ pub struct Fan {
 }
 
 /// `NozzleBlockEntity`.
+@marks
 pub struct Nozzle {
     pub pushed: List<u64>
     pub range: f32 = 0.0

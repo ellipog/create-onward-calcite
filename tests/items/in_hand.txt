@@ -1,0 +1,33 @@
+# What's given to a player goes on top of what's in their hand, and none of it is lost when that hand is
+# emptied or changed next.
+forceload add -16 -16 16 16
+tick 20
+setworldspawn 0 81 2
+join Ann
+gamemode survival Ann
+tp Ann 0 81 2
+# A depot with gold on top and iron made beside it: all the iron goes on, the gold to the player.
+setblock 0 80 0 create:depot
+data merge block 0 80 0 {HeldItem:{Item:{id:"minecraft:gold_ingot",count:3},Pos:0.5f,PrevPos:0.5f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"},Inventory:[{id:"minecraft:iron_ingot",count:20}]}
+item replace entity Ann weapon.mainhand with minecraft:iron_ingot 10
+tick 2
+use 0 80 0 up
+tick 2
+data get block 0 80 0 HeldItem
+expect iron_ingot
+expect count: 30
+data get entity Ann Inventory
+expect gold_ingot
+expect-not iron_ingot
+# A filter that's taken out goes on top of the two in hand, and one of the three goes in.
+setblock 0 80 0 create:smart_chute
+data merge block 0 80 0 {Filter:{id:"create:filter",count:1}}
+clear Ann
+item replace entity Ann weapon.mainhand with create:filter 2
+tick 2
+payload create:value_settings 00000000000000500000010100010001
+tick 2
+data get block 0 80 0
+expect create:filter
+data get entity Ann Inventory
+expect count: 2

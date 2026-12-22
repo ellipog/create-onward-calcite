@@ -71,7 +71,9 @@ pub fn register(w: mut World) {
     }
     w.items[usize(items.WEIGHTED_EJECTOR)].use_on = some(use_ejector)
     w.hooks.attack_block.push(keeps_block)
-    w.entities[usize(entity_types.EJECTOR_ITEM)] = EntityClass { loaded: some(thrown_loaded), unloaded: some(thrown_unloaded), tick: some(fly), shown: some(thrown_shown), channel: "create:ejector_item_spawn" }
+    w.entities[usize(entity_types.EJECTOR_ITEM)] = EntityClass {
+        loaded: some(thrown_loaded), unloaded: some(thrown_unloaded), rewritten: some(rewritten), tick: some(fly), shown: some(thrown_shown), channel: "create:ejector_item_spawn",
+    }
     w.packets.insert("create:trigger_ejector", trigger_packet)
     w.packets.insert("create:place_ejector", target_packet)
     w.packets.insert("create:ejector_elytra", elytra_packet)
@@ -551,3 +553,6 @@ fn elytra_packet(w: mut World, player: u64, data: List<u8>) {
     if r.short or not loaded(w, l, p) or ejector_at(w, l, p) == none { return }
     set_field(w, body(w, player), GLIDING, 1.0)
 }
+
+// `readAdditionalSaveData` of one that was there already.
+fn rewritten(w: mut World, e: u64) { _ = w.goods.thrown.remove(e) }

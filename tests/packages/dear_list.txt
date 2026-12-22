@@ -1,0 +1,56 @@
+# A shopping list can't pay the player: not when the stock has gone down since, nor for a price that's too high to count.
+forceload add -16 -16 16 16
+join Bob
+gamemode survival Bob
+tp Bob 0 -60 2
+tick 20
+setblock -8 -60 0 minecraft:chest
+item replace block -8 -60 0 container.0 with minecraft:iron_ingot 40
+setblock -8 -59 0 create:packager[facing=up]
+setblock -8 -58 0 create:stock_link[face=floor,facing=south]{Freq:[I;1,2,3,4]}
+setblock 0 -60 3 create:stock_ticker[facing=north]{Freq:[I;1,2,3,4]}
+setblock 1 -60 3 create:blaze_burner[blaze=kindled]
+# Ten iron for 5 diamonds, and ten for 5 dirt.
+setblock 2 -60 2 create:red_table_cloth[entity=true]{Facing:"north",Filter:{id:"minecraft:diamond",count:1},FilterAmount:5,UpTo:1b,OwnerUUID:[I;5,6,7,8],RequestData:{encoded_request:{ordered_stacks:{entries:[{item_stack:{id:"minecraft:iron_ingot",count:1},count:10}]},ordered_crafts:[]},encoded_target_address:"shop",target_offset:[I;-2,0,1],target_dim:"minecraft:overworld",is_valid:1b}}
+setblock 3 -60 2 create:red_table_cloth[entity=true]{Facing:"north",Filter:{id:"minecraft:dirt",count:1},FilterAmount:5,UpTo:1b,OwnerUUID:[I;5,6,7,8],RequestData:{encoded_request:{ordered_stacks:{entries:[{item_stack:{id:"minecraft:iron_ingot",count:1},count:10}]},ordered_crafts:[]},encoded_target_address:"shop",target_offset:[I;-3,0,1],target_dim:"minecraft:overworld",is_valid:1b}}
+tick 30
+use 2 -60 2 up
+tick 1
+use 3 -60 2 up
+tick 1
+use 3 -60 2 up
+tick 1
+data get entity Bob SelectedItem
+expect first: 1
+expect first: 2
+item replace block -8 -60 0 container.0 with minecraft:iron_ingot 5
+tick 30
+use 2 -60 2 up
+tick 2
+data get entity Bob SelectedItem
+expect create:shopping_list
+expect-not first: -1
+item replace block -8 -60 0 container.0 with minecraft:iron_ingot 40
+item replace entity Bob container.9 with minecraft:diamond 10
+item replace entity Bob container.10 with minecraft:dirt 10
+tick 30
+use 1 -60 3 north
+tick 3
+execute if items entity Bob container.* minecraft:diamond
+expect Count: 10
+execute if items entity Bob container.* minecraft:dirt
+expect-not Count: 15
+# A price of 2147483647, twice, is no gift of two.
+clear Bob
+data merge block 2 -60 2 {FilterAmount:2147483647}
+tick 2
+use 2 -60 2 up
+tick 1
+use 2 -60 2 up
+tick 1
+item replace entity Bob container.9 with minecraft:diamond 10
+use 1 -60 3 north
+tick 3
+execute if items entity Bob container.* minecraft:diamond
+expect Count: 10
+stop

@@ -1,0 +1,69 @@
+# Chains are paid once, and packages on chains and in frogports are never lost.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 -61 0 create:creative_motor[facing=up]{ScrollValue:128}
+setblock 0 -60 0 create:chain_conveyor
+setblock 8 -60 0 create:chain_conveyor
+join Bob
+gamemode survival Bob
+tp Bob 4 -60 3
+item replace entity Bob weapon.mainhand with minecraft:iron_chain 10
+tick 5
+payload create:chain_conveyor_connection 0000000000000fc40000020000000fc401e903000001
+tick 2
+data get entity Bob SelectedItem
+expect count: 7
+# Asked for again, from either end, nothing's paid.
+payload create:chain_conveyor_connection 0000000000000fc40000020000000fc401e903000001
+tick 1
+data get entity Bob SelectedItem
+expect count: 7
+payload create:chain_conveyor_connection 0000020000000fc40000000000000fc401e903000001
+tick 1
+data get entity Bob SelectedItem
+expect count: 7
+# A package can't be hung at a place that's no number, nor at one it never comes back from.
+item replace entity Bob weapon.mainhand with create:cardboard_package_12x12[create:package_address="nowhere",create:package_contents=[{slot:0,item:{id:"minecraft:coal",count:1}}]]
+payload create:chain_package_interaction 0000000000000fc4010000020000000000ff80000000
+tick 1
+data get entity Bob SelectedItem
+expect minecraft:coal
+payload create:chain_package_interaction 0000000000000fc4010000020000000000f149f2ca00
+tick 40
+data get block 0 -60 0 TravellingPackages
+expect-not minecraft:coal
+data get block 8 -60 0 LoopingPackages
+expect minecraft:coal
+# A frogport that's broken while it has a package in its mouth drops it, just loaded or on the way.
+kill @e[type=item]
+kill @e[type=create:package]
+setblock 4 -60 8 create:package_frogport{AcceptsPackages:1b,AnimatedPackage:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"a","create:package_contents":[{slot:0,item:{id:"minecraft:flint",count:1}}]}},Deposit:0b}
+tick 3
+data get block 4 -60 8
+expect minecraft:flint
+setblock 4 -60 8 minecraft:air destroy
+tick 1
+execute if entity @e[type=create:package]
+expect Count: 1
+execute if entity @e[type=item,nbt={Item:{id:"create:package_frogport"}}]
+expect Count: 1
+# What's on a chain that's gone falls as the wheel is broken.
+kill @e[type=create:package]
+setblock 0 -60 8 create:chain_conveyor{TravellingPackages:{Keys:[[I;5,0,0]],Values:[[{Position:1.0f,Item:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"a","create:package_contents":[{slot:0,item:{id:"minecraft:flint",count:1}}]}}}]]}}
+tick 2
+data get block 0 -60 8
+expect minecraft:flint
+setblock 0 -60 8 minecraft:air destroy
+tick 1
+execute if entity @e[type=create:package]
+expect Count: 1
+# Turned the other way, one stays where the other wheel has no chain back.
+data merge block 8 -60 0 {Connections:[],LoopingPackages:[]}
+data merge block 0 -60 0 {TravellingPackages:{Keys:[[I;8,0,0]],Values:[[{Position:3.0f,Item:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"a","create:package_contents":[{slot:0,item:{id:"minecraft:apple",count:1}}]}}}]]}}
+setblock 0 -61 0 minecraft:stone
+setblock 0 -61 0 create:creative_motor[facing=up]{ScrollValue:-16}
+tick 4
+data get block 0 -60 0
+expect Speed: -16.0f
+expect minecraft:apple
+stop

@@ -44,7 +44,10 @@ const PICKED: [u32; 37] = [
 ]
 
 pub fn register(w: mut World) {
-    w.entities[usize(entity_types.POTATO_PROJECTILE)] = EntityClass { loaded: some(arrived), unloaded: some(gone), tick: some(tick), hurt: some(taken), save: some(saved), shown: some(shown), channel: "create:nbt_spawn" }
+    w.entities[usize(entity_types.POTATO_PROJECTILE)] = EntityClass {
+        loaded: some(arrived), unloaded: some(gone), rewritten: some(rewritten), tick: some(tick), hurt: some(taken), save: some(saved), shown: some(shown),
+        channel: "create:nbt_spawn",
+    }
     w.hooks.started.push(read_types)
     w.hooks.reloaded.push(read_types)
 }
@@ -458,3 +461,6 @@ fn taken(w: mut World, l: usize, e: u64, name: String, _amount: f32, _by: u64) -
     finish(mut w, e)
     return true
 }
+
+// `readAdditionalSaveData` of one that was there already.
+fn rewritten(w: mut World, e: u64) { _ = w.equipment.shots.remove(e) }

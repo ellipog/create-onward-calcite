@@ -2,13 +2,13 @@
 /// step with the tracks that are there, and `TrackGraphHelper`.
 module trains.walk
 
-import core.level.{be_of, state}
+import core.level.{be_of, loaded, state}
 import core.pos.{Pos, Vec3}
 import core.stack.{block_in_tag}
 import core.state.{block_of, is, on}
 import core.world.{World}
 import data.curve.{Curve, equal, same_handle}
-import data.trains.{Found, GraphH, Loc, NodeH, Spot}
+import data.trains.{EdgeH, Found, GraphH, Loc, NodeH, Spot}
 import gen.blocks
 import gen.ids
 import gen.props
@@ -125,15 +125,76 @@ pub fn connected(w: mut World, given: usize, p: Pos, s: u32, linear: bool, seen_
     }
     let bound = w.trains.tracks.at[at].bound else return out
     let other = level_in(mut w, bound.0) else return out
-    let there = state(w, other, bound.1)
-    if not block_in_tag(mut w, block_of(there), "create:tracks") { return out }
-    let far_center = foot(bound.1) + Vec3.new(0.0, elevation(there), 0.0)
-    let far_shape = shape_of(there)
-    let far_axis = axes_of(far_shape)[0]
+    if loaded(w, other, bound.1) {
+        let there = state(w, other, bound.1)
+        if not block_in_tag(mut w, block_of(there), "create:tracks") { return out }
+        let far_center = foot(bound.1) + Vec3.new(0.0, elevation(there), 0.0)
+        let far_shape = shape_of(there)
+        w.trains.tracks.at[at].far = some((Loc.at(bound.0, axes_of(far_shape)[0] * 0.5 + far_center), normal_of(far_shape)))
+    } else if w.trains.tracks.at[at].far == none {
+        for axis in axes {
+            if let end = end_beyond(w, Loc.at(dim, axis * 0.5 + center), bound.0) { w.trains.tracks.at[at].far = some(end) }
+        }
+    }
+    let far = w.trains.tracks.at[at].far else return out
     for axis in axes {
-        add_ends(mut out, seen_from, found(dim, axis * 0.5 + center, normal, some(axis), 0, none), found(bound.0, far_axis * 0.5 + far_center, normal_of(far_shape), some(axis), 0, none))
+        add_ends(mut out, seen_from, found(dim, axis * 0.5 + center, normal, some(axis), 0, none), found(bound.0, far.0.vec(), far.1, some(axis), 0, none))
     }
     return out
+}
+
+// Where the graph says a portal leads from a place, and which way is up there.
+fn end_beyond(w: World, at: Loc, dim: u32) -> (Loc, Vec3)? {
+    for g in graphs_at(w, at) {
+        let n = node_at(w, g, at) else continue
+        for (to, e) in links_from(w, g, n) {
+            if w.trains.edges[e].between and loc_of(w, to).dim == dim { return some((loc_of(w, to), w.trains.nodes[to].normal)) }
+        }
+    }
+    return none
+}
+
+// Whether the tracks at a place can't be seen, for their chunk isn't loaded. The Java loads it.
+fn is_away(w: mut World, at: Loc) -> bool {
+    let l = level_in(mut w, at.dim) else return false
+    return at.blocks().any(|p| not loaded(w, l, p))
+}
+
+// Whether an edge from a node leads back to where a walk came from.
+fn leads_back(w: World, n: NodeH, to: NodeH, e: EdgeH, via: Found, from: Loc) -> bool {
+    let edge = w.trains.edges.find(e) else return false
+    if let turn = edge.turn {
+        let c = via.turn else return false
+        return turn.blocks == c.blocks or turn.blocks == (c.blocks.1, c.blocks.0)
+    }
+    if via.turn != none { return false }
+    let at = loc_of(w, n)
+    if edge.between or from.dim != at.dim { return edge.between and from.dim != at.dim }
+    return (loc_of(w, to).vec() - at.vec()).normalized().dot((from.vec() - at.vec()).normalized()) > 0.9
+}
+
+// Whether a node stays as the graph around it is built again: one at tracks in chunks that aren't
+// loaded, with edges to others there, which couldn't be found again.
+fn stays(w: mut World, g: GraphH, n: NodeH, via: Found, from: Loc) -> bool {
+    if not is_away(mut w, via.loc) { return false }
+    var onward = false
+    for (to, e) in links_from(w, g, n) {
+        if not leads_back(w, n, to, e, via, from) {
+            onward = true
+            continue
+        }
+        let end = loc_of(w, to)
+        if is_away(mut w, end) { return false }
+    }
+    return onward
+}
+
+// Whether a place has a node that stayed.
+fn stayed(w: mut World, g: GraphH, at: Loc) -> bool { return node_at(w, g, at) != none and is_away(mut w, at) }
+
+fn center_of(w: mut World, l: usize, p: Pos, s: u32) -> Loc {
+    let dim = dim_of(mut w, l)
+    return Loc.at(dim, foot(p) + Vec3.new(0.0, elevation(s), 0.0))
 }
 
 /// `walkConnectedTracks`: where the tracks at a place lead.
@@ -191,9 +252,15 @@ fn is_node(f: Found, next: List<Found>, first: bool) -> bool {
 pub fn rail_removed(w: mut World, l: usize, p: Pos, s: u32) {
     if not is_track(s) { return }
     let ends = connected(mut w, l, p, s, false)
+    let center = center_of(mut w, l, p, s)
+    var graphs = LinkedSet<GraphH>()
     for f in ends {
         for g in graphs_at(w, f.loc) {
             let n = node_at(w, g, f.loc) else continue
+            if stays(mut w, g, n, f, center) {
+                graphs.insert(g)
+                continue
+            }
             _ = remove_node(mut w, some(l), g, f.loc)
             node_removed(mut w, g, n)
             if w.trains.graphs[g].nodes.is_empty() { drop_graph(mut w, g) }
@@ -203,7 +270,6 @@ pub fn rail_removed(w: mut World, l: usize, p: Pos, s: u32) {
     for f in ends {
         for b in f.loc.blocks() { around.insert(b) }
     }
-    var graphs = LinkedSet<GraphH>()
     for b in around {
         if b == p { continue }
         let there = state(w, l, b)
@@ -216,6 +282,7 @@ pub fn rail_removed(w: mut World, l: usize, p: Pos, s: u32) {
 /// `TrackPropagator.onRailAdded`: builds the graph again around a track.
 pub fn rail_added(w: mut World, l: usize, p: Pos, s: u32) -> GraphH? {
     if not is_track(s) { return none }
+    let center = center_of(mut w, l, p, s)
     // The nodes that can be reached go.
     var frontier = Deque<Step>()
     var visited = Set<Loc>()
@@ -226,9 +293,10 @@ pub fn rail_added(w: mut World, l: usize, p: Pos, s: u32) -> GraphH? {
         let there = graphs_at(w, step.here.loc)
         for g in there {
             let n = node_at(w, g, step.here.loc) else continue
+            graphs.insert(g)
+            if stays(mut w, g, n, step.here, step.before ?? center) { continue }
             _ = remove_node(mut w, some(l), g, step.here.loc)
             node_removed(mut w, g, n)
-            graphs.insert(g)
         }
         if not there.is_empty() { continue }
         let ends = beyond(mut w, step)
@@ -243,7 +311,7 @@ pub fn rail_added(w: mut World, l: usize, p: Pos, s: u32) -> GraphH? {
     for _ in 0..1000 {
         let step = frontier.pop_first() else break
         let ends = beyond(mut w, step)
-        if is_node(step.here, ends, step.before == none) {
+        if is_node(step.here, ends, step.before == none) or stayed(mut w, g, step.here.loc) {
             start = some(step.here)
             break
         }
@@ -260,7 +328,7 @@ pub fn rail_added(w: mut World, l: usize, p: Pos, s: u32) -> GraphH? {
         let step = frontier.pop_first() else break
         var parent = step.parent ?? origin
         let ends = beyond(mut w, step)
-        if step.before != none and is_node(step.here, ends, false) {
+        if step.before != none and (is_node(step.here, ends, false) or stayed(mut w, g, step.here.loc)) {
             let at = step.here.loc
             let is_new = add_node(mut w, g, at, step.here.normal)
             connect(mut w, g, parent, at, step.here.turn)

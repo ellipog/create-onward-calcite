@@ -142,14 +142,13 @@ pub fn loot(w: mut World, l: usize, table: String, at: Vec3, tool: Stack = EMPTY
 
 /// What bone meal would make of the sapling at a position that's about to grow, with those of its
 /// kind around it and the block under it: `TreesDreamWorld`. The blocks of the tree where nothing's
-/// in its way, by their places from the sapling, or none where none grows.
+/// in its way, by their places from the sapling: empty where none grows. None where it can't be told.
 pub fn grown_tree(w: World, l: usize, p: Pos) -> List<(Pos, u32)>? {
     if l >= VIRTUAL { return none }
     let bytes = match w.ctx.live_tree(host(w, l), p.x, p.y, p.z, state(w, l, p)) {
         ok(b) => b,
         err(_) => return none,
     }
-    if bytes.is_empty() { return none }
     var out = List<(Pos, u32)>()
     var at = 0usize
     while at + 16 <= bytes.len() {
@@ -232,6 +231,9 @@ pub fn conditions(w: World, l: usize) -> LiveWorld {
         err(_) => LiveWorld { min_y: -64, height: 384 },
     }
 }
+
+/// `TickRateManager.isFrozen`, which is the same in every level.
+pub fn frozen(w: World, l: usize) -> bool { return conditions(w, l).flags & 64 != 0 }
 
 /// `Level.clip`: what a line meets first, with `LIVE_CLIP_...` for the shapes and `LIVE_CLIP_FLUID_...`.
 pub fn clip(w: World, l: usize, from: Vec3, to: Vec3, blocks: u32 = LIVE_CLIP_COLLIDER, fluids: u32 = LIVE_CLIP_FLUID_NONE) -> LiveHit {

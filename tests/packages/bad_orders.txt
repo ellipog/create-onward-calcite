@@ -1,0 +1,17 @@
+# What a client writes in an order makes no packages out of nothing.
+forceload add -16 -16 16 16
+join Bob
+gamemode survival Bob
+tp Bob 0 -60 2
+tick 20
+# A repackager gets the package of an order with a craft of nothing, a thousand times.
+setblock 8 -60 0 minecraft:chest
+setblock 8 -59 0 create:repackager[facing=up]
+item replace block 8 -60 0 container.0 with create:cardboard_package_12x12[create:package_contents=[{slot:0,item:{id:"minecraft:apple",count:5}}],create:package_order_data={order_id:77,link_index:0,is_final_link:1b,fragment_index:0,is_final:1b,order_context:{ordered_stacks:{entries:[{item_stack:{id:"minecraft:apple",count:1},count:5}]},ordered_crafts:[{pattern:{entries:[]},count:1000}]}}]
+tick 5
+setblock 9 -59 0 minecraft:redstone_block
+tick 3
+data get block 8 -59 0
+expect count: 5, id: "minecraft:apple"
+expect QueuedExitingPackages: []
+stop

@@ -25,7 +25,7 @@ import gen.props
 import gen.vanilla_blocks
 
 pub fn register(w: mut World) {
-    w.entities[usize(entity_types.SUPER_GLUE)] = EntityClass { loaded: some(loaded), unloaded: some(unloaded) }
+    w.entities[usize(entity_types.SUPER_GLUE)] = EntityClass { loaded: some(loaded), unloaded: some(unloaded), rewritten: some(rewritten) }
     w.hooks.item_first.push(places_always)
     w.hooks.item_placed.push(block_placed)
     w.packets.insert("create:glue_in_area", selected)
@@ -276,3 +276,6 @@ fn side_looked_at(w: World, u: Use) -> i32? {
     }
     return if side < 0 { none } else { some(side) }
 }
+
+// `readAdditionalSaveData` of one that was there already.
+fn rewritten(w: mut World, e: u64) { _ = w.contraptions.glue.remove(e) }

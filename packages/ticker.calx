@@ -26,9 +26,9 @@ import gen.ids
 import gen.items
 import gen.props
 import kinetics.blocks.{heading, mirror, turn}
-import packages.manager.{network_summary, request}
+import packages.manager.{any_too_busy, find_packagers, network_summary, request, send_all}
 import packages.network.{add_link, is_linked, is_lockable, is_locked, linked_item, may_administrate, may_interact, may_interact_told, network_of, set_locked, write_network}
-import packages.orders.{add, by_count, count_of, read_order, write_bigs}
+import packages.orders.{add, by_count, count_of, listed, read_order, write_bigs}
 import packages.packager.{FOR_PLAYER}
 import packages.requester.{program}
 import packages.shopping.{list_address, list_of, totals}
@@ -308,10 +308,14 @@ fn pay(w: mut World, player: u64, l: usize, p: Pos, s: Stack) {
     let (goods, price) = totals(w, l, list, none)
     var (counted, cost) = (goods.copy(), price.copy())
     let order = Wanted.of(by_count(mut counted))
-    // Counts it again.
-    _ = network_summary(mut w, network, true)
-    let there = recent(mut w, be)
-    if order.stacks.any(|b| count_of(there, b.stack) < b.count) {
+    let address = list_address(w, s)
+    // Asks the packagers before anything's paid. Java looks at a summary that may be a second old, and takes the payment too
+    // where a packager then turns the order down.
+    let asked = find_packagers(mut w, network, order, none, address)
+    var (wanted_all, found_all) = (0i64, 0i64)
+    for b in order.stacks { wanted_all += i64(b.count.max(0)) }
+    for (_, all) in asked { for one in all { found_all += i64(one.count) } }
+    if found_all < wanted_all or any_too_busy(w, asked, FOR_PLAYER) {
         refuse(w, player, l, here, "stock_level_too_low")
         return
     }
@@ -330,21 +334,25 @@ fn pay(w: mut World, player: u64, l: usize, p: Pos, s: Stack) {
             let one = stack_in(mut w, player, slot)
             if one.is_empty() { continue }
             let wanted = count_of(left, one)
-            if wanted == 0 { continue }
+            if wanted <= 0 { continue }
             let n = one.count.min(wanted)
             add(w, mut left, one, -n)
             if simulate { continue }
             set_stack_in(mut w, player, slot, one.less(n))
             moved.push(one.of_count(n))
         }
-        if simulate and left.total != 0 {
+        // Each of them, as what's too much of one doesn't make up for another.
+        if simulate and listed(left).any(|b| b.count != 0) {
             refuse(w, player, l, here, "too_broke")
             return
         }
     }
     _ = insert_all(mut w, register_inv, moved)
-    let address = list_address(w, s)
-    _ = order_from(mut w, be, FOR_PLAYER, order, address)
+    send_all(mut w, asked)
+    if w.bes.contains(be) {
+        w.packages.tickers.at[w.bes[be].data].address = address
+        notify(mut w, be)
+    }
     hold(mut w, player, 0, EMPTY)
     if not order.is_empty() { sound_at(w, l, p, STOCK_TICKER_TRADE) }
 }
