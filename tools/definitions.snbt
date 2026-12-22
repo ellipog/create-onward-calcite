@@ -82,11 +82,11 @@
       {name: "controlled_by", codec: "$optional_uuid", default: {}}
     ]},
     seat: {no_physics: true, callbacks: ["tick", "physics", "interact", "hurt"]},
-    potato_projectile: {callbacks: ["tick", "physics", "hurt"]},
-    package: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+    potato_projectile: {pickable: true, callbacks: ["tick", "physics", "hurt"]},
+    package: {pickable: true, callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "health", codec: "float", default: 5.0f}
     ]},
-    crafting_blueprint: {attached: 1b, pick_item: "create:crafting_blueprint", callbacks: ["tick", "physics", "interact", "hurt"], data: [
+    crafting_blueprint: {attached: 1b, pickable: true, pick_item: "create:crafting_blueprint", callbacks: ["tick", "physics", "interact", "hurt"], data: [
       {name: "direction", codec: "varint", default: 3},
       {name: "recipes", codec: "nbt", default: {}}
     ]}

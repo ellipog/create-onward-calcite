@@ -1,0 +1,62 @@
+# Projectiles hit packages and blueprints on their way.
+gamerule random_tick_speed 0
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+# An arrow opens a package, and bounces off.
+summon create:package 2.5 -60 2.5 {Tags:["shot"],Box:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:dirt",count:5}}]}}}
+tick 10
+summon minecraft:arrow 2.5 -59.6 6.5 {Motion:[0.0,0.0,-1.5],NoGravity:1b,Tags:["bounced"]}
+tick 6
+execute if entity @e[tag=shot]
+expect Test failed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:dirt",count:5}}]
+expect Count: 1
+execute if entity @e[tag=bounced]
+expect Count: 1
+kill @e[type=arrow]
+# One that pierces goes on and opens the next.
+summon create:package 6.5 -60 2.5 {Tags:["near"],Box:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:cobblestone",count:4}}]}}}
+summon create:package 6.5 -60 0.5 {Tags:["far"],Box:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:gravel",count:3}}]}}}
+tick 10
+summon minecraft:arrow 6.5 -59.6 6.5 {Motion:[0.0,0.0,-1.5],NoGravity:1b,PierceLevel:2b}
+tick 8
+execute if entity @e[tag=near]
+expect Test failed
+execute if entity @e[tag=far]
+expect Test failed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:gravel",count:3}}]
+expect Count: 1
+kill @e[type=arrow]
+# A snowball opens one as well.
+summon create:package 10.5 -60 2.5 {Tags:["cold"],Box:{id:"create:cardboard_package_12x12",count:1,components:{"create:package_contents":[{slot:0,item:{id:"minecraft:sand",count:2}}]}}}
+tick 10
+summon minecraft:snowball 10.5 -59.6 6.5 {Motion:[0.0,0.05,-1.5]}
+tick 6
+execute if entity @e[tag=cold]
+expect Test failed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:sand",count:2}}]
+expect Count: 1
+execute if entity @e[type=snowball]
+expect Test failed
+# A blueprint comes off its wall.
+fill -6 -60 -1 -2 -57 -1 minecraft:stone
+join Ada
+gamemode survival Ada
+tp Ada -3.5 -60 2.5 180 0
+item replace entity Ada weapon.mainhand with create:crafting_blueprint 1
+tick 2
+use -4 -59 -1 south
+tick 2
+execute if entity @e[type=create:crafting_blueprint]
+expect Count: 1
+tp Ada -12.5 -60 2.5
+tick 2
+summon minecraft:arrow -3.5 -58.5 5.5 {Motion:[0.0,0.0,-1.5],NoGravity:1b}
+tick 8
+execute if entity @e[type=create:crafting_blueprint]
+expect Test failed
+execute if entity @e[type=item,nbt={Item:{id:"create:crafting_blueprint"}}]
+expect Count: 1
+kill @e[type=arrow]
+stop
