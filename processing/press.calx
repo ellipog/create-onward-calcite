@@ -61,7 +61,7 @@ fn place(w: mut World, u: Use) -> u32 {
 }
 
 /// `canSurvive` of a press: not right above a basin.
-fn survives(w: mut World, l: usize, p: Pos, _s: u32) -> bool {
+pub fn survives(w: mut World, l: usize, p: Pos, _s: u32) -> bool {
     w.same()
     return not is_basin(w, l, p.below())
 }

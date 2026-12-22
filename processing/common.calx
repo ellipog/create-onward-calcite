@@ -2,11 +2,11 @@
 module processing.common
 
 import calcite.{REGISTRY_ENTITY_TYPE}
-import core.entity.{ITEMS, ON_GROUND, block_pos, bounds, entities_in, entity, hurt, is, item_of, remove, scatter_all, set_item}
+import core.entity.{block_pos, bounds, entity, hurt, item_of, remove, scatter_all, set_item}
 import core.inventory.{insert, load_slots}
 import core.level.{be_at, be_of, place_of}
 import core.nbt.{Nbt}
-import core.pos.{Aabb, Pos, Vec3}
+import core.pos.{Aabb, Pos}
 import core.recipes.{recipe_for, recipe_takes}
 import core.stack.{max_count, save_tag, tagged}
 import core.transported.{takes_belts}
@@ -59,17 +59,6 @@ pub fn load_work(w: mut World, inv: usize, n: Nbt) -> Work {
     return Work { left: n.f32("ProcessingTime"), time: n.f32("RecipeTime"), applied: n.bool("AppliedRecipe") and not holds_nothing(w, inv) }
 }
 
-/// Items that lie in or on a block entity's block, for a server that doesn't tell of them.
-pub fn landed(w: World, be: Be) -> List<u64> {
-    if w.processing.hears_landing { return [] }
-    let (l, p) = place_of(w, be)
-    var out = List<u64>()
-    for e in entities_in(w, l, Aabb.block(p).expanded(Vec3 { x: 0.0, y: 0.25, z: 0.0 }), ITEMS) {
-        let at = block_pos(e)
-        if is(e, ON_GROUND) and (at == p or at == p.above()) { out.push(e.entity) }
-    }
-    return out
-}
 
 /// The block entity of a kind that an entity is in or right above, as `onEntityMovement` looks for it.
 pub fn under(w: World, l: usize, e: u64, kind: u32) -> Be? {
@@ -135,9 +124,3 @@ pub fn cut(w: World, be: Be, e: u64, damage: String) {
     _ = hurt(w, e, damage, bite(turning))
 }
 
-/// The same for everyone in it, for a server that doesn't tell of them.
-pub fn cut_inside(w: World, be: Be, damage: String) {
-    if w.processing.hears_inside or speed(w, be) == 0.0 { return }
-    let (l, p) = place_of(w, be)
-    for e in entities_in(w, l, Aabb.block(p).grown(f64(-0.1f32))) { cut(w, be, e.entity, damage) }
-}

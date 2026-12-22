@@ -25,7 +25,7 @@ import gen.props
 import kinetics.blocks.{axis_across, axis_faced, facing_axis_side, facing_axis_state, heading, mirror as plain_mirror, plain_wrenched_state, shaft_across, turn as plain_turn}
 import kinetics.network.{speed}
 import processing.breaking.{break_away, break_on, new_breaker_id, read_breaker, stop_breaking, write_breaker}
-import processing.common.{belt_input_at, cut, cut_inside, drop_all, holds_nothing, is_item, landed, load_work, multiplied, owner, save_work, take_landed}
+import processing.common.{belt_input_at, cut, drop_all, holds_nothing, is_item, load_work, multiplied, owner, save_work, take_landed}
 import processing.drill.{free_side, shaft_behind}
 import processing.trees.{fell, find_tree, is_sawable}
 import std.nbt.{Tag}
@@ -118,13 +118,12 @@ fn use_item(w: mut World, u: Use) -> i32 {
 }
 
 fn inside(w: mut World, l: usize, p: Pos, _s: u32, e: u64) {
-    w.processing.hears_inside = true
+    w.same()
     if let be = be_of(w, l, p, ids.BLOCK_ENTITY_SAW) { cut(w, be, e, "create:mechanical_saw") }
 }
 
 /// `onEntityMovement`.
 fn land(w: mut World, l: usize, _p: Pos, _s: u32, e: u64) {
-    w.processing.hears_landing = true
     let now = entity(w, e) else return
     let be = be_of(w, l, block_pos(now), ids.BLOCK_ENTITY_SAW) else return
     if is_item(w, e) and speed(w, be) != 0.0 { insert_item(mut w, be, e) }
@@ -205,7 +204,6 @@ fn before(w: mut World, be: Be) { if not w.processing.saws.at[w.bes[be].data].ev
 fn tick(w: mut World, be: Be) {
     let at = w.bes[be].data
     let facing = get(w.bes[be].state, props.FACING)
-    cut_inside(w, be, "create:mechanical_saw")
     if is_horizontal(facing) {
         var was = w.processing.saws.at[at].breaker
         if was.next < 0 { was.next = 1 }
@@ -216,7 +214,6 @@ fn tick(w: mut World, be: Be) {
     }
     let turning = speed(w, be)
     if facing != UP or turning == 0.0 { return }
-    for e in landed(w, be) { insert_item(mut w, be, e) }
     let inv = w.processing.saws.at[at].inv
     let k = w.processing.saws.at[at].work
     if k.left == -1.0 {
@@ -317,7 +314,7 @@ fn recipe_now(w: mut World, be: Be, s: Stack, plus: bool) -> (usize, Stack)? {
     let all = candidates(w, kinds, [s.item], []).filter(|r| not w.recipes.all[r].ignored and recipe_takes(w, r, 0, s))
     if filter_item(w, be).is_empty() {
         let index = w.processing.saws.at[at].index
-        if index < i32.wrap(all.len()) {
+        if index >= 0 and index < i32.wrap(all.len()) {
             if plus { w.processing.saws.at[at].index += 1 }
             return some((all[usize.wrap(index)], EMPTY))
         }

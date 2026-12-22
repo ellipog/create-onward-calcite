@@ -18,9 +18,11 @@ import kinetics.network.{fast_enough, speed}
 import processing.basin.{given}
 import processing.millstone.{upright}
 import processing.operating.{add_operator, apply_on_basin, basin_gone, basin_of, free_operator, operator_speed, place_operator}
+import processing.press.{survives}
 
 pub fn register(w: mut World) {
     w.blocks[usize(blocks.MECHANICAL_MIXER)] = BlockClass {
+        survives: some(survives),
         wrenchable: true,
         cog: 1,
         shaft: some(no_shaft),

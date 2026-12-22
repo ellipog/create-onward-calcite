@@ -1,0 +1,15 @@
+# What a saved block may hold that no machine wrote: a saw's recipe before the first, a basin's overflow of things that are no more.
+forceload add -16 -16 16 16
+tick 20
+setblock -1 80 0 create:creative_motor[facing=east]
+fill -3 79 -3 3 79 3 minecraft:stone
+setblock 0 80 0 create:mechanical_saw[facing=up,axis_along_first=true]{RecipeIndex:-1}
+tick 5
+summon item 0.5 81.2 0.5 {Item:{id:"minecraft:oak_log",count:1}}
+tick 210
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:stripped_oak_log"}}]
+expect Test passed
+setblock 4 80 0 create:basin{Overflow:[{id:"gone:item",count:1}],FluidOverflow:[{id:"gone:fluid",amount:5}]}
+tick 5
+data get block 4 80 0
+expect-not Overflow: [{

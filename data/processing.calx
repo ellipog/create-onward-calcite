@@ -53,10 +53,6 @@ pub struct Processing {
     /// `ITEM_TYPE` and `ITEM_TIME` of item entities, and `HAUNTING` of horses.
     pub fanned: Map<u64, (u32, i32)>
     pub haunted: Map<u64, i32>
-    /// Whether the server tells of entities inside a block and of those that land on one. Till it
-    /// does, machines look for them each tick.
-    pub hears_inside: bool = false
-    pub hears_landing: bool = false
 }
 
 impl Processing {

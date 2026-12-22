@@ -42,7 +42,7 @@ pub fn register(w: mut World) {
         speed_changed: some(wheel_speed),
         lazy_tick: some(fix_controllers),
     }
-    w.blocks[usize(blocks.CRUSHING_WHEEL_CONTROLLER)] = BlockClass { shape: some(shape), inside: some(inside) }
+    w.blocks[usize(blocks.CRUSHING_WHEEL_CONTROLLER)] = BlockClass { shape: some(shape) }
     w.kinds[usize(ids.BLOCK_ENTITY_CRUSHING_WHEEL_CONTROLLER)] = KindClass {
         known: true,
         create: some(create),
@@ -172,11 +172,6 @@ fn update_speed(w: mut World, l: usize, p: Pos, s: u32) {
     }
 }
 
-/// `entityInside`.
-fn inside(w: mut World, l: usize, p: Pos, s: u32, e: u64) {
-    w.processing.hears_inside = true
-    if on(s, props.VALID) { consider(mut w, l, p, e) }
-}
 
 /// `checkEntityForProcessing`.
 fn consider(w: mut World, l: usize, p: Pos, e: u64) {
@@ -282,13 +277,14 @@ fn tick(w: mut World, be: Be) {
         if near { w.processing.crushers.at[at].entity = e } else { let_go(mut w, at) }
     }
     let turning = w.processing.crushers.at[at].speed
+    if turning == 0.0 { return }
     if not occupied(w, at) {
-        if turning != 0.0 and not w.processing.hears_inside and on(w.bes[be].state, props.VALID) {
+        // `entityInside`: the block counts as air, and the game asks no such block of who's in it.
+        if on(w.bes[be].state, props.VALID) {
             for e in entities_in(w, l, Aabb.block(p).grown(-0.0001)) { consider(mut w, l, p, e.entity) }
         }
         return
     }
-    if turning == 0.0 { return }
     let pace = turning * 4.0
     let facing = get(w.bes[be].state, props.FACING)
     let step = f64(axis_step(facing))
