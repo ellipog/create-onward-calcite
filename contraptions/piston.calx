@@ -20,7 +20,7 @@ import core.sounds.{CONTRAPTION_ASSEMBLE, CONTRAPTION_DISASSEMBLE, SLIME_ADDED}
 import core.stack.{in_tag}
 import core.state.{PUSH_ONLY, block_of, default_state, get, is, push_reaction, with}
 import core.text.{number}
-import core.types.{Be}
+import core.types.{Be, Stack}
 import core.world.{BlockClass, ContraptionClass, LinearClass, PASS, SUCCESS, TRY_EMPTY, Use, World}
 import data.contraptions.{CONTROLLED, Con, PISTON, Tried}
 import gen.blocks
@@ -51,7 +51,7 @@ pub fn register(w: mut World) {
             impact: 4.0,
         }
     }
-    w.blocks[usize(blocks.MECHANICAL_PISTON_HEAD)] = BlockClass { placement: some(place_head), wrenchable: true, rotated: some(rotated_facing), turned: some(turn), mirrored: some(mirror), before_break: some(break_head) }
+    w.blocks[usize(blocks.MECHANICAL_PISTON_HEAD)] = BlockClass { placement: some(place_head), wrenchable: true, rotated: some(rotated_facing), turned: some(turn), mirrored: some(mirror), before_break: some(break_head), picked: some(picked_head) }
     w.blocks[usize(blocks.PISTON_EXTENSION_POLE)] = BlockClass { placement: some(place_pole), use_item: some(extend), wrenchable: true, rotated: some(rotated_facing), turned: some(turn), mirrored: some(mirror), before_break: some(break_pole) }
     w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_PISTON)] = linear_kind()
     w.controllers.insert(ids.BLOCK_ENTITY_MECHANICAL_PISTON, linear_controller())
@@ -384,6 +384,12 @@ fn is_head(s: u32) -> bool { return is(s, blocks.MECHANICAL_PISTON_HEAD) }
 fn place_head(w: mut World, u: Use) -> u32 {
     w.same()
     return with_water(w, u.level, u.pos, with(default_of(u), props.FACING, looking(u)))
+}
+
+// `getCloneItemStack`.
+fn picked_head(w: mut World, _l: usize, _p: Pos, _s: u32, _data: bool) -> Stack {
+    w.same()
+    return Stack.new(items.PISTON_EXTENSION_POLE)
 }
 
 /// `WrenchableDirectionalBlock.getRotatedBlockState`.

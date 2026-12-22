@@ -1,0 +1,342 @@
+/// Mechanical rollers: `RollerBlock`, `RollerBlockItem`, `RollerBlockEntity` and
+/// `RollerMovementBehaviour`. They clear what's above the ground and pave it as they roll along.
+module contraptions.roller
+
+import contraptions.actors.{collect, data_of, filter_of}
+import contraptions.breakers.{Works, points_to, start, strike, tick as work, unstall, wait_for_more}
+import contraptions.harvester.{no_turning}
+import contraptions.storage.{all_items, store_of}
+import contraptions.traits.{FALLING, STAIRS, has_trait}
+import core.assist.{default_of, place_offer, pole_offer, with_water}
+import core.breaking.{destroy_as, is_breakable}
+import core.inventory.{count, extract}
+import core.level.{be_of, loaded, notify, set_block, state}
+import core.placing.{place_item}
+import core.pos.{Aabb, Pos, UP, Vec3, axis_of, clockwise, opposite}
+import core.stack.{block_in_tag, block_of_item}
+import core.state.{block_name, block_named, block_of, collision, conductor, default_state, full_face, get, hardness, is, is_air, kind_of, no_collision, outline, replaceable, values, with}
+import core.types.{Be, Stack}
+import core.values.{add_filter, add_scroll, filter_item, scroll, set_filter, set_scroll}
+import core.world.{BlockClass, Filter, ItemClass, KindClass, MovementClass, Pick, TRY_EMPTY, Use, World}
+import data.contraptions.{Con, ELEVATOR, PULLEY}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{heading, mirror, turn}
+
+/// `RollingMode`.
+const TUNNEL_PAVE: i32 = 0
+const WIDE_FILL: i32 = 2
+
+/// `PaveResult`.
+const NO: i32 = 0
+const ON: i32 = 1
+const DONE: i32 = 2
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.MECHANICAL_ROLLER)] = BlockClass {
+        placement: some(place), placed_by: some(placed_by), survives: some(anywhere), use_item: some(extend), wrenchable: true, wrench: some(no_turning),
+        turned: some(turn), mirrored: some(mirror),
+    }
+    w.items[usize(items.MECHANICAL_ROLLER)] = ItemClass { use_on: some(place_higher) }
+    w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_ROLLER)] = KindClass { known: true, create: some(create), value_changed: some(value_changed) }
+    w.movements[usize(blocks.MECHANICAL_ROLLER)] = MovementClass {
+        known: true, active: some(rolls), reach: some(reach), start: some(start), unstall: some(unstall), visit: some(visit), tick: some(tick), breaks: some(can_break),
+    }
+}
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with_water(w, u.level, u.pos, with(default_of(u), props.FACING, opposite(heading(u))))
+}
+
+fn anywhere(w: mut World, _l: usize, _p: Pos, _s: u32) -> bool {
+    w.same()
+    return true
+}
+
+// `RollerBlockItem.place`: a block higher where it'd stand on the ground, so there's room for its wheel.
+fn place_higher(w: mut World, u: Use) -> i32 {
+    let at = if replaceable(u.state) { u.pos } else { u.pos.to(u.face) }
+    if not full_face(state(w, u.level, at.below()), UP) { return place_item(mut w, u) }
+    var higher = u
+    higher.pos = at.above()
+    higher.state = state(w, u.level, higher.pos)
+    higher.hit = higher.pos.center() + Vec3.unit(u.face) * 0.5
+    higher.inside = false
+    return place_item(mut w, higher)
+}
+
+fn extend(w: mut World, u: Use) -> i32 {
+    if u.stack.is_empty() or u.stack.item != items.MECHANICAL_ROLLER or u.sneaking { return TRY_EMPTY }
+    let offer = pole_offer(w, u, row_axis, props.FACING)
+    return place_offer(mut w, u, offer)
+}
+
+fn row_axis(s: u32) -> i32 { return if is(s, blocks.MECHANICAL_ROLLER) { axis_of(clockwise(get(s, props.FACING))) } else { -1 } }
+
+// `setPlacedBy`, `searchForSharedValues`.
+fn placed_by(w: mut World, u: Use) {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_MECHANICAL_ROLLER) else return
+    let s = state(w, u.level, u.pos)
+    let side = clockwise(get(s, props.FACING))
+    for d in [side, opposite(side)] {
+        let other = beside(w, u.level, u.pos.to(d), s) else continue
+        let (mode, filter) = (scroll(w, other), filter_item(w, other))
+        accept(mut w, be, mode, filter)
+        share(mut w, be)
+        return
+    }
+}
+
+fn beside(w: World, l: usize, p: Pos, s: u32) -> Be? { return if state(w, l, p) == s { be_of(w, l, p, ids.BLOCK_ENTITY_MECHANICAL_ROLLER) } else { none } }
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    add_filter(mut w, be, Filter { accepts: some(is_material) })
+    add_scroll(mut w, be, 0, 2, TUNNEL_PAVE)
+}
+
+// `onFilterChanged` and `onModeChanged`.
+fn value_changed(w: mut World, be: Be, _which: u32) { if not w.contraptions.sharing { share(mut w, be) } }
+
+// `shareValuesToAdjacent`: all in a row do the same.
+fn share(w: mut World, be: Be) {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    let s = state(w, l, p)
+    if not is(s, blocks.MECHANICAL_ROLLER) { return }
+    let side = clockwise(get(s, props.FACING))
+    let (mode, filter) = (scroll(w, be), filter_item(w, be))
+    for d in [side, opposite(side)] {
+        for n in 1..100 {
+            let other = beside(w, l, p.toward(d, n), s) else break
+            accept(mut w, other, mode, filter)
+        }
+    }
+}
+
+// `acceptSharedValues`.
+fn accept(w: mut World, be: Be, mode: i32, filter: Stack) {
+    w.contraptions.sharing = true
+    _ = set_filter(mut w, be, filter)
+    set_scroll(mut w, be, mode)
+    w.contraptions.sharing = false
+    notify(mut w, be)
+}
+
+// `isValidMaterial`: a whole block that's nothing more than that.
+fn is_material(w: mut World, _be: Be, s: Stack) -> bool {
+    w.same()
+    if s.is_empty() { return true }
+    let with_it = paved_with(s)
+    if is_air(with_it) or kind_of(block_of(with_it)) != none or has_trait(w, with_it, STAIRS) { return false }
+    let parts = outline(with_it)
+    if parts.is_empty() or collision(with_it).is_empty() { return false }
+    var all = parts[0]
+    for b in parts { all = all.union(b) }
+    return all == Aabb.block(Pos.zero())
+}
+
+// `getStateToPaveWith` of a stack.
+fn paved_with(s: Stack) -> u32 {
+    if s.is_empty() { return 0 }
+    let b = block_of_item(s.item)
+    if b == 0 { return 0 }
+    return if is_slab(b) { with(default_state(b), props.TYPE, props.TYPE_DOUBLE) } else { default_state(b) }
+}
+
+fn is_slab(b: u32) -> bool { return values(b, props.TYPE).contains(props.TYPE_DOUBLE) }
+
+// `getStateToPaveWithAsSlab`: the slab of the same material, where there is one.
+fn slab_with(s: u32) -> u32? {
+    if is_slab(block_of(s)) { return some(with(s, props.TYPE, props.TYPE_BOTTOM)) }
+    let name = block_name(block_of(s))
+    var tries: List<String> = ["{name}_slab"]
+    if name.ends_with("s") { tries.push("{name[0..name.len() - 1]}_slab") }
+    if name.ends_with("_planks") { tries.push("{name[0..name.len() - 7]}_slab") }
+    for t in tries { if let b = block_named(t) { return some(default_state(b)) } }
+    return none
+}
+
+// On a contraption
+
+fn works() -> Works { return Works { damage: String("create:mechanical_roller"), pace: 1.5, destroy: destroy, broken: broken } }
+
+fn tick(w: mut World, c: Con, i: usize) { work(mut w, c, i, works()) }
+
+// `isActive`.
+fn rolls(w: mut World, c: Con, i: usize) -> bool {
+    w.same()
+    if w.contraptions.all[c].actors[i].disabled or w.contraptions.all[c].kind == PULLEY or w.contraptions.all[c].kind == ELEVATOR { return false }
+    return points_to(w.contraptions.all[c].actors[i].relative, get(w.contraptions.all[c].actors[i].state, props.FACING))
+}
+
+fn reach(w: mut World, c: Con, i: usize) -> Vec3 {
+    w.same()
+    return Vec3.unit(get(w.contraptions.all[c].actors[i].state, props.FACING)) * 0.45 - Vec3 { x: 0.0, y: 2.0, z: 0.0 }
+}
+
+fn can_break(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    for d in 0..6 {
+        let near = block_of(state(w, l, p.to(d)))
+        if block_in_tag(mut w, near, "minecraft:portals") { return false }
+    }
+    return is_breakable(mut w, s) and not no_collision(s) and not block_in_tag(mut w, block_of(s), "create:tracks")
+}
+
+// `getMode`, and `getStateToPaveWith` of a roller on a contraption.
+fn mode_of(w: World, c: Con, i: usize) -> i32 { return data_of(w, c, i).i32("ScrollValue") }
+
+fn material_of(w: mut World, c: Con, i: usize) -> u32 { return paved_with(filter_of(mut w, c, i)) }
+
+// `visitNewPosition`.
+fn visit(w: mut World, c: Con, i: usize, p: Pos) {
+    let l = w.contraptions.all[c].world
+    if not conductor(state(w, l, p)) { strike(mut w, c, i, p, String("create:mechanical_roller")) }
+    // The hardest goes first, and the others with it.
+    var hardest: Pos? = none
+    var most: f32 = -1.0
+    for at in in_the_way(mut w, c, i, p) {
+        let hard = hardness(state(w, l, at))
+        if hard < most { continue }
+        most = hard
+        hardest = some(at)
+    }
+    let first = hardest else {
+        pave(mut w, c, i, p)
+        return
+    }
+    w.contraptions.all[c].actors[i].data.put_pos("ReferencePos", p)
+    w.contraptions.all[c].actors[i].data.put_pos("BreakingPos", first)
+    w.contraptions.all[c].actors[i].stall = true
+}
+
+// `onBlockBroken`.
+fn broken(w: mut World, c: Con, i: usize, p: Pos, s: u32) {
+    wait_for_more(mut w, c, i, p, s)
+    let from = w.contraptions.all[c].actors[i].data.find_pos("ReferencePos") else return
+    for at in in_the_way(mut w, c, i, from) { if at != p { destroy(mut w, c, i, at) } }
+    pave(mut w, c, i, from)
+    w.contraptions.all[c].actors[i].data.remove("ReferencePos")
+}
+
+// `destroyBlock`: half of what soft blocks drop is lost, and all of what's harder.
+fn destroy(w: mut World, c: Con, i: usize, p: Pos) {
+    let l = w.contraptions.all[c].world
+    let b = block_of(state(w, l, p))
+    var lost = false
+    for tag in ["minecraft:needs_iron_tool", "minecraft:needs_stone_tool", "minecraft:needs_diamond_tool"] { if block_in_tag(mut w, b, tag) { lost = true } }
+    for one in destroy_as(mut w, l, p) {
+        if lost or w.random(2) == 1 { continue }
+        collect(mut w, c, i, one)
+    }
+}
+
+// `createHeightProfileForTracks`: none for one that isn't on a train.
+fn track_heights(w: mut World, c: Con, i: usize) -> LinkedMap<(i32, i32), f32>? {
+    let train = w.links.train else return none
+    return (train.tracks_under)(mut w, c, i)
+}
+
+// `getPositionsToBreak`.
+fn in_the_way(w: mut World, c: Con, i: usize, p: Pos) -> List<Pos> {
+    var out = List<Pos>()
+    if mode_of(w, c, i) != TUNNEL_PAVE { return out }
+    let l = w.contraptions.all[c].world
+    let material = material_of(mut w, c, i)
+    let slab = slab_with(material)
+    var from = 1
+    if not is_air(material) and has_material(mut w, c, i) { from = 0 }
+    if let heights = track_heights(mut w, c, i) {
+        for ((x, z), y) in heights {
+            let (target, half) = (Pos.new(x, i32.saturate(y.floor()), z), is_half(y))
+            let over = state(w, l, target.above())
+            if from == 1 and half and is_slab(block_of(over)) and get(over, props.TYPE) == props.TYPE_BOTTOM { from = 2 }
+            for n in from..=(if half { 3 } else { 2 }) { if to_break(mut w, l, target.toward(UP, n), n, material, slab) { out.push(target.toward(UP, n)) } }
+        }
+        return out
+    }
+    for n in from..=2 { if to_break(mut w, l, p.toward(UP, n), n, material, slab) { out.push(p.toward(UP, n)) } }
+    return out
+}
+
+fn is_half(y: f32) -> bool { return f64(y) > f64(y.floor()) + 0.45 }
+
+// `testBreakerTarget`.
+fn to_break(w: mut World, l: usize, p: Pos, column: i32, material: u32, slab: u32?) -> bool {
+    let s = state(w, l, p)
+    if column == 0 and block_of(s) == block_of(material) { return false }
+    if let half = slab { if column == 1 and block_of(s) == block_of(half) { return false } }
+    return can_break(mut w, l, p, s)
+}
+
+fn has_material(w: mut World, c: Con, i: usize) -> bool {
+    let store = store_of(w, c)
+    let (from, filter) = (all_items(mut w, store), filter_of(mut w, c, i))
+    return not count(mut w, from, 1, Pick.Filter(filter)).is_empty()
+}
+
+// `triggerPaver`: fills the ground below, layer by layer in the modes that fill.
+fn pave(w: mut World, c: Con, i: usize, p: Pos) {
+    let material = material_of(mut w, c, i)
+    let slab = slab_with(material)
+    let mode = mode_of(w, c, i)
+    if mode != TUNNEL_PAVE and is_air(material) { return }
+    var under: List<(Pos, bool)> = [(p, false)]
+    if let heights = track_heights(mut w, c, i) {
+        under = []
+        for ((x, z), y) in heights { under.push((Pos.new(x, i32.saturate(y.floor()), z), is_half(y))) }
+    }
+    if under.is_empty() { return }
+    var (result, depth) = (ON, 0)
+    while result == ON and depth <= w.config.roller_fill_depth {
+        var (blocked, any) = (true, false)
+        for (at, half) in layer(under, depth, mode == WIDE_FILL) {
+            if depth == 0 and half { if let top = slab { _ = fill(mut w, c, i, at.above(), top) } }
+            result = fill(mut w, c, i, at, material)
+            if result != NO { blocked = false }
+            if result == DONE { any = true }
+        }
+        if any { result = DONE } else if not blocked or depth == 0 { result = ON }
+        if result == DONE and has_trait(w, material, FALLING) { result = ON }
+        if result != ON or mode == TUNNEL_PAVE { break }
+        depth += 1
+    }
+    if result != DONE { return }
+    w.contraptions.all[c].actors[i].data.put_i32("WaitingTicks", 2)
+    w.contraptions.all[c].actors[i].data.put_pos("LastPos", p)
+    w.contraptions.all[c].actors[i].stall = true
+}
+
+// Where a layer so far down goes, each once.
+fn layer(under: List<(Pos, bool)>, depth: i32, wide: bool) -> List<(Pos, bool)> {
+    var out = LinkedMap<(Pos, bool), bool>()
+    let radius = if wide { (depth + 1) / 2 } else { 0 }
+    for (at, half) in under {
+        for x in -radius..=radius {
+            for z in -radius..=radius { if x.abs() + z.abs() <= radius { out.insert((at.offset(x, -depth, z), half), true) } }
+        }
+    }
+    var all = List<(Pos, bool)>()
+    for (one, _) in out { all.push(one) }
+    return all
+}
+
+// `tryFill`.
+fn fill(w: mut World, c: Con, i: usize, p: Pos, material: u32) -> i32 {
+    let l = w.contraptions.all[c].world
+    if not loaded(w, l, p) { return NO }
+    let there = state(w, l, p)
+    let b = block_of(there)
+    if b == block_of(material) { return ON }
+    if not block_in_tag(mut w, b, "minecraft:leaves") and not replaceable(there) and (not no_collision(there) or block_in_tag(mut w, b, "minecraft:portals")) { return NO }
+    let store = store_of(w, c)
+    let (from, filter) = (all_items(mut w, store), filter_of(mut w, c, i))
+    if extract(mut w, from, 1, Pick.Filter(filter)).is_empty() { return NO }
+    _ = set_block(mut w, l, p, material)
+    return DONE
+}

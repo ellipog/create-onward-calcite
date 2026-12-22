@@ -48,7 +48,7 @@ fn use_seat(w: mut World, u: Use) -> i32 {
             }
         }
         for e in on_it { _ = ride(w, e, 0) }
-        if ride(w, me, there) { put_on(w, there, me) }
+        if ride(w, me, there, true) { put_on(w, there, me) }
         return SUCCESS
     }
     let leashed = leashed_by(mut w, u.level, u.player)

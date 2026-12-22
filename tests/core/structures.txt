@@ -1,0 +1,31 @@
+# Structures with the mod's blocks: what turns in one forgets what it was joined to where it was saved.
+forceload add -16 -16 16 16
+tick 20
+place template test:motor 0 80 0
+tick 5
+data get block 0 80 0
+expect Speed: 64.0f
+expect-not Id: 123456L
+data get block 2 80 0
+expect Speed: 64.0f
+expect Source: [I; 1, 80, 0]
+expect-not calcite:placed
+# Turned
+place template test:motor 8 80 0 clockwise_90
+tick 5
+data get block 8 80 2
+expect Speed: 64.0f
+expect Source: [I; 8, 80, 1]
+# With no updates at all
+place template test:motor 0 84 0 none none 1 0 strict
+tick 5
+data get block 2 84 0
+expect Speed: 64.0f
+expect Source: [I; 1, 84, 0]
+# So with single blocks, with data and without.
+setblock 0 88 0 create:creative_motor[facing=east]{ScrollValue:32} strict
+setblock 1 88 0 create:shaft[axis=x] strict
+tick 5
+data get block 1 88 0
+expect Speed: 32.0f
+expect Source: [I; 0, 88, 0]

@@ -1,0 +1,72 @@
+# A contraption with a portable storage interface stops where it meets one in the level, a hopper below that draws
+# from its chest, and it goes on once nothing more was moved for a while. One with a signal lets it go by.
+forceload add -16 -16 32 32
+tick 20
+fill -5 80 0 -1 80 0 create:piston_extension_pole[facing=east]
+setblock 0 80 0 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 0 minecraft:slime_block
+setblock 1 81 0 minecraft:chest{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+setblock 1 80 -1 create:portable_storage_interface[facing=north]
+setblock 4 80 -3 create:portable_storage_interface[facing=south]
+setblock 4 79 -3 minecraft:hopper
+setblock 0 80 1 create:creative_motor[facing=north]
+
+fill -5 80 10 -1 80 10 create:piston_extension_pole[facing=east]
+setblock 0 80 10 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 10 minecraft:slime_block
+setblock 1 81 10 minecraft:chest{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+setblock 1 80 9 create:portable_storage_interface[facing=north]
+setblock 4 80 7 create:portable_storage_interface[facing=south]
+setblock 4 81 7 minecraft:redstone_block
+setblock 4 79 7 minecraft:hopper
+setblock 0 80 11 create:creative_motor[facing=north]
+tick 130
+data get block 0 80 0
+expect Running: 1b
+expect Offset: 3.0
+data get block 4 80 -3
+expect Distance: 1.0
+data get block 4 79 -3
+expect minecraft:diamond
+data get block 0 80 10
+expect Offset: 4.
+data get block 4 80 7
+expect Powered: 1b
+tick 150
+data get block 4 79 -3
+expect count: 3
+data get block 0 80 0
+expect Offset: 5.0f
+data get block 4 80 -3
+expect Timer: 0
+data get block 6 81 0
+expect-not minecraft:diamond
+data get block 6 81 10
+expect count: 3
+
+# One for fluids: a pump behind the one in the level empties the tank on the contraption.
+fill -5 80 20 -1 80 20 create:piston_extension_pole[facing=east]
+setblock 0 80 20 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 20 minecraft:slime_block
+setblock 1 81 20 create:fluid_tank{Size:1,Height:1,Window:1b,Fluid:{id:"minecraft:water",amount:27000}}
+setblock 1 80 19 create:portable_fluid_interface[facing=north]
+setblock 4 80 17 create:portable_fluid_interface[facing=south]
+setblock 4 80 16 create:mechanical_pump[facing=north]
+setblock 4 80 15 create:fluid_tank
+setblock 5 80 16 create:cogwheel[axis=z]
+setblock 5 80 15 create:creative_motor[facing=south]
+setblock 0 80 21 create:creative_motor[facing=north]
+tick 130
+data get block 0 80 20
+expect Offset: 3.0f
+data get block 4 80 17
+expect Distance: 1.0
+data get block 4 80 15
+expect minecraft:water
+tick 300
+data get block 4 80 15
+expect amount: 27000
+data get block 0 80 20
+expect Offset: 5.0f
+data get block 6 81 20
+expect-not minecraft:water

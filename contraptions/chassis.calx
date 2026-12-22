@@ -6,9 +6,10 @@ import contraptions.checks.{is_brittle, movement_needed, not_supportive}
 import contraptions.traits.{CHASSIS, has_trait}
 import core.assist.{default_of}
 import core.effects.{sound_at}
+import core.entity.{SNEAKING, entity, motion, set_motion}
 import core.level.{UPDATE_ALL, UPDATE_CLIENTS, be_at, loaded, place_of, powered, set_block, state}
 import core.player.{may_build}
-import core.pos.{EAST, NORTH, Pos, SOUTH, UP, WEST, X, Y, axis_of, clockwise_about, direction_on, is_positive, opposite}
+import core.pos.{EAST, NORTH, Pos, SOUTH, UP, Vec3, WEST, X, Y, axis_of, clockwise_about, direction_on, is_positive, opposite}
 import core.sounds.{SLIME_ADDED}
 import core.stack.{in_tag}
 import core.state.{block_of, cycled, default_state, get, on, with, with_flag}
@@ -43,7 +44,7 @@ pub fn register(w: mut World) {
         transform: some(transform),
     }
     w.kinds[usize(ids.BLOCK_ENTITY_CHASSIS)] = KindClass { known: true, create: some(create), group: some(chassis_group) }
-    w.blocks[usize(blocks.STICKER)] = BlockClass { placement: some(place_sticker), neighbor: some(sticker_neighbor), wrenchable: true }
+    w.blocks[usize(blocks.STICKER)] = BlockClass { placement: some(place_sticker), neighbor: some(sticker_neighbor), step_on: some(step_on_sticker), fall_on: some(fall_on_sticker), wrenchable: true }
     w.kinds[usize(ids.BLOCK_ENTITY_STICKER)] = KindClass { known: true }
 }
 
@@ -248,6 +249,25 @@ fn place_sticker(w: mut World, u: Use) -> u32 {
     let d = looking(u)
     let s = with(default_state(blocks.STICKER), props.FACING, if u.sneaking { d } else { opposite(d) })
     return with_flag(s, props.POWERED, powered(w, u.level, u.pos))
+}
+
+// `stepOn`: one that faces up is as slow to walk on as slime.
+fn step_on_sticker(w: mut World, _l: usize, _p: Pos, s: u32, who: u64) {
+    w.same()
+    let e = entity(w, who) else return
+    let now = motion(e)
+    if now.y.abs() >= 0.1 or e.flags & SNEAKING != 0 or get(s, props.FACING) != UP { return }
+    let by = 0.4 + now.y.abs() * 0.2
+    set_motion(w, who, Vec3 { x: now.x * by, y: now.y, z: now.z * by })
+}
+
+// `skipBounciness`: only one that faces up bounces, as slime does. What has stopped falling by the
+// time it would doesn't. It hurts as other blocks do either way.
+fn fall_on_sticker(w: mut World, _l: usize, _p: Pos, s: u32, who: u64, _far: f64) -> bool {
+    w.same()
+    if get(s, props.FACING) == UP { return false }
+    if let e = entity(w, who) { set_motion(w, who, Vec3 { x: e.vx, y: 0.0, z: e.vz }) }
+    return false
 }
 
 fn sticker_neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, _from: Pos) {

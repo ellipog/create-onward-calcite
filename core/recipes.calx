@@ -58,24 +58,17 @@ pub fn register(w: mut World) {
 pub fn read_recipes(w: mut World) {
     w.recipes.all.clear()
     find_ignored(mut w)
-    // `machine_recipe` holds the mod's own types, which the server would refuse in `recipe`.
-    // One a pack has in `recipe` takes the place of the mod's with the same ID, even where it's wrong.
-    var files = LinkedMap<String, String>()
-    for folder in ["machine_recipe", "recipe"] {
-        let ids = match w.ctx.live_resources(folder) {
-            ok(bytes) => text_in(bytes),
-            err(e) => {
-                w.failed("live_resources", e)
-                return
-            },
-        }
-        for file in ids.split("\0") {
-            let at = file.find(":{folder}/") else continue
-            if not file.ends_with(".json") { continue }
-            files.insert("{file[..at]}:{file[at + folder.len() + 2..file.len() - 5]}", file.copy())
-        }
+    let files = match w.ctx.live_resources("recipe") {
+        ok(bytes) => text_in(bytes),
+        err(e) => {
+            w.failed("live_resources", e)
+            return
+        },
     }
-    for (id, file) in files {
+    for file in files.split("\0") {
+        let at = file.find(":recipe/") else continue
+        if not file.ends_with(".json") { continue }
+        let id = "{file[..at]}:{file[at + ":recipe/".len()..file.len() - ".json".len()]}"
         let text = match w.ctx.live_resource(file) {
             ok(bytes) => text_in(bytes),
             err(_) => continue,

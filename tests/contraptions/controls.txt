@@ -1,0 +1,106 @@
+# Contraption controls and levers on contraptions and off them, a basin that's turned over, and what clients tell of
+# players on contraptions.
+forceload add -16 -16 48 48
+tick 20
+gamerule spawn_mobs false
+fill -1 79 3 6 79 4 minecraft:stone
+setworldspawn 2 80 3
+join Ann
+join Bob
+
+# In the level: off and on by hand, and by a signal.
+setblock 4 80 3 create:contraption_controls[facing=west]
+setblock 4 80 4 create:contraption_controls[facing=west]{Filter:{id:"create:mechanical_drill",count:1}}
+as Ann
+use 4 80 3 west 0.1 0.5 0.5
+data get block 4 80 3
+expect Disabled: 1b
+use 4 80 3 west 0.1 0.5 0.5
+data get block 4 80 3
+expect Disabled: 0b
+setblock 5 80 4 minecraft:redstone_block
+data get block 4 80 4
+expect Powered: 1b
+expect Disabled: 1b
+setblock 5 80 4 minecraft:air
+data get block 4 80 4
+expect Powered: 0b
+expect Disabled: 0b
+
+# On contraptions: a drill that's switched off breaks nothing, one that's switched off and on again does. Ann is
+# number 1, Bob 2, the contraptions 3 and 4.
+fill -5 80 0 -1 80 0 create:piston_extension_pole[facing=east]
+setblock 0 80 0 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+fill 1 80 0 2 80 0 minecraft:slime_block
+setblock 1 80 -1 minecraft:lever[face=wall,facing=north]
+setblock 2 81 0 create:contraption_controls[facing=west]{Filter:{id:"create:mechanical_drill",count:1}}
+setblock 3 80 0 create:mechanical_drill[facing=east]
+setblock 5 80 0 minecraft:stone
+setblock 0 80 1 create:creative_motor[facing=north]
+tick 2
+fill -5 80 8 -1 80 8 create:piston_extension_pole[facing=east]
+setblock 0 80 8 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+fill 1 80 8 2 80 8 minecraft:slime_block
+setblock 1 80 7 minecraft:lever[face=wall,facing=north]
+setblock 2 81 8 create:contraption_controls[facing=west]
+setblock 3 80 8 create:mechanical_drill[facing=east]
+setblock 5 80 8 minecraft:stone
+setblock 0 80 9 create:creative_motor[facing=north]
+tick 2
+payload create:contraption_interact 0100000000030000004000000001
+payload create:contraption_interact 0100000000030000003ffffff000
+payload create:contraption_interact 0100000000040000004000000001
+payload create:contraption_interact 0100000000040000004000000001
+payload create:contraption_interact 0100000000040000003ffffff000
+payload create:contraption_interact 0100000000040000003ffffff000
+# Nothing where there's no block, where one does nothing, or of an entity that isn't there.
+payload create:contraption_interact 0100000000030000000000000009
+payload create:contraption_interact 0100000000030000000000000000
+payload create:contraption_interact 0100000000990000000000000001
+tick 90
+execute if block 5 80 0 minecraft:stone
+expect passed
+tick 150
+execute if block 5 80 8 minecraft:stone
+expect Test failed
+data get block 0 80 0
+expect Offset: 5.0f
+execute if block 6 80 -1 minecraft:lever[powered=true]
+expect passed
+data get block 7 81 0
+expect Disabled: 1b
+expect Powered: 0b
+data get block 0 80 8
+expect Offset: 5.0f
+execute if block 6 80 7 minecraft:lever[powered=false]
+expect passed
+data get block 7 81 8
+expect Disabled: 0b
+
+# Train controls on something that isn't a train: a key doesn't do anything, and nothing breaks.
+payload create:controls_input 010001000000030000000000000001000000
+
+# A basin on a bearing drops what's in it when it's upside down.
+setblock 20 90 20 create:mechanical_bearing[facing=south]
+setblock 20 90 21 minecraft:slime_block
+setblock 20 91 21 create:basin{Inventory:{Input:[{id:"minecraft:diamond",count:5}],Output:[{id:"minecraft:emerald",count:2}]}}
+setblock 20 90 19 create:creative_motor[facing=south]
+tick 10
+execute if entity @e[type=item,x=20,y=90,z=21,distance=..6]
+expect Test failed
+tick 40
+execute as @e[type=item,x=20,y=90,z=21,distance=..60] run data get entity @s Item
+expect count: 5, id: "minecraft:diamond"
+expect count: 2, id: "minecraft:emerald"
+
+# What a client tells of standing on a contraption goes to those who see the player.
+as Bob
+got create:limbswing_update
+as Ann
+payload create:client_motion 00000000000000003fe00000000000000000000000000000003f800000
+payload create:contraption_collider_lock_request 073fe0000000000000
+as Bob
+got create:limbswing_update
+expect 00000001
+got create:contraption_collider_lock
+expect 073fe000000000000001

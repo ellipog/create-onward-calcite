@@ -73,9 +73,9 @@ pub fn use_bucket(w: mut World, u: Use, from: Vec3, ahead: Vec3) {
     if animal(u.stack.item) != 0 { let_out(mut w, l, u.pos, u.stack) }
 }
 
-// `pickupBlock`, and `createFilledResult`.
-fn fill(w: mut World, u: Use, at: Pos) {
-    let (p, l) = (u.player, u.level)
+/// `BucketPickup.pickupBlock` of a block: the full bucket and the sound of filling it, or none where
+/// there's nothing to take.
+pub fn pick_up_fluid(w: mut World, l: usize, at: Pos) -> (u32, str)? {
     let s = state(w, l, at)
     let b = block_of(s)
     let id = fluid(s)
@@ -96,7 +96,13 @@ fn fill(w: mut World, u: Use, at: Pos) {
         if id == fluids.LAVA { noise = "minecraft:item.bucket.fill_lava" }
         _ = set_block(mut w, l, at, AIR, 11)
     }
-    if got == 0 { return }
+    return if got == 0 { none } else { some((got, noise)) }
+}
+
+// `pickupBlock`, and `createFilledResult`.
+fn fill(w: mut World, u: Use, at: Pos) {
+    let (p, l) = (u.player, u.level)
+    let (got, noise) = pick_up_fluid(mut w, l, at) else return
     sound_named(w, l, w.stand_ins.at[stand_in(p)].at, noise, SOUND_SOURCE_PLAYERS)
     game_event(w, l, at.center(), "minecraft:fluid_pickup")
     let left = u.stack.less(1)

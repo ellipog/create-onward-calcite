@@ -1,0 +1,9 @@
+/// The synched values the mod adds to vanilla's entities: each one's place after vanilla's own, and its serializer.
+/// Written by `tools/gen.calx`.
+module gen.synced
+
+pub const PLAYER_FIRE_IMMUNE: (u32, u32) = (5, 8)
+pub const PLAYER_HEAVY_BOOTS: (u32, u32) = (6, 8)
+pub const PLAYER_TOOLBOX: (u32, u32) = (9, 49)
+pub const CART_CONTROLLER: (u32, u32) = (3, 44)
+pub const ITEM_BYPASS: (u32, u32) = (5, 11)

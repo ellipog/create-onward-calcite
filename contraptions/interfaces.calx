@@ -1,0 +1,352 @@
+/// Portable storage and fluid interfaces: `PortableStorageInterfaceBlock`, its two block entities and
+/// `PortableStorageInterfaceMovement`. One in the level meets one on a contraption and gives what's
+/// around it the contraption's storage.
+module contraptions.interfaces
+
+import contraptions.breakers.{turned_with}
+import contraptions.entity.{movers_in, near_box, refresh_interfaces}
+import contraptions.mover.{moving}
+import contraptions.piston.{rotated_facing}
+import contraptions.storage.{all_items, mounted_fluids, store_of}
+import core.assist.{default_of}
+import core.awards.{award}
+import core.inventory.{get as stack_in, limit, mark, may_put, may_take, set, size}
+import core.level.{be_at, changed, powered, send, state, update_neighbors}
+import core.nbt.{Nbt}
+import core.pos.{Aabb, Pos, Vec3, nearest_direction, opposite}
+import core.state.{block_of, get, with}
+import core.tanks.{capacity, fluid_in, mark_tanks, may_drain, may_fill, set_fluid, tank_count}
+import core.types.{Be, EMPTY, Fluid, NO_FLUID, Stack}
+import core.world.{BlockClass, Inv, InvKind, KindClass, MovementClass, TankKind, Tanks, Use, World}
+import data.contraptions.{CARRIAGE, Con, INTERFACE_INV, INTERFACE_TANKS, Interface, Mover}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{looking, mirror, turn}
+
+/// How long it takes to go out or in.
+const MOVING_OUT: i32 = 4
+
+pub fn register(w: mut World) {
+    for b in [blocks.PORTABLE_STORAGE_INTERFACE, blocks.PORTABLE_FLUID_INTERFACE] {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(place), neighbor: some(neighbor), analog: some(analog), wrenchable: true, rotated: some(rotated_facing), turned: some(turn), mirrored: some(mirror),
+        }
+        w.movements[usize(b)] = MovementClass { known: true, portable: true, reach: some(reach), visit: some(visit), tick: some(tick_moving), stop: some(keep_going), unstall: some(reset) }
+    }
+    let class = KindClass { known: true, create: some(create), free: some(free), ready: some(ready), tick: some(tick), write: some(write), read: some(read) }
+    w.kinds[usize(ids.BLOCK_ENTITY_PORTABLE_STORAGE_INTERFACE)] = class
+    w.kinds[usize(ids.BLOCK_ENTITY_PORTABLE_STORAGE_INTERFACE)].items = some(items_of)
+    w.kinds[usize(ids.BLOCK_ENTITY_PORTABLE_FLUID_INTERFACE)] = class
+    w.kinds[usize(ids.BLOCK_ENTITY_PORTABLE_FLUID_INTERFACE)].fluids = some(tanks_of)
+    w.inv_kinds[usize(INTERFACE_INV)] = InvKind {
+        size: some(slots), get: some(get_slot), set: some(set_slot), may_put: some(puts), may_take: some(takes), limit_of: some(limit_of), changed: some(items_changed),
+    }
+    w.tank_kinds[usize(INTERFACE_TANKS)] = TankKind {
+        size: some(tank_slots), get: some(get_tank), set: some(set_tank), may_fill: some(fills), may_drain: some(drains), capacity: some(room), changed: some(tanks_changed), engages: true,
+    }
+}
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with(default_of(u), props.FACING, if u.sneaking { looking(u) } else { opposite(looking(u)) })
+}
+
+fn analog(w: mut World, l: usize, p: Pos, _s: u32) -> i32 {
+    w.same()
+    let be = interface_at(w, l, p) else return 0
+    return if connected(w, be) { 15 } else { 0 }
+}
+
+// `neighbourChanged`.
+fn neighbor(w: mut World, l: usize, p: Pos, _s: u32, _from: u32, _at: Pos) {
+    let be = interface_at(w, l, p) else return
+    let i = w.bes[be].data
+    let on = powered(w, l, p)
+    if on == w.contraptions.interfaces.at[i].powered { return }
+    w.contraptions.interfaces.at[i].powered = on
+    if on { stop(mut w, be) } else { look_around(mut w, be) }
+    if w.bes.contains(be) { send(mut w, be) }
+}
+
+fn is_interface(kind: u32) -> bool { return kind == ids.BLOCK_ENTITY_PORTABLE_STORAGE_INTERFACE or kind == ids.BLOCK_ENTITY_PORTABLE_FLUID_INTERFACE }
+
+fn interface_at(w: World, l: usize, p: Pos) -> Be? {
+    let be = be_at(w, l, p) else return none
+    return if is_interface(w.bes[be].kind) { some(be) } else { none }
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) { w.bes[be].data = w.contraptions.interfaces.add(Interface {}) }
+
+fn free(w: mut World, i: usize) { w.contraptions.interfaces.give_back(i) }
+
+// `initialize`.
+fn ready(w: mut World, be: Be) {
+    let on = powered(w, w.bes[be].level, w.bes[be].pos)
+    w.contraptions.interfaces.at[w.bes[be].data].powered = on
+    if not on { look_around(mut w, be) }
+}
+
+// `notifyContraptions`.
+fn look_around(w: mut World, be: Be) {
+    let (l, near) = (w.bes[be].level, Aabb.block(w.bes[be].pos).grown(3.0))
+    for class in 0u32..4 {
+        for m in movers_in(w, l, class) { if moving(w, m) and near_box(w, m, near) { refresh_interfaces(mut w, m) } }
+    }
+}
+
+// `isConnected`.
+fn connected(w: World, be: Be) -> bool {
+    let left = w.contraptions.interfaces.at[w.bes[be].data].timer
+    return left >= MOVING_OUT and left <= w.config.psi_timeout + MOVING_OUT
+}
+
+// `startTransferringTo`.
+fn begin(w: mut World, be: Be, m: Mover, distance: f32) {
+    let i = w.bes[be].data
+    let same = w.contraptions.interfaces.at[i].mover == some(m)
+    w.contraptions.interfaces.at[i].mover = some(m)
+    tell_around(mut w, be)
+    if same or not w.bes.contains(be) { return }
+    w.contraptions.interfaces.at[i].distance = distance.min(2.0)
+    // `startConnecting`.
+    w.contraptions.interfaces.at[i].timer = 6 + MOVING_OUT * 2
+    changed(mut w, be)
+    send(mut w, be)
+}
+
+// `stopTransferring`.
+fn stop(w: mut World, be: Be) {
+    w.contraptions.interfaces.at[w.bes[be].data].mover = none
+    tell_around(mut w, be)
+}
+
+fn tell_around(w: mut World, be: Be) {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    update_neighbors(mut w, l, p)
+}
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let was = connected(w, be)
+    let kept = w.contraptions.interfaces.at[i].keep_alive
+    if kept > 0 {
+        w.contraptions.interfaces.at[i].keep_alive = kept - 1
+        if kept == 1 {
+            stop(mut w, be)
+            if not w.bes.contains(be) { return }
+            w.contraptions.interfaces.at[i].timer = MOVING_OUT - 1
+            send(mut w, be)
+            return
+        }
+    }
+    let left = w.contraptions.interfaces.at[i].timer.min(MOVING_OUT * 2 + w.config.psi_timeout)
+    w.contraptions.interfaces.at[i].timer = left
+    if left > MOVING_OUT or (left > 0 and w.contraptions.interfaces.at[i].keep_alive == 0) {
+        w.contraptions.interfaces.at[i].timer = left - 1
+        if left == MOVING_OUT { send(mut w, be) }
+        if left <= 1 or w.contraptions.interfaces.at[i].powered { stop(mut w, be) }
+    }
+    if w.bes.contains(be) and was != connected(w, be) { changed(mut w, be) }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    let i = w.bes[be].data
+    n.put_i32("Timer", w.contraptions.interfaces.at[i].timer)
+    n.put_f32("Distance", w.contraptions.interfaces.at[i].distance)
+    n.put_bool("Powered", w.contraptions.interfaces.at[i].powered)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let i = w.bes[be].data
+    w.contraptions.interfaces.at[i].timer = n.i32("Timer")
+    w.contraptions.interfaces.at[i].distance = n.f32("Distance")
+    w.contraptions.interfaces.at[i].powered = n.bool("Powered")
+}
+
+// `onContentTransferred`.
+fn transferred(w: mut World, be: Be) {
+    if not w.bes.contains(be) { return }
+    w.contraptions.interfaces.at[w.bes[be].data].timer = w.config.psi_timeout + MOVING_OUT
+    award(mut w, be, "psi")
+    send(mut w, be)
+}
+
+// The contraption's storage, as `InterfaceItemHandler` and `InterfaceFluidHandler` pass it on
+
+fn items_of(w: mut World, be: Be, _side: i32) -> Inv {
+    w.same()
+    return Inv.Made(INTERFACE_INV, be, 0)
+}
+
+fn tanks_of(w: mut World, be: Be, _side: i32) -> Tanks {
+    w.same()
+    return Tanks.Made(INTERFACE_TANKS, be, 0)
+}
+
+fn store_behind(w: World, be: Be) -> usize? {
+    let there = w.bes.find(be) else return none
+    let m = w.contraptions.interfaces.at[there.data].mover else return none
+    let c = (if moving(w, m) { w.contraptions.movers[m].con } else { none }) else return none
+    return some(store_of(w, c))
+}
+
+fn behind(w: mut World, inv: Inv) -> Inv {
+    if let Inv.Made(_, be, _) = inv { if let s = store_behind(w, be) { return all_items(mut w, s) } }
+    return Inv.Nothing
+}
+
+fn slots(w: mut World, inv: Inv) -> usize {
+    let real = behind(mut w, inv)
+    return size(mut w, real)
+}
+
+fn get_slot(w: mut World, inv: Inv, slot: usize) -> Stack {
+    let real = behind(mut w, inv)
+    return if slot < size(mut w, real) { stack_in(mut w, real, slot) } else { EMPTY }
+}
+
+fn set_slot(w: mut World, inv: Inv, slot: usize, s: Stack) {
+    let real = behind(mut w, inv)
+    if slot < size(mut w, real) { set(mut w, real, slot, s) }
+}
+
+fn puts(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
+    let real = behind(mut w, inv)
+    return slot < size(mut w, real) and may_put(mut w, real, slot, s)
+}
+
+fn takes(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
+    let real = behind(mut w, inv)
+    return slot < size(mut w, real) and may_take(mut w, real, slot, s)
+}
+
+fn limit_of(w: mut World, inv: Inv, slot: usize, s: Stack) -> i32 {
+    let real = behind(mut w, inv)
+    return if slot < size(mut w, real) { limit(mut w, real, slot, s) } else { 0 }
+}
+
+fn items_changed(w: mut World, inv: Inv) {
+    let real = behind(mut w, inv)
+    mark(mut w, real)
+    if let Inv.Made(_, be, _) = inv { transferred(mut w, be) }
+}
+
+fn tanks_behind(w: mut World, t: Tanks) -> Tanks {
+    if let Tanks.Made(_, be, _) = t { if let s = store_behind(w, be) { return mounted_fluids(mut w, s) } }
+    return Tanks.Nothing
+}
+
+fn tank_slots(w: mut World, t: Tanks) -> usize {
+    let real = tanks_behind(mut w, t)
+    return tank_count(mut w, real)
+}
+
+fn get_tank(w: mut World, t: Tanks, tank: usize) -> Fluid {
+    let real = tanks_behind(mut w, t)
+    return if tank < tank_count(mut w, real) { fluid_in(mut w, real, tank) } else { NO_FLUID }
+}
+
+fn set_tank(w: mut World, t: Tanks, tank: usize, fluid: Fluid) {
+    let real = tanks_behind(mut w, t)
+    if tank < tank_count(mut w, real) { set_fluid(mut w, real, tank, fluid) }
+}
+
+fn fills(w: mut World, t: Tanks, tank: usize, fluid: Fluid) -> bool {
+    let real = tanks_behind(mut w, t)
+    return tank < tank_count(mut w, real) and may_fill(mut w, real, tank, fluid)
+}
+
+fn drains(w: mut World, t: Tanks, tank: usize, fluid: Fluid) -> bool {
+    let real = tanks_behind(mut w, t)
+    return tank < tank_count(mut w, real) and may_drain(mut w, real, tank, fluid)
+}
+
+fn room(w: mut World, t: Tanks, tank: usize) -> i32 {
+    let real = tanks_behind(mut w, t)
+    return if tank < tank_count(mut w, real) { capacity(mut w, real, tank) } else { 0 }
+}
+
+fn tanks_changed(w: mut World, t: Tanks) {
+    let real = tanks_behind(mut w, t)
+    mark_tanks(mut w, real)
+    if let Tanks.Made(_, be, _) = t { transferred(mut w, be) }
+}
+
+// On a contraption
+
+fn reach(w: mut World, c: Con, i: usize) -> Vec3 {
+    w.same()
+    return Vec3.unit(get(w.contraptions.all[c].actors[i].state, props.FACING)) * f64(1.85f32)
+}
+
+// `stopMoving`, which does nothing here.
+fn keep_going(w: mut World, _c: Con, _i: usize) { w.same() }
+
+/// `reset`, and `cancelStall`.
+fn reset(w: mut World, c: Con, i: usize) {
+    w.contraptions.all[c].actors[i].data.remove("WorkingPos")
+    w.contraptions.all[c].actors[i].stall = false
+}
+
+// A train that goes too fast for it.
+fn passes_by(w: World, c: Con, i: usize) -> bool { return w.contraptions.all[c].kind == CARRIAGE and w.contraptions.all[c].actors[i].motion.length() > 0.25 }
+
+fn visit(w: mut World, c: Con, i: usize, p: Pos) { if not passes_by(w, c, i) and not find(mut w, c, i, p) { w.contraptions.all[c].actors[i].data.remove("WorkingPos") } }
+
+fn tick_moving(w: mut World, c: Con, i: usize) {
+    if passes_by(w, c, i) { return }
+    let p = w.contraptions.all[c].actors[i].data.find_pos("WorkingPos") else {
+        if w.contraptions.all[c].actors[i].stall { reset(mut w, c, i) }
+        return
+    }
+    let at = w.contraptions.all[c].actors[i].position ?? Vec3.zero()
+    // It stops where it would only get farther from it.
+    let next = at + w.contraptions.all[c].actors[i].motion
+    if w.contraptions.all[c].kind != CARRIAGE and at.distance(p.center()) < next.distance(p.center()) { w.contraptions.all[c].actors[i].stall = true }
+    let there = (if let d = facing_now(w, c, i) { stationary(w, c, i, p, d) } else { none }) else {
+        reset(mut w, c, i)
+        return
+    }
+    let row = w.bes[there].data
+    if w.contraptions.interfaces.at[row].mover == none {
+        let far = w.contraptions.interfaces.at[row].distance
+        if let m = w.contraptions.all[c].mover { begin(mut w, there, m, far) }
+        if not w.bes.contains(there) { return }
+    }
+    w.contraptions.interfaces.at[row].keep_alive = 2
+    if w.contraptions.interfaces.at[row].timer <= MOVING_OUT { w.contraptions.all[c].actors[i].stall = false }
+}
+
+// `findInterface`.
+fn find(w: mut World, c: Con, i: usize, p: Pos) -> bool {
+    if let train = w.links.train { if not (train.whole)(w, c) { return false } }
+    let d = facing_now(w, c, i) else return false
+    let there = stationary(w, c, i, p, d) ?? stationary(w, c, i, p.to(d), d) else return false
+    let at = w.bes[there].pos
+    w.contraptions.all[c].actors[i].data.put_pos("WorkingPos", at)
+    let from = w.contraptions.all[c].actors[i].position ?? at.center()
+    let far = (at.center() - from).dot(Vec3.unit(d)).abs()
+    if let m = w.contraptions.all[c].mover { begin(mut w, there, m, f32.nearest(far + f64(1.85f32) - 1.0)) }
+    return true
+}
+
+// `getStationaryInterfaceAt`: one of the same block that faces it and has no signal.
+fn stationary(w: World, c: Con, i: usize, p: Pos, d: i32) -> Be? {
+    let l = w.contraptions.all[c].world
+    let be = interface_at(w, l, p) else return none
+    let s = state(w, l, p)
+    if block_of(s) != block_of(w.contraptions.all[c].actors[i].state) or get(s, props.FACING) != opposite(d) { return none }
+    return if w.contraptions.interfaces.at[w.bes[be].data].powered { none } else { some(be) }
+}
+
+// `getCurrentFacingIfValid`: the side it faces as the contraption stands, none where that's between two.
+fn facing_now(w: World, c: Con, i: usize) -> i32? {
+    let ahead = turned_with(w, c, Vec3.unit(get(w.contraptions.all[c].actors[i].state, props.FACING)))
+    let d = nearest_direction(ahead)
+    return if ahead.distance(Vec3.unit(d)) > 0.5 { none } else { some(d) }
+}

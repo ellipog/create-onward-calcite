@@ -497,6 +497,8 @@ pub struct BehaviourClass {
     pub settled: fn(mut World, Be, usize, u32)? = none
     /// Someone placed its block, before the block's own `placed_by`.
     pub placed_by: fn(mut World, Be, usize, Use)? = none
+    /// A structure put it there, before it reads what that has: `StructureTemplateMixin`.
+    pub put_down: fn(mut World, Be, usize)? = none
     pub removed: fn(mut World, Be, usize)? = none
     pub destroyed: fn(mut World, Be, usize)? = none
     pub closed: fn(mut World, Be, usize)? = none
