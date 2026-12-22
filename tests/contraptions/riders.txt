@@ -29,28 +29,63 @@ expect passed
 execute if entity @e[type=pig,x=6,y=81,z=0,dx=0,dy=1,dz=0]
 expect passed
 
-# One that stands on it goes along too, and one in its way is pushed.
+# What stands on it goes along too, and what's in its way is pushed.
 fill -5 80 8 -1 80 8 create:piston_extension_pole[facing=east]
 setblock 0 80 8 create:mechanical_piston[facing=east,axis_along_first=false]
-fill 1 80 8 2 80 8 minecraft:slime_block
+setblock 1 80 8 create:linear_chassis[axis=x]
+setblock 2 80 8 minecraft:oak_planks
 fill 3 79 8 9 79 8 minecraft:stone
 fill 3 80 7 9 80 7 minecraft:glass
 fill 3 80 9 9 80 9 minecraft:glass
-summon minecraft:cow 1.9 81 8.5 {NoAI:1b,Tags:["on"]}
+summon minecraft:armor_stand 1.5 81 8.5 {Tags:["on"]}
 summon minecraft:pig 3.6 80 8.5 {NoAI:1b,Tags:["before"]}
 setblock 0 80 9 create:creative_motor[facing=north]
 tick 200
-execute if block 6 80 8 minecraft:slime_block
+execute if block 7 80 8 minecraft:oak_planks
 expect passed
-execute as @e[tag=on] run data get entity @s Pos
-execute as @e[tag=before] run data get entity @s Pos
+execute if entity @e[tag=on,x=6.4,y=81,z=8,dx=0,dy=0,dz=0]
+expect passed
 execute if entity @e[tag=before,x=8,y=80,z=8,dx=1,dy=0,dz=0]
 expect passed
 
-# A pulley takes one up with it.
+# A pulley lets one down, and a piston takes one up.
 setblock 0 90 16 create:rope_pulley[axis=x]
-setblock 0 89 16 minecraft:slime_block
-summon minecraft:cow 0.5 90 16.5
-kill @e[type=cow]
-setblock 1 90 16 create:creative_motor[facing=west]
+setblock 0 89 16 create:linear_chassis[axis=z,sticky_top=true]{ScrollValue:2}
+fill 0 89 17 0 89 18 minecraft:oak_planks
+summon minecraft:armor_stand 0.5 90 18.5 {Tags:["down"]}
+setblock 1 90 16 create:creative_motor[facing=west]{ScrollValue:-16}
+fill 8 80 16 8 84 16 create:piston_extension_pole[facing=up]
+setblock 8 85 16 create:mechanical_piston[facing=up,axis_along_first=true]
+setblock 8 86 16 minecraft:oak_planks
+summon minecraft:armor_stand 8.5 87 16.5 {Tags:["up"]}
+setblock 9 85 16 create:creative_motor[facing=west]{ScrollValue:16}
 tick 100
+execute if entity @e[tag=down,x=0,y=86,z=18,dx=0,dy=1,dz=0]
+expect passed
+execute if entity @e[tag=up,x=8,y=89,z=16,dx=0,dy=1,dz=0]
+expect passed
+tick 100
+execute if block 8 91 16 minecraft:oak_planks
+expect passed
+execute if entity @e[tag=up,x=8,y=92,z=16,dx=0,dy=0,dz=0]
+expect passed
+
+# A player on a seat rides along, and gets off by sneaking.
+fill -5 80 -8 -1 80 -8 create:piston_extension_pole[facing=east]
+setblock 0 80 -8 create:mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 -8 minecraft:slime_block
+setblock 1 81 -8 create:red_seat
+as Ann
+use 1 81 -8 up
+execute as Ann on vehicle if entity @s[type=create:seat]
+expect passed
+setblock 0 80 -7 create:creative_motor[facing=north]
+tick 40
+execute as Ann on vehicle if entity @s[type=create:stationary_contraption]
+expect passed
+data get entity Ann Pos
+sneak on
+tick 3
+execute as Ann on vehicle if entity @s
+expect-not passed
+data get entity Ann Pos
