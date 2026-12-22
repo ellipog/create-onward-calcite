@@ -15,7 +15,7 @@ import core.state.{block_of, cycled, default_state, get, has, on, replaceable, w
 import core.types.{Be, Stack}
 import core.values.{SCROLL_SPEED, add_scroll}
 import core.world.{BlockClass, Broken, KindClass, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
-import decoration.brackets.{add_bracket, wrench_bracket}
+import decoration.brackets.{add_bracket, turn_bracket, wrench_bracket}
 import gen.blocks
 import gen.ids
 import gen.items
@@ -39,7 +39,7 @@ pub fn register(w: mut World) {
         cog.use_item = some(use_cog)
         w.blocks[usize(b)] = cog
     }
-    w.kinds[usize(ids.BLOCK_ENTITY_SIMPLE_KINETIC)] = KindClass { known: true, kinetic: true, create: some(add_bracket) }
+    w.kinds[usize(ids.BLOCK_ENTITY_SIMPLE_KINETIC)] = KindClass { known: true, kinetic: true, create: some(add_bracket), transform: some(turn_bracket) }
 
     for b in [blocks.ANDESITE_ENCASED_SHAFT, blocks.BRASS_ENCASED_SHAFT] {
         var cased = pillar(place_pillar)

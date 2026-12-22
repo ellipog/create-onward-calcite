@@ -6,7 +6,7 @@ import calcite.{SOUND_SOURCE_BLOCKS}
 import core.assist.{nearest_sides, with_water}
 import core.effects.{sound_at, sound_named}
 import core.entity.{pop}
-import core.level.{be_at, notify, place_of, set_block, state, update_neighbors}
+import core.level.{UPDATE_MOVE_BY_PISTON, be_at, notify, place_of, set_block, state, update_neighbors}
 import core.nbt.{Nbt}
 import core.player.{creative, give, hold, may_build, sneaking}
 import core.pos.{Pos, UP, Y, axis_of, from_y_rot, opposite}
@@ -73,7 +73,7 @@ fn place(w: mut World, u: Use) -> u32 {
 fn shape(w: mut World, l: usize, p: Pos, s: u32, d: i32, _: u32) -> u32 { return if opposite(away(s)) == d and not hangs(mut w, l, p, s) { AIR } else { s } }
 
 fn removed(w: mut World, l: usize, p: Pos, gone: u32, _: u32) {
-    if on(gone, props.POWERED) { tell_beside(mut w, l, p, gone) }
+    if on(gone, props.POWERED) and w.flags & UPDATE_MOVE_BY_PISTON == 0 { tell_beside(mut w, l, p, gone) }
 }
 
 // `updateNeighbours`: those beside it, and beside what it's on.

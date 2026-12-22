@@ -1,0 +1,12 @@
+# A hose pulley saved with an area far bigger than its hose reaches doesn't hold the server up as it goes.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 84 0 create:hose_pulley[facing=south]{LastPos:[I;0,79,0],AffectedAreaFrom:[I;-2000000000,-2000000000,-2000000000],AffectedAreaTo:[I;2000000000,2000000000,2000000000]}
+tick 2
+data get block 0 84 0
+expect AffectedAreaFrom: [I; -128, -49, -128]
+expect AffectedAreaTo: [I; 128, 207, 128]
+setblock 0 84 0 minecraft:air
+tick 2
+execute if block 0 84 0 minecraft:air
+expect Test passed

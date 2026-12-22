@@ -3,7 +3,7 @@ module fluids.tank
 
 import calcite.{SOUND_SOURCE_BLOCKS}
 import core.effects.{sound_named}
-import core.level.{be_at, changed, refresh_signals, send, set_block, state}
+import core.level.{UPDATE_MOVE_BY_PISTON, be_at, changed, refresh_signals, send, set_block, state}
 import core.multi.{add_multi, cells, controller, controller_pos, form, is_controller, main_axis, multi, set_window, split}
 import core.nbt.{Nbt}
 import core.placing.{place_at, place_item}
@@ -31,8 +31,6 @@ const TANKS_BOILER: u32 = 202
 pub const TANKS_NONE: u32 = 203
 
 const SYNC_RATE: i32 = 8
-// `Block.UPDATE_MOVE_BY_PISTON`: a contraption puts it back, and its data after it.
-const MOVE_BY_PISTON: u32 = 64
 // Clients, unseen, known shape: how its windows are changed.
 const QUIET: u32 = 22
 
@@ -98,8 +96,9 @@ fn place(w: mut World, u: Use) -> u32 {
     return default_state(block_of_item(u.stack.item))
 }
 
+// A contraption puts it back with its data after it.
 fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
-    if block_of(old) == block_of(s) or w.flags & MOVE_BY_PISTON != 0 { return }
+    if block_of(old) == block_of(s) or w.flags & UPDATE_MOVE_BY_PISTON != 0 { return }
     let be = be_at(w, l, p) else return
     if is_controller(w, be) { form(mut w, be) }
 }

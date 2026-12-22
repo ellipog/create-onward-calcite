@@ -165,6 +165,21 @@ pub fn hurt(w: World, e: u64, damage: String, amount: f32, source: u64 = 0, dire
     }
 }
 
+/// `causeFallDamage` in a block's `fall_on`. Only for players: the server hurts everything else by
+/// itself, as the block's `fall_damage` says, before it calls. False where it didn't hurt.
+pub fn fall_damage(w: World, e: u64, far: f64, factor: f32) -> bool {
+    let it = entity(w, e) else return false
+    if not is(it, IS_PLAYER) { return false }
+    var (safe, times) = (3.0, 1.0)
+    for a in read(w, e).compounds("attributes") {
+        let id = a.text("id")
+        if id == "minecraft:safe_fall_distance" { safe = a.f64("base") }
+        if id == "minecraft:fall_damage_multiplier" { times = a.f64("base") }
+    }
+    let harm = ((far + 0.000001 - safe) * f64(factor) * times).floor()
+    return harm > 0.0 and hurt(w, e, "minecraft:fall", f32.nearest(harm))
+}
+
 /// Everything it saves: `saveWithoutId`.
 pub fn read(w: World, e: u64) -> Nbt {
     return match w.ctx.live_entity_read(Entity { raw: e }) {

@@ -1,0 +1,30 @@
+# A bracket turns with its shaft or pipe as a contraption puts it down turned.
+forceload add -16 -16 16 16
+tick 20
+fill -8 77 -8 8 77 8 minecraft:stone
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+setblock 0 81 0 minecraft:slime_block
+setblock 1 81 0 create:shaft[axis=z]
+setblock 0 81 1 create:fluid_pipe[north=false,south=false,east=true,west=true,up=false,down=false]
+join Ada
+gamemode survival Ada
+item replace entity Ada weapon.mainhand with create:metal_bracket 8
+tp Ada 2 78 2
+tick 2
+use 1 81 0 east
+use 0 81 1 south
+data get block 1 81 0 Bracket
+expect facing: "east"
+data get block 0 81 1 Bracket
+expect facing: "south"
+# A quarter of a turn.
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 19
+setblock 0 79 0 minecraft:air
+tick 5
+data get block 0 80 0
+expect Running: 0b
+data get block 0 81 -1 Bracket
+expect facing: "north", axis_along_first: "true", type: "shaft"
+data get block 1 81 0 Bracket
+expect facing: "east", axis_along_first: "false", type: "pipe"

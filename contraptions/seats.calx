@@ -2,7 +2,7 @@
 module contraptions.seats
 
 import core.assist.{default_of, with_water}
-import core.entity.{IS_LIVING, IS_PLAYER, OWN, block_pos, entities_in, entity, held_by, hurt, is, kind, read, remove, ride, riders, seat, sit_pose, spawn, write}
+import core.entity.{IS_LIVING, IS_PLAYER, OWN, block_pos, entities_in, entity, fall_damage, held_by, is, kind, read, remove, ride, riders, seat, sit_pose, spawn, write}
 import core.level.{set_block, state}
 import core.nbt.{Uuid}
 import core.player.{body, creative, find_in, give, is_stand_in, sneaking, uuid}
@@ -68,8 +68,7 @@ fn stood_on(w: mut World, l: usize, _p: Pos, s: u32, e: u64) {
 // `fallOn`: it counts as half as far.
 fn fell_on(w: mut World, _l: usize, _p: Pos, _s: u32, e: u64, far: f64) -> bool {
     w.same()
-    let harm = (far * 0.5 - 3.0).ceil()
-    if harm > 0.0 { _ = hurt(w, e, "minecraft:fall", f32.nearest(harm)) }
+    _ = fall_damage(w, e, far * 0.5, 1.0)
     return true
 }
 
