@@ -7,7 +7,7 @@ import core.check.{numbers_agree}
 import core.entity.{handles}
 import core.files.{arrived}
 import core.level.{callback, flush, hear, level_of, load, save_all, tick, unload}
-import core.placing.{is_block_item, place_item}
+import core.placing.{is_block_item, place_item, see_placed, watch}
 import core.player.{cooling, facing, held}
 import core.pos.{Pos, Vec3}
 import core.serve.{serve}
@@ -38,6 +38,7 @@ pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
         hear(mut w)
     } else if what == LIVE_CALL_TICK_END {
         w.ticks += 1
+        see_placed(mut w)
         for f in w.hooks.server_tick.copy() { f(mut w) }
         flush(mut w)
     } else if what == LIVE_CALL_START {
@@ -54,7 +55,10 @@ pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
             at += 16
         }
     } else if what == LIVE_CALL_USE_BLOCK {
-        return use_block(mut w, BlockUseCall.read(input, 0))
+        let c = BlockUseCall.read(input, 0)
+        if use_block(mut w, c) { return true }
+        let u = use_of(mut w, c)
+        watch(mut w, u)
     } else if what == LIVE_CALL_ITEM_USE_ON {
         let u = use_of(mut w, BlockUseCall.read(input, 0))
         return consumes(use_item_on(mut w, u))
@@ -246,8 +250,12 @@ pub fn use_item_on(w: mut World, u: Use) -> i32 {
     return PASS
 }
 
-/// After a player broke a block and the tool was worn: the server has no call for it yet.
-pub fn after_mined(w: mut World, player: u64, l: usize, p: Pos, s: u32, tool: Stack) { for f in w.hooks.mined.copy() { f(mut w, player, l, p, s, tool) } }
+/// After a player broke a block and, where they're not in creative mode, the tool was worn: the
+/// server has no call for it yet.
+pub fn after_mined(w: mut World, player: u64, l: usize, p: Pos, s: u32, tool: Stack, worn: bool) {
+    for f in w.hooks.broken.copy() { f(mut w, player, l, p, s) }
+    if worn { for f in w.hooks.mined.copy() { f(mut w, player, l, p, s, tool) } }
+}
 
 /// After a player's attack hurt a living entity: the server has no call for it yet.
 pub fn after_hit(w: mut World, player: u64, entity: u64) { for f in w.hooks.player_hit.copy() { f(mut w, player, entity) } }

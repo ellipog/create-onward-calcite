@@ -8,6 +8,7 @@ import equipment.extendo_grip
 import equipment.sand_paper
 import equipment.small
 import equipment.sword
+import equipment.symmetry
 import equipment.worn
 import equipment.wrench
 
@@ -20,4 +21,5 @@ pub fn register(w: mut World) {
     sword.register(mut w)
     sand_paper.register(mut w)
     extendo_grip.register(mut w)
+    symmetry.register(mut w)
 }

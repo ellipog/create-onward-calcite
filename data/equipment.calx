@@ -81,6 +81,8 @@ pub struct Equipment {
     pub sanding: List<Sanding>
     /// By player.
     pub two_grips: Map<u64, Grips>
+    /// The slots of the wands of symmetry that are placing a block's image.
+    pub wands: List<u32>
 }
 
 impl Equipment {
@@ -94,6 +96,7 @@ impl Equipment {
             bottles: [],
             sanding: [],
             two_grips: Map<u64, Grips>(),
+            wands: [],
         }
     }
 }

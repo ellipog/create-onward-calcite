@@ -1197,6 +1197,13 @@ pub struct FunnelClass {
     pub moved: fn(mut World, Be, Stack)
 }
 
+/// A use of one of the server's block items, and what was in the two places its block can go.
+pub struct Placing {
+    pub use: Use
+    pub clicked: u32
+    pub beside: u32
+}
+
 /// What's called at set moments, in the order it was added.
 pub struct Hooks {
     /// Before a block or an item does anything with a click on it; anything but `PASS` ends it.
@@ -1218,6 +1225,9 @@ pub struct Hooks {
     /// A player broke a block, `mineBlock`: player, level, where, the state it was, the tool as it
     /// is after that. `core.calls.after_mined` calls it.
     pub mined: List<fn(mut World, u64, usize, Pos, u32, Stack)>
+    /// A player took a block away, in creative too: player, level, where, the state it was.
+    /// `core.calls.after_mined` calls it.
+    pub broken: List<fn(mut World, u64, usize, Pos, u32)>
     /// A player hurt a living entity by hand, `itemAttackInteraction`: player, entity.
     /// `core.calls.after_hit` calls it.
     pub player_hit: List<fn(mut World, u64, u64)>
@@ -1337,6 +1347,8 @@ pub struct World {
     pub contraptions: Contraptions
     pub crafting: Crafting
     pub decoration: Decoration
+    /// The server's block items that players used in this tick.
+    pub placing: List<Placing>
     pub equipment: Equipment
     pub fluids: Fluids
     pub kinetics: Kinetics
@@ -1372,7 +1384,7 @@ impl World {
             menus: [],
             open_counts: Slab.new(),
             behaviours: [],
-            hooks: Hooks { use_block: [], attack_block: [], item_first: [], block_first: [], item_placed: [], wrenched_up: [], use_item: [], use_entity: [], attack_entity: [], mined: [], player_hit: [], level_tick: [], server_tick: [], started: [], saved: [], reloaded: [], recipes: [], joined: [], left: [], projectile_hit: [], living_drops: [] },
+            hooks: Hooks { use_block: [], attack_block: [], item_first: [], block_first: [], item_placed: [], wrenched_up: [], use_item: [], use_entity: [], attack_entity: [], mined: [], broken: [], player_hit: [], level_tick: [], server_tick: [], started: [], saved: [], reloaded: [], recipes: [], joined: [], left: [], projectile_hit: [], living_drops: [] },
             movements: [],
             interactions: [],
             contraption_kinds: [],
@@ -1416,6 +1428,7 @@ impl World {
             contraptions: Contraptions.new(),
             crafting: Crafting.new(),
             decoration: Decoration.new(),
+            placing: [],
             equipment: Equipment.new(),
             fluids: Fluids.new(),
             kinetics: Kinetics.new(),
