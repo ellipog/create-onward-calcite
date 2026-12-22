@@ -1,0 +1,182 @@
+/// The millstone.
+module processing.millstone
+
+import core.awards.{award}
+import core.inventory.{insert, insert_all, limit, load_slots}
+import core.level.{be_of, changed, send}
+import core.nbt.{Nbt}
+import core.player.{give}
+import core.pos.{DOWN, Pos, Y}
+import core.recipes.{RECIPE_MILLING, assemble}
+import core.stack.{remainder, save_tag}
+import core.types.{Be, EMPTY, Stack}
+import core.inventory.{new_inv}
+import core.world.{BeltInputClass, BlockClass, Inv, InvKind, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.processing.{Mill}
+import gen.blocks
+import gen.ids
+import kinetics.network.{speed}
+import processing.common.{drop_all, recipe_again, take_landed}
+import std.nbt.{Tag}
+
+const SLOTS: usize = 10
+const INV: u32 = 50
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.MILLSTONE)] = BlockClass {
+        wrenchable: true,
+        cog: 1,
+        shaft: some(shaft_down),
+        axis: some(upright),
+        impact: 4.0,
+        use_item: some(use_item),
+        use_empty: some(use_empty),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_MILLSTONE)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        destroyed: some(destroyed),
+        write: some(write),
+        read: some(read),
+        items: some(items),
+        belt_input: some(BeltInputClass {}),
+    }
+    w.inv_kinds[usize(INV)] = InvKind { may_put: some(may_put), may_take: some(may_take), changed: some(touched) }
+}
+
+/// Whether a side is the bottom, for machines with a shaft there only.
+pub fn shaft_down(_w: World, _at: usize, _p: Pos, _s: u32, d: i32) -> bool { return d == DOWN }
+
+/// `getRotationAxis` of what only turns upright.
+pub fn upright(_: u32) -> i32 { return Y }
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    if u.stack.is_empty() { return use_empty(mut w, u) }
+    return TRY_EMPTY
+}
+
+fn use_empty(w: mut World, u: Use) -> i32 {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_MILLSTONE) else return SUCCESS
+    let inv = w.processing.mills.at[w.bes[be].data].inv
+    var none_out = true
+    for slot in 1..SLOTS {
+        let s = w.invs.at[inv].slots[slot]
+        if s.is_empty() { continue }
+        none_out = false
+        give(mut w, u.player, s)
+        w.invs.at[inv].slots[slot] = EMPTY
+    }
+    if none_out {
+        let s = w.invs.at[inv].slots[0]
+        if not s.is_empty() { give(mut w, u.player, s) }
+        w.invs.at[inv].slots[0] = EMPTY
+    }
+    changed(mut w, be)
+    send(mut w, be)
+    return SUCCESS
+}
+
+fn create(w: mut World, be: Be) {
+    let inv = new_inv(mut w, SLOTS, INV, some(be))
+    w.bes[be].data = w.processing.mills.add(Mill { inv: inv })
+}
+
+fn free(w: mut World, at: usize) {
+    w.invs.give_back(w.processing.mills.at[at].inv)
+    w.processing.mills.give_back(at)
+}
+
+fn items(w: mut World, be: Be, _: i32) -> Inv {
+    w.same()
+    return Inv.Own(w.processing.mills.at[w.bes[be].data].inv)
+}
+
+fn owner(w: World, inv: Inv) -> Be? { return if let Inv.Own(i) = inv { w.invs.at[i].owner } else { none } }
+
+fn may_put(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
+    let be = owner(w, inv) else return false
+    let at = w.bes[be].data
+    if w.processing.mills.at[at].output { return slot > 0 }
+    if slot != 0 { return false }
+    let found = recipe_again(w, w.processing.mills.at[at].last, RECIPE_MILLING, s)
+    if found == none { return false }
+    w.processing.mills.at[at].last = found
+    return true
+}
+
+fn may_take(w: mut World, _inv: Inv, slot: usize, _s: Stack) -> bool {
+    w.same()
+    return slot != 0
+}
+
+fn touched(w: mut World, inv: Inv) { if let be = owner(w, inv) { changed(mut w, be) } }
+
+/// `getProcessingSpeed` of machines that grind.
+fn pace(turning: f32) -> i32 { return i32.saturate((turning / 16.0).abs()).max(1).min(512) }
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let i = w.processing.mills.at[at].inv
+    let inv = Inv.Own(i)
+    take_landed(mut w, be, inv)
+    let turning = speed(w, be)
+    if turning == 0.0 { return }
+    for slot in 1..SLOTS {
+        let s = w.invs.at[i].slots[slot]
+        if not s.is_empty() and s.count == limit(mut w, inv, slot, s) { return }
+    }
+    if w.processing.mills.at[at].timer > 0 {
+        w.processing.mills.at[at].timer -= pace(turning)
+        if w.processing.mills.at[at].timer <= 0 { process(mut w, be) }
+        return
+    }
+    let s = w.invs.at[i].slots[0]
+    if s.is_empty() { return }
+    if let r = recipe_again(w, w.processing.mills.at[at].last, RECIPE_MILLING, s) {
+        w.processing.mills.at[at].last = some(r)
+        w.processing.mills.at[at].timer = w.recipes.all[r].time
+    } else { w.processing.mills.at[at].timer = 100 }
+    send(mut w, be)
+}
+
+fn process(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let i = w.processing.mills.at[at].inv
+    let s = w.invs.at[i].slots[0]
+    let r = recipe_again(w, w.processing.mills.at[at].last, RECIPE_MILLING, s) else return
+    w.processing.mills.at[at].last = some(r)
+    let left = remainder(s)
+    w.invs.at[i].slots[0] = if s.count == 1 { EMPTY } else { s.less(1) }
+    w.processing.mills.at[at].output = true
+    let made = assemble(mut w, r, s)
+    _ = insert_all(mut w, Inv.Own(i), made)
+    if not left.is_empty() { _ = insert(mut w, Inv.Own(i), left) }
+    w.processing.mills.at[at].output = false
+    award(mut w, be, "millstone")
+    send(mut w, be)
+    changed(mut w, be)
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let inv = w.processing.mills.at[w.bes[be].data].inv
+    drop_all(mut w, be, inv)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let m = w.processing.mills.at[w.bes[be].data]
+    n.put_i32("Timer", m.timer)
+    let slots = w.invs.at[m.inv].slots.copy()
+    var list: List<Tag> = [save_tag(w, slots[0])]
+    for i in 1..SLOTS { if not slots[i].is_empty() { list.push(save_tag(w, slots[i])) } }
+    n.put_list("Inventory", list)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    w.processing.mills.at[at].timer = n.i32("Timer")
+    let inv = w.processing.mills.at[at].inv
+    load_slots(mut w, inv, n.get("Inventory"))
+}

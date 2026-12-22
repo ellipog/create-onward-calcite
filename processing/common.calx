@@ -1,0 +1,47 @@
+/// What several of these machines share.
+module processing.common
+
+import core.entity.{ITEMS, ON_GROUND, block_pos, entities_in, is, item_of, remove, scatter_all, set_item}
+import core.inventory.{insert}
+import core.level.{place_of}
+import core.pos.{Aabb, Vec3}
+import core.recipes.{recipe_for, recipe_takes}
+import core.types.{Be, Stack}
+import core.world.{Inv, World}
+
+/// `BlockEntityRecipe`: the recipe used last where it still takes the stack, else the first that does.
+pub fn recipe_again(w: World, last: usize?, kind: u32, s: Stack) -> usize? {
+    if let i = last {
+        if i < w.recipes.all.len() and w.recipes.all[i].kind == kind and recipe_takes(w, i, 0, s) { return last }
+    }
+    return recipe_for(w, kind, s)
+}
+
+/// `Containers.dropContents` of an inventory of the block entity's own.
+pub fn drop_all(w: mut World, be: Be, inv: usize) {
+    let (l, p) = place_of(w, be)
+    let all = w.invs.at[inv].slots.copy()
+    scatter_all(mut w, l, p, all)
+}
+
+/// `onEntityMovement` for something that takes in items that land on it: those that lie in or on the
+/// block, each with its handle.
+pub fn landed(w: World, be: Be) -> List<u64> {
+    let (l, p) = place_of(w, be)
+    var out = List<u64>()
+    for e in entities_in(w, l, Aabb.block(p).expanded(Vec3 { x: 0.0, y: 0.25, z: 0.0 }), ITEMS) {
+        let at = block_pos(e)
+        if is(e, ON_GROUND) and (at == p or at == p.above()) { out.push(e.entity) }
+    }
+    return out
+}
+
+/// Puts items that landed on a machine into it, as far as they fit.
+pub fn take_landed(w: mut World, be: Be, inv: Inv) {
+    for e in landed(w, be) {
+        let s = item_of(mut w, e)
+        if s.is_empty() { continue }
+        let n = insert(mut w, inv, s)
+        if n == s.count { remove(w, e) } else if n != 0 { set_item(w, e, s.less(n)) }
+    }
+}

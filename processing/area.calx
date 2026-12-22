@@ -2,7 +2,8 @@
 module processing.area
 
 import core.world.{World}
+import processing.millstone
 
 pub fn register(w: mut World) {
-    w.same()
+    millstone.register(mut w)
 }

@@ -1,10 +1,23 @@
 /// What millstones, crushers, presses, mixers, basins, saws and burners keep.
 module data.processing
 
+import core.types.{Slab}
+
+/// `MillstoneBlockEntity`.
+pub struct Mill {
+    /// A place in `w.invs`: slot 0 is the input.
+    pub inv: usize
+    pub timer: i32 = 0
+    /// `lastRecipe`, a place in `w.recipes.all`.
+    pub last: usize? = none
+    /// The millstone itself puts its results in: `outputAllowInsertion`.
+    pub output: bool = false
+}
+
 pub struct Processing {
-    pub any: bool = false
+    pub mills: Slab<Mill>
 }
 
 impl Processing {
-    pub fn new() -> Processing { return Processing {} }
+    pub fn new() -> Processing { return Processing { mills: Slab.new() } }
 }

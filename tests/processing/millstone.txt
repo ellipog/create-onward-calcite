@@ -1,0 +1,40 @@
+# A millstone grinds what falls on it, refuses what can't be milled, keeps its input from being taken out, is emptied by hand, and drops what it holds.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=up]
+setblock 0 81 0 create:millstone
+data merge block 0 80 0 {ScrollValue:256}
+tick 5
+data get block 0 81 0
+expect Speed: 16.0f
+summon item 0.5 82.2 0.5 {Item:{id:"minecraft:wheat",count:1}}
+tick 20
+data get block 0 81 0
+expect minecraft:wheat
+tick 200
+data get block 0 81 0
+expect create:wheat_flour
+expect-not id: "minecraft:wheat"
+summon item 0.5 82.2 0.5 {Item:{id:"minecraft:stick",count:1}}
+tick 20
+data get block 0 81 0
+expect-not minecraft:stick
+kill @e[type=item]
+setblock 3 80 0 minecraft:hopper
+setblock 3 81 0 create:millstone{Inventory:[{id:"minecraft:wheat",count:1},{id:"minecraft:sugar",count:3}]}
+tick 40
+data get block 3 80 0
+expect minecraft:sugar
+expect-not minecraft:wheat
+setblock 0 81 0 minecraft:air
+tick 2
+execute if entity @e[type=item,nbt={Item:{id:"create:wheat_flour"}}]
+expect passed
+join Steve
+tp Steve 3.5 84 2.5
+use 3 81 0 up off
+tick 2
+data get block 3 81 0
+expect-not minecraft:wheat
+data get entity Steve Inventory
+expect minecraft:wheat
