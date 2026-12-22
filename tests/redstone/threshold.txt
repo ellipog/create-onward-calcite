@@ -1,0 +1,54 @@
+# A threshold switch goes on above one amount and off below another.
+forceload add -16 -16 16 16
+tick 20
+fill 0 79 -3 8 79 8 minecraft:stone
+setblock 0 80 0 minecraft:chest
+setblock 1 80 0 create:stockpile_switch[facing=west,target=wall]
+setblock 2 80 0 minecraft:redstone_lamp
+tick 15
+save-all
+tick 1
+data get block 1 80 0
+expect OnAboveAmount: 128.0f
+expect OffBelowAmount: 64.0f
+item replace block 0 80 0 container.0 with minecraft:stone 64
+item replace block 0 80 0 container.1 with minecraft:stone 32
+tick 15
+execute if block 2 80 0 minecraft:redstone_lamp[lit=false]
+expect Test passed
+item replace block 0 80 0 container.1 with minecraft:stone 64
+tick 15
+execute if block 2 80 0 minecraft:redstone_lamp[lit=true]
+expect Test passed
+save-all
+tick 1
+data get block 1 80 0
+expect CurrentAmount: 128
+expect Powered: 1b
+# Between the two it stays as it is.
+item replace block 0 80 0 container.1 with minecraft:stone 10
+tick 15
+execute if block 2 80 0 minecraft:redstone_lamp[lit=true]
+expect Test passed
+item replace block 0 80 0 container.0 with minecraft:air
+tick 20
+execute if block 2 80 0 minecraft:redstone_lamp[lit=false]
+expect Test passed
+# The packet of its screen: pos, off below, on above, inverted, in stacks.
+join Ada
+tp Ada 1 81 -1
+payload create:configure_stockswitch 000000400000005000000005000000060100
+tick 15
+save-all
+tick 1
+data get block 1 80 0
+expect OnAboveAmount: 6.0f
+expect OffBelowAmount: 5.0f
+expect Inverted: 1b
+execute if block 2 80 0 minecraft:redstone_lamp[lit=false]
+expect Test passed
+item replace block 0 80 0 container.0 with minecraft:air
+item replace block 0 80 0 container.1 with minecraft:air
+tick 20
+execute if block 2 80 0 minecraft:redstone_lamp[lit=true]
+expect Test passed

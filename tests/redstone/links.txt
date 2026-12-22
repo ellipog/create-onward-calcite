@@ -1,0 +1,41 @@
+# A link that sends and one that receives, at the same frequency: none.
+forceload add -16 -16 16 16
+tick 20
+fill 0 79 0 8 79 8 minecraft:stone
+setblock 0 80 0 create:redstone_link[facing=up,receiver=false]
+setblock 4 80 0 create:redstone_link[facing=up,receiver=true]
+setblock 5 80 0 minecraft:redstone_wire
+setblock 4 78 0 minecraft:redstone_lamp
+tick 5
+data get block 0 80 0
+expect Transmitter: 1b
+save-all
+tick 1
+data get block 4 80 0
+expect Transmitter: 0b
+setblock 1 80 0 minecraft:redstone_block
+tick 5
+execute if block 0 80 0 create:redstone_link[powered=true]
+expect Test passed
+execute if block 4 80 0 create:redstone_link[powered=true]
+expect Test passed
+save-all
+tick 1
+data get block 4 80 0
+expect Receive: 15
+execute if block 5 80 0 minecraft:redstone_wire[power=15]
+expect Test passed
+# What it's on is strongly powered.
+tick 2
+execute if block 4 78 0 minecraft:redstone_lamp[lit=true]
+expect Test passed
+setblock 1 80 0 minecraft:air
+tick 6
+execute if block 4 80 0 create:redstone_link[powered=false]
+expect Test passed
+execute if block 5 80 0 minecraft:redstone_wire[power=0]
+expect Test passed
+setblock 0 79 0 minecraft:air
+tick 3
+execute if block 0 80 0 minecraft:air
+expect Test passed

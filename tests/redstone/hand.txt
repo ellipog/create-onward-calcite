@@ -1,0 +1,50 @@
+# Lever, bell, diode and link by hand.
+forceload add -16 -16 16 16
+tick 20
+fill 0 79 -3 8 79 8 minecraft:stone
+setblock 1 80 0 create:analog_lever[face=floor]
+setblock 2 80 0 minecraft:redstone_wire
+setblock 1 80 2 create:desk_bell[facing=up]
+setblock 2 80 2 minecraft:redstone_lamp
+setblock 1 80 4 create:pulse_timer[facing=west]
+setblock 1 80 6 create:redstone_link[facing=up]
+join Ada
+tp Ada 3 80 3
+tick 5
+use 1 80 0 up
+use 1 80 0 up
+use 1 80 0 up
+data get block 1 80 0
+expect State: 3
+tick 16
+execute if block 2 80 0 minecraft:redstone_wire[power=3]
+expect Test passed
+sneak on
+use 1 80 0 up
+sneak off
+tick 16
+execute if block 2 80 0 minecraft:redstone_wire[power=2]
+expect Test passed
+use 1 80 2 up
+tick 1
+execute if block 2 80 2 minecraft:redstone_lamp[lit=true]
+expect Test passed
+tick 30
+execute if block 2 80 2 minecraft:redstone_lamp[lit=true]
+expect Test failed
+use 1 80 4 up
+tick 1
+execute if block 1 80 4 create:pulse_timer[inverted=true]
+expect Test passed
+sneak on
+use 1 80 6 up
+sneak off
+tick 2
+execute if block 1 80 6 create:redstone_link[receiver=true]
+expect Test passed
+# A frequency set with what's in hand: pos, first, main hand.
+give Ada minecraft:apple
+payload create:link_settings 00000040000060500101
+tick 1
+data get block 1 80 6
+expect FrequencyFirst: {count: 1, id: "minecraft:apple"}

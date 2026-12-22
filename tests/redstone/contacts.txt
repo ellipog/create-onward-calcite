@@ -1,0 +1,27 @@
+# Two contacts that face each other give a signal, but not toward each other, and stop once one goes.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:redstone_contact[facing=east]
+setblock 0 81 0 minecraft:redstone_lamp
+tick 2
+execute if block 0 81 0 minecraft:redstone_lamp[lit=true]
+expect Test failed
+setblock 1 80 0 create:redstone_contact[facing=west]
+tick 2
+execute if block 0 80 0 create:redstone_contact[powered=true]
+expect Test passed
+execute if block 1 80 0 create:redstone_contact[powered=true]
+expect Test passed
+execute if block 0 81 0 minecraft:redstone_lamp[lit=true]
+expect Test passed
+# One turned away isn't touched.
+setblock 0 80 1 create:redstone_contact[facing=south]
+tick 2
+execute if block 0 80 1 create:redstone_contact[powered=true]
+expect Test failed
+setblock 1 80 0 minecraft:air
+tick 6
+execute if block 0 80 0 create:redstone_contact[powered=true]
+expect Test failed
+execute if block 0 81 0 minecraft:redstone_lamp[lit=true]
+expect Test failed

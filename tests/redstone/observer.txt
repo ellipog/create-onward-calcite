@@ -1,0 +1,51 @@
+# A smart observer that faces a chest is powered while there's something in it its filter lets through.
+forceload add -16 -16 16 16
+tick 20
+fill 0 79 0 8 79 8 minecraft:stone
+setblock 0 80 0 minecraft:chest
+setblock 1 80 0 create:content_observer[facing=west,target=wall]
+setblock 2 80 0 minecraft:redstone_lamp
+setblock 1 81 0 minecraft:redstone_lamp
+tick 5
+execute if block 1 80 0 create:content_observer[powered=false]
+expect Test passed
+item replace block 0 80 0 container.0 with minecraft:apple 3
+tick 5
+execute if block 1 80 0 create:content_observer[powered=true]
+expect Test passed
+execute if block 2 80 0 minecraft:redstone_lamp[lit=true]
+expect Test passed
+execute if block 1 81 0 minecraft:redstone_lamp[lit=true]
+expect Test passed
+item replace block 0 80 0 container.0 with minecraft:air
+tick 20
+execute if block 1 80 0 create:content_observer[powered=false]
+expect Test passed
+execute if block 2 80 0 minecraft:redstone_lamp[lit=false]
+expect Test passed
+# With a filter that's something else it stays off.
+setblock 0 80 4 minecraft:chest
+setblock 1 80 4 create:content_observer[facing=west,target=wall]{Filter:{id:"minecraft:stone",count:1}}
+item replace block 0 80 4 container.0 with minecraft:apple 3
+tick 10
+execute if block 1 80 4 create:content_observer[powered=false]
+expect Test passed
+item replace block 0 80 4 container.1 with minecraft:stone 1
+tick 5
+execute if block 1 80 4 create:content_observer[powered=true]
+expect Test passed
+# Looking down at a depot with something on it, and at a block that is what the filter says.
+setblock 4 80 0 create:depot
+setblock 4 81 0 create:content_observer[facing=west,target=floor]
+tick 3
+execute if block 4 81 0 create:content_observer[powered=false]
+expect Test passed
+setblock 6 80 0 minecraft:stone
+setblock 6 81 0 create:content_observer[facing=west,target=floor]{Filter:{id:"minecraft:stone",count:1}}
+tick 3
+execute if block 6 81 0 create:content_observer[powered=true]
+expect Test passed
+setblock 6 80 0 minecraft:dirt
+tick 20
+execute if block 6 81 0 create:content_observer[powered=false]
+expect Test passed

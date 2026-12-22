@@ -1,0 +1,26 @@
+# In a cluster of rose quartz lamps only the one that was powered last is lit, and a comparator reads how far along a row it is.
+forceload add -16 -16 16 16
+tick 20
+fill 0 79 0 6 79 2 minecraft:stone
+fill 0 80 0 3 80 0 create:rose_quartz_lamp
+setblock 4 80 0 minecraft:comparator[facing=west]
+setblock 5 80 0 minecraft:redstone_wire
+tick 4
+setblock 0 81 0 minecraft:redstone_block
+tick 6
+execute if block 0 80 0 create:rose_quartz_lamp[powering=true,powered=true]
+expect Test passed
+execute if block 5 80 0 minecraft:redstone_wire[power=12]
+expect Test passed
+setblock 0 81 0 minecraft:air
+tick 4
+execute if block 0 80 0 create:rose_quartz_lamp[powering=true,powered=false]
+expect Test passed
+setblock 2 81 0 minecraft:redstone_block
+tick 6
+execute if block 0 80 0 create:rose_quartz_lamp[powering=false]
+expect Test passed
+execute if block 2 80 0 create:rose_quartz_lamp[powering=true]
+expect Test passed
+execute if block 5 80 0 minecraft:redstone_wire[power=14]
+expect Test passed

@@ -1,0 +1,83 @@
+# Pulse repeaters, extenders and timers, a powered latch and a toggle latch.
+forceload add -16 -16 16 16
+tick 20
+fill 0 79 -8 8 79 8 minecraft:stone
+# A diode takes its signal from the side it faces: here from the west, out to the east.
+setblock 1 80 0 create:pulse_repeater[facing=west]
+setblock 2 80 0 minecraft:redstone_lamp
+setblock 0 80 0 minecraft:redstone_block
+tick 3
+execute if block 1 80 0 create:pulse_repeater[powered=true]
+expect Test passed
+tick 1
+execute if block 2 80 0 minecraft:redstone_lamp[lit=true]
+expect Test passed
+tick 8
+execute if block 1 80 0 create:pulse_repeater[powering=false]
+expect Test passed
+execute if block 2 80 0 minecraft:redstone_lamp[lit=true]
+expect Test failed
+save-all
+tick 1
+data get block 1 80 0
+expect State: 4
+# An extender goes on for a while after its signal.
+setblock 1 80 2 create:pulse_extender[facing=west]
+setblock 2 80 2 minecraft:redstone_lamp
+setblock 0 80 2 minecraft:redstone_block
+tick 4
+execute if block 2 80 2 minecraft:redstone_lamp[lit=true]
+expect Test passed
+setblock 0 80 2 minecraft:air
+tick 12
+execute if block 1 80 2 create:pulse_extender[powering=true]
+expect Test failed
+# A timer pulses every second.
+setblock 1 80 4 create:pulse_timer[facing=west]
+tick 1
+execute if block 1 80 4 create:pulse_timer[powering=true]
+expect Test passed
+tick 5
+execute if block 1 80 4 create:pulse_timer[powering=true]
+expect Test failed
+save-all
+tick 1
+data get block 1 80 4
+expect State: 6
+tick 14
+execute if block 1 80 4 create:pulse_timer[powering=true]
+expect Test passed
+# A toggle latch changes at each pulse.
+setblock 1 80 6 create:powered_toggle_latch[facing=west]
+setblock 2 80 6 minecraft:redstone_lamp
+setblock 0 80 6 minecraft:redstone_block
+tick 3
+execute if block 2 80 6 minecraft:redstone_lamp[lit=true]
+expect Test passed
+setblock 0 80 6 minecraft:air
+tick 3
+execute if block 1 80 6 create:powered_toggle_latch[powering=true,powered=false]
+expect Test passed
+setblock 0 80 6 minecraft:redstone_block
+tick 6
+execute if block 1 80 6 create:powered_toggle_latch[powering=false]
+expect Test passed
+execute if block 2 80 6 minecraft:redstone_lamp[lit=true]
+expect Test failed
+# A powered latch is set from behind and reset from the side.
+setblock 1 80 -4 create:powered_latch[facing=west]
+setblock 0 80 -4 minecraft:redstone_block
+tick 3
+setblock 0 80 -4 minecraft:air
+tick 3
+execute if block 1 80 -4 create:powered_latch[powering=true,powered=false]
+expect Test passed
+setblock 1 80 -5 minecraft:redstone_block
+tick 3
+execute if block 1 80 -4 create:powered_latch[powering=false,powered_side=true]
+expect Test passed
+# Without the block below them they drop.
+setblock 1 79 0 minecraft:air
+tick 2
+execute if block 1 80 0 minecraft:air
+expect Test passed

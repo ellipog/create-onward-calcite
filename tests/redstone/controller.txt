@@ -1,0 +1,87 @@
+# The linked controller, in hand and on a lectern.
+forceload add -16 -16 16 16
+tick 20
+fill 0 79 0 8 79 8 minecraft:stone
+setblock 2 80 0 create:redstone_link[facing=up,receiver=true]
+setblock 1 80 4 minecraft:lectern[facing=north]
+join Ada
+tp Ada 1 80 2
+tick 5
+# The link's first frequency is an apple, bound to the first button.
+give Ada minecraft:apple
+payload create:link_settings 00000080000000500101
+tick 1
+clear Ada
+give Ada create:linked_controller
+payload create:linked_controller_bind 000000008000000050
+tick 1
+data get entity Ada SelectedItem
+expect create:linked_controller_items
+expect minecraft:apple
+# Pressed: the button, down, not on a lectern.
+payload create:linked_controller_input 01000000000100
+tick 2
+execute if block 2 80 0 create:redstone_link[powered=true]
+expect Test passed
+payload create:linked_controller_input 01000000000000
+tick 3
+execute if block 2 80 0 create:redstone_link[powered=false]
+expect Test passed
+# The second button has no frequency.
+payload create:linked_controller_input 01000000010100
+tick 2
+execute if block 2 80 0 create:redstone_link[powered=false]
+expect Test passed
+# Held for thirty ticks at most.
+payload create:linked_controller_input 01000000000100
+tick 20
+execute if block 2 80 0 create:redstone_link[powered=true]
+expect Test passed
+tick 20
+execute if block 2 80 0 create:redstone_link[powered=false]
+expect Test passed
+# Its menu.
+sneak on
+use-item
+sneak off
+got open_screen
+expect 0
+close
+tick 2
+data get entity Ada SelectedItem
+expect minecraft:apple
+# On a lectern.
+use 1 80 4 up
+tick 2
+execute if block 1 80 4 create:lectern_controller[facing=north]
+expect Test passed
+save-all
+tick 1
+data get block 1 80 4
+expect minecraft:apple
+clear Ada
+use 1 80 4 up
+tick 2
+save-all
+tick 1
+data get block 1 80 4
+expect User
+payload create:linked_controller_input 010000000001010000004000004050
+tick 2
+execute if block 2 80 0 create:redstone_link[powered=true]
+expect Test passed
+payload create:linked_controller_use_lectern 0000004000004050
+tick 2
+save-all
+tick 1
+data get block 1 80 4
+expect-not User
+# Whoever sneaks takes it off.
+sneak on
+use 1 80 4 up
+sneak off
+tick 2
+execute if block 1 80 4 minecraft:lectern[facing=north]
+expect Test passed
+execute if entity @e[type=item,nbt={Item:{id:"create:linked_controller"}}]
+expect Test passed

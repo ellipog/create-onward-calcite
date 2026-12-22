@@ -1,0 +1,56 @@
+# Controller rails pass a signal along, up to eight away, and between two signals share them out.
+forceload add -16 -16 16 16
+tick 20
+fill -12 79 -12 12 79 12 minecraft:stone
+fill -10 80 0 6 80 0 create:controller_rail[shape=east_west]
+tick 2
+execute if block 0 80 0 create:controller_rail[power=0]
+expect Test passed
+setblock 0 80 1 minecraft:redstone_block
+tick 2
+execute if block 0 80 0 create:controller_rail[power=15]
+expect Test passed
+execute if block 6 80 0 create:controller_rail[power=15]
+expect Test passed
+execute if block -8 80 0 create:controller_rail[power=15]
+expect Test passed
+execute if block -9 80 0 create:controller_rail[power=0]
+expect Test passed
+setblock 0 80 1 minecraft:air
+tick 2
+execute if block 6 80 0 create:controller_rail[power=0]
+expect Test passed
+# 15 at one end and 5 at the other, four between.
+fill 0 80 5 4 80 5 create:controller_rail[shape=east_west]
+setblock 0 80 6 minecraft:redstone_block
+setblock 4 80 6 create:analog_lever[face=floor,facing=north]
+tick 2
+execute if block 4 80 5 create:controller_rail[power=15]
+expect Test passed
+join Ada
+tp Ada 4 80 9
+tick 5
+use 4 80 6 up
+use 4 80 6 up
+use 4 80 6 up
+use 4 80 6 up
+use 4 80 6 up
+tick 20
+execute if block 4 80 5 create:controller_rail[power=5]
+expect Test passed
+execute if block 2 80 5 create:controller_rail[power=10]
+expect Test passed
+execute if block 1 80 5 create:controller_rail[power=13]
+expect Test passed
+# A minecart is driven the way it goes, at a speed the signal sets.
+summon minecraft:minecart 0.5 80.1 5.5
+tick 10
+data get entity @e[type=minecart,limit=1] Motion
+tick 40
+execute positioned 0.5 80.1 5.5 if entity @e[type=minecart,distance=..1]
+expect Test failed
+# The wrench turns it.
+give Ada create:wrench
+use 2 80 5 up
+execute if block 2 80 5 create:controller_rail[shape=north_south]
+expect Test passed

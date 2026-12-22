@@ -1,0 +1,69 @@
+# Display links write what blocks show to signs, line by line.
+forceload add -16 -16 16 16
+tick 20
+fill 0 79 0 15 79 15 minecraft:stone
+setblock 0 80 0 minecraft:target[power=9]
+setblock 0 80 4 minecraft:oak_sign
+setblock 0 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:1,Source:{Id:"create:redstone_power",Label:"Power"}}
+tick 101
+data get block 0 80 4 front_text
+expect Power 9
+save-all
+tick 1
+data get block 0 81 0
+expect Lines: [I; 1]
+expect create:redstone_power
+# As a bar.
+setblock 2 80 0 minecraft:target[power=15]
+setblock 2 80 4 minecraft:oak_sign
+setblock 2 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"create:redstone_power",Mode:1}}
+tick 101
+data get block 2 80 4 front_text
+expect █
+# What a smart observer sees, counted and listed.
+setblock 4 80 0 minecraft:chest
+item replace block 4 80 0 container.0 with minecraft:apple 3
+item replace block 4 80 0 container.1 with minecraft:stone 5
+setblock 5 80 0 create:content_observer[facing=west,target=wall]
+setblock 5 80 4 minecraft:oak_sign
+setblock 5 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"create:count_items"}}
+setblock 6 80 4 minecraft:oak_sign
+setblock 5 80 -1 create:display_link[facing=north]{TargetOffset:[I;1,0,5],TargetLine:0,Source:{Id:"create:list_items"}}
+tick 101
+data get block 5 80 4 front_text
+expect "8"
+data get block 6 80 4 front_text
+expect stone
+expect apple
+# How full a chest is, by a threshold switch.
+setblock 8 80 0 minecraft:chest
+item replace block 8 80 0 container.0 with minecraft:stone 64
+setblock 9 80 0 create:stockpile_switch[facing=west,target=wall]
+setblock 9 80 4 minecraft:oak_sign
+setblock 9 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"create:fill_level"}}
+tick 121
+data get block 9 80 4 front_text
+expect 64
+# How strong an enchanting table is without shelves.
+setblock 11 80 0 minecraft:enchanting_table
+setblock 11 80 4 minecraft:oak_sign
+setblock 11 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"create:enchant_power"}}
+tick 101
+data get block 11 80 4 front_text
+# One that's powered leaves its target alone.
+setblock 0 80 0 minecraft:target[power=3]
+setblock 1 81 0 minecraft:redstone_block
+tick 101
+data get block 0 80 4 front_text
+expect Power 9
+setblock 1 81 0 minecraft:air
+tick 2
+data get block 0 80 4 front_text
+expect Power 3
+# A lectern's page.
+setblock 13 80 4 minecraft:lectern[has_book=true]{Book:{id:"minecraft:writable_book",count:1}}
+setblock 13 80 0 minecraft:target[power=7]
+setblock 13 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"create:redstone_power"}}
+tick 101
+data get block 13 80 4
+expect 7
