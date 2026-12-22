@@ -730,6 +730,19 @@ fn check_asks(entry: Json, registry: str, asked: List<(String, String, String)>)
     }
 }
 
+// `CopperBlockSet`: what a block of the mod's copper weathers into, how far it has, and what it is waxed.
+fn weathering(id: String, m: mut LinkedMap<String, Tag>) {
+    let ages: [str; 4] = ["", "exposed_", "weathered_", "oxidized_"]
+    let name = id[id.find(":")! + 1..].copy()
+    for age in 0..ages.len() {
+        let rest = if name.starts_with(ages[age]) { name[ages[age].len()..].copy() } else { continue }
+        if not rest.starts_with("copper_shingle") and not rest.starts_with("copper_tile") { continue }
+        if age + 1 < ages.len() { m.insert("weathers", Tag.String("create:{ages[age + 1]}{rest}")) }
+        m.insert("age", Tag.Int(i32.wrap(age)))
+        m.insert("waxed", Tag.String("create:waxed_{name}"))
+    }
+}
+
 fn names_of(entry: Json, key: str) -> List<String> {
     var out = List<String>()
     for n in array(entry, key) { out.push(n.as_str()!.copy()) }
@@ -771,6 +784,7 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     let friction = float(b, "friction")
     if f32.nearest(friction) != 0.6f32 { m.insert("friction", Tag.Float(f32.nearest(friction))) }
     if has.contains("WeakPowerControlBlock") { m.insert("passes_power", Tag.Byte(0)) }
+    weathering(id, mut m)
     // A sticker has its own only where it faces up, which the plugin adds to vanilla's.
     if has.contains("LandingEffectControlBlock") and class != "content.contraptions.chassis.StickerBlock" { m.insert("landing_particles", Tag.Byte(0)) }
     // `SailBlock.fallOn` and `SeatBlock.fallOn`. The others hurt as much as any block.
@@ -949,8 +963,7 @@ fn state_settings(s: Json, shapes: List<Json>) -> LinkedMap<String, Tag> {
 // The mod's own blocks hear of everything. What's vanilla's class stays the server's.
 fn callbacks_of(class: String, states: List<Json>, kind: bool) -> List<String> {
     if class.starts_with("mc.") {
-        let weathers = class.contains("Weathering")
-        return if weathers { [String("random_tick")] } else { List<String>() }
+        return List<String>()
     }
     let column = class == "content.decoration.palettes.ConnectedPillarBlock"
     if (class.starts_with("content.decoration.palettes.") and not column) or class == "infrastructure.fluids.FluidBlock" { return List<String>() }
