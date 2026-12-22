@@ -20,6 +20,8 @@ pub const UPDATE_CLIENTS: u32 = 2
 pub const UPDATE_KNOWN: u32 = 19
 /// The bit that keeps the blocks around it from fitting themselves to it.
 pub const UPDATE_KNOWN_SHAPE: u32 = 16
+/// A contraption takes it away or puts it back: `isMoving`.
+pub const UPDATE_MOVE_BY_PISTON: u32 = 64
 
 // `minecraft:dirt`.
 const DIRT: u32 = 10

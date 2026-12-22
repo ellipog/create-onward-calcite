@@ -1,0 +1,1 @@
+{"type":"create:milling","processing_time":10,"ingredient":"minecraft:clay_ball","results":[{"id":"minecraft:stick","chance":0,"components":{"minecraft:custom_name":"never"}},{"id":"minecraft:flint"}]}

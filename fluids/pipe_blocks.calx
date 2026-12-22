@@ -13,7 +13,7 @@ import core.turning.{mirrored_side, turned_side}
 import core.types.{Be, Stack}
 import core.values.{add_filter}
 import core.world.{BlockClass, Filter, KindClass, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
-import decoration.brackets.{add_bracket, bracket, wrench_bracket}
+import decoration.brackets.{add_bracket, bracket, turn_bracket, wrench_bracket}
 import fluids.liquids.{gives_by_hand}
 import fluids.pipes.{SIDE_PROPS, add_pipe, changed_side, flows, has_flow, has_tanks, pipe_at, propagate, straight_axis, swap_pipe}
 import gen.blocks
@@ -43,7 +43,7 @@ pub fn register(w: mut World) {
         needs: some(needs_pipe),
     })
     w.blocks[usize(blocks.SMART_FLUID_PIPE)] = pipe_class(BlockClass { placement: some(place_smart) })
-    w.kinds[usize(ids.BLOCK_ENTITY_FLUID_PIPE)] = KindClass { known: true, create: some(create_bracketed) }
+    w.kinds[usize(ids.BLOCK_ENTITY_FLUID_PIPE)] = KindClass { known: true, create: some(create_bracketed), transform: some(turn_bracket) }
     w.kinds[usize(ids.BLOCK_ENTITY_GLASS_FLUID_PIPE)] = KindClass { known: true, create: some(create_bracketed) }
     w.kinds[usize(ids.BLOCK_ENTITY_ENCASED_FLUID_PIPE)] = KindClass { known: true, create: some(add_pipe) }
     w.kinds[usize(ids.BLOCK_ENTITY_SMART_FLUID_PIPE)] = KindClass { known: true, create: some(create_smart), value_changed: some(filter_changed) }

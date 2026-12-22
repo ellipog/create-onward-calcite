@@ -1,6 +1,7 @@
 /// Brackets around shafts, cogs and pipes: `BracketedBlockEntityBehaviour`.
 module decoration.brackets
 
+import contraptions.transform.{apply_state, turn_side}
 import core.effects.{break_effects}
 import core.entity.{pop}
 import core.level.{add_behaviour, be_at, behaviour, has_behaviour, notify, place_of, send, update_shapes}
@@ -10,15 +11,21 @@ import core.player.{creative, give, hold, looking_order}
 import core.pos.{Pos, Y, Z, axis_of, opposite}
 import core.stack.{block_of_item}
 import core.state.{block_of, default_state, get, item_of, state_tag, tag_state, with, with_flag}
+import core.turning.{mirrored}
 import core.types.{BEHAVIOUR_BRACKET, Be, EMPTY, Stack}
 import core.world.{BehaviourClass, FAIL, SUCCESS, Use, World}
+import data.contraptions.{Transform}
 import data.decoration.{Bracket}
 import gen.blocks
 import gen.props
+import kinetics.blocks.{turn}
 
 pub fn register(w: mut World) {
     w.behaviours[usize(BEHAVIOUR_BRACKET)] = BehaviourClass { tick: some(tick), destroyed: some(dropped), free: some(free), write: some(write), read: some(read), safe: true }
-    for b in [blocks.WOODEN_BRACKET, blocks.METAL_BRACKET] { w.items[usize(item_of(b))].use_on = some(use_bracket) }
+    for b in [blocks.WOODEN_BRACKET, blocks.METAL_BRACKET] {
+        w.blocks[usize(b)].turned = some(turn)
+        w.items[usize(item_of(b))].use_on = some(use_bracket)
+    }
 }
 
 pub fn add_bracket(w: mut World, be: Be) {
@@ -41,6 +48,15 @@ pub fn put_bracket(w: mut World, be: Be, s: u32) {
     notify(mut w, be)
     let (l, p) = place_of(w, be)
     update_shapes(mut w, l, p)
+}
+
+/// `transformBracket`: it turns with its block.
+pub fn turn_bracket(w: mut World, be: Be, t: Transform) {
+    let s = bracket(w, be)
+    if s == 0 { return }
+    // About X and Z only its side turns.
+    let next = if t.axis == Y { apply_state(w, t, s) } else { with(mirrored(w, s, t.mirror), props.FACING, turn_side(t, get(mirrored(w, s, t.mirror), props.FACING))) }
+    put_bracket(mut w, be, next)
 }
 
 /// `removeBracket`: takes it off and gives it as an item. `gone` is while its block goes.

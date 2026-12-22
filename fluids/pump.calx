@@ -130,6 +130,8 @@ struct Spread {
     /// Where it ends, and the sides that lead there, those of a distance together.
     ends: List<Face>
     good: List<List<Face>>
+    /// Whether going on from a pipe's side leads to an end, once that's been looked for.
+    known: Map<(Pos, i32), bool>
 }
 
 impl Spread {
@@ -157,7 +159,7 @@ fn spread_pressure(w: mut World, be: Be, side: i32) {
     if speed(w, be) == 0.0 { return }
     let (l, p) = place_of(w, be)
     let pull = side != front(w, be)
-    var s = Spread { level: l, pull: pull, reach: Map<Pos, Reach>(), ends: [], good: [] }
+    var s = Spread { level: l, pull: pull, reach: Map<Pos, Reach>(), ends: [], good: [], known: Map<(Pos, i32), bool>() }
     if not pull { reset_affected(mut w, l, p, opposite(side)) }
     let first = p.to(side)
     if not is_end(mut w, l, p, side, pull) {
@@ -207,8 +209,9 @@ fn spread_pressure(w: mut World, be: Be, side: i32) {
 }
 
 // `searchForEndpointRecursively`: whether going on from a side of a pipe comes to an end. Keeps the
-// sides on the way.
+// sides on the way. Many ways can lead through one pipe, so it's gone on from only once.
 fn leads(s: mut Spread, from: Face) -> bool {
+    if let known = s.known.get((from.pos, from.side)) { return known }
     let r = s.reach.get(from.pos) else return false
     var found = false
     for d in 0..6 {
@@ -222,6 +225,7 @@ fn leads(s: mut Spread, from: Face) -> bool {
         found = true
     }
     if found { s.keep(r.distance, from) }
+    s.known.insert((from.pos, from.side), found)
     return found
 }
 

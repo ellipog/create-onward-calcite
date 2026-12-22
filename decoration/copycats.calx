@@ -3,11 +3,11 @@
 /// bars, which only turn.
 module decoration.copycats
 
-import calcite.{SOUND_SOURCE_BLOCKS}
+import calcite.{SOUND_SOURCE_BLOCKS, SOUND_SOURCE_NEUTRAL, SOUND_SOURCE_PLAYERS}
 import contraptions.transform.{apply_state}
 import core.assist.{by_distance, default_of, place_offer, pole_offer, sides_off, with_water}
 import core.effects.{break_effects, sound_named}
-import core.entity.{SNEAKING, entity, hurt, is, pop}
+import core.entity.{IS_PLAYER, entity, entity_event, fall_damage, feet, is, pop}
 import core.level.{be_at, be_of, changed, notify, place_of, set_block, state}
 import core.nbt.{Nbt}
 import core.placing.{sounds_of}
@@ -222,14 +222,16 @@ fn broken(w: mut World, l: usize, p: Pos, _: u32, player: u64) {
 fn fell_on(w: mut World, l: usize, p: Pos, _: u32, e: u64, far: f64) -> bool {
     w.same()
     let b = block_of(material_at(w, l, p))
-    if b == vanilla_blocks.SLIME_BLOCK {
-        let who = entity(w, e) else return true
-        return not is(who, SNEAKING)
+    if b == vanilla_blocks.SLIME_BLOCK { return true }
+    if b == vanilla_blocks.HAY_BLOCK { _ = fall_damage(w, e, far, 0.2) }
+    if b == vanilla_blocks.HONEY_BLOCK {
+        let it = entity(w, e) else return true
+        let source = if is(it, IS_PLAYER) { SOUND_SOURCE_PLAYERS } else { SOUND_SOURCE_NEUTRAL }
+        sound_named(w, l, feet(it), "minecraft:block.honey_block.slide", source)
+        entity_event(w, e, 54)
+        if fall_damage(w, e, far, 0.2) { sound_named(w, l, feet(it), "minecraft:block.honey_block.fall", source, 0.5, 0.75) }
     }
-    if b != vanilla_blocks.HAY_BLOCK and b != vanilla_blocks.HONEY_BLOCK { return false }
-    let harm = ((far - 3.0) * 0.2).ceil()
-    if harm > 0.0 { _ = hurt(w, e, "minecraft:fall", f32.nearest(harm)) }
-    return true
+    return b == vanilla_blocks.HAY_BLOCK or b == vanilla_blocks.HONEY_BLOCK
 }
 
 // The block entity

@@ -3,13 +3,13 @@
 module processing.assembly
 
 import core.nbt.{Nbt, text_tag}
-import core.recipes.{RECIPE_SEQUENCED, components, read_fluid_need, read_need, read_output, read_recipe, text_of}
+import core.recipes.{RECIPE_SEQUENCED, components, read_fluid_need, read_need, read_output, read_recipe, read_template, text_of}
 import core.stack.{defaults, description_id, full_id, has_component, item_name, patch_of, sorted_tag}
 import core.tanks.{fluid_text}
 import core.text.{colored, joined, literal, translate}
 import core.types.{Fluid, Stack}
 import core.world.{World}
-import data.recipes.{Output}
+import data.recipes.{Output, Recipe}
 import std.json.{Json}
 import std.nbt.{Tag}
 
@@ -30,28 +30,37 @@ fn add_steps(w: mut World) {
         let j = w.recipes.all[i].json.copy()
         let id = w.recipes.all[i].id.copy()
         w.recipes.all[i].json = Json.Null
-        if not add_steps_of(mut w, j, number + 1) {
-            w.say("Recipe {id} has less than two steps, or no result")
-            continue
+        match steps_of(mut w, j, number + 1) {
+            ok(steps) => {
+                w.recipes.all.extend(steps)
+                number += 1
+            },
+            err(why) => w.say("Recipe {id} isn't used: {why}"),
         }
-        number += 1
     }
 }
 
-fn add_steps_of(w: mut World, j: Json, number: i32) -> bool {
-    let Json.Array(sequence) = j.get("sequence") else return false
-    let first = j.get("ingredient") else return false
-    let transitional = j.get("transitional_item") else return false
-    let end = j.get("result") else return false
-    let loops = if let Json.Int(n) = j.get("loops") { i32.wrap(n) } else { 1 }
-    let size = i32.wrap(sequence.len()) * loops
-    if size <= 1 { return false }
-    let half = read_output(mut w, transitional).stack
-    let made = read_output(mut w, end)
-    if half.is_empty() or made.stack.is_empty() { return false }
+// More steps than this only come of a mistake.
+const MOST_STEPS: i64 = 10000
+
+// None of its steps where one can't be read: a chain with a gap would take items and never finish.
+fn steps_of(w: mut World, j: Json, number: i32) -> List<Recipe> ! String {
+    let Json.Array(sequence) = j.get("sequence") else fail "it has no sequence"
+    let first = j.get("ingredient") else fail "it has no ingredient"
+    let transitional = j.get("transitional_item") else fail "it has no transitional_item"
+    let end = j.get("result") else fail "it has no result"
+    let loops = if let Json.Int(n) = j.get("loops") { n.max(0).min(MOST_STEPS) } else { 1 }
+    let all_steps = i64.wrap(sequence.len()) * loops
+    if all_steps <= 1 { fail "it has less than two steps" }
+    if all_steps > MOST_STEPS { fail "it has {all_steps} steps" }
+    let size = i32.wrap(all_steps)
+    _ = try read_need(mut w, first)
+    let half = try read_template(mut w, transitional)
+    let made = try read_output(mut w, end)
+    var steps = List<Recipe>()
     var names = List<Nbt>()
     for step in sequence { names.push(name_of(mut w, step)) }
-    let junk = junk_tag(w, j, made.chance)
+    let junk = junk_tag(mut w, j, made.chance)
     let path = {
         let name = item_name(made.stack.item)
         name[(name.find(":") ?? 0) + 1..]
@@ -66,11 +75,14 @@ fn add_steps_of(w: mut World, j: Json, number: i32) -> bool {
         let half_done = replaced(step, INGREDIENT, given, mut found)
         found = false
         let whole = replaced(half_done, RESULT, result, mut found)
-        let r = read_recipe(mut w, "create:sequenced_assembly_{number}_{path}_{i + 1}", whole) else continue
-        var out = r
+        let r = try read_recipe(mut w, "create:sequenced_assembly_{number}_{path}_{i + 1}", whole)
+        var out = r else fail "step {usize.wrap(i) % sequence.len() + 1} is of no known type"
         if i > 0 {
             for k in 0..out.needs.len() {
-                if out.needs[k].components.contains(HERE) { out.needs[k].components = tags.copy() }
+                if out.needs[k].components.contains(HERE) {
+                    out.needs[k].components = tags.copy()
+                    out.needs[k].native = []
+                }
             }
         }
         if i < size - 1 {
@@ -84,9 +96,9 @@ fn add_steps_of(w: mut World, j: Json, number: i32) -> bool {
                 if has_component(w, o.stack, HERE) { out.results[k] = Output { stack: Stack { item: half.item, count: half.count, patch: patch } } }
             }
         }
-        w.recipes.all.push(out)
+        steps.push(out)
     }
-    return true
+    return steps
 }
 
 // The transitional item as an ingredient, `base`, or as a result, `id`.
@@ -96,6 +108,7 @@ fn stand_in(item: u32, key: str) -> Json {
     var m = LinkedMap<String, Json>()
     m.insert(String(key), Json.Str(item_name(item)))
     m.insert(String("components"), Json.Object(mark))
+    if key == "base" { m.insert(String("fabric:type"), Json.Str(String("fabric:components"))) }
     return Json.Object(m)
 }
 
@@ -128,11 +141,15 @@ fn replaced(j: Json, id: str, value: Json, found: mut bool) -> Json {
     }
 }
 
-// `SequencedAssemblyJunk`.
-fn junk_tag(w: World, j: Json, chance: f32) -> Tag {
+// `SequencedAssemblyJunk`: no junk at all where any of it's wrong.
+fn junk_tag(w: mut World, j: Json, chance: f32) -> Tag {
     var out = List<Tag>()
     if let Json.Array(list) = j.get("junks") {
         for one in list {
+            if let err(_) = read_output(mut w, one) {
+                out = []
+                break
+            }
             let Json.Object(m) = one else continue
             var n = Nbt.new()
             n.put_text("id", full_id(text_of(one, "id")))
@@ -173,7 +190,7 @@ fn name_of(w: mut World, step: Json) -> Nbt {
     let kind = text_of(step, "type")
     if kind == "create:deploying" {
         let ingredient = step.get("ingredient") else return literal("Invalid")
-        let need = read_need(mut w, ingredient)
+        let ok(need) = read_need(mut w, ingredient) else return literal("Invalid")
         if need.items.is_empty() { return literal("Invalid") }
         // The port has a kind of text of its own here that looks up the same name.
         let item = need.items[0]
@@ -182,7 +199,7 @@ fn name_of(w: mut World, step: Json) -> Nbt {
     }
     if kind == "create:filling" {
         let ingredient = step.get("fluid_ingredient") else return literal("Invalid")
-        let need = read_fluid_need(w, ingredient) else return literal("Invalid")
+        let ok(need) = read_fluid_need(mut w, ingredient) else return literal("Invalid")
         if need.fluids.is_empty() or (not need.bottle.is_empty() and need.potions.is_empty()) { return literal("Invalid") }
         var tags = need.components.copy()
         if not need.bottle.is_empty() {

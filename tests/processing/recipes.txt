@@ -1,0 +1,39 @@
+# Recipes of a data pack: those that are wrong are left out as a whole, and ones with unusual fields work.
+forceload add -16 -16 16 16
+tick 20
+setblock -6 80 0 create:creative_motor[facing=up]
+setblock -6 81 0 create:millstone
+setblock -4 80 0 create:creative_motor[facing=up]
+setblock -4 81 0 create:millstone
+setblock -2 80 0 create:creative_motor[facing=up]
+setblock -2 81 0 create:millstone
+setblock 0 80 0 create:creative_motor[facing=up]
+setblock 0 81 0 create:millstone
+setblock 2 80 0 create:creative_motor[facing=up]
+setblock 2 81 0 create:millstone
+tick 5
+execute positioned -6 82.2 0 run summon item ~ ~ ~ {Item:{id:"minecraft:dirt",count:1}}
+execute positioned -4 82.2 0 run summon item ~ ~ ~ {Item:{id:"minecraft:apple",count:1}}
+execute positioned -2 82.2 0 run summon item ~ ~ ~ {Item:{id:"minecraft:clay_ball",count:1}}
+execute positioned 0 82.2 0 run summon item ~ ~ ~ {Item:{id:"minecraft:brick",count:1}}
+execute positioned 2 82.2 0 run summon item ~ ~ ~ {Item:{id:"minecraft:bowl",count:1}}
+tick 60
+# nothing
+data get block -6 81 0
+expect-not dirt
+# takes a component its item has
+data get block -4 81 0
+expect minecraft:gold_nugget
+# a chance of 0
+data get block -2 81 0
+expect minecraft:flint
+expect-not minecraft:stick
+# a chain with a wrong step
+data get block 0 81 0
+expect-not brick
+# a chain
+data get block 2 81 0
+expect minecraft:arrow
+expect sequenced_assembly_progress
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:dirt"}}]
+expect Test passed

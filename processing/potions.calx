@@ -45,7 +45,7 @@ fn mixing(w: mut World, id: own String, j: Json) -> Recipe? {
     tags.insert(String("create:potion_fluid_bottle_type"), Tag.String(bottle_of(made)))
     var result = Fluid.new(POTION, AMOUNT)
     result.patch = patch_of(mut w, tags)
-    let given = read_need(mut w, item)
+    let ok(given) = read_need(mut w, item) else return none
     return some(Recipe { id: id, kind: RECIPE_POTION, needs: [given], fluids: [need], results: [], fluid_results: [result], heat: HEAT_HEATED, automated: true, ignored: false, shape: [], json: Json.Null })
 }
 
@@ -68,12 +68,15 @@ fn contents(t: Tag) -> Tag {
 fn fluid_need(w: mut World, j: Json) -> FluidNeed? {
     let item = j.get("item") else return none
     let wants = j.get("potion_contents") else return none
-    let items = read_need(mut w, item).items
+    let ok(named) = read_need(mut w, item) else return none
+    let items = named.items
     if items.len() != 1 or wants.get("effects") != none { return none }
     let bottle = bottle_of(items[0])
     var n = FluidNeed { fluids: [POTION], components: LinkedMap<String, Tag>(), amount: AMOUNT, bottle: bottle.copy(), potions: [] }
     let potions = wants.get("potions") else return some(n)
     n.potions = potions_of(w, potions)
+    // Of no potion at all, not of any.
+    if n.potions.is_empty() { return none }
     if n.potions.len() == 1 and n.potions[0] == "minecraft:water" {
         n.fluids = [WATER]
         if bottle == "regular" {

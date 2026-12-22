@@ -2,7 +2,7 @@
 module core.breaking
 
 import core.effects.{conditions, drops, level_event, particle, particles}
-import core.entity.{spawn}
+import core.entity.{drops_on, spawn}
 import core.level.{set_block, state}
 import core.nbt.{Nbt}
 import core.player.{count_stat, creative, wear}
@@ -40,7 +40,7 @@ pub fn destroy_as(w: mut World, l: usize, p: Pos, player: u64 = 0, tool: Stack =
         count_stat(w, player, "minecraft:mined", block_name(block_of(s)))
     }
     var out = List<Stack>()
-    if player == 0 or not creative(w, player) {
+    if drops_on(w, l) and (player == 0 or not creative(w, player)) {
         out = drops(mut w, l, p, s, tool, player)
         if (block_of(s) == vanilla_blocks.ICE or block_of(s) == vanilla_blocks.FROSTED_ICE) and enchantment(w, tool, "minecraft:silk_touch") == 0 and conditions(w, l).flags & 16 == 0 {
             let below = state(w, l, p.below())

@@ -348,8 +348,8 @@ pub fn load_fluid(w: mut World, t: Tag?) -> Fluid {
     let Tag.Compound(m) = v else return NO_FLUID
     var id = 0u32
     if let Tag.String(name) = m.find("id") { id = fluid_named(name) ?? 0 }
-    var amount = 1
-    if let Tag.Int(n) = m.find("amount") { amount = n }
+    // `orElse(1)`: also where it's none or less.
+    let amount = Nbt.of(v.copy()).i32("amount").max(1)
     var fluid = Fluid.new(id, amount)
     if let Tag.Compound(c) = m.find("components") { fluid.patch = patch_of(mut w, c.copy()) }
     return fluid

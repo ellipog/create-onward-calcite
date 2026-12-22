@@ -5,7 +5,7 @@ module decoration.plain
 
 import core.assist.{default_of}
 import core.entity.{set_motion, spawn}
-import core.level.{UPDATE_ALL, loaded, schedule, set_block, state}
+import core.level.{UPDATE_ALL, UPDATE_MOVE_BY_PISTON, loaded, schedule, set_block, state}
 import core.nbt.{Nbt}
 import core.player.{eyes_of, facing, held, hold, level_with, sneaking, view}
 import core.pos.{DOWN, EAST, NORTH, Pos, SOUTH, UP, Vec3, WEST, X, Y, axis_of, direction_on, opposite}
@@ -123,6 +123,7 @@ fn shape(w: mut World, _l: usize, _p: Pos, s: u32, d: i32, there: u32) -> u32 {
 }
 
 fn removed(w: mut World, l: usize, p: Pos, gone: u32, _: u32) {
+    if w.flags & UPDATE_MOVE_BY_PISTON != 0 { return }
     let axis = get(gone, props.AXIS)
     for d in [direction_on(axis, false), direction_on(axis, true)] {
         let there = state(w, l, p.to(d))

@@ -1,0 +1,28 @@
+# With the game rule block_drops off, what a drill breaks gives nothing, neither items nor experience nor water from ice.
+forceload add -16 -16 16 16
+tick 20
+gamerule block_drops false
+fill -4 78 -4 8 78 4 minecraft:bedrock
+setblock 0 80 0 create:mechanical_drill[facing=east]
+setblock -1 80 0 create:creative_motor[facing=east]
+fill 1 79 -1 3 81 1 minecraft:bedrock
+setblock 2 81 0 minecraft:air
+setblock 1 80 0 minecraft:coal_ore
+setblock 1 79 0 minecraft:water
+data merge block -1 80 0 {ScrollValue:256}
+tick 200
+execute if block 1 80 0 minecraft:air
+expect Test passed
+execute if entity @e[type=minecraft:item]
+expect Test failed
+execute if entity @e[type=minecraft:experience_orb]
+expect Test failed
+setblock 1 80 0 minecraft:ice
+tick 100
+execute if block 1 80 0 minecraft:air
+expect Test passed
+gamerule block_drops true
+setblock 1 80 0 minecraft:coal_ore
+tick 200
+execute if entity @e[type=minecraft:item]
+expect Test passed

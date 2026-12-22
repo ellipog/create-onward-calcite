@@ -1,0 +1,1 @@
+{"type":"create:sequenced_assembly","ingredient":"minecraft:bowl","transitional_item":"minecraft:arrow","result":{"id":"minecraft:diamond"},"sequence":[{"type":"create:milling","processing_time":10,"ingredient":"$ingredient","results":["$result"]},{"type":"create:milling","processing_time":10,"ingredient":"$ingredient","results":["$result"]}]}

@@ -44,3 +44,18 @@ tick 300
 data get block 1 78 1
 expect create:brass_ingot
 expect-not create:zinc_ingot
+# It isn't put right on a basin, only with a block of room.
+setblock 3 78 5 create:basin
+setblock 4 79 5 minecraft:stone
+setblock 4 80 5 minecraft:stone
+tp Steve 2 79 7
+item replace entity Steve weapon.mainhand with create:mechanical_mixer 2
+tick 2
+use 4 79 5 west
+tick 2
+execute if block 3 79 5 minecraft:air
+expect passed
+use 4 80 5 west
+tick 2
+execute if block 3 80 5 create:mechanical_mixer
+expect passed
