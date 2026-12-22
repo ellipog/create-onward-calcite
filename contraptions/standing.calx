@@ -19,7 +19,7 @@ pub fn register(w: mut World) {
 fn moved(w: mut World, player: u64, bytes: List<u8>) {
     var r = Reader.new(bytes.copy())
     let (motion, on_ground, swing) = (r.vec(), r.bool(), r.f32())
-    if r.short { return }
+    if r.short or not (motion.x.is_finite() and motion.y.is_finite() and motion.z.is_finite()) { return }
     let e = body(w, player)
     let now = entity(w, e) else return
     set_motion(w, e, motion)

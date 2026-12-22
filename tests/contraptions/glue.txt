@@ -1,0 +1,52 @@
+# Super glue between two corners a player marked, and taken off again.
+forceload add -16 -16 16 16
+tick 20
+fill 0 79 0 8 79 4 minecraft:stone
+fill 0 80 0 3 80 0 minecraft:oak_planks
+setworldspawn 1 80 2
+join Ann
+gamemode survival Ann
+give Ann create:super_glue
+tick 5
+payload create:glue_in_area 0000000000000050000000c000000050
+tick 2
+execute if entity @e[type=create:super_glue,x=0,y=80,z=0,dx=0,dy=0,dz=0]
+expect passed
+execute if entity @e[type=create:super_glue,x=3,y=80,z=0,dx=0,dy=0,dz=0]
+expect passed
+execute if entity @e[type=create:super_glue,x=4.1,y=80,z=0,dx=0,dy=0,dz=0]
+expect Test failed
+data get entity Ann SelectedItem
+expect damage": 1
+# Not where nothing's between them, nor from far away.
+payload create:glue_in_area 00000140000000500000018000000050
+payload create:glue_in_area 0000000000000050000019000000005
+tick 2
+execute if entity @e[type=create:super_glue]
+expect Count: 1
+# It's there again after its chunk was away.
+kick Ann
+forceload remove all
+tick 200
+execute if entity @e[type=create:super_glue]
+expect Test failed
+forceload add -16 -16 16 16
+tick 40
+execute if entity @e[type=create:super_glue,x=3,y=80,z=0,dx=0,dy=0,dz=0]
+expect passed
+join Bob
+payload create:glue_removed 000000010000000000000050
+payload create:glue_removed 000000020000000000000050
+payload create:glue_removed 000000030000000000000050
+payload create:glue_removed 000000040000000000000050
+payload create:glue_removed 000000050000000000000050
+payload create:glue_removed 000000060000000000000050
+payload create:glue_removed 000000070000000000000050
+payload create:glue_removed 000000080000000000000050
+payload create:glue_removed 000000090000000000000050
+payload create:glue_removed 0000000a0000000000000050
+payload create:glue_removed 0000000b0000000000000050
+payload create:glue_removed 0000000c0000000000000050
+tick 2
+execute if entity @e[type=create:super_glue]
+expect Test failed
