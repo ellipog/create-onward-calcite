@@ -189,6 +189,7 @@ fn consider(w: mut World, l: usize, p: Pos, e: u64) {
     if is(now, IS_PLAYER) and (creative(w, player_of(w, e)) or conditions(w, l).difficulty == 0) { return }
     w.processing.crushers.at[at].entity = e
     w.processing.crushers.at[at].uuid = uuid(now)
+    w.processing.crushers.at[at].drawn = none
 }
 
 /// `AllSynchedDatas.BYPASS_CRUSHING_WHEEL`: the crusher an item came out of, which leaves it alone.
@@ -353,6 +354,8 @@ fn press_in(w: mut World, be: Be, pace: f32, facing: i32, out: Vec3) {
     let (l, p) = place_of(w, be)
     let at = w.bes[be].data
     let e = w.processing.crushers.at[at].entity
+    // `getCollisionShape` leaves the box out for what's being crushed.
+    if let to = w.processing.crushers.at[at].drawn { put_at(w, e, to) }
     let now = entity(w, e) else {
         let_go(mut w, at)
         return
@@ -376,6 +379,7 @@ fn press_in(w: mut World, be: Be, pace: f32, facing: i32, out: Vec3) {
         }
     }
     set_motion(w, e, by)
+    if not is(now, IS_PLAYER) { w.processing.crushers.at[at].drawn = some(feet(now) + by - Vec3 { x: 0.0, y: if is(now, IS_ITEM) { 0.04 } else { 0.0 }, z: 0.0 }) }
     if is(now, IS_ITEM) {
         set_field(w, e, LIVE_FIELD_PICKUP_DELAY, 20.0)
         if feet(now).along(along) * -step < (p.center().along(along) - 0.25) * -step { take_in(mut w, be, e) }

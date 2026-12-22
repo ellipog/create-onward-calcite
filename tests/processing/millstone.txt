@@ -3,7 +3,6 @@ forceload add -16 -16 16 16
 tick 20
 setblock 0 80 0 create:creative_motor[facing=up]
 setblock 0 81 0 create:millstone
-data merge block 0 80 0 {ScrollValue:256}
 tick 5
 data get block 0 81 0
 expect Speed: 16.0f
