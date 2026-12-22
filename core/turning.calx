@@ -112,8 +112,8 @@ fn mirrored_stairs(s: u32, faces: bool, how: i32) -> u32 {
 
 fn is_rail(block: u32) -> bool { return values(block, props.SHAPE).contains(props.SHAPE_ASCENDING_EAST) and not block_name(block).starts_with("create:track") }
 
-// A quarter clockwise.
-fn turned_rail(shape: i32) -> i32 {
+/// A rail's shape a quarter clockwise.
+pub fn turned_rail(shape: i32) -> i32 {
     return if shape == props.SHAPE_NORTH_SOUTH {
         props.SHAPE_EAST_WEST
     } else if shape == props.SHAPE_EAST_WEST {
@@ -139,7 +139,8 @@ fn turned_rail(shape: i32) -> i32 {
     }
 }
 
-fn mirrored_rail(shape: i32, how: i32) -> i32 {
+/// And mirrored: 1 left to right, 2 front to back.
+pub fn mirrored_rail(shape: i32, how: i32) -> i32 {
     let pairs = if how == 1 {
         [(props.SHAPE_ASCENDING_NORTH, props.SHAPE_ASCENDING_SOUTH), (props.SHAPE_SOUTH_EAST, props.SHAPE_NORTH_EAST), (props.SHAPE_SOUTH_WEST, props.SHAPE_NORTH_WEST)]
     } else {

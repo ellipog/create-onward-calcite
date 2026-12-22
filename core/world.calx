@@ -158,6 +158,8 @@ pub struct BlockClass {
     pub inside: fn(mut World, usize, Pos, u32, u64)? = none
     /// `EntityControlBlock.onEntityMovement`: an entity that moved stands on it. The same as `inside`.
     pub land: fn(mut World, usize, Pos, u32, u64)? = none
+    /// `MinecartPassBlock.onMinecartPass` of a rail: level, position, state, the minecart.
+    pub minecart: fn(mut World, usize, Pos, u32, u64)? = none
     /// `SpecialBlockItemRequirement.getRequiredItems`: what a schematic needs for its state and the
     /// block entity there. An empty list needs nothing, none can't be placed, `INVALID`.
     pub needs: (fn(mut World, u32, Be?) -> List<Need>?)? = none
@@ -364,6 +366,19 @@ pub struct KindClass {
     pub belt_input: BeltInputClass? = none
     /// What's special about it as a depot, `items.depot`.
     pub depot: DepotClass? = none
+    /// What it does as something factory gauges are linked to, `redstone.panels`.
+    pub gauges: GaugeLinkClass? = none
+    /// `ThresholdSwitchObservable`: its least value, the one it has now and its most.
+    pub threshold: (fn(World, Be) -> (i32, i32, i32))? = none
+}
+
+/// What a `FactoryPanelSupportBehaviour` asks what has it.
+pub struct GaugeLinkClass {
+    /// `isOutput`: it gives gauges a signal, rather than taking theirs; and `outputPower`.
+    pub gives: fn(World, Be) -> bool
+    pub power: fn(World, Be) -> bool
+    /// `onNotify`: theirs may have changed.
+    pub told: fn(mut World, Be)
 }
 
 /// What a kind of behaviour does; each is given the block entity and its place in its slab. A block
@@ -843,6 +858,61 @@ pub struct Filter {
     pub sides: List<usize?> = []
 }
 
+/// `DisplaySource`: what a display link beside a block can read from it. `redstone.lines` has what
+/// most of them are made of.
+pub struct DisplaySource {
+    /// `create:fill_level`.
+    pub id: str
+    /// The blocks it's for, and the kinds of block entity.
+    pub blocks: List<u32> = []
+    pub kinds: List<u32> = []
+    /// `provideText`: the link, and how many rows and columns there are.
+    pub text: fn(mut World, Be, i32, i32) -> List<Nbt>
+    /// `provideFlapDisplayText`: the sections of each line; `none` where each line of `text` is one.
+    pub flaps: (fn(mut World, Be, i32, i32) -> List<List<Nbt>>)? = none
+    /// `loadFlapDisplayLayout`: the link, the line counted from its first, the display's
+    /// `getMaxCharCount()` and `getMaxCharCount(1)`. `none` for the plain layout, `Default`.
+    pub layout: (fn(mut World, Be, i32, i32, i32) -> FlapLayout)? = none
+    /// `getPassiveRefreshTicks`.
+    pub refresh: i32 = 100
+    /// `onSignalReset`.
+    pub reset: fn(mut World, Be)? = none
+    /// Whether it's a `SingleLineDisplaySource`.
+    pub single: bool = false
+}
+
+/// `FlapDisplayLayout`.
+pub struct FlapLayout {
+    pub key: String
+    pub sections: List<FlapSection>
+}
+
+/// `FlapDisplaySection`, as it's made.
+pub struct FlapSection {
+    pub width: f32
+    pub cycle: str
+    pub single: bool = false
+    pub gap: bool = false
+    pub right: bool = false
+    pub wide: bool = false
+}
+
+/// `DisplayTarget`: a block a display link can write to.
+pub struct DisplayTarget {
+    /// `create:sign`.
+    pub id: str
+    /// Whether a block's one.
+    pub is: fn(mut World, u32) -> bool
+    /// `provideStats`: how many rows and columns the link at it has.
+    pub stats: fn(mut World, Be) -> (i32, i32)
+    /// `acceptText`: the link, its first line there, the lines.
+    pub accept: fn(mut World, Be, i32, List<Nbt>)
+    /// `DisplayBoardTarget.acceptFlapText`: it's given this, and `accept` too.
+    pub accept_flaps: fn(mut World, Be, i32, List<List<Nbt>>)? = none
+    /// `requiresComponentSanitization`: it takes nothing that does something when it's clicked.
+    pub plain: bool = false
+}
+
 /// Functions of one area that others call where importing it would go round in a circle.
 pub struct Links {
     /// `core.values.passes` and `passes_fluid`: whether what's set on a block lets a stack through.
@@ -873,6 +943,11 @@ pub struct Links {
     pub chain_moved: fn(mut World, Be)? = none
     /// `NBTProcessors.process`: the data of a block with a state, without what isn't safe to put down. None for nothing.
     pub safe_data: (fn(mut World, u32, own Nbt) -> Nbt?)? = none
+    /// Whether there's an `ElevatorColumn` at a position's X and Z whose contacts face a side.
+    pub elevator_column: (fn(World, usize, Pos, i32) -> bool)? = none
+    /// `ElevatorContraption.broadcastFloorData`: the contraption, its level, the contact it passes.
+    /// Does nothing for other contraptions.
+    pub floor_passed: fn(mut World, Con, usize, Pos)? = none
     /// `GantryCarriageBlockEntity.queueAssembly` of a carriage.
     pub assemble_carriage: fn(mut World, Be)? = none
     /// `CopycatBlock.getMaterial` at a position, a state of air where there's none.
@@ -885,6 +960,8 @@ pub struct Links {
     pub chute_give: fn(mut World, usize, Pos, Stack)? = none
     /// `SmartObserverBlock.onFunnelTransfer`: level, the funnel's position, what went through it.
     pub funnel_moved: fn(mut World, usize, Pos, Stack)? = none
+    /// What links and displays ask of factory gauges. The packages area fills it in.
+    pub panels: PanelClass? = none
     /// What belts do with the tunnels and the funnels on top of them. The items area fills them in.
     pub tunnel: TunnelClass? = none
     pub funnel: FunnelClass? = none
@@ -894,6 +971,16 @@ pub struct Links {
     /// `DisplayLinkBlock.notifyGatherers`: what the block at a position shows changed, for the display
     /// links on it.
     pub displays_changed: fn(mut World, usize, Pos)? = none
+    /// What flows into a pipe through each of its sides and has come all the way:
+    /// `FluidTransportBehaviour.getFlow` where it's `inbound` and `complete`.
+    pub pipe_flows: (fn(World, Be) -> List<Fluid>)? = none
+    /// `ChainConveyorBlockEntity.getLoopingPackages` of a chain conveyor.
+    pub looping_packages: (fn(World, Be) -> List<Stack>)? = none
+    /// The scores of an objective of the level's scoreboard, with whose they are, or none where
+    /// there's no such objective. And `StatTrackingDisplaySource`: the same of one with a name and a
+    /// title it's made with, once the players in the game have what they have of a statistic there.
+    pub scores: (fn(mut World, usize, String) -> List<(String, i32)>?)? = none
+    pub stat_scores: (fn(mut World, usize, String, Nbt, String) -> List<(String, i32)>?)? = none
     /// `CardboardArmorHandler.testForStealth` of an entity.
     pub stealthy: (fn(mut World, u64) -> bool)? = none
     /// `GenericItemEmptying.emptyItem` with `simulate`: the fluid one of a stack holds, and what's
@@ -913,6 +1000,19 @@ pub struct Links {
     /// `PackageEntity.centerPackage`: draws a package to a place, and tells whether it's been there
     /// long enough to go in. True for an entity that isn't a package.
     pub center_package: (fn(mut World, u64, Vec3) -> bool)? = none
+}
+
+/// What links and displays ask of a factory gauge, a `ServerFactoryPanelBehaviour`: each is given the
+/// level, the block and the `PanelSlot`. `redstone.panels` has what gauges ask of links.
+pub struct PanelClass {
+    /// `ServerFactoryPanelBehaviour.at`: whether there's one.
+    pub there: fn(World, usize, Pos, i32) -> bool
+    /// `isActive() && satisfied && count != 0`.
+    pub satisfied: fn(World, usize, Pos, i32) -> bool
+    /// `checkForRedstoneInput`.
+    pub check: fn(mut World, usize, Pos, i32)
+    /// Takes the link at a position out of `targetedByLinks`, and tells clients.
+    pub unlinked: fn(mut World, usize, Pos, i32, Pos)
 }
 
 /// What belts ask of a tunnel on top of them, a `BeltTunnelBlockEntity`: the block entity given is
@@ -1033,6 +1133,8 @@ pub struct World {
     pub multis: Slab<Multi>
     pub depots: Slab<Depot>
     pub links: Links
+    pub display_sources: List<DisplaySource>
+    pub display_targets: List<DisplayTarget>
     /// The flags of the change the mod's blocks are hearing of, `UPDATE_ALL` for the server's own.
     pub flags: u32
     /// The entries of each tag asked for so far, `item/create:sandpaper`, till the packs are read again.
@@ -1116,6 +1218,8 @@ impl World {
             multis: Slab.new(),
             depots: Slab.new(),
             links: Links {},
+            display_sources: [],
+            display_targets: [],
             flags: 3,
             tags: Map<String, Set<u32>>(),
             sound_sets: [],

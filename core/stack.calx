@@ -4,6 +4,7 @@ module core.stack
 
 import core.bytes.{Writer}
 import core.nbt.{Nbt, text_tag}
+import core.text.{literal}
 import core.types.{EMPTY, Stack}
 import core.world.{Patch, World}
 import gen.item_names
@@ -163,6 +164,21 @@ pub fn item_of_block(block: u32) -> u32 { return u32(BLOCK_ITEM[usize(block)]) }
 
 /// What's left in the crafting grid.
 pub fn remainder(s: Stack) -> Stack { return if s.is_empty() { EMPTY } else { Stack.new(u32(ITEM_REMAINDER[usize(s.item)])) } }
+
+/// `getHoverName`: its custom name, a book's title, else its item's name.
+pub fn hover_name(w: mut World, s: Stack) -> Nbt {
+    let title = component_nbt(w, s, "minecraft:written_book_content").get("title")
+    let raw = match title ?? Tag.Int(0) {
+        String(t) => t.copy(),
+        Compound(_) => component_nbt(w, s, "minecraft:written_book_content").compound("title").text("raw"),
+        _ => String(),
+    }
+    let given = component(w, s, "minecraft:custom_name") ?? if raw.trim().is_empty() { full_component(mut w, s, "minecraft:item_name") ?? text_tag("") } else { Tag.String(raw.copy()) }
+    return match given {
+        String(t) => literal(t),
+        other => Nbt.of(other.copy()),
+    }
+}
 
 /// `Item.getDescriptionId`: `item.create.wrench`.
 pub fn description_id(item: u32) -> String {

@@ -136,7 +136,10 @@ pub fn survives(w: World, l: usize, p: Pos, s: u32) -> bool {
     if l >= VIRTUAL { return true }
     return match w.ctx.live_survives(host(w, l), p.x, p.y, p.z, s) {
         ok(yes) => yes,
-        err(_) => false,
+        err(e) => {
+            w.failed("live_survives", e)
+            false
+        },
     }
 }
 

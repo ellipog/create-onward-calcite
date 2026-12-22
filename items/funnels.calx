@@ -4,14 +4,14 @@ module items.funnels
 
 import belts.segments.{belt_at, moving_to}
 import belts.shape.{carries, is_belt}
-import core.assist.{with_water}
+import core.assist.{nearest_sides, with_water}
 import core.awards.{award, award_player}
 import core.bytes.{Writer}
 import core.entity.{GONE, IS_ITEM, bounds, entities_in, entity, feet, is, item_in, kind, remove, set_item, spawn_item}
 import core.level.{UPDATE_CLIENTS, be_at, be_of, place_of, powered, schedule, set_block, state}
 import core.nbt.{Nbt}
 import core.placing.{can_stay, unobstructed}
-import core.player.{hold, looking_order, send_watching}
+import core.player.{hold, send_watching}
 import core.pos.{Aabb, DOWN, Pos, UP, Vec3, X, Y, axis_of, from_y_rot, is_horizontal, is_positive, opposite, step_x, step_y, step_z}
 import core.state.{block_of, cycled, default_state, get, is as is_block, on, with, with_flag}
 import core.targets.{add_target, add_version_tracker, await_version, filter_asks, forget_version, still_waiting, target_changed, target_extract, target_insert, target_inv}
@@ -115,16 +115,6 @@ fn place(w: mut World, u: Use) -> u32 {
 }
 
 fn block_of_use(u: Use) -> u32 { return if u.stack.item == items.BRASS_FUNNEL { blocks.BRASS_FUNNEL } else { blocks.ANDESITE_FUNNEL } }
-
-/// `BlockPlaceContext.getNearestLookingDirections`.
-pub fn nearest_sides(u: Use) -> List<i32> {
-    var order = looking_order(u.yaw, u.pitch)
-    if u.replaces { return order }
-    let first = opposite(u.face)
-    order = order.filter(|d| d != first)
-    order.insert(0, first)
-    return order
-}
 
 fn place_belt(w: mut World, u: Use) -> u32 {
     w.same()

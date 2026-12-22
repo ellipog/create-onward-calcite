@@ -1,10 +1,172 @@
-/// What links, displays, gauges and other redstone keep.
+/// What levers, bells, diodes, links, displays and the rest of `content/redstone` keep.
 module data.redstone
 
+import core.nbt.{Nbt, Uuid}
+import core.pos.{Pos}
+import core.types.{Be, EMPTY, Slab, Stack}
+import std.nbt.{Tag}
+
+
+/// `AnalogLeverBlockEntity`.
+pub struct Lever {
+    pub state: i32 = 0
+    /// `lastChange`: ticks till the blocks around it hear of it.
+    pub tell_in: i32 = 0
+}
+
+/// `DeskBellBlockEntity`.
+pub struct Bell {
+    pub timer: i32 = 0
+    /// Clients haven't been told that it rang.
+    pub rang: bool = false
+}
+
+/// `RedstoneLinkNetworkHandler.Frequency`, without its stack. The color is -1 for none.
+pub struct Frequency {
+    pub item: u32
+    pub color: i32
+}
+
+/// Something in a network of links: a block entity with a link, or what a player presses on a
+/// linked controller, a place in `Redstone.presses`.
+pub enum Linked {
+    Block(Be)
+    Press(usize)
+}
+
+/// `RedstoneLinkBlockEntity` and its `ServerLinkBehaviour`.
+pub struct Link {
+    pub transmitter: bool = false
+    pub received: i32 = 0
+    pub received_changed: bool = false
+    pub transmitted: i32 = 0
+    pub first: Stack = EMPTY
+    pub last: Stack = EMPTY
+    pub new_position: bool = true
+    /// `isListening`.
+    pub listening: bool = true
+}
+
+/// `ManualFrequencyEntry`.
+pub struct Press {
+    pub level: usize
+    pub pos: Pos
+    pub who: Uuid
+    pub key: (Frequency, Frequency)
+    pub left: i32
+}
+
+/// `LecternControllerBlockEntity`.
+pub struct Lectern {
+    /// `controllerData`, as it's saved.
+    pub buttons: Tag
+    pub user: Uuid? = none
+    /// `deactivatedThisTick`.
+    pub stopped: bool = false
+}
+
+/// `NixieTubeBlockEntity`.
+pub struct Nixie {
+    /// `redstoneStrength`, shown where there's no text.
+    pub strength: i32 = 0
+    pub text: Tag? = none
+    /// `nixieIndex`: which tube of its row it is.
+    pub index: i32 = 0
+}
+
+/// `SmartObserverBlockEntity`.
+pub struct Observer {
+    /// `turnOffTicks`.
+    pub off_in: i32 = 0
+    /// `sustainSignal`.
+    pub stays: bool = false
+}
+
+/// `ThresholdSwitchBlockEntity`.
+pub struct Threshold {
+    pub on_above: i32 = 128
+    pub off_below: i32 = 64
+    pub least: i32 = 0
+    /// `currentLevel`, -1 where there's nothing to look at.
+    pub now: i32 = -1
+    pub most: i32 = 0
+    pub in_stacks: bool = false
+    /// `redstoneState`, and what that gives a little later, `poweredAfterDelay`.
+    pub powered: bool = false
+    pub gives: bool = false
+    pub inverted: bool = false
+}
+
+/// `DisplayLinkBlockEntity`.
+pub struct DisplayLink {
+    pub offset: Pos
+    /// `activeSource` and `activeTarget`, as places in `World.display_sources` and `.display_targets`.
+    pub source: usize? = none
+    pub target: usize? = none
+    /// `sourceConfig`.
+    pub config: Nbt
+    pub line: i32 = 0
+    /// `refreshTicks`.
+    pub ticks: i32 = 0
+    /// The tick it's to flash in, `sendPulse`, 0 for none.
+    pub pulse: i64 = 0
+    /// `DisplayLinkContext.flapDisplayContext`: what the source noted for its layout.
+    pub noted: i32 = 0
+}
+
+/// `FactoryPanelSupportBehaviour`: the factory gauges a block's linked to, by block and `PanelSlot`.
+pub struct PanelSupport {
+    pub panels: List<(Pos, i32)>
+    pub changed: bool = false
+}
+
 pub struct Redstone {
-    pub any: bool = false
+    pub levers: Slab<Lever>
+    pub bells: Slab<Bell>
+    /// `BrassDiodeBlockEntity.state` of each.
+    pub diodes: Slab<i32>
+    /// When the next tick of a diode is, by level, position and block.
+    pub diode_ticks: Map<(usize, Pos, u32), i64>
+    pub links: Slab<Link>
+    pub panels: Slab<PanelSupport>
+    /// What's linked by level and frequencies.
+    pub networks: Map<(usize, Frequency, Frequency), LinkedSet<Linked>>
+    /// `globalPowerVersion`: grows whenever what a network carries may have changed.
+    pub power_version: i64
+    pub presses: Slab<Press>
+    /// The presses there are, in the order they came.
+    pub pressed: List<usize>
+    pub lecterns: Slab<Lectern>
+    /// `IS_USING_LECTERN_CONTROLLER`: the players who use one.
+    pub at_lectern: Set<Uuid>
+    pub nixies: Slab<Nixie>
+    pub observers: Slab<Observer>
+    pub thresholds: Slab<Threshold>
+    pub displays: Slab<DisplayLink>
+    /// `DisplayHolder` of signs and lecterns: which display link has each line.
+    pub lines: Map<(usize, Pos), Map<i32, Pos>>
 }
 
 impl Redstone {
-    pub fn new() -> Redstone { return Redstone {} }
+    pub fn new() -> Redstone {
+        return Redstone {
+            levers: Slab.new(),
+            bells: Slab.new(),
+            diodes: Slab.new(),
+            diode_ticks: Map<(usize, Pos, u32), i64>(),
+            links: Slab.new(),
+            panels: Slab.new(),
+            networks: Map<(usize, Frequency, Frequency), LinkedSet<Linked>>(),
+            power_version: 0,
+            presses: Slab.new(),
+            pressed: [],
+            lecterns: Slab.new(),
+            at_lectern: Set<Uuid>(),
+            nixies: Slab.new(),
+            observers: Slab.new(),
+            thresholds: Slab.new(),
+            displays: Slab.new(),
+            lines: Map<(usize, Pos), Map<i32, Pos>>(),
+        }
+    }
 }

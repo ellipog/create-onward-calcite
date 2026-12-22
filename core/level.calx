@@ -153,8 +153,8 @@ pub fn update_neighbors(w: mut World, l: usize, p: Pos, source: u32? = none) {
     tell(mut w, l, p, LIVE_UPDATE_NEIGHBORS, 0, s)
 }
 
-pub fn update_neighbors_except(w: mut World, l: usize, p: Pos, side: i32) {
-    let s = state(w, l, p)
+pub fn update_neighbors_except(w: mut World, l: usize, p: Pos, side: i32, source: u32? = none) {
+    let s = source ?? state(w, l, p)
     tell(mut w, l, p, LIVE_UPDATE_NEIGHBORS_EXCEPT, side, s)
 }
 

@@ -5,8 +5,8 @@ module core.assist
 import core.effects.{game_event}
 import core.level.{set_block, state}
 import core.placing.{place_sound, placed_by}
-import core.player.{count_stat, creative, hold, reach_grown}
-import core.pos.{Pos, Vec3, axis_of}
+import core.player.{count_stat, creative, hold, looking_order, reach_grown}
+import core.pos.{Pos, Vec3, axis_of, opposite}
 import core.stack.{block_in_tag, block_of_item, item_name}
 import core.state.{block_of, default_state, fluid, full_face, get, has, is_air, replaceable, with, with_flag}
 import core.world.{SUCCESS, TRY_EMPTY, Use, World}
@@ -24,6 +24,16 @@ pub fn by_distance(p: Pos, hit: Vec3, sides: List<i32>) -> List<i32> {
     var out = sides.copy()
     out.sort_by(|a, b| Vec3.unit(a).distance_squared(from).total_cmp(Vec3.unit(b).distance_squared(from)))
     return out
+}
+
+/// `BlockPlaceContext.getNearestLookingDirections`: the side that was clicked first.
+pub fn nearest_sides(u: Use) -> List<i32> {
+    var order = looking_order(u.yaw, u.pitch)
+    if u.replaces { return order }
+    let first = opposite(u.face)
+    order = order.filter(|d| d != first)
+    order.insert(0, first)
+    return order
 }
 
 /// `withWater`: the state with water in it where there's water now.
