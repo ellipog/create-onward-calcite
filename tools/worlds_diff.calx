@@ -71,7 +71,9 @@ fn read_region(b: mut Blocks, path: String) {
     for (cx, cz) in region.chunks() {
         let chunk = region.read(cx, cz)! else continue
         let Tag.Compound(m) = chunk else continue
-        if let Tag.String(status) = m.find("Status") { if status != "minecraft:full" { continue } }
+        let given_status = m.find("status") else continue
+        let Tag.String(status) = given_status else continue
+        if status != "minecraft:full" { continue }
         var c = Column { sections: Map<i32, List<u16>>(), floor: List<i32>() }
         let lowest = number_of(m["yPos"]) * 16
         if let Tag.Compound(maps) = m.find("Heightmaps") {
@@ -306,6 +308,8 @@ fn layers(args: List<String>) {
     }
     var missed = 0i64
     for (at, c) in world.value.columns {
+        // A feature that starts in a chunk that isn't whole isn't among those expected.
+        if [-1, 0, 1].any(|dx| [-1, 0, 1].any(|dz| not world.value.columns.contains((at.0 + dx, at.1 + dz)))) { continue }
         for (sy, all) in c.sections {
             for i in 0..4096 {
                 if not mine(world.value.names[usize(all[usize.wrap(i)])]) { continue }
