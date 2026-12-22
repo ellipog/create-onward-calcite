@@ -2,7 +2,7 @@
 module belts.block
 
 import calcite.{SOUND_SOURCE_PLAYERS}
-import core.effects.{break_effects, sound_named}
+import core.effects.{break_effects, sound_named, survives_blast}
 import core.inventory.{container_at, insert, is_nothing}
 import core.level.{UPDATE_ALL, remove_entity, set_block, state}
 import core.placing.{place_sound}
@@ -12,7 +12,7 @@ import core.stack.{block_of_item, dye_color, in_tag}
 import core.state.{AIR, block_of, default_state, get, on, with}
 import core.transported.{becomes, is_package}
 import core.types.{Be, Stack}
-import core.world.{BlockClass, MAIN_HAND, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import core.world.{BlockClass, Broken, MAIN_HAND, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
 import data.belts.{NO_CASING}
 import belts.entity.{casing_of, cover, dye, set_casing}
 import belts.lying.{apply, eject_all, near}
@@ -46,7 +46,16 @@ pub fn register(w: mut World) {
         inside: some(touched),
         land: some(landed),
         needs: some(needs),
+        drops: some(drops),
     }
+}
+
+// `getDrops`: its connector, and the shaft of a pulley.
+fn drops(w: mut World, b: Broken) -> List<Stack> {
+    var out = List<Stack>()
+    if survives_blast(mut w, b.blast) { out.push(Stack.new(items.BELT_CONNECTOR)) }
+    if b.be != none and has_pulley(b.state) and survives_blast(mut w, b.blast) { out.push(Stack.new(items.SHAFT)) }
+    return out
 }
 
 // `hasShaftTowards`.

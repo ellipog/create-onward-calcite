@@ -1,0 +1,136 @@
+/// What entities and players do to the mod's blocks and items, as the server calls for it: a block
+/// that's stepped on, shot at, mined or picked, an item that's used for a while or clicked onto
+/// another in a menu.
+module core.acts
+
+import core.effects.{loot}
+import core.entity.{pop}
+import core.level.{be_at, level_of}
+import core.pos.{Pos, Vec3}
+import core.stack.{item_of_block, pack_all, unpack, unpack_all}
+import core.state.{block_name, block_of}
+import core.types.{Stack}
+import core.world.{Broken, SlotClick, Using, World}
+import std.bytes.{f64_le, u32_le, u64_le}
+
+// `BlockCallback`.
+const INSIDE: u32 = 256
+const LAND: u32 = 512
+const STEP_ON: u32 = 1024
+const FALL_ON: u32 = 2048
+const PROJECTILE: u32 = 4096
+const MINECART: u32 = 8192
+const NEIGHBOR_ENTITY: u32 = 16384
+const BEFORE_BREAK: u32 = 32768
+const DROPS: u32 = 65536
+const PICK: u32 = 131072
+
+// `ItemCallback`.
+const USE_TICK: u32 = 1
+const FINISH: u32 = 2
+const RELEASE: u32 = 4
+const STACKED_ON: u32 = 8
+
+pub fn register(w: mut World) { w.links.block_act = some(block_act) }
+
+// `BlockEntityCall`, after the callback's bit.
+struct Act {
+    l: usize
+    p: Pos
+    state: u32
+    entity: u64
+    by: u64
+    side: i32
+    amount: f64
+    at: Vec3
+}
+
+fn read_act(w: mut World, e: List<u8>) -> Act {
+    return Act {
+        l: level_of(mut w, u64_le(e, 4)),
+        p: place(e),
+        state: u32_le(e, 24),
+        entity: u64_le(e, 28),
+        by: u64_le(e, 36),
+        side: i32.wrap(u32_le(e, 44)),
+        amount: f64_le(e, 52),
+        at: Vec3 { x: f64_le(e, 60), y: f64_le(e, 68), z: f64_le(e, 76) },
+    }
+}
+
+fn place(e: List<u8>) -> Pos { return Pos { x: i32.wrap(u32_le(e, 12)), y: i32.wrap(u32_le(e, 16)), z: i32.wrap(u32_le(e, 20)) } }
+
+// `create:shaft` has the table `create:blocks/shaft`.
+fn table_of(s: u32) -> String { return block_name(block_of(s)).replace(":", ":blocks/") }
+
+/// Something was done to a block of the mod's: the callback's bit and its input after it. With
+/// `asked` the server waits for an answer. True where that's 1; stacks go in `w.answer`.
+fn block_act(w: mut World, bit: u32, e: List<u8>, asked: bool) -> bool {
+    if bit == BEFORE_BREAK {
+        let (l, p, s, who) = (level_of(mut w, u64_le(e, 4)), place(e), u32_le(e, 24), u64_le(e, 28))
+        let row = usize(block_of(s))
+        if let f = w.blocks[row].before_break { f(mut w, l, p, s, who) }
+        return if let f = w.blocks[row].stays { f(mut w, l, p, s, who) } else { false }
+    }
+    if bit == NEIGHBOR_ENTITY {
+        let (l, p, s) = (level_of(mut w, u64_le(e, 4)), place(e), u32_le(e, 24))
+        let from = Pos { x: i32.wrap(u32_le(e, 44)), y: i32.wrap(u32_le(e, 48)), z: i32.wrap(u32_le(e, 52)) }
+        if let f = w.blocks[usize(block_of(s))].beside_changed { f(mut w, l, p, s, from) }
+        return false
+    }
+    let a = read_act(mut w, e)
+    let row = usize(block_of(a.state))
+    if bit == DROPS {
+        let tool = unpack(mut w, e[84..].copy())
+        let b = Broken { level: a.l, pos: a.p, state: a.state, be: be_at(w, a.l, a.p), tool: tool, who: a.entity, blast: f32.nearest(a.amount) }
+        let all = if let f = w.blocks[row].drops { f(mut w, b) } else { loot(mut w, a.l, table_of(a.state), a.p.center(), tool, a.entity) }
+        if asked { w.answer = pack_all(w, all) } else {
+            for s in all { pop(mut w, a.l, a.p, s) }
+        }
+        return false
+    }
+    if bit == PICK {
+        let s = if let f = w.blocks[row].picked { f(mut w, a.l, a.p, a.state, a.amount != 0.0) } else { Stack.new(item_of_block(block_of(a.state))) }
+        if not s.is_empty() { w.answer = pack_all(w, [s]) }
+        return false
+    }
+    if bit == FALL_ON { return if let f = w.blocks[row].fall_on { f(mut w, a.l, a.p, a.state, a.entity, a.amount) } else { false } }
+    if bit == PROJECTILE {
+        if let f = w.blocks[row].projectile { f(mut w, a.l, a.p, a.state, a.entity, a.by, a.at, a.side) }
+        return false
+    }
+    let what = match bit {
+        INSIDE => w.blocks[row].inside,
+        LAND => w.blocks[row].land,
+        STEP_ON => w.blocks[row].step_on,
+        MINECART => w.blocks[row].minecart,
+        _ => none,
+    }
+    if let f = what { f(mut w, a.l, a.p, a.state, a.entity) }
+    return false
+}
+
+/// Something was done with an item of the mod's: the item, the callback's bit and its input after
+/// it. True where the answer's 1; stacks go in `w.answer`.
+pub fn item_act(w: mut World, item: u32, e: List<u8>) -> bool {
+    let bit = u32_le(e, 0)
+    let row = usize(item)
+    if row >= w.items.len() { return false }
+    let player = u64_le(e, 12)
+    if bit == USE_TICK or bit == FINISH or bit == RELEASE {
+        let s = unpack(mut w, e[36..].copy())
+        let u = Using { player: player, hand: i32.wrap(u32_le(e, 20)), stack: s, left: i32.wrap(u32_le(e, 24)), total: i32.wrap(u32_le(e, 28)) }
+        if bit == USE_TICK {
+            if let f = w.items[row].use_tick { f(mut w, u) }
+            return false
+        }
+        let f = (if bit == FINISH { w.items[row].finish } else { w.items[row].release }) else return false
+        return f(mut w, u)
+    }
+    let stacks = unpack_all(mut w, e, 36)
+    if stacks.len() < 2 { return false }
+    let f = (if bit == STACKED_ON { w.items[row].stacked_on } else { w.items[row].stacked_on_me }) else return false
+    let c = SlotClick { player: player, slot: u32_le(e, 20), secondary: u32_le(e, 24) != 0, changeable: u32_le(e, 28) != 0, there: stacks[0], carried: stacks[1] }
+    if let (there, carried) = f(mut w, c) { w.answer = pack_all(w, [there, carried]) }
+    return false
+}

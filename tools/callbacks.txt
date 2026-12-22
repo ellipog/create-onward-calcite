@@ -1,0 +1,42 @@
+# Which of the mod's blocks and items ask for a callback beside what every block of the mod's asks for
+# (neighbor, tick, place, remove, shape, and random_tick and break where they have them). A line is a
+# registry, a callback of calcite_v1.toml's BlockCallback or ItemCallback, a colon, and the names; one with a
+# space at its start goes on with the line before.
+
+block inside: belt crushing_wheel crushing_wheel_controller mechanical_drill mechanical_saw turntable andesite_funnel
+    brass_funnel
+block land: white_seat orange_seat magenta_seat light_blue_seat yellow_seat lime_seat pink_seat gray_seat
+    light_gray_seat cyan_seat purple_seat blue_seat brown_seat green_seat red_seat black_seat item_drain belt millstone
+    mechanical_saw chute smart_chute depot weighted_ejector basin track_station
+block step_on: sticker
+block fall_on: white_seat orange_seat magenta_seat light_blue_seat yellow_seat lime_seat pink_seat gray_seat
+    light_gray_seat cyan_seat purple_seat blue_seat brown_seat green_seat red_seat black_seat white_sail orange_sail
+    magenta_sail light_blue_sail yellow_sail lime_sail pink_sail gray_sail light_gray_sail cyan_sail purple_sail
+    blue_sail brown_sail green_sail red_sail black_sail sail_frame sticker weighted_ejector copycat_step copycat_panel
+block projectile: peculiar_bell haunted_bell
+block minecart: cart_assembler controller_rail
+block neighbor_changed_entity: packager repackager
+block before_break: mechanical_piston sticky_mechanical_piston mechanical_piston_head piston_extension_pole
+    copycat_step copycat_panel clipboard chain_conveyor water_wheel_structure track factory_gauge
+block drops: white_table_cloth orange_table_cloth magenta_table_cloth light_blue_table_cloth yellow_table_cloth
+    lime_table_cloth pink_table_cloth gray_table_cloth light_gray_table_cloth cyan_table_cloth purple_table_cloth
+    blue_table_cloth brown_table_cloth green_table_cloth red_table_cloth black_table_cloth andesite_table_cloth
+    brass_table_cloth copper_table_cloth white_toolbox orange_toolbox magenta_toolbox light_blue_toolbox yellow_toolbox
+    lime_toolbox pink_toolbox gray_toolbox light_gray_toolbox cyan_toolbox purple_toolbox blue_toolbox brown_toolbox
+    green_toolbox red_toolbox black_toolbox cart_assembler copper_backtank netherite_backtank clipboard belt gearbox
+block pick: white_toolbox orange_toolbox magenta_toolbox light_blue_toolbox yellow_toolbox lime_toolbox pink_toolbox
+    gray_toolbox light_gray_toolbox cyan_toolbox purple_toolbox blue_toolbox brown_toolbox green_toolbox red_toolbox
+    black_toolbox copper_backtank netherite_backtank clipboard copycat_step copycat_panel
+
+item use_tick: sand_paper red_sand_paper
+item finish: sand_paper red_sand_paper builders_tea
+item release: sand_paper red_sand_paper cardboard_package_12x12 cardboard_package_10x12 cardboard_package_10x8
+    cardboard_package_12x10 rare_creeper_package rare_darcy_package rare_evan_package rare_jinx_package
+    rare_kryppers_package rare_simi_package rare_starlotte_package rare_thunder_package rare_up_package
+    rare_vector_package
+
+# How many ticks a use of an item lasts, the item definition's use_duration.
+item use_duration 32: sand_paper red_sand_paper
+item use_duration 72000: cardboard_package_12x12 cardboard_package_10x12 cardboard_package_10x8 cardboard_package_12x10
+    rare_creeper_package rare_darcy_package rare_evan_package rare_jinx_package rare_kryppers_package
+    rare_simi_package rare_starlotte_package rare_thunder_package rare_up_package rare_vector_package

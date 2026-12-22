@@ -4,6 +4,7 @@ module kinetics.relays
 
 import core.assist.{by_distance, default_of, place_offer, pole_offer, sides_off, sides_on, with_water}
 import core.awards.{award, award_player}
+import core.effects.{survives_blast}
 import core.level.{UPDATE_ALL, UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE, be_of, best_signal, powered, schedule, set_block, set_lazy_rate, state}
 import core.nbt.{Nbt}
 import core.placing.{place_sound}
@@ -13,7 +14,7 @@ import core.stack.{block_of_item}
 import core.state.{block_of, cycled, default_state, get, has, on, replaceable, with, with_flag}
 import core.types.{Be, Stack}
 import core.values.{SCROLL_SPEED, add_scroll}
-import core.world.{BlockClass, KindClass, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import core.world.{BlockClass, Broken, KindClass, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
 import decoration.brackets.{add_bracket, wrench_bracket}
 import gen.blocks
 import gen.ids
@@ -68,6 +69,7 @@ pub fn register(w: mut World) {
 
     var gearbox = pillar(place_gearbox)
     gearbox.shaft = some(gearbox_shaft)
+    gearbox.drops = some(gearbox_drops)
     w.blocks[usize(blocks.GEARBOX)] = gearbox
     w.kinds[usize(ids.BLOCK_ENTITY_GEARBOX)] = KindClass { known: true, kinetic: true, side_ratio: some(gearbox_ratio) }
 
@@ -370,6 +372,12 @@ fn place_gearbox(w: mut World, u: Use) -> u32 {
     // `VerticalGearboxItem`: across the shafts beside it.
     if let d = shaft_heading(w, u) { return with(s, props.AXIS, other_flat(axis_of(d))) }
     return with(s, props.AXIS, axis_of(clockwise(heading(u))))
+}
+
+// `getDrops`: one that lies on its side is its own item.
+fn gearbox_drops(w: mut World, b: Broken) -> List<Stack> {
+    if get(b.state, props.AXIS) != Y { return [Stack.new(items.VERTICAL_GEARBOX)] }
+    return if survives_blast(mut w, b.blast) { [Stack.new(items.GEARBOX)] } else { [] }
 }
 
 fn gearbox_shaft(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return axis_of(d) != get(s, props.AXIS) }

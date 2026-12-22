@@ -3,14 +3,14 @@ module core.effects
 
 import calcite.{Entity, LIVE_CLIP_COLLIDER, LIVE_CLIP_FLUID_NONE, LIVE_LIGHT_BOTH, LiveHit, LiveWorld, Player, REGISTRY_SOUND_EVENT, RegistryEntry, SOUND_SOURCE_BLOCKS}
 import core.entity.{entry, host_vec}
-import core.level.{hear, host}
+import core.level.{be_at, hear, host}
 import core.nbt.{Nbt, text_tag}
 import core.pos.{Pos, Vec3}
 import core.sounds.{Sound}
 import core.stack.{pack, save_tag, unpack_all}
-import core.state.{state_tag}
+import core.state.{block_of, state_tag}
 import core.types.{EMPTY, Stack}
-import core.world.{VIRTUAL, World}
+import core.world.{Broken, VIRTUAL, World}
 
 /// Plays one of the mod's sounds, `SoundEntry.play`. `except` is a player who has heard it already.
 pub fn sound(w: World, l: usize, at: Vec3, s: Sound, volume: f32 = 1.0, pitch: f32 = 1.0, except: u64 = 0) {
@@ -99,11 +99,19 @@ pub fn explode(w: mut World, l: usize, at: Vec3, power: f32, blocks: u32, fire: 
 /// `Block.getDrops`.
 pub fn drops(w: mut World, l: usize, p: Pos, s: u32, tool: Stack = EMPTY, who: u64 = 0) -> List<Stack> {
     if l >= VIRTUAL { return [] }
+    if let f = w.blocks[usize(block_of(s))].drops {
+        let b = Broken { level: l, pos: p, state: s, be: be_at(w, l, p), tool: tool, who: who }
+        return f(mut w, b)
+    }
     return match w.ctx.live_drops(host(w, l), p.x, p.y, p.z, s, pack(w, tool), Entity { raw: who }) {
         ok(bytes) => unpack_all(mut w, bytes),
         err(_) => [],
     }
 }
+
+/// `minecraft:survives_explosion`: whether something a block drops outlasts what broke it, with
+/// `Broken.blast` for the explosion's radius.
+pub fn survives_blast(w: mut World, blast: f32) -> bool { return blast <= 0.0 or w.random_f32() <= 1.0 / blast }
 
 /// Rolls a loot table.
 pub fn loot(w: mut World, l: usize, table: String, at: Vec3, tool: Stack = EMPTY, who: u64 = 0) -> List<Stack> {

@@ -255,19 +255,23 @@ pub fn hear(w: mut World, quiet: bool = false) {
     var later = List<List<u8>>()
     for e in all {
         let bit = u32_le(e, 0)
-        if bit == BLOCK_CALLBACK_PLACE or bit == BLOCK_CALLBACK_REMOVE { at_once(mut w, bit, e, quiet) } else { later.push(e.copy()) }
+        if bit == BLOCK_CALLBACK_PLACE or bit == BLOCK_CALLBACK_REMOVE { at_once(mut w, bit, e, quiet) } else if bit > BLOCK_CALLBACK_SHAPE {
+            if let f = w.links.block_act { _ = f(mut w, bit, e, false) }
+        } else { later.push(e.copy()) }
     }
     update(mut w, later)
 }
 
-/// A callback the server calls by itself: its bit, then its input.
-pub fn callback(w: mut World, e: List<u8>) {
+/// A callback the server calls by itself: its bit, then its input. True where the answer's 1.
+pub fn callback(w: mut World, e: List<u8>) -> bool {
     let bit = u32_le(e, 0)
+    if bit > BLOCK_CALLBACK_SHAPE { return if let f = w.links.block_act { f(mut w, bit, e, true) } else { false } }
     if bit == BLOCK_CALLBACK_PLACE or bit == BLOCK_CALLBACK_REMOVE {
         at_once(mut w, bit, e, false)
     } else {
         update(mut w, [e.copy()])
     }
+    return false
 }
 
 fn update(w: mut World, later: List<List<u8>>) {

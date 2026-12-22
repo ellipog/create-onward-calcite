@@ -165,8 +165,36 @@ pub struct BlockClass {
     pub needs: (fn(mut World, u32, Be?) -> List<Need>?)? = none
     /// `fallOn`: the same as `inside` and how far. True where that doesn't hurt it as falling on other blocks does.
     pub fall_on: (fn(mut World, usize, Pos, u32, u64, f64) -> bool)? = none
+    /// `stepOn`: the same as `inside`.
+    pub step_on: fn(mut World, usize, Pos, u32, u64)? = none
+    /// `onProjectileHit`: level, position, state, the projectile, the player who shot it or 0, where
+    /// it hit, the side.
+    pub projectile: fn(mut World, usize, Pos, u32, u64, u64, Vec3, i32)? = none
+    /// `onNeighborChange`: level, position, state, where the container is that changed.
+    pub beside_changed: fn(mut World, usize, Pos, u32, Pos)? = none
+    /// `onDestroyedByPlayer`, after `before_break`: level, position, state, player. True where the
+    /// block stays.
+    pub stays: (fn(mut World, usize, Pos, u32, u64) -> bool)? = none
+    /// `getDrops`, in place of its loot table.
+    pub drops: (fn(mut World, Broken) -> List<Stack>)? = none
+    /// `getCloneItemStack`: level, position, state, whether its data goes on the stack too.
+    pub picked: (fn(mut World, usize, Pos, u32, bool) -> Stack)? = none
     /// Whether a state of it has no block entity: where `newBlockEntity` gives null.
     pub bare: (fn(u32) -> bool)? = none
+}
+
+/// `LootParams`: a block that drops what it does.
+pub struct Broken {
+    pub level: usize
+    pub pos: Pos
+    pub state: u32
+    /// Its block entity, where it's still there.
+    pub be: Be? = none
+    pub tool: Stack = EMPTY
+    /// The entity that broke it, or 0.
+    pub who: u64 = 0
+    /// The radius of the explosion that did, or 0.
+    pub blast: f32 = 0.0
 }
 
 /// `StackRequirement`: something a schematic takes to place a block or an entity.
@@ -192,6 +220,38 @@ pub struct ItemClass {
     pub placed: fn(mut World, Use)? = none
     /// What its block's entity gets of the data the stack has for it: the stack, the data.
     pub data: (fn(mut World, Stack, own Nbt) -> Nbt)? = none
+    /// `onUseTick`: a player goes on using it.
+    pub use_tick: fn(mut World, Using)? = none
+    /// `finishUsingItem` and `releaseUsing`. True where that did something, and what the hand holds
+    /// then stays.
+    pub finish: (fn(mut World, Using) -> bool)? = none
+    pub release: (fn(mut World, Using) -> bool)? = none
+    /// `overrideStackedOnOther` and `overrideOtherStackedOnMe`: what the slot and the cursor hold
+    /// then, or none for what a click does by itself.
+    pub stacked_on: (fn(mut World, SlotClick) -> (Stack, Stack)?)? = none
+    pub stacked_on_me: (fn(mut World, SlotClick) -> (Stack, Stack)?)? = none
+}
+
+/// Someone using an item over time.
+pub struct Using {
+    pub player: u64
+    pub hand: i32
+    pub stack: Stack
+    /// `getUseItemRemainingTicks` and `getUseDuration`.
+    pub left: i32
+    pub total: i32
+}
+
+/// A click on a slot in a menu, with what's there and what's on the cursor.
+pub struct SlotClick {
+    pub player: u64
+    pub slot: u32
+    /// `ClickAction.SECONDARY`.
+    pub secondary: bool
+    /// `allowModification`.
+    pub changeable: bool
+    pub there: Stack
+    pub carried: Stack
 }
 
 /// What an entity type of the mod's does. Each is given the level, unless it's a player's hand, and
@@ -917,6 +977,8 @@ pub struct DisplayTarget {
 
 /// Functions of one area that others call where importing it would go round in a circle.
 pub struct Links {
+    /// `core.acts.block_act`: the callback's bit, its input, whether the server waits for an answer.
+    pub block_act: (fn(mut World, u32, List<u8>, bool) -> bool)? = none
     /// `core.values.passes` and `passes_fluid`: whether what's set on a block lets a stack through.
     pub passes: (fn(mut World, Be, Stack) -> bool)? = none
     pub passes_fluid: (fn(mut World, Be, Fluid) -> bool)? = none
@@ -1087,6 +1149,8 @@ pub struct Hooks {
 
 pub struct World {
     pub ctx: LiveCtx
+    /// What the server's answered with besides whether it's handled: stacks.
+    pub answer: List<u8>
     pub ticks: i64
     pub seed: u64
     /// The last number given to something that needs one of its own till the server stops.
@@ -1178,6 +1242,7 @@ impl World {
     pub fn new() -> World {
         var w = World {
             ctx: LiveCtx { token: 0 },
+            answer: [],
             ticks: 0,
             next_id: 0,
             seed: 0x9E3779B97F4A7C15,
