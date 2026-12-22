@@ -1,0 +1,99 @@
+/// The potato cannon: `PotatoCannonItem`. What it shoots is in `equipment.potato`.
+module equipment.potato_cannon
+
+import core.bytes.{Writer}
+import core.player.{OFFHAND_SLOT, creative, facing, hand_slot, held, set_stack_in, stack_in, stop_using, uuid, view, level_with, wear}
+import core.pos.{Vec3, Z}
+import core.stack.{enchantment, stream}
+import core.types.{EMPTY, Stack}
+import core.world.{CONSUME, FAIL, ItemClass, MAIN_HAND, PASS, Use, World}
+import data.equipment.{Shot}
+import equipment.backtank.{absorbs}
+import equipment.gadget.{barrel, barrel_offset, cool_down, should_swap, show_shot}
+import equipment.potato.{shoot}
+import equipment.potato_types.{type_for, type_of}
+import gen.items
+import gen.vanilla_items
+
+/// `Inventory.getContainerSize`, as far as a player has slots of their own.
+const SLOTS: u32 = 41
+
+pub fn register(w: mut World) { w.items[usize(items.POTATO_CANNON)] = ItemClass { use_on: some(fire_at), use: some(fire) } }
+
+fn fire_at(w: mut World, u: Use) -> i32 { return if u.player == 0 { PASS } else { fire(mut w, u.player, u.hand) } }
+
+// `getAmmo`: what's in a hand or in their inventory that the cannon takes, its slot, and its type.
+fn ammo(w: mut World, p: u64) -> (Stack, u32?, usize)? {
+    let main = hand_slot(w, p, MAIN_HAND)
+    for i in 0..SLOTS + 2 {
+        let slot = if i == 0 { OFFHAND_SLOT } else if i == 1 { main } else { i - 2 }
+        let s = stack_in(mut w, p, slot)
+        if s.is_empty() { continue }
+        if let kind = type_for(w, s.item) { return some((s, some(slot), kind)) }
+    }
+    if not creative(w, p) { return none }
+    let kind = type_for(w, vanilla_items.ARROW) else return none
+    return some((Stack.new(vanilla_items.ARROW), none, kind))
+}
+
+fn fire(w: mut World, p: u64, hand: i32) -> i32 {
+    let cannons = [items.POTATO_CANNON].to_list()
+    if should_swap(mut w, p, hand, cannons) { return FAIL }
+    let (loaded, slot, kind) = ammo(mut w, p) else return PASS
+    let main = hand == MAIN_HAND
+    let from = barrel(w, p, main, Vec3 { x: 0.75, y: -0.15000000596046448, z: 1.5 })
+    let aside = barrel_offset(w, p, main, Vec3 { x: -0.05000000074505806, y: 0.0, z: 0.0 })
+    let (yaw, pitch) = facing(w, p)
+    let look = view(yaw, pitch)
+    let going = (look + aside).normalized() * 2.0 * f64(w.equipment.potato_types[kind].velocity)
+    let sound = w.equipment.potato_types[kind].pitch + (w.random_f32() - 0.5) / 4.0
+    let split = w.equipment.potato_types[kind].split
+    let turn = Vec3 { x: 0.0, y: 0.1, z: 0.0 }.rotated(f64(360.0 * w.random_f32()), Z)
+    let l = level_with(mut w, p)
+    let level = enchantment(w, held(mut w, p, hand), "create:potato_recovery")
+    let recovery = if level > 0 { 0.125 + f32.nearest(level) * 0.125 } else { 0.0f32 }
+    let shot_kind = type_of(w, loaded.item)
+    for i in 0..split {
+        var motion = going
+        if split > 1 {
+            let off = 40.0 * (w.random_f32() - 0.5)
+            motion = motion + turned_to(turn.rotated(f64(f32.nearest(i) * (360.0 / f32.nearest(split)) + off), Z), going)
+        }
+        let s = Shot { stack: loaded, kind: shot_kind, recovery: if i == 0 { recovery } else { 0.0 }, owner: uuid(w, p), offset: Vec3.zero() }
+        shoot(mut w, l, from, motion, s)
+    }
+    var left = loaded
+    if not creative(w, p) {
+        left = loaded.less(1)
+        if let at = slot { set_stack_in(mut w, p, at, if left.is_empty() { EMPTY } else { left }) }
+    }
+    let shots = w.config.max_potato_cannon_shots
+    if not absorbs(mut w, p, shots) { wear(mut w, p, hand) }
+    let reload = w.equipment.potato_types[kind].reload
+    cool_down(mut w, p, hand, cannons, reload)
+    show_shot(w, p, "create:potato_cannon", packet(w, from, look, left, main, sound, false), packet(w, from, look, left, main, sound, true))
+    stop_using(w, p)
+    return CONSUME
+}
+
+// `VecHelper.lookAt`: `v` as seen by one who looks along `to`.
+fn turned_to(v: Vec3, to: Vec3) -> Vec3 {
+    let ahead = to.normalized()
+    let straight = ahead.y.abs() > 0.999
+    let top = if straight { Vec3 { x: 0.0, y: 0.0, z: if ahead.y > 0.0 { 1.0 } else { -1.0 } } } else { Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+    let right = ahead.cross(top).normalized()
+    let up = right.cross(ahead).normalized()
+    return right * v.x + up * v.y + ahead * v.z
+}
+
+// `PotatoCannonPacket`.
+fn packet(w: World, from: Vec3, look: Vec3, left: Stack, main: bool, pitch: f32, theirs: bool) -> List<u8> {
+    var out = Writer.new()
+    out.vec(from)
+    out.vec(look.normalized())
+    out.append(stream(w, left))
+    out.bool(main)
+    out.f32(pitch)
+    out.bool(theirs)
+    return out.bytes
+}

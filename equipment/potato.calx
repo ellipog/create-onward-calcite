@@ -1,0 +1,425 @@
+/// What a potato cannon shot, on its way: `PotatoProjectileEntity`, with what `AbstractHurtingProjectile`,
+/// `Projectile` and `Entity` do in a tick, as the server only counts those of the mod's entities.
+module equipment.potato
+
+import calcite.{LIVE_FIELD_FIRE_TICKS, LiveEntity, LiveHit, REGISTRY_DAMAGE_TYPE, SOUND_SOURCE_HOSTILE, SOUND_SOURCE_NEUTRAL}
+import contraptions.seats.{is_monster}
+import core.awards.{award_player}
+import core.effects.{clip, conditions, fluid_height, fluid_over, game_event, rains_at, sound_at, sound_named}
+import core.entity.{DAMAGE_COOLDOWN, IS_LIVING, IS_PLAYER, SPECTATOR, bounds, by_uuid, entities_in, entity, feet, hurt, is, keep, kept, kind, knock_back, motion, place, read, remove, riders, root_vehicle, set_field, set_motion, spawn, spawn_item, write}
+import core.level.{loaded as is_loaded, state}
+import core.nbt.{NIL, Nbt}
+import core.player.{hear_hit, player_of, view}
+import core.pos.{Aabb, Pos, Vec3, Y}
+import core.sounds.{POTATO_HIT}
+import core.stack.{load, save, tagged}
+import core.state.{block_of, is_air, on}
+import core.types.{Stack}
+import core.world.{EntityClass, World}
+import data.equipment.{Shot}
+import equipment.potato_types.{hit_block, hit_entity, read_types, type_of}
+import gen.entity_types
+import gen.fluids
+import gen.props
+import gen.vanilla_blocks
+import std.math.{PI, atan2}
+
+/// `noPhysics` in `LiveEntity.flags`.
+const GOES_THROUGH: u32 = 524288
+
+/// `isPickable` of those that aren't living.
+const PICKED: [u32; 37] = [
+    entity_types.ACACIA_BOAT, entity_types.ACACIA_CHEST_BOAT, entity_types.BAMBOO_CHEST_RAFT, entity_types.BAMBOO_RAFT, entity_types.BIRCH_BOAT, entity_types.BIRCH_CHEST_BOAT,
+    entity_types.CHERRY_BOAT, entity_types.CHERRY_CHEST_BOAT, entity_types.DARK_OAK_BOAT, entity_types.DARK_OAK_CHEST_BOAT, entity_types.JUNGLE_BOAT, entity_types.JUNGLE_CHEST_BOAT,
+    entity_types.MANGROVE_BOAT, entity_types.MANGROVE_CHEST_BOAT, entity_types.OAK_BOAT, entity_types.OAK_CHEST_BOAT, entity_types.PALE_OAK_BOAT, entity_types.PALE_OAK_CHEST_BOAT,
+    entity_types.POPLAR_BOAT, entity_types.POPLAR_CHEST_BOAT, entity_types.SPRUCE_BOAT, entity_types.SPRUCE_CHEST_BOAT,
+    entity_types.CHEST_MINECART, entity_types.COMMAND_BLOCK_MINECART, entity_types.FURNACE_MINECART, entity_types.HOPPER_MINECART, entity_types.MINECART, entity_types.SPAWNER_MINECART,
+    entity_types.TNT_MINECART, entity_types.END_CRYSTAL, entity_types.FALLING_BLOCK, entity_types.GLOW_ITEM_FRAME, entity_types.ITEM_FRAME, entity_types.LEASH_KNOT,
+    entity_types.PAINTING, entity_types.SHULKER_BULLET, entity_types.TNT,
+]
+
+pub fn register(w: mut World) {
+    w.entities[usize(entity_types.POTATO_PROJECTILE)] = EntityClass { loaded: some(arrived), unloaded: some(gone), tick: some(tick), hurt: some(taken), save: some(saved), shown: some(shown), channel: "create:nbt_spawn" }
+    w.hooks.started.push(read_types)
+    w.hooks.reloaded.push(read_types)
+}
+
+/// Adds one to the level, on its way.
+pub fn shoot(w: mut World, l: usize, at: Vec3, going: Vec3, s: Shot) {
+    let n = data(w, s)
+    var with_motion = n.copy()
+    with_motion.put_vec("Motion", going)
+    let e = spawn(w, l, entity_types.POTATO_PROJECTILE, at, 0.0, 0.0, with_motion.bytes())
+    if e == 0 { return }
+    keep(w, e, n)
+    w.equipment.shots.insert(e, s)
+}
+
+// `addAdditionalSaveData`.
+fn data(w: World, s: Shot) -> Nbt {
+    var n = Nbt.new()
+    if not s.stack.is_empty() { n.put_compound("Item", save(w, s.stack)) }
+    n.put_f32("AdditionalDamage", s.damage)
+    n.put_f32("AdditionalKnockback", s.knockback)
+    n.put_f32("Recovery", s.recovery)
+    if not s.owner.is_nil() { n.put_uuid("Owner", s.owner) }
+    if s.left_owner { n.put_bool("LeftOwner", true) }
+    n.put_bool("HasBeenShot", s.shot)
+    n.put_f64("acceleration_power", s.power)
+    return n
+}
+
+fn arrived(w: mut World, _l: usize, e: u64) {
+    if w.equipment.shots.contains(e) { return }
+    let n = kept(w, e)
+    let stack = load(mut w, n.compound("Item"))
+    let shoots_as = type_of(w, stack.item)
+    w.equipment.shots.insert(e, Shot {
+        stack: stack,
+        kind: shoots_as,
+        damage: n.f32("AdditionalDamage"),
+        knockback: n.f32("AdditionalKnockback"),
+        recovery: n.f32("Recovery"),
+        owner: n.find_uuid("Owner") ?? NIL,
+        left_owner: n.bool("LeftOwner"),
+        shot: n.bool("HasBeenShot"),
+        power: n.f64("acceleration_power", 0.1),
+        fire: read(w, e).i32("Fire").max(0),
+        offset: Vec3.zero(),
+    })
+}
+
+fn gone(w: mut World, _l: usize, e: u64, _for_good: bool) { _ = w.equipment.shots.remove(e) }
+
+fn saved(w: mut World, _l: usize, e: u64) -> Nbt? {
+    w.same()
+    return if let s = w.equipment.shots.find(e) { some(data(w, s)) } else { none }
+}
+
+fn shown(w: mut World, l: usize, e: u64) -> List<u8> {
+    arrived(mut w, l, e)
+    return if let s = w.equipment.shots.find(e) { data(w, s).bytes() } else { Nbt.new().bytes() }
+}
+
+// `tick`
+
+fn tick(w: mut World, l: usize, e: u64) {
+    arrived(mut w, l, e)
+    var s = w.equipment.shots.get(e) else return
+    let now = entity(w, e) else return
+    let (gravity, drag) = (f64(w.equipment.potato_types[s.kind].gravity), f64(w.equipment.potato_types[s.kind].drag))
+    s.ticks += 1
+    var from = feet(now)
+    var going = motion(now)
+    if let held = entity(w, s.stuck) {
+        if from.y < held.y - 0.1 {
+            burst(w, l, from)
+            finish(mut w, e)
+            return
+        }
+        s.falls += 0.007 * gravity
+        s.offset.y -= s.falls
+        from = feet(held) + s.offset
+    } else {
+        going = (going + Vec3 { x: 0.0, y: -0.05 * gravity, z: 0.0 }) * drag
+    }
+    // `applyInertia`. It knows of water from the end of its last tick.
+    let box = bounds(now).moved(from - feet(now))
+    let wet = s.ticks > 1 and fluid_over(w, l, bounds(now), fluids.WATER) > 0.0
+    going = (going + going.normalized() * s.power) * if wet { 0.800000011920929 } else { 1.0 }
+    let world = conditions(w, l)
+    if not is_loaded(w, l, from.block()) or from.block().y > world.min_y + world.height - 1 + 30 {
+        leave(mut w, e)
+        return
+    }
+    let block = clip(w, l, from, from + going)
+    let met = Vec3 { x: block.x, y: block.y, z: block.z }
+    let hit = on_the_way(w, l, e, s, box, from, if block.hit != 0 { met } else { from + going }, going)
+    let to = if let (_, at) = hit { at } else if block.hit != 0 { met } else { from + going }
+    let (yaw, pitch) = turned(now, going)
+    place(w, e, to, yaw, pitch)
+    set_motion(w, e, going)
+    going = blocks_do(mut w, l, e, mut s, box, to - from, going)
+    let there = box.moved(to - from)
+    if not s.shot {
+        game_event(w, l, to, "minecraft:projectile_shoot", by_uuid(w, s.owner))
+        s.shot = true
+    }
+    if not s.left_owner { s.left_owner = has_left(w, s, there.expanded(going).grown(1.0)) }
+    if s.fire > 0 {
+        s.fire -= 1
+        set_field(w, e, LIVE_FIELD_FIRE_TICKS, f64(s.fire))
+    }
+    w.equipment.shots.insert(e, s)
+    if to.y < f64(world.min_y - 64) {
+        leave(mut w, e)
+        return
+    }
+    if let (who, at) = hit { meet(mut w, l, e, who, at) } else if block.hit != 0 { land(mut w, l, e, block) }
+}
+
+// `Entity.discard`, and `kill`.
+fn leave(w: mut World, e: u64) {
+    _ = w.equipment.shots.remove(e)
+    remove(w, e)
+}
+
+fn finish(w: mut World, e: u64) {
+    _ = w.equipment.shots.remove(e)
+    remove(w, e, true)
+}
+
+// `ProjectileUtil.rotateTowardsMovement`, a fifth of the way.
+fn turned(now: LiveEntity, going: Vec3) -> (f32, f32) {
+    if going.length_squared() == 0.0 { return (now.yaw, now.pitch) }
+    let across = (going.x * going.x + going.z * going.z).sqrt()
+    let yaw = f32.nearest(atan2(going.z, going.x) * 180.0 / PI) + 90.0
+    let pitch = f32.nearest(atan2(across, going.y) * 180.0 / PI) - 90.0
+    return (nearer(now.yaw, yaw), nearer(now.pitch, pitch))
+}
+
+fn nearer(before: f32, to: f32) -> f32 {
+    var from = before
+    while to - from < -180.0 { from -= 360.0 }
+    while to - from >= 180.0 { from += 360.0 }
+    return from + 0.2 * (to - from)
+}
+
+// `canHitEntity`.
+fn may_hit(w: World, s: Shot, o: LiveEntity) -> bool {
+    let number = kind(o)
+    if is(o, SPECTATOR) or is(o, GOES_THROUGH) { return false }
+    let living = is(o, IS_LIVING) and o.health > 0.0
+    let picked = living or number == entity_types.PACKAGE or number == entity_types.POTATO_PROJECTILE or number == entity_types.CRAFTING_BLUEPRINT or number == entity_types.FIREBALL or number == entity_types.WIND_CHARGE or number == entity_types.BREEZE_WIND_CHARGE or PICKED.any(|k| k == number)
+    if not picked { return false }
+    if number == entity_types.ARMOR_STAND and read(w, o.entity).bool("Marker") { return false }
+    if s.left_owner { return true }
+    let owner = by_uuid(w, s.owner)
+    return owner == 0 or root_vehicle(w, owner) != root_vehicle(w, o.entity)
+}
+
+// `ProjectileUtil.getEntityHitResult`: the first it meets, and where.
+fn on_the_way(w: World, l: usize, e: u64, s: Shot, box: Aabb, from: Vec3, to: Vec3, going: Vec3) -> (u64, Vec3)? {
+    let margin = (f64(s.ticks - 2) / 20.0).min(0.30000001192092896).max(0.0)
+    var best: (u64, Vec3)? = none
+    var nearest = f64.MAX
+    for o in entities_in(w, l, box.expanded(going).grown(1.0)) {
+        if o.entity == e { continue }
+        let at = bounds(o).grown(margin).clip(from, to) else continue
+        let far = from.distance_squared(at)
+        if far >= nearest or not may_hit(w, s, o) { continue }
+        nearest = far
+        best = some((o.entity, at))
+    }
+    return best
+}
+
+// `isOutsideOwnerCollisionRange`.
+fn has_left(w: World, s: Shot, near: Aabb) -> bool {
+    let owner = by_uuid(w, s.owner)
+    if owner == 0 { return true }
+    var all = List<u64>()
+    all.push(root_vehicle(w, owner))
+    var i = 0usize
+    while i < all.len() {
+        if let one = entity(w, all[i]) { if bounds(one).intersects(near) { return false } }
+        for r in riders(w, all[i]) { all.push(r) }
+        i += 1
+    }
+    return true
+}
+
+// `applyEffectsFromBlocks`: fire, lava, water and bubbles on its way. Gives its motion after them.
+fn blocks_do(w: mut World, l: usize, e: u64, s: mut Shot, box: Aabb, by: Vec3, going: Vec3) -> Vec3 {
+    let start = box.grown(-0.00001)
+    var (lights, soaks) = (0, false)
+    var after = going
+    for p in start.expanded(by).blocks() {
+        let now = state(w, l, p)
+        if is_air(now) { continue }
+        let block = block_of(now)
+        let whole = start.sweeps(by, Aabb.block(p))
+        if whole and (block == vanilla_blocks.FIRE or block == vanilla_blocks.SOUL_FIRE) { lights = lights.max(160) }
+        if whole and block == vanilla_blocks.BUBBLE_COLUMN {
+            let down = on(now, props.DRAG)
+            // `onAboveBubbleColumn` where there's air over it, else `onInsideBubbleColumn`.
+            let top = is_air(state(w, l, p.above()))
+            after.y += if down { -0.03 } else if top { 0.1 } else { 0.06 }
+        }
+        for which in [fluids.LAVA, fluids.WATER] {
+            let high = fluid_height(w, l, p, which)
+            if high <= 0.0 or not start.sweeps(by, Aabb { min: p.corner(), max: p.corner() + Vec3 { x: 1.0, y: high, z: 1.0 } }) { continue }
+            if which == fluids.LAVA { lights = lights.max(300) } else { soaks = true }
+        }
+    }
+    let before = s.fire
+    if lights > 0 { s.fire = s.fire.max(lights) }
+    let ends = box.moved(by)
+    if soaks or (s.fire > 0 and (rains_at(w, l, ends.center().with(Y, ends.min.y).block()) or rains_at(w, l, ends.center().with(Y, ends.max.y).block()))) { s.fire = 0 }
+    if s.fire != before {
+        set_field(w, e, LIVE_FIELD_FIRE_TICKS, f64(s.fire))
+        if s.fire == 0 {
+            let pitch = 1.6 + (w.random_f32() - w.random_f32()) * 0.4
+            sound_named(w, l, ends.center().with(Y, ends.min.y), "minecraft:entity.generic.extinguish_fire", SOUND_SOURCE_NEUTRAL, 0.7, pitch)
+        }
+    }
+    if after != going { set_motion(w, e, after) }
+    return after
+}
+
+// What it hits
+
+// `pop`: the pieces are up to clients.
+fn burst(w: World, l: usize, at: Vec3) { sound_at(w, l, at.block(), POTATO_HIT) }
+
+// `spawnAtLocation`.
+fn drop_here(w: mut World, l: usize, e: u64, s: Stack) {
+    let now = entity(w, e) else return
+    let going = Vec3 { x: w.random_f64() * 0.2 - 0.1, y: 0.2, z: w.random_f64() * 0.2 - 0.1 }
+    _ = spawn_item(w, l, feet(now), s, going)
+}
+
+// `recoverItem`, or what the type leaves.
+fn leave_something(w: mut World, l: usize, e: u64, s: Shot) {
+    let left = w.equipment.potato_types[s.kind].drop
+    let falls = if w.random_f64() <= f64(s.recovery) { s.stack.of_count(1) } else { left }
+    drop_here(mut w, l, e, falls)
+}
+
+// `hitTargetOrDeflectSelf` with an entity.
+fn meet(w: mut World, l: usize, e: u64, who: u64, at: Vec3) {
+    var s = w.equipment.shots.get(e) else return
+    let target = entity(w, who) else return
+    let now = entity(w, e) else return
+    if tagged(mut w, "minecraft:entity_type", "minecraft:deflects_projectiles", kind(target)) {
+        if s.deflected == who { return }
+        if kind(target) == entity_types.BREEZE { sound_named(w, l, feet(target), "minecraft:entity.breeze.deflect", SOUND_SOURCE_HOSTILE) }
+        place(w, e, feet(now), now.yaw + 170.0 + w.random_f32() * 20.0, now.pitch)
+        set_motion(w, e, motion(now) * -0.5, true)
+        s.power *= 0.5
+        s.deflected = who
+        w.equipment.shots.insert(e, s)
+        return
+    }
+    let owner = by_uuid(w, s.owner)
+    if tagged(mut w, "minecraft:entity_type", "minecraft:redirectable_projectile", kind(target)) {
+        // `onRedirectProjectile`: it goes where the shooter looks.
+        if let by = entity(w, owner) { set_motion(w, who, view(by.yaw, by.pitch), true) }
+        var n = Nbt.new()
+        if not s.owner.is_nil() { n.put_uuid("Owner", s.owner) }
+        n.put_f64("acceleration_power", 0.1)
+        write(w, who, n)
+    }
+    strike(mut w, l, e, s, who, owner)
+    let there = if entity(w, e) != none { e } else { 0 }
+    game_event(w, l, at, "minecraft:projectile_land", there)
+}
+
+// `onHitEntity`.
+fn strike(w: mut World, l: usize, e: u64, s: Shot, who: u64, owner: u64) {
+    if entity(w, s.stuck) != none { return }
+    let target = entity(w, who) else return
+    let shooter = if owner == 0 { 0u64 } else { player_of(w, owner) }
+    let living = is(target, IS_LIVING) or kind(target) == entity_types.PACKAGE
+    if let other = w.equipment.shots.get(who) {
+        if s.ticks < 10 and other.ticks < 10 { return }
+        if other.kind != s.kind {
+            award_player(w, shooter, "potato_cannon_collide")
+            let theirs = by_uuid(w, other.owner)
+            if theirs != 0 { award_player(w, player_of(w, theirs), "potato_cannon_collide") }
+        }
+    }
+    let me = entity(w, e) else return
+    burst(w, l, feet(me))
+    if kind(target) == entity_types.WITHER and target.health <= wither_half(w, who) { return }
+    let kind_of_shot = w.equipment.potato_types[s.kind].copy()
+    if let first = kind_of_shot.before_hit { if hit_entity(mut w, l, first, s.stack, who) { return } }
+    let enderman = kind(target) == entity_types.ENDERMAN
+    var burned = 0
+    if s.fire > 0 {
+        burned = read(w, who).i32("Fire")
+        if not enderman { set_field(w, who, LIVE_FIELD_FIRE_TICKS, f64(burned.max(100))) }
+    }
+    let harm = f32.nearest(kind_of_shot.damage) * s.damage
+    if not hurt(w, who, "create:potato_cannon", harm, owner, e) {
+        if s.fire > 0 { set_field(w, who, LIVE_FIELD_FIRE_TICKS, f64(burned)) }
+        finish(mut w, e)
+        return
+    }
+    if enderman { return }
+    let done = if let then = kind_of_shot.on_hit { hit_entity(mut w, l, then, s.stack, who) } else { false }
+    if not done { leave_something(mut w, l, e, s) }
+    if not living {
+        burst(w, l, feet(me))
+        finish(mut w, e)
+        return
+    }
+    if kind_of_shot.reload < 10 { set_field(w, who, DAMAGE_COOLDOWN, f64(kind_of_shot.reload + 10)) }
+    let power = kind_of_shot.knockback + s.knockback
+    if power > 0.0 {
+        let away = motion(me).scaled(Vec3 { x: 1.0, y: 0.0, z: 1.0 }).normalized()
+        if away.length_squared() > 0.0 { knock_back(mut w, who, f64(power) * 0.6, -away.x, -away.z) }
+    }
+    let player = is(target, IS_PLAYER)
+    if who != owner and player and shooter != 0 { hear_hit(w, shooter) }
+    let after = entity(w, who)
+    let alive = if let now = after { not is(now, IS_LIVING) or now.health > 0.0 } else { false }
+    if (not alive and is_monster(kind(target))) or (player and who != owner) { award_player(w, shooter, "potato_cannon") }
+    if kind_of_shot.sticky and alive {
+        var held = w.equipment.shots.get(e) else return
+        let on_it = after ?? target
+        held.stuck = who
+        held.offset = feet(me) - feet(on_it)
+        held.falls = 0.0
+        w.equipment.shots.insert(e, held)
+        set_motion(w, e, Vec3.zero())
+        return
+    }
+    finish(mut w, e)
+}
+
+// `WitherBoss.isPowered`: at half its health or less.
+fn wither_half(w: World, e: u64) -> f32 {
+    for a in read(w, e).compounds("attributes") { if a.text("id") == "minecraft:max_health" { return a.f32("base", 300.0) / 2.0 } }
+    return 150.0
+}
+
+// `hitTargetOrDeflectSelf` with a block, and `onHitBlock`.
+fn land(w: mut World, l: usize, e: u64, hit: LiveHit) {
+    let s = w.equipment.shots.get(e) else return
+    let p = Pos.new(hit.block_x, hit.block_y, hit.block_z)
+    let side = i32.wrap(hit.side)
+    if is_air(state(w, l, p)) { return }
+    let me = entity(w, e) else return
+    burst(w, l, feet(me))
+    let action = w.equipment.potato_types[s.kind].on_block.copy()
+    let done = if let then = action { hit_block(mut w, l, then, p, side) } else { false }
+    if not done { leave_something(mut w, l, e, s) }
+    let now = state(w, l, p)
+    let owner = by_uuid(w, s.owner)
+    let shooter = if owner == 0 { 0u64 } else { player_of(w, owner) }
+    let at = Vec3 { x: hit.x, y: hit.y, z: hit.z }
+    if let f = w.blocks[usize(block_of(now))].projectile { f(mut w, l, p, now, e, shooter, at, side) } else { struck(w, l, p, e, at, side) }
+    finish(mut w, e)
+    game_event(w, l, p.center(), "minecraft:projectile_land")
+}
+
+// `BlockState.onProjectileHit` of a block of vanilla's: bells, targets, chorus flowers, pots, dripstone,
+// amethyst. The server has no call for it yet.
+fn struck(_w: World, _l: usize, _p: Pos, _e: u64, _at: Vec3, _side: i32) {}
+
+fn damages(w: mut World, damage: u32, tag: str) -> bool { return tagged(mut w, "minecraft:damage_type", String(tag), damage) }
+
+// `hurtServer`.
+fn taken(w: mut World, l: usize, e: u64, name: String, _amount: f32, _by: u64) -> bool {
+    let damage = match w.ctx.id_resolve(REGISTRY_DAMAGE_TYPE, name.copy()) {
+        ok(id) => u32.wrap(id.raw & 0xFFFFFFFF),
+        err(_) => 0u32,
+    }
+    let now = entity(w, e) else return false
+    if damages(mut w, damage, "minecraft:is_fire") { return false }
+    if read(w, e).bool("Invulnerable") and not damages(mut w, damage, "minecraft:bypasses_invulnerability") { return false }
+    burst(w, l, feet(now))
+    finish(mut w, e)
+    return true
+}

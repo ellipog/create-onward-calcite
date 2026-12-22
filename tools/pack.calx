@@ -21,7 +21,7 @@ import std.fs
 import std.json.{Json, parse}
 
 // The mod's folders under `create/`, and the tags of the registries a server has.
-const FOLDERS: [str; 7] = ["context_int_provider", "damage_type", "enchantment", "loot_table", "tags/block", "tags/item", "trim_pattern"]
+const FOLDERS: [str; 8] = ["context_int_provider", "damage_type", "enchantment", "loot_table", "potato_projectile", "tags/block", "tags/item", "trim_pattern"]
 const MORE_TAGS: [str; 2] = ["tags/entity_type", "tags/fluid"]
 
 /// How the names of the mod's copper blocks begin as they weather.

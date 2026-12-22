@@ -1,0 +1,124 @@
+# A potato cannon shoots what it finds in a hand or the inventory, which is hurt or planted, and wears.
+forceload add -16 -16 16 32
+tick 20
+fill -8 79 -8 8 79 24 minecraft:stone
+fill -8 80 12 8 86 12 minecraft:stone
+setworldspawn 0 80 0
+join Ada
+payload minecraft:register 6372656174653a706f7461746f5f63616e6e6f6e
+gamemode survival Ada
+item replace entity Ada weapon.mainhand with create:potato_cannon
+item replace entity Ada inventory.0 with minecraft:potato 3
+tick 2
+use-item 0 0
+tick 1
+got create:potato_cannon
+execute if entity @e[type=create:potato_projectile]
+expect Test passed
+data get entity Ada Inventory
+expect count: 2
+data get entity Ada SelectedItem
+expect "minecraft:damage": 1
+# It hits the wall and is gone. Nothing's left of it.
+tick 20
+execute unless entity @e[type=create:potato_projectile]
+expect Test passed
+# It hurts who it meets, and knocks them back.
+summon minecraft:cow -0.1 80 5 {Tags:["mark"]}
+tick 1
+use-item 0 0
+tick 8
+data get entity @e[tag=mark,limit=1]
+execute if entity @e[tag=mark,nbt={Health:5.0f}]
+expect Test passed
+execute positioned -0.1 80 5.5 unless entity @e[tag=mark,distance=..0.5]
+expect Test passed
+# What dies of it isn't in the way of the rest of what's shot.
+tick 10
+use-item 0 0
+tick 5
+execute unless entity @e[tag=mark,nbt={DeathTime:0s}]
+expect Test passed
+kill @e[tag=mark]
+# Seeds are planted where they come down on farmland.
+fill -2 79 2 2 79 8 minecraft:farmland[moisture=7]
+item replace entity Ada inventory.0 with minecraft:carrot 3
+tick 12
+use-item 0 30
+tick 10
+execute if blocks -2 80 2 2 80 8 -2 90 2 all
+expect Test failed
+# Three sweet berries at once, from one.
+item replace entity Ada inventory.0 with minecraft:sweet_berries 3
+tick 15
+use-item 0 0
+execute if entity @e[type=create:potato_projectile]
+expect Count: 3
+data get entity Ada Inventory
+expect count: 2
+tick 20
+# A cake stays on what it hit and slides down it.
+item replace entity Ada inventory.0 with minecraft:cake
+summon minecraft:cow -0.1 80 5 {Tags:["mark"],NoAI:1b,Health:10.0f}
+tick 2
+use-item 0 0
+tick 5
+execute at @e[tag=mark] if entity @e[type=create:potato_projectile,distance=..2]
+expect Test passed
+tick 60
+execute unless entity @e[type=create:potato_projectile]
+expect Test passed
+# Chorus fruit takes it somewhere else, a golden apple heals.
+kill @e[tag=mark]
+summon minecraft:cow -0.1 80 5 {Tags:["mark"],NoAI:1b}
+item replace entity Ada inventory.0 with minecraft:chorus_fruit
+tick 5
+use-item 0 0
+tick 8
+execute if entity @e[tag=mark]
+expect Test passed
+execute positioned -0.1 80 5.5 unless entity @e[tag=mark,distance=..0.2]
+expect Test passed
+kill @e[tag=mark]
+summon minecraft:cow -0.1 80 5 {Tags:["mark"],NoAI:1b}
+item replace entity Ada inventory.0 with minecraft:golden_apple
+tick 15
+use-item 0 0
+tick 8
+data get entity @e[tag=mark,limit=1] active_effects
+expect minecraft:regeneration
+expect minecraft:absorption
+kill @e[tag=mark]
+# A melon that hits a wall falls down from it.
+item replace entity Ada inventory.0 with minecraft:melon
+tick 100
+use-item 0 0
+tick 30
+execute if block -1 80 11 minecraft:melon
+execute if blocks -8 80 11 8 80 11 -8 90 11 all
+expect Test failed
+# With a cannon in each hand they take turns, and wait less.
+item replace entity Ada weapon.offhand with create:potato_cannon
+item replace entity Ada inventory.0 with minecraft:potato 8
+tick 25
+use-item 0 0
+tick 1
+data get entity Ada SelectedItem.components
+expect create:shaper_swap
+tick 11
+use-item 0 0
+use-item 0 0 off
+tick 1
+data get entity Ada Inventory
+expect count: 6
+data get entity Ada SelectedItem.components
+expect-not create:shaper_swap
+# Air from a backtank spares the cannon.
+item replace entity Ada armor.chest with create:copper_backtank[create:banktank_air=900]
+item replace entity Ada weapon.mainhand with create:potato_cannon
+item replace entity Ada weapon.offhand with minecraft:air
+tick 20
+use-item 0 0
+tick 1
+data get entity Ada SelectedItem
+expect-not minecraft:damage

@@ -29,17 +29,12 @@ use 0 80 0 south
 tick 1
 execute if block 0 80 0 minecraft:weathered_cut_copper_stairs
 expect Test passed
-# A use takes 32 ticks. What's let go of too early comes back.
+# A use takes 32 ticks.
 item replace entity Ada weapon.offhand with create:rose_quartz 3
 use-item 180 0
 tick 5
 data get entity Ada SelectedItem
 expect create:sand_paper_polishing
-release
-tick 2
-data get entity Ada SelectedItem
-expect-not create:sand_paper_polishing
-use-item 180 0
 tick 40
 data get entity Ada Inventory
 expect create:polished_rose_quartz

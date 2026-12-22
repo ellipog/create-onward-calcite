@@ -1,16 +1,19 @@
 /// Sounds, particles, level events, explosions, light and what a level is like.
 module core.effects
 
-import calcite.{LIVE_CLIP_COLLIDER, LIVE_CLIP_FLUID_NONE, LIVE_LIGHT_BOTH, LiveHit, LiveWorld, REGISTRY_SOUND_EVENT, RegistryEntry, SOUND_SOURCE_BLOCKS}
+import calcite.{LIVE_CLIP_COLLIDER, LIVE_CLIP_FLUID_NONE, LIVE_LIGHT_BOTH, LIVE_LIGHT_SKY, LiveHit, LiveWorld, REGISTRY_SOUND_EVENT, RegistryEntry, SOUND_SOURCE_BLOCKS}
 import core.entity.{entity_or, entry, host_vec, player_or}
-import core.level.{be_at, hear, host}
+import core.level.{be_at, hear, host, state}
 import core.nbt.{Nbt, text_tag}
-import core.pos.{Pos, Vec3}
+import core.pos.{Aabb, Pos, Vec3}
+import core.recipes.{json_tag}
 import core.sounds.{Sound}
 import core.stack.{pack, save_tag, unpack_all}
-import core.state.{block_of, state_tag}
+import core.state.{block_of, collision, fluid, get, has, state_tag}
 import core.types.{EMPTY, Stack}
 import core.world.{Broken, VIRTUAL, World}
+import gen.props
+import std.json.{parse}
 
 /// Plays one of the mod's sounds, `SoundEntry.play`. `except` is a player who has heard it already.
 pub fn sound(w: World, l: usize, at: Vec3, s: Sound, volume: f32 = 1.0, pitch: f32 = 1.0, except: u64 = 0) {
@@ -128,6 +131,30 @@ pub fn loot(w: mut World, l: usize, table: String, at: Vec3, tool: Stack = EMPTY
 /// call for it yet.
 pub fn grown_tree(_w: World, _l: usize, _p: Pos) -> List<(Pos, u32)>? { return none }
 
+/// How high a liquid stands in the block at `p`, 0 where it isn't there: `FluidState.getHeight`.
+pub fn fluid_height(w: World, l: usize, p: Pos, which: u32) -> f64 {
+    let s = state(w, l, p)
+    if fluid(s) != which { return 0.0 }
+    if fluid(state(w, l, p.above())) == which { return 1.0 }
+    let level = if has(s, props.LEVEL) { get(s, props.LEVEL) } else { 0 }
+    return f64(if level == 0 or level >= 8 { 8 } else { 8 - level }) / 9.0
+}
+
+/// How far a liquid is over the bottom of a box: `getFluidHeight`.
+pub fn fluid_over(w: World, l: usize, b: Aabb, which: u32) -> f64 {
+    var most = 0.0
+    for p in b.grown(-0.001).blocks() {
+        let high = fluid_height(w, l, p, which)
+        if high > 0.0 { most = most.max(f64(p.y) + high - b.min.y) }
+    }
+    return most
+}
+
+/// `Level.noCollision` of the blocks around a box.
+pub fn has_room(w: World, l: usize, b: Aabb) -> bool {
+    return not b.expanded(Vec3 { x: 0.0, y: -0.5, z: 0.0 }).blocks().any(|p| collision(state(w, l, p)).any(|c| c.moved(p.corner()).intersects(b)))
+}
+
 /// `getMaxLocalRawBrightness`, or the sky's or blocks' light alone, a `LIVE_LIGHT_...`.
 pub fn light_at(w: World, l: usize, p: Pos, which: u32 = LIVE_LIGHT_BOTH) -> i32 {
     if l >= VIRTUAL { return 15 }
@@ -143,6 +170,20 @@ pub fn biome_at(w: World, l: usize, p: Pos) -> String {
         ok(bytes) => String.from_utf8(bytes) ?? String(),
         err(_) => String(),
     }
+}
+
+/// `isRainingAt`. Where it's near freezing high up, `Biome.getTemperature` has some noise that isn't here.
+pub fn rains_at(w: World, l: usize, p: Pos) -> bool {
+    let now = conditions(w, l)
+    if now.flags & 1 == 0 or light_at(w, l, p, LIVE_LIGHT_SKY) < 15 { return false }
+    let id = biome_at(w, l, p)
+    let colon = id.find(":") else return false
+    let ok(bytes) = w.ctx.live_resource("{id[..colon]}:worldgen/biome/{id[colon + 1..]}.json") else return false
+    let ok(j) = parse(String.from_utf8(bytes) ?? String()) else return false
+    let biome = Nbt.of(json_tag(w, j))
+    // `getHeightAdjustedTemperature`, from 17 above the sea.
+    let high = f32.nearest((p.y - 80).max(0))
+    return biome.bool("has_precipitation") and biome.f32("temperature") - high * 0.00125 >= 0.15
 }
 
 /// `canSurvive` of any block's state.

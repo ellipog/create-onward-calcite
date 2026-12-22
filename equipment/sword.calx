@@ -3,7 +3,7 @@ module equipment.sword
 
 import calcite.{LIVE_FIELD_EXHAUSTION}
 import core.effects.{sound}
-import core.entity.{IS_LIVING, IS_PLAYER, ON_GROUND, entity, is, kind, motion, read, set_field, set_motion}
+import core.entity.{IS_LIVING, entity, is, kind, knock_back, set_field}
 import core.level.{level_of}
 import core.player.{SPRINTING, count_stat, flag, held, player}
 import core.pos.{Vec3}
@@ -57,7 +57,8 @@ fn attack(w: mut World, p: u64, e: u64) -> bool {
     let s = held(mut w, p)
     // `ATTACK_KNOCKBACK` of the sword, and of the enchantment for each level.
     let power = (2.0 + f64(enchantment(w, s, "minecraft:knockback"))) / 2.0 + if more { 0.5 } else { 0.0 }
-    push(w, e, power, f64(who.yaw) * PI / 180.0)
+    let yaw = f64(who.yaw) * PI / 180.0
+    knock_back(mut w, e, power, sin(yaw), -cos(yaw))
     sound(w, l, at, sounds.CARDBOARD_SWORD, 0.75, 1.85, p)
     count_stat(w, p, "minecraft:used", "create:cardboard_sword")
     if let f = w.links.hit_reached { f(mut w, p) }
@@ -65,16 +66,3 @@ fn attack(w: mut World, p: u64, e: u64) -> bool {
     return true
 }
 
-// `LivingEntity.knockback`.
-fn push(w: World, e: u64, strength: f64, yaw: f64) {
-    let it = entity(w, e) else return
-    var resists = 0.0
-    for a in read(w, e).compounds("attributes") {
-        if a.text("id") == "minecraft:knockback_resistance" { resists = a.f64("base") }
-    }
-    let power = strength * (1.0 - resists)
-    if power <= 0.0 { return }
-    let (old, away) = (motion(it), Vec3 { x: sin(yaw), y: 0.0, z: -cos(yaw) } * power)
-    let up = if is(it, ON_GROUND) { (old.y / 2.0 + power).min(0.4) } else { old.y }
-    set_motion(w, e, Vec3 { x: old.x / 2.0 - away.x, y: up, z: old.z / 2.0 - away.z }, is(it, IS_PLAYER))
-}

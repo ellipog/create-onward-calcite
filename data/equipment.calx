@@ -1,7 +1,8 @@
 /// What tools, armour, toolboxes, clipboards and symmetry wands keep.
 module data.equipment
 
-import core.nbt.{Nbt}
+import core.nbt.{Nbt, Uuid}
+import core.pos.{Vec3}
 import core.types.{Slab, Stack}
 import std.nbt.{Tag}
 
@@ -68,6 +69,50 @@ pub struct Grips {
     pub marked: bool
 }
 
+/// `PotatoCannonProjectileType`.
+pub struct PotatoType {
+    pub id: String
+    pub items: List<u32> = []
+    pub reload: i32 = 10
+    pub damage: i32 = 1
+    pub split: i32 = 1
+    pub knockback: f32 = 1.0
+    pub drag: f32 = 0.99
+    pub velocity: f32 = 1.0
+    pub gravity: f32 = 1.0
+    pub pitch: f32 = 1.0
+    pub sticky: bool = false
+    pub drop: Stack
+    pub before_hit: Nbt? = none
+    pub on_hit: Nbt? = none
+    pub on_block: Nbt? = none
+}
+
+/// `PotatoProjectileEntity`.
+pub struct Shot {
+    pub stack: Stack
+    /// Its place in `potato_types`.
+    pub kind: usize
+    /// `additionalDamageMult`.
+    pub damage: f32 = 1.0
+    pub knockback: f32 = 0.0
+    pub recovery: f32 = 0.0
+    pub owner: Uuid
+    pub left_owner: bool = false
+    pub shot: bool = false
+    /// `accelerationPower`.
+    pub power: f64 = 0.1
+    pub ticks: i32 = 0
+    /// For how many ticks it burns.
+    pub fire: i32 = 0
+    /// What it's stuck to, how far from that, and how fast it slides down it.
+    pub stuck: u64 = 0
+    pub offset: Vec3
+    pub falls: f64 = 0.0
+    /// `lastDeflectedBy`.
+    pub deflected: u64 = 0
+}
+
 pub struct Equipment {
     pub bells: Slab<Bell>
     pub backtanks: Slab<Backtank>
@@ -83,6 +128,9 @@ pub struct Equipment {
     pub two_grips: Map<u64, Grips>
     /// The slots of the wands of symmetry that are placing a block's image.
     pub wands: List<u32>
+    pub potato_types: List<PotatoType>
+    /// By projectile.
+    pub shots: Map<u64, Shot>
 }
 
 impl Equipment {
@@ -97,6 +145,8 @@ impl Equipment {
             sanding: [],
             two_grips: Map<u64, Grips>(),
             wands: [],
+            potato_types: [],
+            shots: Map<u64, Shot>(),
         }
     }
 }

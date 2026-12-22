@@ -5,6 +5,8 @@ import core.world.{World}
 import equipment.backtank
 import equipment.bells
 import equipment.extendo_grip
+import equipment.potato
+import equipment.potato_cannon
 import equipment.sand_paper
 import equipment.small
 import equipment.sword
@@ -22,4 +24,6 @@ pub fn register(w: mut World) {
     sand_paper.register(mut w)
     extendo_grip.register(mut w)
     symmetry.register(mut w)
+    potato_cannon.register(mut w)
+    potato.register(mut w)
 }
