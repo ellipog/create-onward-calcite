@@ -1,0 +1,47 @@
+# Diving gear gives air under water, and the netherite one lets them walk in lava.
+forceload add -16 -16 32 32
+tick 20
+fill -1 79 -1 9 79 1 minecraft:stone
+fill -1 80 -1 1 83 1 minecraft:glass
+fill 0 80 0 0 82 0 minecraft:water
+fill 5 80 -1 7 83 1 minecraft:glass
+fill 6 80 0 6 82 0 minecraft:lava
+setworldspawn 9 80 0
+join Ada
+gamemode survival Ada
+item replace entity Ada armor.head with create:copper_diving_helmet
+item replace entity Ada armor.chest with create:copper_backtank[create:banktank_air=900]
+tp Ada 0 80 0
+tick 100
+data get entity Ada Air
+expect 300
+data get entity Ada equipment.chest.components
+expect-not "create:banktank_air": 900
+expect "create:banktank_air": 89
+execute if entity @a[name=Ada,advancements={create:diving_suit=true}]
+expect Test passed
+# An empty tank gives none.
+item replace entity Ada armor.chest with create:copper_backtank[create:banktank_air=0]
+tick 60
+data get entity Ada Air
+expect-not 300
+tp Ada 9 80 0
+effect give Ada minecraft:instant_health 1 5
+item replace entity Ada armor.head with create:netherite_diving_helmet
+item replace entity Ada armor.chest with create:netherite_backtank[create:banktank_air=900]
+item replace entity Ada armor.legs with minecraft:netherite_leggings
+item replace entity Ada armor.feet with create:netherite_diving_boots
+tick 20
+data get entity Ada Health
+expect 20.0f
+tp Ada 6 80 0
+tick 60
+data get entity Ada Health
+expect 20.0f
+execute if entity @a[name=Ada,advancements={create:diving_suit_lava=true}]
+expect Test passed
+# Without the leggings it doesn't keep the heat out.
+item replace entity Ada armor.legs with minecraft:air
+tick 20
+data get entity Ada Health
+expect-not 20.0f

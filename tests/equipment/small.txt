@@ -1,0 +1,30 @@
+# The cardboard sword and the builder's tea.
+forceload add -16 -16 32 32
+tick 20
+fill -2 79 -2 12 79 2 minecraft:stone
+setworldspawn 0 80 0
+join Ada
+gamemode survival Ada
+tick 40
+# It doesn't hurt a pig, the second entity there is, but a spider it does.
+summon minecraft:pig 2.0 80.0 0.0 {Tags:["pig"],NoAI:1b,Health:10.0f}
+summon minecraft:spider 2.0 80.0 1.0 {Tags:["spider"],NoAI:1b,Health:10.0f}
+item replace entity Ada weapon.mainhand with create:cardboard_sword
+tick 5
+attack 2
+tick 2
+data get entity @e[tag=pig,limit=1] Health
+expect 10.0f
+tick 30
+attack 3
+tick 2
+data get entity @e[tag=spider,limit=1] Health
+expect-not 10.0f
+kill @e[tag=spider]
+item replace entity Ada weapon.mainhand with create:builders_tea
+use-item 0 0
+tick 50
+data get entity Ada SelectedItem
+expect minecraft:glass_bottle
+data get entity Ada active_effects
+expect minecraft:haste

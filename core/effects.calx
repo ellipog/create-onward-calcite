@@ -131,7 +131,6 @@ pub fn loot(w: mut World, l: usize, table: String, at: Vec3, tool: Stack = EMPTY
 /// call for it yet.
 pub fn grown_tree(_w: World, _l: usize, _p: Pos) -> List<(Pos, u32)>? { return none }
 
-
 /// `Level.noCollision` of the blocks around a box.
 pub fn has_room(w: World, l: usize, b: Aabb) -> bool {
     return not b.expanded(Vec3 { x: 0.0, y: -0.5, z: 0.0 }).blocks().any(|p| collision(state(w, l, p)).any(|c| c.moved(p.corner()).intersects(b)))

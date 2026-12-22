@@ -13,7 +13,7 @@
 /// advancements that would unlock those, the placement modifier `create:config_filter`, which lets
 /// everything through while `disableWorldGen` is off, and what names other types a server
 /// without the mod doesn't have. The mod's own advancements wait for `minecraft:impossible`: the
-/// plugin grants them.
+/// plugin grants them, but for the one for a trim on cardboard armor, which the server can see itself.
 module pack
 
 import std.env
@@ -307,6 +307,7 @@ fn main() ! Error {
     for name in gone { _ = p.files.remove(name) }
     for (name, file) in changed { p.files.insert(name.copy(), file.copy()) }
 
+    try trims(mut p)
     try copper(mut p)
     try enchantments(mut p)
     try world_generation(mut p, layered)
@@ -319,6 +320,35 @@ fn main() ! Error {
         try fs.write_text(path, "{file}\n")
     }
     println("{p.files.len()} files: {recipes} recipes with {unlocks} unlocks, {shown} advancements")
+}
+
+/// `SmithingMenuMixin`: any trim that's put on cardboard armor gives the advancement.
+fn trims(p: mut Pack) ! Error {
+    var recipes = List<Json>()
+    for path in try files_in("{p.vanilla}/recipe") {
+        if path.ends_with(".json") and (try read(path.copy())).get("type")!.as_str()! == "minecraft:smithing_trim" {
+            recipes.push(Json.Str("minecraft:{path["{p.vanilla}/recipe/".len()..path.len() - ".json".len()]}"))
+        }
+    }
+    var ours = List<String>()
+    for (name, file) in p.files {
+        if name.starts_with("create/recipe/") and file.get("type")!.as_str()! == "minecraft:smithing_trim" { ours.push("create:{name["create/recipe/".len()..name.len() - ".json".len()]}") }
+    }
+    ours.sort()
+    for id in ours { recipes.push(Json.Str(id.copy())) }
+    var armor = List<Json>()
+    for piece in ["helmet", "chestplate", "leggings", "boots"] { armor.push(Json.Str("create:cardboard_{piece}")) }
+    var conditions = LinkedMap<String, Json>()
+    conditions.insert("recipes", Json.Array(recipes))
+    conditions.insert("ingredients", Json.Array([object("items", Json.Array(armor))]))
+    var criterion = LinkedMap<String, Json>()
+    criterion.insert("trigger", Json.Str(String("minecraft:recipe_crafted")))
+    criterion.insert("conditions", Json.Object(conditions))
+    let name = "create/advancement/cardboard_armor_trim.json"
+    let Json.Object(given) = p.files[name].copy() else panic("{name} isn't an object")
+    var out = given
+    out.insert("criteria", object("0", Json.Object(criterion)))
+    p.files.insert(String(name), Json.Object(out))
 }
 
 fn object(key: str, value: own Json) -> Json {

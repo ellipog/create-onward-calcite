@@ -1,0 +1,20 @@
+# Tree fertilizer makes a sapling a tree, whatever's around it.
+forceload add -16 -16 32 32
+tick 20
+fill -2 79 -2 12 79 2 minecraft:stone
+setblock 10 79 0 minecraft:dirt
+setblock 10 80 0 minecraft:oak_sapling
+setworldspawn 0 80 0
+join Ada
+gamemode survival Ada
+item replace entity Ada weapon.mainhand with create:tree_fertilizer 2
+tp Ada 8 80 0
+tick 2
+use 10 80 0 up
+tick 2
+execute if block 10 80 0 minecraft:oak_log
+expect Test passed
+execute if block 10 79 0 minecraft:dirt
+expect Test passed
+data get entity Ada SelectedItem.count
+expect data: 1

@@ -13,35 +13,35 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | --- | --- | --- | --- |
 | `ServerPlayerGameMode.useItemOn` start | `ServerClicks.rightClickBlock`: wrench, clipboard copying, casings and logs by hand, edges, linked controller, large cogs | core | live call `use_block`, there |
 | `ServerPlayerGameMode.useItemOn` sneaking | Hand crank, analog lever, extendo grip and item hatch are used while sneaking; funnels, links and glue place without it | core | answer of `use_block`, there |
-| `ServerPlayerGameMode.handleBlockBreakAction` | `ServerClicks.leftClickBlock`: zappers pick a block, clipboards paste, cardboard swords make a noise | equipment | live call `attack_block`, there |
+| `ServerPlayerGameMode.handleBlockBreakAction` | `ServerClicks.leftClickBlock`: zappers pick a block, clipboards paste, cardboard swords make a noise | equipment | live call `attack_block`: hooks in `equipment/worldshaper`, `clipboard`, `sword`, in that order |
 | `ServerPlayerGameMode.destroyBlock` `onDestroyedByPlayer` | A factory gauge is taken from its block, which stays | packages | hook before a player's break takes the block away |
-| `ServerPlayerGameMode.destroyBlock` after | `SymmetryHandler.onBlockDestroyed`; `ExtendoGripItem.postMine` | equipment | hook after a player broke a block: the state it was, the tool |
+| `ServerPlayerGameMode.destroyBlock` after | `SymmetryHandler.onBlockDestroyed`; `ExtendoGripItem.postMine` | equipment | written, `w.hooks.broken` and `mined`; waits for the server: live call `block_mined` (wishlist, Hooks) |
 | `ServerPlayerGameMode.destroyBlock` `hasCorrectToolForDrops` | A copycat drops by what its material needs | decoration | waits for the server: what a block entity counts as (wishlist, Hooks), with `getDestroyProgress` |
 | `ItemStack.useOn` | A placed block: glue in the off hand (`glueListensForBlockPlacement`), the symmetry wand; `ExtendoGripItem.postPlace` | contraptions, equipment | hook after an item placed a block: where, the state |
 | `BlockItem.useOn`, `.place`, `BlockPlaceContext` | Placement in a mirrored place, and the sound of tracks and packages as they're placed | equipment, trains | the plugin places those itself, nothing needed |
-| `BlockTransformer.transformBlock` | The deforester's sound as it strips a log | equipment | definition of the item, or left out |
+| `BlockTransformer.transformBlock` | Sandpaper's own sound as it takes wax and rust off copper; no other item has one | equipment | the plugin does it all, `equipment/sand_paper` |
 | `Player.interactOn` | Minecart couplings; a wrench picks up a minecart contraption | contraptions | live call `use_entity`, there |
-| `Player.attack` | A wrench kills a minecart at once | equipment | live call `attack_entity`, there |
-| `Player.attack` sounds, damage | The cardboard sword knocks back and hurts nobody but arthropods, with its own sounds | equipment | live call `attack_entity`, there: the plugin does the whole attack |
-| `Player.itemAttackInteraction` | `ExtendoGripItem.postDamageEntity` | equipment | hook after a player hurt something |
+| `Player.attack` | A wrench kills a minecart at once | equipment | live call `attack_entity`: `equipment/wrench` |
+| `Player.attack` sounds, damage | The cardboard sword knocks back and hurts nobody but arthropods, with its own sounds | equipment | live call `attack_entity`: `equipment/sword` does the whole attack |
+| `Player.itemAttackInteraction` | `ExtendoGripItem.postDamageEntity` | equipment | written, `w.hooks.player_hit`; waits for the server: live call `entity_hit` (wishlist, Hooks) |
 | `Player` save and load | `CreateToolboxData` | equipment | kept data of players |
-| `LivingEntity.swing` | Zappers and extendo grips don't swing | equipment | definition `swings: false` |
-| `LivingEntity.collectEquipmentChanges` | Cardboard armor and netherite diving gear put on or taken off | equipment | hook as a player's equipment changed, or by looking each tick |
+| `LivingEntity.swing` | Potato cannons and worldshapers don't swing | equipment | waits for the server: definition `swings: false` (wishlist, Hooks) |
+| `LivingEntity.collectEquipmentChanges` | Cardboard armor and netherite diving gear put on or taken off | equipment | `equipment/worn` looks at the end of each tick |
 | `LivingEntity.baseTick` air | Diving helmets breathe under water and in lava; chocolate and honey take air as water does | equipment, fluids | field `air` for the helmets; honey and chocolate wait for the server: `physics` of a fluid (wishlist, Hooks) |
-| `LivingEntity.travelInLava`, `Entity.isUnderWater` | Diving boots walk in lava and sink | equipment | players move on their own client; mobs need fields |
-| `Entity.fireImmune` | A player in netherite diving gear | equipment | field `fire_immune` |
-| `Entity.refreshDimensions` | A player who hides in cardboard armor is a box | equipment | field for the size of a player's box |
-| `LivingEntity.getVisibilityPercent`, `ServerLevel.tickNonPassenger` | Mobs don't see who hides in cardboard armor | equipment | field `unseen` |
+| `LivingEntity.travelInLava`, `Entity.isUnderWater` | Diving boots walk in lava and sink | equipment | players move on their own client, which waits for `live_entity_extra` on players to know of the boots; `isUnderWater` waits for the field `heavy` (wishlist) |
+| `Entity.fireImmune` | A player in netherite diving gear | equipment | written, `equipment/worn`; waits for the server: field `fire_immune` on players |
+| `Entity.refreshDimensions` | A player who hides in cardboard armor is a box | equipment | written, `equipment/worn`; waits for the server: fields `box_width` and `box_height` |
+| `LivingEntity.getVisibilityPercent`, `ServerLevel.tickNonPassenger` | Mobs don't see who hides in cardboard armor | equipment | written, `equipment/worn`; waits for the server: field `unseen` |
 | `ServerGamePacketListenerImpl.handleInteract` | Entities on contraptions are in reach | contraptions | live call `use_entity` before the reach check |
 | `ServerGamePacketListenerImpl.handleMoveVehicle` | A player on a contraption who sends a vehicle's move isn't told off | contraptions | field on the entity type: the client doesn't steer it |
 | `PlayerList.placeNewPlayer`, `ServerPlayer.tick` | `RAILWAYS.playerLogin`, tick of players | trains | live calls `player_join` and `tick_end`, there |
-| `SmithingMenu.onTake` | Advancement for a trim on cardboard armor | equipment | hook, or an advancement trigger of vanilla's |
+| `SmithingMenu.onTake` | Advancement for a trim on cardboard armor | equipment | the data pack: vanilla's trigger `recipe_crafted` with every trim recipe, `trims` in `tools/pack.calx` |
 
 ## Entities
 
 | Java | What it does | Area | Comes as |
 | --- | --- | --- | --- |
-| `ServerLevel.tickNonPassenger`, `Entity.rideTick` | Minecart controllers, diving boots of mobs, toolboxes | contraptions, equipment | `live_entity_watch` |
+| `ServerLevel.tickNonPassenger`, `Entity.rideTick` | Minecart controllers, toolboxes; diving boots push players down, which their client does | contraptions, equipment | `live_entity_watch` |
 | `Entity.startRiding` | Nobody gets on a cart that's coupled through a contraption | contraptions | field `closed` |
 | `AbstractMinecart` save and load | The controller's data | contraptions | kept data of entities that aren't the plugin's |
 | `Old-` and `NewMinecartBehavior.moveAlongTrack` | `onMinecartPass`: cart assembler, controller rail | contraptions, redstone | block callback `minecart` |

@@ -35,7 +35,7 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | contraptions | assembly, collision, actors, pistons, bearings, pulleys, gantries, elevators, carts, glue | |
 | trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | |
 | packages | packager, links, factory gauges, stock, requesters, table cloths, ports, chain conveyors | |
-| equipment | wrench, toolbox, armor, potato cannon, blueprint, clipboard, symmetry wand, bells, zappers | wrench, symmetry wand and worldshaper done; the wand waits for the server to say when a player broke a block |
+| equipment | wrench, toolbox, armor, potato cannon, blueprint, clipboard, symmetry wand, bells, zappers | all of it but the toolbox and the blueprint; the symmetry wand as a block is broken, fertilizer, fire immunity, hiding from mobs, what extendo grips do after a hit or a broken block, and potatoes that hit bells and the like wait for the server |
 | schematics | table, cannon, uploads, quill, printing | all of it; vanilla blocks that were renamed since an old schematic was saved wait for the server's data fixers |
 | decoration | copycats, doors, girders, placards, ladders, slabs, encasing | all of it; doors on contraptions and in elevators not run yet; what a copycat counts as, burning cardboard, girder supports, scaffolding by who climbs it and mobs at doors wait for the server |
 | worlds | world generation; the port has no commands of its own | zinc, from the pack alone; the layered ores (striated overworld and nether ores) are written and wait for feature types of plugins in the server |
