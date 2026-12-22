@@ -117,6 +117,11 @@ port has them, so breaking, hardness, light, plain drops and outlines need nothi
 the block's definition asks for it. For `neighbor`, `shape`, `tick`, `place` and `remove` the generator sets that from the port's class; the rest are in
 `tools/callbacks.txt`, one line for each callback with the blocks or items that ask for it. If a callback of yours is never called, look there first.
 
+The Java loads a chunk as soon as it reads a block there. Here a block in a chunk that isn't loaded reads as air, so ask `loaded` before you take
+that for an answer. Around a chunk whose blocks tick, all chunks beside it are loaded, so this only matters for things longer than 16 blocks:
+curves, belts, chains, poles. What broke while its other half wasn't loaded has to be put right when that is loaded (`belts/entity.calx`,
+`look_around`; `trains/track.calx`, `is_ghost`).
+
 A name that nothing has, such as that of a tag, sound or advancement, fails without a message. `tools/names.calx` finds those: run it after
 adding any. It prints three that are right: two marks of the plugin's own and the path of a file.
 
@@ -205,7 +210,8 @@ Each line is one of these; `#` starts a comment. The world is flat, its ground a
 | `got NAME` | Everything they were sent since last asked by that packet name or payload channel, as hex |
 
 Put players near what they use first (`tp NAME 0 81 2`). Force the chunks loaded and let the world settle: `forceload add -16 -16 16 16`,
-`tick 20`. `data get block` shows what's saved, with what clients are sent under `"calcite:client"`.
+`tick 20`. `data get block` shows what's saved, with what clients are sent under `"calcite:client"`. A forced chunk
+keeps the two around it loaded too, so for one that is to be unloaded, force none within three and have nobody near (`tests/belts/border.txt`).
 
 The port's own game tests, `/home/elliot/Documents/Github/gearwright/src/gametest/java`, say what's expected of many machines: use them
 as a source for your scripts. `tools/gametests.calx` turns them into scripts.
