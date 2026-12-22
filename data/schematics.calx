@@ -1,12 +1,14 @@
 /// What schematic tables and cannons keep, and the schematics that are loaded, uploaded and printed.
 module data.schematics
 
+import core.marks.{marks}
 import core.nbt.{Nbt}
 import core.pos.{Pos, Vec3}
 import core.types.{Slab, Stack}
 import data.contraptions.{Con}
 
 /// `StructureTemplate.StructureBlockInfo`.
+@marks
 pub struct SavedBlock {
     pub pos: Pos
     pub state: u32
@@ -14,6 +16,7 @@ pub struct SavedBlock {
 }
 
 /// `StructureEntityInfo`.
+@marks
 pub struct SavedEntity {
     pub at: Vec3
     pub block: Pos
@@ -21,6 +24,7 @@ pub struct SavedEntity {
 }
 
 /// `StructureTemplate`: a schematic as it's in its file.
+@marks
 pub struct Template {
     pub size: Pos
     pub blocks: List<SavedBlock>
@@ -38,6 +42,7 @@ pub const STAGE_ENTITIES: u8 = 2
 
 /// `SchematicPrinter` and its `SchematicLevel`: the blocks are those of the level in memory `level`,
 /// at the places they go in the world.
+@marks
 pub struct Printer {
     pub loaded: bool = false
     pub level: usize? = none
@@ -60,6 +65,7 @@ impl Printer {
 }
 
 /// What came of asking for a schematic's file.
+@marks
 pub enum Fetched {
     /// It's still being read.
     Waiting
@@ -69,6 +75,7 @@ pub enum Fetched {
 }
 
 /// A file that was asked for. `tick` is when, or when it came.
+@marks
 pub struct Fetch {
     pub done: bool
     pub found: Template?
@@ -76,6 +83,7 @@ pub struct Fetch {
 }
 
 /// One of `SchematicInstances`: a printer with the schematic of the items with these components.
+@marks
 pub struct Instance {
     pub level: usize
     pub patch: u32
@@ -85,6 +93,7 @@ pub struct Instance {
 }
 
 /// A block a deployer on a contraption is to print once the schematic is read.
+@marks
 pub struct ToPrint {
     pub contraption: Con
     pub at: Pos
@@ -92,6 +101,7 @@ pub struct ToPrint {
 }
 
 /// `ServerSchematicLoader.SchematicUploadEntry`, with what came so far.
+@marks
 pub struct Upload {
     pub level: usize
     pub table: Pos
@@ -101,6 +111,7 @@ pub struct Upload {
 }
 
 /// A payload that waits for a file or a folder to be read.
+@marks
 pub struct Later {
     pub player: u64
     pub channel: str
@@ -108,6 +119,7 @@ pub struct Later {
 }
 
 /// `SchematicTableBlockEntity`.
+@marks
 pub struct Table {
     pub inv: usize
     pub uploading: String? = none
@@ -116,6 +128,7 @@ pub struct Table {
 }
 
 /// `LaunchedItem`: `ForEntity` with an entity, `ForBelt` with casings, else `ForBlockState`.
+@marks
 pub struct Launched {
     pub total: i32
     pub left: i32
@@ -129,6 +142,7 @@ pub struct Launched {
 }
 
 /// `MaterialChecklist`: how many of each item.
+@marks
 pub struct Checklist {
     pub required: LinkedMap<u32, i32>
     pub damaged: LinkedMap<u32, i32>
@@ -146,6 +160,7 @@ pub const PAUSED: u8 = 1
 pub const RUNNING: u8 = 2
 
 /// `SchematicannonBlockEntity`.
+@marks
 pub struct Cannon {
     pub inv: usize
     pub printer: usize
@@ -174,6 +189,7 @@ pub struct Cannon {
     pub yaw: f32 = 0.0
 }
 
+@marks
 pub struct Schematics {
     pub tables: Slab<Table>
     pub cannons: Slab<Cannon>

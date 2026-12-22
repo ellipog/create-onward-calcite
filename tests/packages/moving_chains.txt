@@ -1,0 +1,63 @@
+# Chain conveyors on a contraption keep their chains and packages, turned with it.
+forceload add -16 -16 32 32
+tick 20
+setworldspawn 0 84 4
+join Bob
+gamemode survival Bob
+tp Bob 3 82 2
+setblock 3 81 2 minecraft:stone
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+fill 0 81 0 6 81 0 minecraft:slime_block
+setblock 0 82 0 create:chain_conveyor
+setblock 6 82 0 create:chain_conveyor
+setblock 6 82 10 create:chain_conveyor
+item replace entity Bob weapon.mainhand with minecraft:iron_chain 20
+tick 5
+payload create:chain_conveyor_connection 0000000000000052000001800000005201e903000001
+payload create:chain_conveyor_connection 0000018000000052000001800000a05201e903000001
+tick 2
+data get block 0 82 0 Connections
+expect [[I; 6, 0, 0]]
+data get block 6 82 0 Connections
+expect [[I; -6, 0, 0], [I; 0, 0, 10]]
+# A package on the way to the other one, and one on a wheel.
+item replace entity Bob weapon.mainhand with create:cardboard_package_12x12[create:package_address="nowhere",create:package_contents=[{slot:0,item:{id:"minecraft:coal",count:1}}]]
+payload create:chain_package_interaction 00000000000000520100000180000000003f80000000
+tick 1
+item replace entity Bob weapon.mainhand with create:cardboard_package_12x12[create:package_address="nowhere",create:package_contents=[{slot:0,item:{id:"minecraft:flint",count:1}}]]
+payload create:chain_package_interaction 00000180000000520100000000000000004120000000
+tick 1
+data get block 0 82 0 TravellingPackages
+expect minecraft:coal
+data get block 6 82 0 LoopingPackages
+expect minecraft:flint
+data get entity Bob Inventory
+expect-not create:cardboard
+kill @e[type=item]
+setblock 0 79 0 create:creative_motor[facing=up]{ScrollValue:16}
+tick 3
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+# The one that stays loses its chain, as the other end's gone.
+data get block 6 82 10 Connections
+expect []
+tick 17
+setblock 0 79 0 minecraft:air
+tick 5
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+execute if block 6 82 0 create:chain_conveyor
+expect Test failed
+data get block 0 82 0
+expect Connections: [[I; 0, 0, -6]]
+expect TravellingPackages: {Keys: [[I; 0, 0, -6]]
+expect minecraft:coal
+data get block 0 82 -6
+expect Connections: [[I; 0, 0, 6]]
+expect minecraft:flint
+expect-not minecraft:coal
+execute if entity @e[type=item]
+expect Test failed
+execute if entity @e[type=create:package]
+expect Test failed
+stop

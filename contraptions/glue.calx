@@ -25,7 +25,7 @@ import gen.props
 import gen.vanilla_blocks
 
 pub fn register(w: mut World) {
-    w.entities[usize(entity_types.SUPER_GLUE)] = EntityClass { loaded: some(loaded), unloaded: some(unloaded) }
+    w.entities[usize(entity_types.SUPER_GLUE)] = EntityClass { loaded: some(loaded), unloaded: some(unloaded), rewritten: some(rewritten), shown: some(shown), channel: "create:super_glue_spawn" }
     w.hooks.item_first.push(places_always)
     w.hooks.item_placed.push(block_placed)
     w.packets.insert("create:glue_in_area", selected)
@@ -48,6 +48,7 @@ pub fn add_glue(w: mut World, l: usize, box: Aabb) -> u64 {
     entity.keep(w, e, kept)
     w.contraptions.glue.insert(e, (l, box))
     entity.set_box(w, e, box)
+    entity.announce(mut w, l, e)
     return e
 }
 
@@ -66,6 +67,17 @@ fn loaded(w: mut World, l: usize, e: u64) {
     let there = box.moved(entity.feet(now))
     w.contraptions.glue.insert(e, (l, there))
     entity.set_box(w, e, there)
+}
+
+// `SuperGlueSpawnPacket`: the box, from where the entity is.
+fn shown(w: mut World, _l: usize, e: u64) -> List<u8> {
+    w.same()
+    var out = Writer.new()
+    let now = entity.entity(w, e) else return []
+    let box = entity.bounds(now).moved(-entity.feet(now))
+    out.vec(box.min)
+    out.vec(box.max)
+    return out.bytes
 }
 
 fn unloaded(w: mut World, _: usize, e: u64, _for_good: bool) { _ = w.contraptions.glue.remove(e) }
@@ -276,3 +288,6 @@ fn side_looked_at(w: World, u: Use) -> i32? {
     }
     return if side < 0 { none } else { some(side) }
 }
+
+// `readAdditionalSaveData` of one that was there already.
+fn rewritten(w: mut World, e: u64) { _ = w.contraptions.glue.remove(e) }

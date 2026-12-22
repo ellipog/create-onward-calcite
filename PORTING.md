@@ -117,6 +117,9 @@ port has them, so breaking, hardness, light, plain drops and outlines need nothi
 the block's definition asks for it. For `neighbor`, `shape`, `tick`, `place` and `remove` the generator sets that from the port's class; the rest are in
 `tools/callbacks.txt`, one line for each callback with the blocks or items that ask for it. If a callback of yours is never called, look there first.
 
+A name that nothing has, such as that of a tag, sound or advancement, fails without a message. `tools/names.calx` finds those: run it after
+adding any. It prints three that are right: two marks of the plugin's own and the path of a file.
+
 What else the server does for the plugin, and the function to use:
 
 | For | Use |
@@ -167,9 +170,12 @@ Docs are in `/home/elliot/Documents/Github/calx/docs`; start with `guide/from-py
 
 - One worktree and branch an area: `git -C /home/elliot/Documents/Github/gearwright-calcite worktree add /home/elliot/.t3/worktrees/gearwright-calcite/AREA -b AREA main`.
 - `bash /home/elliot/.cache/gearwright-sw/j.sh NAME...` prints classes of the port without imports.
-- `bash /home/elliot/.cache/gearwright-sw/build.sh` in your worktree builds the plugin to `run/plugins/create.so`.
+- `bash /home/elliot/.cache/gearwright-sw/build.sh` in your worktree builds the plugin to `run/plugins/create.so`, a debug build. What
+  a server runs and what's timed is built with `calx build --plugin --release create.calx -o create.so`: it's five times as fast.
 - `bash /home/elliot/.cache/gearwright-sw/try.sh tests/AREA/*.txt` runs test scripts on a real Calcite server in one process, with the
   log of each in `run/logs/`.
+- Everything the `World` keeps has `@marks` (`core/marks.calx`), which finds the components of stacks that are still used. A new struct
+  or enum in `data/` needs it. A patch's number goes in a field named `patch`, never in one of another name or in a key.
 - Commit small, on your branch, with a plain message ("Add the mechanical press"). To land: rebase on `main`, build, run your tests and
   those in `tests/core`, then `git -C /home/elliot/Documents/Github/gearwright-calcite merge --ff-only AREA`. If `main` moved, rebase
   again. Land whenever a piece works; don't hold everything back to the end. Never leave `main` not building. Nothing is pushed.

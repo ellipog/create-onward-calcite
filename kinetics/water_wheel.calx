@@ -175,7 +175,7 @@ fn find_flow(w: mut World, be: Be) {
         let dot = across.normalized().dot(o.corner().normalized().rotated(90.0, along))
         if dot.abs() > 0.5 { score += if dot > 0.0 { 1 } else { -1 } }
     }
-    if score != 0 { award(mut w, be, if lava { "lava_wheel" } else { "water_wheel" }) }
+    if score != 0 { award(mut w, be, if lava { "lava_wheel_00000" } else { "water_wheel" }) }
     let i = w.bes[be].data
     if score == w.kinetics.wheels.at[i].score { return }
     w.kinetics.wheels.at[i].score = score

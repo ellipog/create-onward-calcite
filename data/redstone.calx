@@ -1,6 +1,7 @@
 /// What levers, bells, diodes, links, displays and the rest of `content/redstone` keep.
 module data.redstone
 
+import core.marks.{marks}
 import core.nbt.{Nbt, Uuid}
 import core.pos.{Pos}
 import core.types.{Be, EMPTY, Slab, Stack}
@@ -8,6 +9,7 @@ import std.nbt.{Tag}
 
 
 /// `AnalogLeverBlockEntity`.
+@marks
 pub struct Lever {
     pub state: i32 = 0
     /// `lastChange`: ticks till the blocks around it hear of it.
@@ -15,6 +17,7 @@ pub struct Lever {
 }
 
 /// `DeskBellBlockEntity`.
+@marks
 pub struct Bell {
     pub timer: i32 = 0
     /// Clients haven't been told that it rang.
@@ -22,6 +25,7 @@ pub struct Bell {
 }
 
 /// `RedstoneLinkNetworkHandler.Frequency`, without its stack. The color is -1 for none.
+@marks
 pub struct Frequency {
     pub item: u32
     pub color: i32
@@ -29,12 +33,14 @@ pub struct Frequency {
 
 /// Something in a network of links: a block entity with a link, or what a player presses on a
 /// linked controller, a place in `Redstone.presses`.
+@marks
 pub enum Linked {
     Block(Be)
     Press(usize)
 }
 
 /// `RedstoneLinkBlockEntity` and its `ServerLinkBehaviour`.
+@marks
 pub struct Link {
     pub transmitter: bool = false
     pub received: i32 = 0
@@ -48,6 +54,7 @@ pub struct Link {
 }
 
 /// `ManualFrequencyEntry`.
+@marks
 pub struct Press {
     pub level: usize
     pub pos: Pos
@@ -57,6 +64,7 @@ pub struct Press {
 }
 
 /// `LecternControllerBlockEntity`.
+@marks
 pub struct Lectern {
     /// `controllerData`, as it's saved.
     pub buttons: Tag
@@ -66,6 +74,7 @@ pub struct Lectern {
 }
 
 /// `NixieTubeBlockEntity`.
+@marks
 pub struct Nixie {
     /// `redstoneStrength`, shown where there's no text.
     pub strength: i32 = 0
@@ -75,6 +84,7 @@ pub struct Nixie {
 }
 
 /// `SmartObserverBlockEntity`.
+@marks
 pub struct Observer {
     /// `turnOffTicks`.
     pub off_in: i32 = 0
@@ -83,6 +93,7 @@ pub struct Observer {
 }
 
 /// `ThresholdSwitchBlockEntity`.
+@marks
 pub struct Threshold {
     pub on_above: i32 = 128
     pub off_below: i32 = 64
@@ -98,6 +109,7 @@ pub struct Threshold {
 }
 
 /// `DisplayLinkBlockEntity`.
+@marks
 pub struct DisplayLink {
     pub offset: Pos
     /// `activeSource` and `activeTarget`, as places in `World.display_sources` and `.display_targets`.
@@ -115,11 +127,13 @@ pub struct DisplayLink {
 }
 
 /// `FactoryPanelSupportBehaviour`: the factory gauges a block's linked to, by block and `PanelSlot`.
+@marks
 pub struct PanelSupport {
     pub panels: List<(Pos, i32)>
     pub changed: bool = false
 }
 
+@marks
 pub struct Redstone {
     pub levers: Slab<Lever>
     pub bells: Slab<Bell>

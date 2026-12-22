@@ -1,0 +1,61 @@
+# What a deployer on a contraption holds is there again as its chunk comes back, once: what was taken out of its hand
+# stays gone, and what it still has can be taken out right away.
+gamerule spawn_mobs false
+forceload add -16 -16 16 16
+tick 20
+setworldspawn 100 -60 0
+join Ann
+gamemode survival Ann
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+setblock 0 81 0 create:deployer[facing=up,axis_along_first=false]
+setblock 1 81 0 minecraft:slime_block
+fill -1 78 2 1 78 4 minecraft:stone
+tp Ann 0 79 3
+tick 5
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 20
+item replace entity Ann weapon.mainhand with minecraft:emerald 3
+payload create:contraption_interact 0100000000020000000000000000
+tick 2
+data get entity Ann Inventory
+expect-not minecraft:emerald
+save-all
+tick 5
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect minecraft:emerald
+# Taken out, and away. Ann is number 1, the contraption 2, then 5 and 7 as it's back.
+payload create:contraption_interact 0100000000020000000000000000
+tick 2
+data get entity Ann Inventory
+expect minecraft:emerald
+tp Ann 200 -60 0
+forceload remove -16 -16 16 16
+tick 200
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+clear Ann
+forceload add -16 -16 16 16
+tick 60
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect Actors
+tp Ann 0 79 3
+tick 5
+payload create:contraption_interact 0100000000050000000000000000
+tick 2
+data get entity Ann Inventory
+expect-not minecraft:emerald
+# Left in it, and taken out as it's back.
+item replace entity Ann weapon.mainhand with minecraft:diamond 3
+payload create:contraption_interact 0100000000050000000000000000
+tick 2
+tp Ann 200 -60 0
+forceload remove -16 -16 16 16
+tick 200
+forceload add -16 -16 16 16
+tick 60
+tp Ann 0 79 3
+tick 5
+payload create:contraption_interact 0100000000070000000000000000
+tick 2
+data get entity Ann Inventory
+expect minecraft:diamond

@@ -1,0 +1,23 @@
+# With the game frozen, what a contraption carries stays where it is.
+forceload add -16 -16 16 16
+tick 20
+gamerule spawn_mobs false
+fill -5 80 8 -1 80 8 create:piston_extension_pole[facing=east]
+setblock 0 80 8 create:mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 8 create:linear_chassis[axis=x]
+setblock 2 80 8 minecraft:oak_planks
+summon minecraft:armor_stand 1.5 81 8.5 {Tags:["on"]}
+setblock 0 80 9 create:creative_motor[facing=north]
+tick 40
+execute as @e[tag=on] at @s run summon minecraft:marker ~ ~ ~ {Tags:["was"]}
+data get entity @e[tag=on,limit=1] Pos
+execute run tick freeze
+tick 40
+data get entity @e[tag=on,limit=1] Pos
+execute as @e[tag=on] at @s if entity @e[tag=was,distance=..0.2]
+expect passed
+execute run tick unfreeze
+tick 10
+data get entity @e[tag=on,limit=1] Pos
+execute as @e[tag=on] at @s if entity @e[tag=was,distance=..0.2]
+expect-not passed

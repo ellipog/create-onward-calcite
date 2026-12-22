@@ -207,10 +207,10 @@ pub fn jitter(w: mut World, radius: f32) -> f64 { return f64((w.random_f32() - 0
 /// `onItemPressed`.
 fn pressed(w: mut World, be: Be, s: Stack) {
     let at = w.bes[be].data
-    award(mut w, be, "press")
+    award(mut w, be, "mechanical_press")
     if in_tag(mut w, s.item, "create:tracks") { w.processing.operators.at[at].tracks += s.count }
     if w.processing.operators.at[at].tracks >= 1000 {
-        award(mut w, be, "track_crafting")
+        award(mut w, be, "track_crafting_factory")
         w.processing.operators.at[at].tracks = 0
     }
 }

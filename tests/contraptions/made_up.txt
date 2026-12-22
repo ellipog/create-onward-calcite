@@ -1,0 +1,46 @@
+# Numbers no contraption has, as somebody's item or saved data can hold them, are taken for something that can be.
+gamerule spawn_mobs false
+forceload add -16 -16 32 32
+tick 20
+fill -4 79 8 8 79 10 minecraft:stone
+setblock 0 80 8 minecraft:rail[shape=east_west]
+setworldspawn 3 80 9
+join Lift
+tick 2
+item replace entity Lift weapon.mainhand with create:minecart_contraption[create:minecart_contraption_data={InitialOrientation:"west",Type:"create:mounted",Facing:3,Anchor:[I;0,0,0],Blocks:{Palette:["minecraft:stone","minecraft:barrel"],BlockList:[{Pos:0L,State:0},{Pos:1L,State:1}]},items:[{pos:[I;0,1,0],storage:{type:"create:simple",value:{size:2147483647,items:{"0":{id:"minecraft:apple",count:3}}}}}],fluids:[],Actors:[],Seats:[],Passengers:{},Interactors:[],Superglue:[],DisabledActors:[],SubContraptions:{},CapturedMultiblocks:[],BoundsFront:[0.0d,0.0d,0.0d,1.0d,2.0d,1.0d]}] 1
+use 0 80 8 up
+tick 2
+save-all
+tick 2
+data get entity @e[type=create:contraption,limit=1]
+expect size: 2048
+expect minecraft:apple
+kill @e[type=minecart]
+clear Lift
+
+# Floors with the highest number there is.
+setblock 0 90 0 create:elevator_pulley[facing=north]
+setblock 0 70 0 minecraft:gold_block
+fill 0 71 0 1 71 0 minecraft:slime_block
+setblock 1 70 0 create:redstone_contact[facing=east]
+setblock 2 70 0 create:redstone_contact[facing=west]
+setblock 2 75 0 create:redstone_contact[facing=west]
+setblock 2 80 0 create:redstone_contact[facing=west]
+setblock 1 90 0 create:creative_motor[facing=west]
+setblock 3 89 0 minecraft:stone
+tp Lift 3 90 0
+tick 5
+use 0 90 0 up
+tick 5
+data get block 2 80 0
+expect ShortName: "2"
+setblock 2 70 0 create:elevator_contact[facing=west]{ShortName:"2147483647"}
+tick 5
+setblock 2 75 0 air
+tick 5
+setblock 2 75 0 create:elevator_contact[facing=west]
+tick 20
+data get block 2 70 0
+expect ShortName: "2147483647"
+data get block 2 75 0
+expect ShortName: "-2147483648"

@@ -87,7 +87,7 @@ pub fn hit_entity(w: mut World, l: usize, action: Nbt, shot: Stack, e: u64) -> b
         return false
     }
     if kind_of_hit == "create:potion_effect" {
-        if living { add_effect(w, e, action.text("effect"), action.i32("ticks"), action.i32("level") - 1) }
+        if living { take_effect(w, e, action.text("effect"), action.i32("ticks"), action.i32("level") - 1) }
         return not action.bool("recoverable")
     }
     if kind_of_hit == "create:food_effects" {
@@ -119,18 +119,43 @@ pub fn hit_entity(w: mut World, l: usize, action: Nbt, shot: Stack, e: u64) -> b
     return false
 }
 
+// `applyEffect`: an instant one works once, a tick later than in the Java, and as strong as it says it
+// lasts. Shifts there wrap at 32.
+fn take_effect(w: World, e: u64, effect: String, ticks: i32, level: i32) {
+    let plain = effect.trim_prefix("minecraft:")
+    if plain == "instant_health" or plain == "instant_damage" {
+        add_effect(w, e, effect, 1, ticks & 31)
+    } else if plain == "saturation" {
+        add_effect(w, e, effect, 1, ticks.min(255))
+    } else {
+        add_effect(w, e, effect, ticks, level)
+    }
+}
+
 // `ConsumeEffect.apply`, for those that a food in a data pack may have.
 fn consumed(w: mut World, l: usize, effect: Nbt, e: u64) {
     let what = effect.text("type")
     if what == "minecraft:apply_effects" {
         if w.random_f32() >= effect.f32("probability", 1.0) { return }
         for one in effect.compounds("effects") { add_effect(w, e, one.text("id"), one.i32("duration"), one.i32("amplifier"), one.bool("show_particles", true)) }
+    } else if what == "minecraft:remove_effects" {
+        let worn = read(w, e).compounds("active_effects").map(|a| a.text("id"))
+        for id in worn { if effect_in(effect, id) { add_effect(w, e, id, 0) } }
+    } else if what == "minecraft:clear_all_effects" {
+        add_effect(w, e, "", 0)
     } else if what == "minecraft:teleport_randomly" {
         teleport_randomly(mut w, l, e, effect.f64("diameter", 16.0))
     } else if what == "minecraft:play_sound" {
         let now = entity(w, e) else return
         sound_named(w, l, feet(now), effect.text("sound"), SOUND_SOURCE_PLAYERS)
     }
+}
+
+// Whether an effect is among a `remove_effects`' own: one, or a list of them. Vanilla has no tags of effects.
+fn effect_in(effect: Nbt, id: String) -> bool {
+    var names = effect.list("effects").map(|t| if let Tag.String(s) = t { s.copy() } else { String() })
+    names.push(effect.text("effects"))
+    return names.any(|n| n == id or "minecraft:{n}" == id)
 }
 
 // `CureZombieVillager`: someone made up gives it a golden apple.

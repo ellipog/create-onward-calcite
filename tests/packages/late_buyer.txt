@@ -1,0 +1,47 @@
+# Who buys what was sold less than a second ago pays nothing for nothing, and nor does who buys from a packager that has too much to do.
+forceload add -16 -16 16 16
+join Ann
+gamemode survival Ann
+tp Ann 0 -60 2
+join Bob
+gamemode survival Bob
+tp Bob 0 -60 2
+tick 20
+setblock -8 -60 0 minecraft:chest
+item replace block -8 -60 0 container.0 with minecraft:iron_ingot 10
+setblock -8 -59 0 create:packager[facing=up]
+setblock -8 -58 0 create:stock_link[face=floor,facing=south]{Freq:[I;1,2,3,4]}
+setblock 0 -60 3 create:stock_ticker[facing=north]{Freq:[I;1,2,3,4]}
+setblock 1 -60 3 create:blaze_burner[blaze=kindled]
+setblock 2 -60 2 create:red_table_cloth[entity=true]{Facing:"north",Filter:{id:"minecraft:gold_ingot",count:1},FilterAmount:3,UpTo:1b,OwnerUUID:[I;5,6,7,8],RequestData:{encoded_request:{ordered_stacks:{entries:[{item_stack:{id:"minecraft:iron_ingot",count:1},count:10}]},ordered_crafts:[]},encoded_target_address:"shop",target_offset:[I;-2,0,1],target_dim:"minecraft:overworld",is_valid:1b}}
+tick 30
+use 2 -60 2 up
+as Ann
+use 2 -60 2 up
+item replace entity Ann container.9 with minecraft:gold_ingot 3
+item replace entity Bob container.9 with minecraft:gold_ingot 3
+tick 25
+use 1 -60 3 north
+tick 2
+as Bob
+use 1 -60 3 north
+tick 3
+execute if items entity Ann container.* minecraft:gold_ingot
+expect failed
+execute if items entity Bob container.* minecraft:gold_ingot
+expect Count: 3
+data get entity Bob SelectedItem
+expect create:shopping_list
+data get block 0 -60 3 Inventory
+expect count: 3
+# Fifty packages wait already.
+item replace block -8 -60 0 container.0 with minecraft:iron_ingot 10
+data merge block -8 -59 0 {QueuedExitingPackages:[{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1},{item_stack:{id:"create:cardboard_package_12x12",count:1},count:1}]}
+tick 25
+use 1 -60 3 north
+tick 3
+execute if items entity Bob container.* minecraft:gold_ingot
+expect Count: 3
+execute if items block -8 -60 0 container.* minecraft:iron_ingot
+expect Count: 10
+stop

@@ -14,7 +14,7 @@ import gen.blocks
 import gen.ids
 import gen.props
 import kinetics.blocks.{heading, mirror, turn}
-import packages.ports.{add_data, analog, ask_target, destroyed, free, items_at, lazy_tick, port_inv, read, sending, use_port, write}
+import packages.ports.{add_data, analog, ask_target, destroyed, free, items_at, lazy_tick, port_inv, read, removed, sending, use_port, write}
 
 pub fn register(w: mut World) {
     for b in blocks.WHITE_POSTBOX..blocks.BLACK_POSTBOX + 1 {
@@ -35,6 +35,7 @@ pub fn register(w: mut World) {
         before: some(before),
         lazy_tick: some(lazy_tick),
         destroyed: some(destroyed),
+        removed: some(removed),
         write: some(write_box),
         read: some(read_box),
         items: some(items_at),

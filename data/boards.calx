@@ -1,12 +1,14 @@
 /// What display boards show.
 module data.boards
 
+import core.marks.{marks}
 import std.nbt.{Tag}
 
 /// How wide a letter is on a board: `FlapDisplaySection.MONOSPACE`.
 pub const LETTER: f32 = 7.0
 
 /// `FlapDisplaySection`: some flaps of a line with a text of their own.
+@marks
 pub struct Section {
     pub width: f32
     /// Which letters its flaps turn through.
@@ -21,6 +23,7 @@ pub struct Section {
 }
 
 /// `FlapDisplayLayout`: a line of a board.
+@marks
 pub struct Line {
     pub key: String
     pub sections: List<Section>
@@ -34,6 +37,7 @@ impl Line {
 }
 
 /// `FlapDisplayBlockEntity`.
+@marks
 pub struct Board {
     /// `isController`: it's the top left one of its board, which has all that's shown.
     pub first: bool = false

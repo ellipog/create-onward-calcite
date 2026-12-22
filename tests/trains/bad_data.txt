@@ -1,0 +1,28 @@
+# Items and block entities with numbers no track, station or board has, as someone in creative mode can make them.
+forceload add -16 -16 48 32
+tick 40
+join Ann
+tp Ann 2.5 -60 6.5
+fill 0 -60 0 0 -60 8 create:track[shape=zo]
+tick 5
+setblock 8 -60 8 create:track[shape=xo]
+tp Ann 6.5 -60 5.5
+tick 5
+# A picked end far from its block, so a billion tracks would go up to the bend.
+item replace entity Ann weapon.mainhand with create:track[create:track_connecting_from={pos:[I;0,-60,0],axis:[0.0d,0.0d,1.0d],normal:[0.0d,1.0d,0.0d],end:[0.5d,-60.0d,-1.0e12d]}] 64
+tick 2
+look -90 60
+use 8 -60 8 1
+tick 5
+execute if block 8 -60 8 create:track[turn=false]
+expect passed
+# A curve longer than any world.
+setblock 10 -60 10 create:track[shape=zo,turn=true]{Connections:[{Positions:[[I;0,0,0],[I;0,0,9]],Starts:[[0.5d,0.0d,1.0d],[0.5d,0.0d,1.0e12d]],Axes:[[0.0d,0.0d,1.0d],[0.0d,0.0d,-1.0d]],Normals:[[0.0d,1.0d,0.0d],[0.0d,1.0d,0.0d]],Primary:1b,Girder:0b}]}
+tick 5
+execute if block 10 -60 10 create:track
+expect passed
+# A board with more lines than there's memory for.
+setblock 20 -60 10 create:display_board[facing=north]{Controller:1b,XSize:2000000000,YSize:1000000000}
+tick 20
+data get block 20 -60 10
+expect YSize: 1

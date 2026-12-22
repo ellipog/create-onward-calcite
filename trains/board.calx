@@ -24,6 +24,9 @@ import kinetics.blocks.{axis_faced, heading_state, mirror, turn}
 import kinetics.network.{fast_enough, switch_state}
 import std.nbt.{Tag}
 
+// How many blocks a board can be across.
+const LONGEST: i32 = 32
+
 pub fn register(w: mut World) {
     w.blocks[usize(blocks.DISPLAY_BOARD)] = BlockClass {
         placement: some(place),
@@ -236,11 +239,11 @@ fn update_first(w: mut World, be: Be) {
     var width = 1
     var height = 1
     if first {
-        for x in 1..32 {
+        for x in 1..LONGEST {
             if state(w, l, p.toward(opposite(left), x)) != s { break }
             width += 1
         }
-        for y in 0..32 {
+        for y in 0..LONGEST {
             let there = state(w, l, p.toward(DOWN, y))
             if not has(there, props.DOWN) or not on(there, props.DOWN) { break }
             height += 1
@@ -313,7 +316,7 @@ pub fn write_line(w: mut World, be: Be, line: usize, text: Tag?) {
     {
         let lines = mut w.trains.boards.at[i].lines else return
         if line >= lines.len() { return }
-        if lines[line].key != "Default" { lines[line] = Line.plain(letters) }
+        if lines[line].key != "Default" or lines[line].sections.is_empty() { lines[line] = Line.plain(letters) }
         lines[line].sections[0].text = shown
         lines[line].sections[0].turns = turns
     }
@@ -372,13 +375,9 @@ fn read_section(n: Nbt) -> Section {
     }
 }
 
-// `updateControllerStatus` looks no farther than this.
-const LONGEST: i32 = 32
-
 fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
     let i = w.bes[be].data
-    // There's work for every line of one.
-    let (width, height) = (n.i32("XSize").max(0).min(LONGEST), n.i32("YSize").max(0).min(LONGEST))
+    let (width, height) = (n.i32("XSize").max(0).min(LONGEST), n.i32("YSize").max(0).min(LONGEST + 1))
     var b = Board { first: n.bool("Controller"), running: w.trains.boards.at[i].running, width: width, height: height, lines: none, colors: [], glowing: [], manual: [] }
     for line in 0..usize.wrap(height * 2) {
         b.manual.push(of_line(n, "CustomLine", line) == some(Tag.Byte(1)))

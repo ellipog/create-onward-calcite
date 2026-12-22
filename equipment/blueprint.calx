@@ -38,6 +38,7 @@ pub fn register(w: mut World) {
     w.entities[usize(entity_types.CRAFTING_BLUEPRINT)] = EntityClass {
         loaded: some(loaded),
         unloaded: some(unloaded),
+        rewritten: some(rewritten),
         tick: some(tick),
         interact: some(interact),
         hurt: some(hurt),
@@ -592,3 +593,6 @@ fn how_often(w: mut World, wanted: List<Stack>, theirs: List<Stack>, taken: mut 
     }
     return times
 }
+
+// `readAdditionalSaveData` of one that was there already.
+fn rewritten(w: mut World, e: u64) { _ = w.equipment.prints.remove(e) }

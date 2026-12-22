@@ -279,7 +279,10 @@ pub fn read_train(w: mut World, n: Nbt, dims: Palette) {
         carriages.push(c)
     }
     if carriages.is_empty() { return }
-    let t = new_train(mut w, id, g, carriages, ints_of(n, "CarriageSpacing"), wheels)
+    var spacing = ints_of(n, "CarriageSpacing")
+    while spacing.len() >= carriages.len() { _ = spacing.pop() }
+    while spacing.len() + 1 < carriages.len() { spacing.push(0) }
+    let t = new_train(mut w, id, g, carriages, spacing, wheels)
     var train = w.trains.trains[t].copy()
     train.owner = n.find_uuid("Owner")
     train.double_ended = n.bool("DoubleEnded")

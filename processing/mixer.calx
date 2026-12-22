@@ -78,7 +78,7 @@ fn tick(w: mut World, be: Be) {
             if w.processing.operators.at[at].left == 0 {
                 w.processing.operators.at[at].ticks += 1
                 w.processing.operators.at[at].left = -1
-                apply_on_basin(mut w, be, "mixer")
+                apply_on_basin(mut w, be, "mechanical_mixer")
                 send(mut w, be)
             }
         }

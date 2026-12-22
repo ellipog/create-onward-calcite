@@ -2,24 +2,28 @@
 module data.packages
 
 import core.lerp.{Lerped}
+import core.marks.{marks}
 import core.nbt.{Uuid}
 import core.pos.{Pos, Vec3}
 import core.types.{Be, EMPTY, Slab, Stack}
 import data.trains.{PointH}
 
 /// `BigItemStack`: a stack with a count of its own, which may be far more than fits in a slot.
+@marks
 pub struct Big {
     pub stack: Stack
     pub count: i32
 }
 
 /// `PackageOrderWithCrafts.CraftingEntry`: a recipe laid out in rows of three, and how often.
+@marks
 pub struct Craft {
     pub pattern: List<Big>
     pub count: i32
 }
 
 /// `PackageOrderWithCrafts`, and a `PackageOrder` where there are no crafts.
+@marks
 pub struct Wanted {
     pub stacks: List<Big>
     pub crafts: List<Craft>
@@ -42,6 +46,7 @@ impl Wanted {
 }
 
 /// `PackageOrderData`: which part of an order a package is.
+@marks
 pub struct Part {
     /// `orderId` and `linkIndex`.
     pub order: i32
@@ -54,6 +59,7 @@ pub struct Part {
 }
 
 /// `InventorySummary`: how much there is of what, by item.
+@marks
 pub struct Summary {
     pub items: LinkedMap<u32, List<Big>>
     /// `getStacksByCount`, once it was asked for.
@@ -64,12 +70,14 @@ pub struct Summary {
 }
 
 /// `RequestPromise`: something that's on its way, and for how many ticks.
+@marks
 pub struct Promise {
     pub age: i32 = 0
     pub what: Big
 }
 
 /// `RequestPromiseQueue`: promises by item. `packages.promises` has its functions.
+@marks
 pub struct Promises {
     pub by_item: LinkedMap<u32, List<Promise>>
     /// It differs from what's saved.
@@ -77,6 +85,7 @@ pub struct Promises {
 }
 
 /// `LogisticsNetwork`.
+@marks
 pub struct Network {
     /// `panelPromises`.
     pub promises: Promises
@@ -88,6 +97,7 @@ pub struct Network {
 }
 
 /// `LogisticallyLinkedBehaviour`.
+@marks
 pub struct Link {
     /// `linkId`.
     pub id: u64
@@ -104,6 +114,7 @@ pub struct Link {
 }
 
 /// The links of a network that are in loaded chunks, and when that was last asked: a row of `LINKS`.
+@marks
 pub struct Present {
     pub asked: i64
     /// By `linkId`, each with when it last said it's there.
@@ -112,6 +123,7 @@ pub struct Present {
 
 /// `InventoryIdentifier`: which blocks and sides are one inventory. `kind` says how `at` and `to`
 /// are meant: 0 one block, 1 two of them, 2 all between them, 3 one block from the sides whose bits are set.
+@marks
 pub struct Ident {
     pub kind: u8
     pub at: Pos
@@ -120,6 +132,7 @@ pub struct Ident {
 }
 
 /// `PackagerBlockEntity`.
+@marks
 pub struct Packager {
     /// `redstonePowered` and `buttonCooldown`.
     pub powered: bool = false
@@ -139,6 +152,7 @@ pub struct Packager {
 }
 
 /// `PackagingRequest`.
+@marks
 pub struct Asked {
     pub stack: Stack
     pub count: i32
@@ -150,6 +164,7 @@ pub struct Asked {
 }
 
 /// `FactoryPanelConnection`: something a gauge takes in or a link it's on. Its path is the client's.
+@marks
 pub struct Feed {
     pub from: Pos
     /// The `PanelSlot`, by number.
@@ -160,6 +175,7 @@ pub struct Feed {
 }
 
 /// `ServerFactoryPanelBehaviour`: one of the four gauges a block may have.
+@marks
 pub struct Panel {
     pub active: bool = false
     pub filter: Stack = EMPTY
@@ -194,6 +210,7 @@ pub struct Panel {
 }
 
 /// `FactoryPanelBlockEntity`, with its gauges by `PanelSlot`.
+@marks
 pub struct Board {
     pub panels: List<Panel>
     pub redraw: bool = true
@@ -201,6 +218,7 @@ pub struct Board {
 }
 
 /// `StockTickerBlockEntity`.
+@marks
 pub struct Ticker {
     /// `previouslyUsedAddress`.
     pub address: String
@@ -215,6 +233,7 @@ pub struct Ticker {
 }
 
 /// `AutoRequestData`.
+@marks
 pub struct Preset {
     pub order: Wanted
     pub address: String
@@ -225,6 +244,7 @@ pub struct Preset {
 }
 
 /// `RedstoneRequesterBlockEntity`.
+@marks
 pub struct Requester {
     /// `allowPartialRequests`.
     pub partial: bool = false
@@ -235,6 +255,7 @@ pub struct Requester {
 }
 
 /// `TableClothBlockEntity`.
+@marks
 pub struct Cloth {
     /// A shop, where it orders something.
     pub preset: Preset
@@ -245,6 +266,7 @@ pub struct Cloth {
 }
 
 /// `ShoppingList`: what was picked at which table cloth and how often, whose shop that is and its network.
+@marks
 pub struct Shopping {
     pub picked: List<(Pos, i32)>
     pub owner: Uuid
@@ -252,6 +274,7 @@ pub struct Shopping {
 }
 
 /// `PackageEntity`.
+@marks
 pub struct Parcel {
     pub box: Stack = EMPTY
     /// `insertionDelay`.
@@ -262,6 +285,7 @@ pub struct Parcel {
 }
 
 /// `PackagePortTarget`: a chain conveyor, or with `station` a train station.
+@marks
 pub struct PortTarget {
     pub station: bool
     /// `relativePos`, from the port.
@@ -273,6 +297,7 @@ pub struct PortTarget {
 }
 
 /// `PackagePortBlockEntity`: a frogport or a postbox.
+@marks
 pub struct Port {
     /// `acceptsPackages` and `addressFilter`.
     pub accepts: bool = true
@@ -300,6 +325,7 @@ pub struct Port {
 }
 
 /// `ChainConveyorPackage`.
+@marks
 pub struct Hung {
     /// `chainPosition`: in degrees on a wheel, and in blocks along a chain.
     pub at: f32
@@ -310,6 +336,7 @@ pub struct Hung {
 }
 
 /// `ConnectionStats` of `ChainConveyorBlockEntity`.
+@marks
 pub struct ChainStats {
     /// `tangentAngle` and `chainLength`.
     pub angle: f32
@@ -319,6 +346,7 @@ pub struct ChainStats {
 }
 
 /// `ConnectedPort` of `ChainConveyorBlockEntity`.
+@marks
 pub struct ChainPort {
     pub at: f32
     pub connection: Pos?
@@ -326,6 +354,7 @@ pub struct ChainPort {
 }
 
 /// `RoutingTableEntry` of `ChainConveyorRoutingTable`.
+@marks
 pub struct Route {
     pub port: String
     pub distance: i32
@@ -337,6 +366,7 @@ pub struct Route {
 }
 
 /// `ChainConveyorBlockEntity`. Connections are positions from its own.
+@marks
 pub struct Conveyor {
     pub connections: LinkedSet<Pos>
     /// `connectionStats`, none until they're worked out.
@@ -358,6 +388,7 @@ pub struct Conveyor {
     pub gone: Pos? = none
 }
 
+@marks
 pub struct Packages {
     /// By the entity's handle.
     pub parcels: Map<u64, Parcel>

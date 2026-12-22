@@ -1,0 +1,140 @@
+/// Looks for names in the plugin's code that nothing has: a tag, sound, advancement or item spelled wrong
+/// fails without a word on the server.
+///
+///     calx tools/names.calx <the port's registries.json> <vanilla's data/minecraft> <the port's src/main> <vanilla's Java>
+///
+/// Every text in the code that starts with `create:` or `minecraft:` has to be an entry of a registry, a tag, a file
+/// of `pack/` or of vanilla's data, or a text of the port's or vanilla's Java. The advancements given by `award`
+/// and its like have to be in `pack/`, and each of `pack/` that only code gives has to be in the code. Prints
+/// what isn't so, and ends with 1 if there's any.
+module names
+
+import std.env
+import std.fs
+import std.json.{Json, parse}
+import std.process.{exit}
+
+const AREAS: [str; 14] = [
+    "core", "kinetics", "belts", "processing", "crafting", "items", "fluids", "redstone", "contraptions", "trains", "packages", "equipment", "schematics", "decoration",
+]
+
+fn die(text: String) -> never {
+    println(text)
+    exit(1)
+}
+
+fn text_of(file: String) -> String {
+    return match fs.read_text(file) {
+        ok(t) => t ?? String(),
+        err(e) => die("{file}: {e}"),
+    }
+}
+
+/// The files under a folder that end so.
+fn files(at: String, end: str) -> List<String> {
+    let ok(all) = fs.walk(at) else die("{at} isn't there")
+    return all.filter(|one| one.path.ends_with(end)).map(|one| one.path.copy())
+}
+
+fn is_name(c: u8) -> bool { return (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95 or c == 47 or c == 46 or c == 45 }
+
+/// Whether it's one of the five sounds of a set of blocks' sounds the known names have (`block.wool.break`).
+fn is_sound_of_a_set(name: String, known: Set<String>) -> bool {
+    let parts = name.split(".")
+    if parts.len() != 3 or parts[0] != "minecraft:block" { return false }
+    if not ["break", "fall", "hit", "place", "step"].any(|one| parts[2] == one) { return false }
+    return known.contains("minecraft:{parts[1]}")
+}
+
+/// The texts in quotes on a line.
+fn quoted(line: String) -> List<String> {
+    let parts = line.split("\"")
+    var out = List<String>()
+    var i = 1usize
+    while i < parts.len() {
+        out.push(parts[i].copy())
+        i += 2
+    }
+    return out
+}
+
+fn is_whole_name(text: String) -> bool {
+    for i in 0..text.len() { if not is_name(text.byte_at(i)) { return false } }
+    return text.len() > 0
+}
+
+fn main() {
+    let args = env.args()
+    if args.len() < 4 { die("names REGISTRIES VANILLA PORT VANILLA_JAVA") }
+    var known = Set<String>()
+    // The registries' entries.
+    let ok(dump) = parse(text_of(args[0].copy())) else die("{args[0]} isn't JSON")
+    collect(dump, mut known)
+    // Files of data, by the name they have and, for tags, by that of the tag.
+    let roots: List<(String, str)> = [(String("pack/create"), "create"), (String("pack/minecraft"), "minecraft"), (args[1].copy(), "minecraft"), ("{args[2]}/resources/data/create", "create")]
+    for (root, space) in roots {
+        for file in files(root, ".json") {
+            let parts = file[root.len() + 1..file.len() - 5].split("/")
+            for from in 1..parts.len() { known.insert("{space}:{parts[from..].join("/")}") }
+        }
+    }
+    // What the code writes itself: channels, keys, sounds and the like.
+    for (root, space) in [("{args[2]}/java", "create"), (args[3].copy(), "minecraft")] {
+        for file in files(root, ".java") {
+            for line in text_of(file.copy()).split("\n") {
+                for q in quoted(line) {
+                    if is_whole_name(q) { known.insert("{space}:{q}") }
+                    known.insert(q.copy())
+                }
+            }
+        }
+    }
+    var bad = 0
+    var said = Set<String>()
+    for area in AREAS {
+        for file in files(String(area), ".calx") {
+            for (n, line) in text_of(file.copy()).split("\n").enumerate() {
+                if line.trim().starts_with("//") { continue }
+                for q in quoted(line) {
+                    let rest = if q.starts_with("create:") { q[7..].copy() } else if q.starts_with("minecraft:") { q[10..].copy() } else { String() }
+                    said.insert(q.copy())
+                    if is_whole_name(rest) and not rest.ends_with("_") and not known.contains(q) and not is_sound_of_a_set(q.copy(), known) {
+                        println("{file}:{n + 1}: {q}")
+                        bad += 1
+                    }
+                }
+                if line.contains("award") and not line.contains("fn award") {
+                    for q in quoted(line) {
+                        if is_whole_name(q) and not fs.exists("pack/create/advancement/{q}.json") {
+                            println("{file}:{n + 1}: no advancement {q}")
+                            bad += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for file in files(String("pack/create/advancement"), ".json") {
+        let name = file["pack/create/advancement/".len()..file.len() - 5].copy()
+        if text_of(file.copy()).contains("\"minecraft:impossible\"") and not said.contains(name) {
+            println("{file}: nothing gives it")
+            bad += 1
+        }
+    }
+    if bad > 0 { exit(1) }
+}
+
+/// Every text in the dump that names something, keys too.
+fn collect(j: Json, out: mut Set<String>) {
+    match j {
+        Json.Object(all) => {
+            for (k, v) in all {
+                out.insert(k.copy())
+                collect(v, mut out)
+            }
+        },
+        Json.Array(all) => { for v in all { collect(v, mut out) } },
+        Json.Str(s) => out.insert(s.copy()),
+        _ => {},
+    }
+}

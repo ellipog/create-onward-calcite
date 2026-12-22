@@ -135,7 +135,7 @@ fn summary(w: mut World, link: Be, rows: i32, _columns: i32) -> List<List<Nbt>> 
         }
         out.push(line)
     }
-    if not out.is_empty() { award(mut w, link, "display_board") }
+    if not out.is_empty() { award(mut w, link, "display_board_0") }
     while i32.wrap(out.len()) < rows {
         var line = [space.copy(), literal(" . "), space.copy(), space.copy()].to_list()
         if by_platform { line.push(space.copy()) }

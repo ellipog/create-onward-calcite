@@ -345,7 +345,7 @@ fn use_on(w: mut World, u: Use) -> i32 {
         hold(mut w, u.player, u.hand, plain)
     }
     say(w, u.player, "success", "green")
-    if u.stack.item == items.TRACK_SIGNAL { award_player(w, u.player, "signal") }
+    if u.stack.item == items.TRACK_SIGNAL { award_player(w, u.player, "track_signal") }
     return done
 }
 

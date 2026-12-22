@@ -266,7 +266,7 @@ fn export_to_belt_funnel(w: mut World, be: Be, s: Stack, side: i32, simulate: bo
     if not is_belt_funnel(above) or get(above, props.SHAPE) != props.SHAPE_PULLING { return none }
     if side >= 0 and funnel_facing(above) != side { return none }
     if be_of(w, l, p.above(), ids.BLOCK_ENTITY_FUNNEL) == none { return none }
-    if on(above, props.POWERED) { return some(s) }
+    if on(above, props.POWERED) { return none }
     return some(insert_at(mut w, l, p.above(), s, simulate))
 }
 
@@ -395,11 +395,16 @@ fn put_on_belt(w: mut World, be: Be) {
     if not takes_from(w, below, side) or occupied(w, below, side) { return }
     let (most, exact) = asks(w, be)
     w.goods.denied = false
-    let s = target_extract(mut w, be, BEHAVIOUR_OBSERVE, most, exact, Pick.Test(fits_below, some(below), i64(side)))
-    if s.is_empty() {
+    let found = target_extract(mut w, be, BEHAVIOUR_OBSERVE, most, exact, Pick.Test(fits_below, some(below), i64(side)), true)
+    if found.is_empty() {
         if not w.goods.denied { await_version(mut w, be, inv) }
         return
     }
+    // `fits_below` was asked for the first slot only, and there may be more of it in others.
+    let over = belt_insert_stack(mut w, below, found, side, true).count
+    if over >= found.count or (exact and over > 0) { return }
+    let s = target_extract(mut w, be, BEHAVIOUR_OBSERVE, found.count - over, exact, Pick.Like(found))
+    if s.is_empty() { return }
     flap(mut w, be, false)
     moved(mut w, be, s)
     _ = belt_insert_stack(mut w, below, s, side, false)

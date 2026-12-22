@@ -277,3 +277,28 @@ pub fn paired(keys: own List<Tag>, values: own List<Tag>) -> Tag {
     n.put_list("Values", values)
     return n.tag()
 }
+
+/// What `NbtAccounter` counts for a tag as a client reads it, which stops at 2097152 for most packets.
+pub fn heap_size(t: Tag) -> usize {
+    return match t {
+        End => 8,
+        Byte(_) => 9,
+        Short(_) => 10,
+        Int(_) | Float(_) => 12,
+        Long(_) | Double(_) => 16,
+        String(s) => 36 + s.len() * 2,
+        ByteArray(v) => 24 + v.len(),
+        IntArray(v) => 24 + v.len() * 4,
+        LongArray(v) => 24 + v.len() * 8,
+        List(v) => {
+            var sum = 36 + v.len() * 4
+            for one in v { sum += heap_size(one) }
+            sum
+        },
+        Compound(tags) => {
+            var sum = 48usize
+            for (key, one) in tags { sum += 64 + key.len() * 2 + heap_size(one) }
+            sum
+        },
+    }
+}

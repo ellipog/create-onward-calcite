@@ -163,7 +163,7 @@ fn init_names(w: mut World, at: ColumnAt) {
             now = floor_number(w.contraptions.contacts.at[i].short)
             if now == none { continue }
         }
-        if let n = before { now = some(n + 1) }
+        if let n = before { now = some(n.wrapping_add(1)) }
         var next: i32? = none
         for other in all[k + 1..] {
             let above = contact_be(w, at.level, other) else continue
@@ -178,7 +178,7 @@ fn init_names(w: mut World, at: ColumnAt) {
             next = some(n)
             break
         }
-        let level = now ?? (if let n = next { n - 1 } else { 0 })
+        let level = now ?? (if let n = next { n.wrapping_sub(1) } else { 0 })
         let long = w.contraptions.contacts.at[i].long.copy()
         set_names(mut w, be, "{level}", long)
         before = some(level)

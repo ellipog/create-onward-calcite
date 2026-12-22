@@ -1,11 +1,13 @@
 /// What recipes keep.
 module data.recipes
 
+import core.marks.{marks}
 import core.types.{Fluid, Stack}
 import std.json.{Json}
 import std.nbt.{Tag}
 
 /// `Ingredient` with a count, `SizedIngredient`: the items that do, and the components they need.
+@marks
 pub struct Need {
     pub items: List<u32>
     pub components: LinkedMap<String, Tag>
@@ -15,6 +17,7 @@ pub struct Need {
 }
 
 /// `FluidIngredient`, in droplets.
+@marks
 pub struct FluidNeed {
     pub fluids: List<u32>
     pub components: LinkedMap<String, Tag>
@@ -25,11 +28,13 @@ pub struct FluidNeed {
 }
 
 /// `ProcessingOutput`.
+@marks
 pub struct Output {
     pub stack: Stack
     pub chance: f32 = 1.0
 }
 
+@marks
 pub struct Recipe {
     pub id: String
     /// A `RECIPE_...` of `core.recipes`.
@@ -55,6 +60,7 @@ pub struct Recipe {
     pub json: Json
 }
 
+@marks
 pub struct Recipes {
     /// By path, then namespace, as the server goes through them.
     pub all: List<Recipe>

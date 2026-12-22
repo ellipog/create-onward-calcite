@@ -396,7 +396,11 @@ pub fn tap_filter(w: mut World, be: Be, player: u64, hand: i32, side: i32) {
         refuse_filter(mut w, player)
         return
     }
-    if is_filter_item(s.item) and not creative(w, player) { hold(mut w, player, hand, s.less(1)) }
+    if is_filter_item(s.item) and not creative(w, player) {
+        // The one that was there may have gone on top of these.
+        let now = held(mut w, player, hand)
+        hold(mut w, player, hand, now.less(1))
+    }
     sound_named(w, l, p.center(), "minecraft:entity.item_frame.add_item", SOUND_SOURCE_BLOCKS, 0.25, 0.1)
 }
 

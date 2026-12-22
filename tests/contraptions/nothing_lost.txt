@@ -1,0 +1,95 @@
+# Nothing's lost or doubled as a transfer through portable interfaces is broken off: by the chunk that goes, by the
+# interface in the level that's broken, and by the piston that's broken with the contraption out.
+gamerule spawn_mobs false
+scoreboard objectives add n dummy
+forceload add -16 -16 32 48
+tick 20
+fill -5 80 0 -1 80 0 create:piston_extension_pole[facing=east]
+setblock 0 80 0 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 0 minecraft:slime_block
+setblock 1 81 0 minecraft:barrel{Items:[{Slot:0b,id:"minecraft:diamond",count:40}]}
+setblock 1 80 -1 create:portable_storage_interface[facing=north]
+setblock 4 80 -3 create:portable_storage_interface[facing=south]
+setblock 4 78 -3 minecraft:barrel
+setblock 4 79 -3 minecraft:hopper
+setblock 0 80 1 create:creative_motor[facing=north]
+
+fill -5 80 10 -1 80 10 create:piston_extension_pole[facing=east]
+setblock 0 80 10 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 10 minecraft:slime_block
+setblock 1 81 10 minecraft:barrel{Items:[{Slot:0b,id:"minecraft:diamond",count:40}]}
+setblock 1 80 9 create:portable_storage_interface[facing=north]
+setblock 4 80 7 create:portable_storage_interface[facing=south]
+setblock 4 78 7 minecraft:barrel
+setblock 4 79 7 minecraft:hopper
+setblock 0 80 11 create:creative_motor[facing=north]
+
+fill -5 80 20 -1 80 20 create:piston_extension_pole[facing=east]
+setblock 0 80 20 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 20 minecraft:slime_block
+setblock 1 81 20 minecraft:barrel{Items:[{Slot:0b,id:"minecraft:diamond",count:40}]}
+setblock 1 80 19 create:portable_storage_interface[facing=north]
+setblock 4 80 17 create:portable_storage_interface[facing=south]
+setblock 4 78 17 minecraft:barrel
+setblock 4 79 17 minecraft:hopper
+setblock 0 80 21 create:creative_motor[facing=north]
+
+# The same with fluids.
+fill -5 80 30 -1 80 30 create:piston_extension_pole[facing=east]
+setblock 0 80 30 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock 1 80 30 minecraft:slime_block
+setblock 1 81 30 create:fluid_tank{Size:1,Height:1,Window:1b,Fluid:{id:"minecraft:water",amount:648000}}
+setblock 1 80 29 create:portable_fluid_interface[facing=north]
+setblock 4 80 27 create:portable_fluid_interface[facing=south]
+setblock 4 80 26 create:mechanical_pump[facing=north]
+setblock 4 80 25 create:fluid_tank
+setblock 5 80 26 create:cogwheel[axis=z]
+setblock 5 80 25 create:creative_motor[facing=south]
+setblock 0 80 31 create:creative_motor[facing=north]
+tick 200
+data get block 4 78 7
+expect minecraft:diamond
+data get block 4 80 25
+expect minecraft:water
+execute if entity @e[type=create:stationary_contraption]
+expect Count: 4
+
+# The interface in the level goes, and the third one's piston.
+setblock 4 80 7 minecraft:air
+setblock 0 80 20 minecraft:air
+setblock 4 80 27 minecraft:air
+# All of it goes with the chunk, and comes back.
+forceload remove -16 -16 32 48
+tick 200
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+forceload add -16 -16 32 48
+tick 800
+
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:diamond"}}]
+expect Test failed
+data get block 4 78 -3
+expect count: 40
+data get block 6 81 0
+expect-not minecraft:diamond
+
+execute store result score below n run data get block 4 78 7 Items[0].count
+execute store result score landed n run data get block 6 81 10 Items[0].count
+scoreboard players operation below n += landed n
+scoreboard players get below n
+expect below has 40 [n]
+
+execute store result score gone n run data get block 4 78 17 Items[0].count
+execute store result score back n run data get block 4 81 20 Items[0].count
+scoreboard players operation gone n += back n
+scoreboard players get gone n
+expect gone has 40 [n]
+
+execute store result score water n run data get block 4 80 25 Fluid.amount
+execute store result score rest n run data get block 6 81 30 Fluid.amount
+scoreboard players get rest n
+scoreboard players operation water n += rest n
+scoreboard players get water n
+expect water has 648000 [n]

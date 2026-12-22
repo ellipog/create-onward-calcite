@@ -1,0 +1,670 @@
+# Speeds that keep changing and turning around leave nothing beside its place, over a long run.
+gamerule spawn_mobs false
+forceload add -32 -32 32 32
+tick 20
+setblock 0 80 0 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+fill -6 80 0 -1 80 0 create:piston_extension_pole[facing=east]
+setblock 1 80 0 minecraft:slime_block
+setblock 1 81 0 minecraft:barrel{Items:[{Slot:3b,id:"minecraft:apple",count:7}]}
+fill 0 80 20 12 80 20 create:gantry_shaft[facing=east,part=middle]
+setblock 0 80 20 create:gantry_shaft[facing=east,part=start]
+setblock 12 80 20 create:gantry_shaft[facing=east,part=end]
+setblock 5 81 20 create:gantry_carriage[facing=up,axis_along_first=false]
+setblock 5 82 20 minecraft:slime_block
+setblock 5 83 20 minecraft:barrel{Items:[{Slot:3b,id:"minecraft:apple",count:7}]}
+setblock 0 60 -10 minecraft:stone
+setblock 0 80 -10 create:rope_pulley[axis=x]
+setblock 0 79 -10 minecraft:barrel{Items:[{Slot:3b,id:"minecraft:apple",count:7}]}
+tick 2
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-16}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-16}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-16}
+tick 7
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:256}
+tick 29
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:3}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:3}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:3}
+tick 2
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:7}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:7}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:7}
+tick 11
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-1}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-1}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-1}
+tick 1
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:64}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:64}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:64}
+tick 41
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-131}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-131}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-131}
+tick 5
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:97}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:97}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:97}
+tick 13
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-33}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-33}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-33}
+tick 3
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:256}
+tick 17
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:16}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:16}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:16}
+tick 13
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:256}
+tick 3
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-3}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-3}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-3}
+tick 17
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-7}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-7}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-7}
+tick 7
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-1}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-1}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-1}
+tick 29
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-64}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-64}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-64}
+tick 2
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:131}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:131}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:131}
+tick 11
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:97}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:97}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:97}
+tick 1
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:33}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:33}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:33}
+tick 41
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-256}
+tick 5
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:16}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:16}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:16}
+tick 1
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-256}
+tick 41
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:3}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:3}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:3}
+tick 5
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-7}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-7}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-7}
+tick 13
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:1}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:1}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:1}
+tick 3
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:64}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:64}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:64}
+tick 17
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:131}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:131}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:131}
+tick 7
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-97}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-97}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-97}
+tick 29
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-33}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-33}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-33}
+tick 2
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-256}
+tick 11
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-16}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-16}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-16}
+tick 29
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:256}
+tick 2
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:3}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:3}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:3}
+tick 11
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:7}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:7}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:7}
+tick 1
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-1}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-1}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-1}
+tick 41
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:64}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:64}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:64}
+tick 5
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-131}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-131}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-131}
+tick 13
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:97}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:97}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:97}
+tick 3
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-33}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-33}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-33}
+tick 17
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:256}
+tick 7
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:16}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:16}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:16}
+tick 3
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:256}
+tick 17
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-3}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-3}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-3}
+tick 7
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-7}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-7}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-7}
+tick 29
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-1}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-1}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-1}
+tick 2
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-64}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-64}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-64}
+tick 11
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:131}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:131}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:131}
+tick 1
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:97}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:97}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:97}
+tick 41
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:33}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:33}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:33}
+tick 5
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-256}
+tick 13
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:16}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:16}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:16}
+tick 41
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-256}
+tick 5
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:3}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:3}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:3}
+tick 13
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-7}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-7}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-7}
+tick 3
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:1}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:1}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:1}
+tick 17
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:64}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:64}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:64}
+tick 7
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:131}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:131}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:131}
+tick 29
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-97}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-97}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-97}
+tick 2
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-33}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-33}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-33}
+tick 11
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-256}
+tick 1
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-16}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-16}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-16}
+tick 2
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:256}
+tick 11
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:3}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:3}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:3}
+tick 1
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:7}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:7}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:7}
+tick 41
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-1}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-1}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-1}
+tick 5
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:64}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:64}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:64}
+tick 13
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-131}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-131}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-131}
+tick 3
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:97}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:97}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:97}
+tick 17
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-33}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-33}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-33}
+tick 7
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:256}
+tick 29
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:16}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:16}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:16}
+tick 17
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:256}
+tick 7
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-3}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-3}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-3}
+tick 29
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-7}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-7}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-7}
+tick 2
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-1}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-1}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-1}
+tick 11
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-64}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-64}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-64}
+tick 1
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:131}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:131}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:131}
+tick 41
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:97}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:97}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:97}
+tick 5
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:33}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:33}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:33}
+tick 13
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-256}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-256}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-256}
+tick 3
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:64}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:64}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:64}
+tick 600
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+execute if entity @e[type=create:gantry_contraption]
+expect Test failed
+data get block 0 80 0
+expect Offset: 6.0f
+execute if block 7 80 0 minecraft:slime_block
+expect passed
+execute if block 7 81 0 minecraft:barrel{Items:[{Slot:3b,id:"minecraft:apple",count:7}]}
+expect passed
+execute if block 6 80 0 create:mechanical_piston_head
+expect passed
+execute if block 1 80 0 create:piston_extension_pole
+expect passed
+execute if block 2 80 0 create:piston_extension_pole
+expect passed
+execute if block 3 80 0 create:piston_extension_pole
+expect passed
+execute if block 4 80 0 create:piston_extension_pole
+expect passed
+execute if block 5 80 0 create:piston_extension_pole
+expect passed
+execute if block -1 80 0 minecraft:air
+expect passed
+execute if block 0 81 20 create:gantry_carriage[facing=up]
+expect passed
+execute if block 0 83 20 minecraft:barrel{Items:[{Slot:3b,id:"minecraft:apple",count:7}]}
+expect passed
+data get block 0 80 -10
+expect Offset: 18.0f
+execute if block 0 61 -10 minecraft:barrel{Items:[{Slot:3b,id:"minecraft:apple",count:7}]}
+expect passed
+execute if block 0 62 -10 create:pulley_magnet
+expect passed
+execute if block 0 63 -10 create:rope
+expect passed
+execute if block 0 64 -10 create:rope
+expect passed
+execute if block 0 65 -10 create:rope
+expect passed
+execute if block 0 66 -10 create:rope
+expect passed
+execute if block 0 67 -10 create:rope
+expect passed
+execute if block 0 68 -10 create:rope
+expect passed
+execute if block 0 69 -10 create:rope
+expect passed
+execute if block 0 70 -10 create:rope
+expect passed
+execute if block 0 71 -10 create:rope
+expect passed
+execute if block 0 72 -10 create:rope
+expect passed
+execute if block 0 73 -10 create:rope
+expect passed
+execute if block 0 74 -10 create:rope
+expect passed
+execute if block 0 75 -10 create:rope
+expect passed
+execute if block 0 76 -10 create:rope
+expect passed
+execute if block 0 77 -10 create:rope
+expect passed
+execute if block 0 78 -10 create:rope
+expect passed
+execute if block 0 79 -10 create:rope
+expect passed
+setblock 0 80 1 minecraft:air
+setblock 0 80 1 create:creative_motor[facing=north]{ScrollValue:-64}
+setblock -1 80 20 minecraft:air
+setblock -1 80 20 create:creative_motor[facing=east]{ScrollValue:-64}
+setblock -1 80 -10 minecraft:air
+setblock -1 80 -10 create:creative_motor[facing=east]{ScrollValue:-64}
+tick 600
+execute if block 1 81 0 minecraft:barrel{Items:[{Slot:3b,id:"minecraft:apple",count:7}]}
+expect passed
+execute if block 0 80 0 create:sticky_mechanical_piston[state=retracted]
+expect passed
+execute if block 12 83 20 minecraft:barrel{Items:[{Slot:3b,id:"minecraft:apple",count:7}]}
+expect passed
+execute if block 0 79 -10 minecraft:barrel{Items:[{Slot:3b,id:"minecraft:apple",count:7}]}
+expect passed
+execute if entity @e[type=item]
+expect Test failed

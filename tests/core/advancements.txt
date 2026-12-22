@@ -1,0 +1,51 @@
+# Players get the advancements of the machines they built once those work.
+forceload add -16 -16 16 16
+tick 20
+setblock 1 78 1 create:basin
+setblock 0 79 0 create:creative_motor[facing=up]
+setblock 0 80 0 create:large_cogwheel[axis=y]
+setblock 8 78 1 create:depot
+setblock 7 80 1 create:creative_motor[facing=east]
+setblock 4 79 5 minecraft:stone
+setblock 5 80 4 create:creative_motor[facing=south]
+setblock 5 80 5 create:cogwheel[axis=z]
+join Ada
+join Steve
+tp Ada 1 80 3
+tp Steve 8 80 9
+tick 5
+as Ada
+item replace entity Ada weapon.mainhand with create:mechanical_mixer
+use 1 78 1 up
+tick 2
+execute if block 1 80 1 create:mechanical_mixer
+expect Test passed
+tp Ada 7 80 3
+tick 2
+item replace entity Ada weapon.mainhand with create:mechanical_press
+sneak on
+use 8 78 1 up
+sneak off
+tick 2
+execute if block 8 80 1 create:mechanical_press
+expect Test passed
+execute if entity @a[name=Ada,advancements={create:mechanical_mixer=true}]
+expect Test failed
+summon item 1.5 78.8 1.5 {Item:{id:"minecraft:andesite",count:1}}
+summon item 1.5 78.8 1.5 {Item:{id:"minecraft:iron_nugget",count:1}}
+summon item 8.5 79.5 1.5 {Item:{id:"minecraft:iron_ingot",count:1}}
+tp Ada 4 80 8
+tick 2
+item replace entity Ada weapon.mainhand with create:mechanical_pump
+use 4 79 5 up
+tick 300
+execute if block 4 80 5 create:mechanical_pump
+expect Test passed
+execute if entity @a[name=Ada,advancements={create:mechanical_mixer=true}]
+expect Test passed
+execute if entity @a[name=Ada,advancements={create:mechanical_press=true}]
+expect Test passed
+execute if entity @a[name=Ada,advancements={create:mechanical_pump_0=true}]
+expect Test passed
+execute if entity @a[name=Steve,advancements={create:mechanical_press=true}]
+expect Test failed

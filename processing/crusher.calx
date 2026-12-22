@@ -169,7 +169,7 @@ fn update_speed(w: mut World, l: usize, p: Pos, s: u32) {
         w.processing.crushers.at[at].speed = turning / 50.0
         send(mut w, be)
         award(mut w, wheel, "crushing_wheel")
-        if turning > f32.nearest(w.config.max_rotation_speed - 1) { award(mut w, wheel, "crusher_maxed") }
+        if turning > f32.nearest(w.config.max_rotation_speed - 1) { award(mut w, wheel, "crusher_maxed_0000") }
         break
     }
 }

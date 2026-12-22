@@ -99,7 +99,7 @@ fn tick(w: mut World, be: Be) {
 
 fn speed_changed(w: mut World, be: Be, was: f32) {
     if was.abs() == speed(w, be).abs() { return }
-    if full_speed(w, be) != 0.0 { award(mut w, be, "pump") }
+    if full_speed(w, be) != 0.0 { award(mut w, be, "mechanical_pump_0") }
     // `updatePressureChange`.
     let (l, p) = place_of(w, be)
     let d = front(w, be)

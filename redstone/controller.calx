@@ -196,7 +196,11 @@ fn create(w: mut World, be: Be) {
     w.bes[be].data = i
 }
 
-fn free(w: mut World, i: usize) { w.redstone.lecterns.give_back(i) }
+fn free(w: mut World, i: usize) {
+    // Else whoever used it couldn't use another one.
+    if let who = w.redstone.lecterns.at[i].user { w.redstone.at_lectern.remove(who) }
+    w.redstone.lecterns.give_back(i)
+}
 
 /// `playerInRange`.
 fn in_range(w: World, p: u64, at: Pos) -> bool {
@@ -254,9 +258,8 @@ fn set_controller(w: mut World, be: Be, s: Stack) {
 }
 
 fn swap_controllers(w: mut World, be: Be, u: Use) {
-    let mine = controller_of(mut w, be)
     // A stack of controllers is one at most.
-    if w.redstone.lecterns.at[w.bes[be].data].user != none { stop_using(mut w, be) }
+    let mine = controller_of(mut w, be)
     hold(mut w, u.player, u.hand, mine)
     set_controller(mut w, be, u.stack)
 }

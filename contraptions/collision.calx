@@ -4,7 +4,7 @@
 module contraptions.collision
 
 import calcite.{LIVE_FIELD_FALL_DISTANCE, LIVE_FIELD_ON_GROUND}
-import contraptions.contraption.{block_in, front_of, has_block}
+import contraptions.contraption.{block_in, cell_of, find_front, has_block}
 import contraptions.mover.{anchor, before, box_now, con_of, contact_motion, from_world, locate, moving, on_cart, rotation, translates}
 import core.effects.{sound_named}
 import core.entity.{IGNORES_PISTONS, IS_ITEM, IS_PLAYER, bounds, collide, entities_in, entity, feet, is, kind, motion, not_floating, put_at, riders, set_field, set_motion}
@@ -30,8 +30,8 @@ pub fn collide_all(w: mut World, l: usize) {
 
 // Which entities
 
-const HANGING_AND_FLYING: [u32; 26] = [
-    entity_types.ITEM_FRAME, entity_types.GLOW_ITEM_FRAME, entity_types.PAINTING, entity_types.LEASH_KNOT, entity_types.ARROW, entity_types.SPECTRAL_ARROW, entity_types.TRIDENT,
+const HANGING_AND_FLYING: [u32; 27] = [
+    entity_types.ITEM_FRAME, entity_types.GLOW_ITEM_FRAME, entity_types.PAINTING, entity_types.LEASH_KNOT, entity_types.CRAFTING_BLUEPRINT, entity_types.ARROW, entity_types.SPECTRAL_ARROW, entity_types.TRIDENT,
     entity_types.SNOWBALL, entity_types.EGG, entity_types.ENDER_PEARL, entity_types.EXPERIENCE_BOTTLE, entity_types.SPLASH_POTION, entity_types.LINGERING_POTION, entity_types.FIREBALL,
     entity_types.SMALL_FIREBALL, entity_types.DRAGON_FIREBALL, entity_types.WITHER_SKULL, entity_types.SHULKER_BULLET, entity_types.LLAMA_SPIT, entity_types.FIREWORK_ROCKET,
     entity_types.FISHING_BOBBER, entity_types.WIND_CHARGE, entity_types.BREEZE_WIND_CHARGE, entity_types.POTATO_PROJECTILE, entity_types.VEX, entity_types.ENDER_DRAGON,
@@ -91,7 +91,7 @@ fn push_one(w: mut World, m: Mover, c: Con, e: u64, going: Vec3, at: Vec3, turne
     let shift = to_contraption(place, box, at, turned, lean)
     let relative = turned.apply(motion(now) - going)
     let local = box.moved(shift).grown(1.0e-7)
-    let hit = collide_many(w.contraptions.all[c].boxes, local.center(), local.size() * 0.5, turned, relative, f64(now.step_height), upright)
+    let hit = collide_many(w, c, local.center(), local.size() * 0.5, turned, relative, f64(now.step_height), upright)
     let hard = hit.response != Vec3.zero()
     let timed = hit.time != 1.0
     let kept = turned.undo(if timed { relative.normalized() * (relative.length() * hit.time) } else { relative }) + going
@@ -221,14 +221,17 @@ pub fn collide_blocks(w: mut World, m: Mover) -> bool {
     var at = w.contraptions.movers[m].at.block()
     if is_positive(d) { at = at.to(d) }
     if hits_world(mut w, c, l, at, d) { return true }
-    for other in w.contraptions.movers.handles() {
-        if other == m or not moving(w, other) or w.contraptions.movers[other].class != CONTROLLED { continue }
-        if w.contraptions.movers[other].level != w.contraptions.movers[m].level or not stopped_by_blocks(w, other) { continue }
-        let there = box_now(w, other) else continue
-        if not box.grown(1.0).intersects(there) or not box.moved(by).intersects(there.moved(w.contraptions.movers[other].motion)) { continue }
-        let o = w.contraptions.movers[other].con else return false
-        let from = at.minus(w.contraptions.movers[other].at.block())
-        for p in front_of(mut w, c, d) {
+    // `hits_world` left `front` as it's for `d`.
+    let near = box.grown(1.0)
+    let then = box.moved(by)
+    for other in w.contraptions.movers {
+        if other.gone or other.level != l or other.class != CONTROLLED { continue }
+        let o = other.con else continue
+        if o == c or not stops(w, o) { continue }
+        let there = w.contraptions.all[o].bounds else continue
+        if not near.intersects(there.moved(other.at)) or not then.intersects(there.moved(other.at).moved(other.motion)) { continue }
+        let from = at.minus(other.at.block())
+        for p in w.contraptions.all[c].front {
             if has_block(w, o, p.plus(from)) { return true }
         }
     }
@@ -238,15 +241,26 @@ pub fn collide_blocks(w: mut World, m: Mover) -> bool {
 /// `supportsTerrainCollision`.
 pub fn stopped_by_blocks(w: World, m: Mover) -> bool {
     let c = w.contraptions.movers[m].con else return false
-    return translates(w.contraptions.all[c].kind) and w.contraptions.all[c].kind != ELEVATOR
+    return stops(w, c)
 }
+
+fn stops(w: World, c: Con) -> bool { return translates(w.contraptions.all[c].kind) and w.contraptions.all[c].kind != ELEVATOR }
 
 /// `isCollidingWithWorld`: whether a block is in the way of a contraption that goes toward `d`, with its
 /// anchor at `at`.
 pub fn hits_world(w: mut World, c: Con, l: usize, at: Pos, d: i32) -> bool {
-    for p in front_of(mut w, c, d) {
+    find_front(mut w, c, d)
+    var i = 0usize
+    var known: (i32, i32)? = none
+    while i < w.contraptions.all[c].front.len() {
+        let p = w.contraptions.all[c].front[i]
+        i += 1
         let there = p.plus(at)
-        if not loaded(w, l, there) { return true }
+        let chunk = (there.x >> 4, there.z >> 4)
+        if known != some(chunk) {
+            if not loaded(w, l, there) { return true }
+            known = some(chunk)
+        }
         let s = state(w, l, there)
         let open = no_collision(s)
         if is_block(s, vanilla_blocks.COCOA) { continue }
@@ -392,21 +406,47 @@ fn sign(v: f64) -> f64 { return if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else
 // `withSignedEpsilon`.
 fn widened(v: f64) -> f64 { return v + sign(v) * 1.0e-4 }
 
+// The middles and half the sizes of the boxes that are less than `loose` from a place, in their order.
+fn boxes_near(w: World, c: Con, at: Vec3, loose: Vec3) -> List<(Vec3, Vec3)> {
+    var near = List<(Vec3, Vec3)>()
+    let far = loose + w.contraptions.all[c].widest + Vec3 { x: 1.0e-6, y: 1.0e-6, z: 1.0e-6 }
+    let (low, high) = (cell_of(at - far), cell_of(at + far))
+    let across = (f64(high.x) - f64(low.x) + 1.0) * (f64(high.y) - f64(low.y) + 1.0) * (f64(high.z) - f64(low.z) + 1.0)
+    if across > f64.nearest(w.contraptions.all[c].cells.len()) {
+        for box in w.contraptions.all[c].boxes { add_near(mut near, box, at, loose) }
+        return near
+    }
+    var found = List<usize>()
+    for x in low.x..=high.x {
+        for y in low.y..=high.y {
+            for z in low.z..=high.z {
+                if let list = w.contraptions.all[c].cells.find(Pos { x: x, y: y, z: z }) {
+                    for i in list { found.push(i) }
+                }
+            }
+        }
+    }
+    found.sort()
+    for i in found { add_near(mut near, w.contraptions.all[c].boxes[i], at, loose) }
+    return near
+}
+
+fn add_near(near: mut List<(Vec3, Vec3)>, box: Aabb, at: Vec3, loose: Vec3) {
+    let (mid, size) = ((box.min + box.max) * 0.5, (box.max - box.min) * 0.5)
+    let away = plain_of(at - mid)
+    if away.x > size.x + loose.x or away.y > size.y + loose.y or away.z > size.z + loose.z { return }
+    near.push((mid, size))
+}
+
 // `collideMany`: a turned box, `middle` and half its size, that goes against others in one tick.
-fn collide_many(boxes: List<Aabb>, middle: Vec3, half: Vec3, turned: Matrix, going: Vec3, step: f64, flat_first: bool) -> Hit {
+fn collide_many(w: World, c: Con, middle: Vec3, half: Vec3, turned: Matrix, going: Vec3, step: f64, flat_first: bool) -> Hit {
     var out = Hit { response: Vec3.zero(), normal: Vec3.zero(), location: Vec3.zero() }
     let plain = turned.plain()
     let reach = plain.apply(half)
     let ahead = middle + going
     // How far the box reaches, as the first look has it.
     let loose = Vec3 { x: (plain.a.x + plain.a.y + plain.a.z) * half.x + 0.5, y: (plain.b.x + plain.b.y + plain.b.z) * half.y + 0.5, z: (plain.c.x + plain.c.y + plain.c.z) * half.z + 0.5 }
-    var near = List<(Vec3, Vec3)>()
-    for box in boxes {
-        let (mid, size) = ((box.min + box.max) * 0.5, (box.max - box.min) * 0.5)
-        let away = plain_of(ahead - mid)
-        if away.x > size.x + loose.x or away.y > size.y + loose.y or away.z > size.z + loose.z { continue }
-        near.push((mid, size))
-    }
+    let near = boxes_near(w, c, ahead, loose)
     if near.is_empty() { return out }
     // The columns of the matrix: the axes of the box, as the contraption has them.
     let u0 = Vec3 { x: turned.a.x, y: turned.b.x, z: turned.c.x }.normalized()

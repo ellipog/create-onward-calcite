@@ -1,16 +1,19 @@
 /// `MinecartContraptionItem`: a cart with a contraption on it as an item, and the wrench that takes one up.
 module contraptions.cart_items
 
+import calcite.{LiveEntity}
 import contraptions.carts.{rail_shape}
+import contraptions.checks.{movement_setting}
 import contraptions.contraption.{block_count, blocks_in, read_contraption, stop, write_contraption}
 import contraptions.entity.{add_to_level, discard, face, new_mover}
 import contraptions.mover.{mover_of, start_at_yaw}
 import core.awards.{award_player}
-import core.entity.{entity, feet, kind, read as read_entity, remove, ride, riders, spawn}
+import core.entity.{block_pos, entity, feet, kind, level_in, read as read_entity, remove, ride, riders, scatter_all, spawn, write as write_entity}
 import core.player.{creative, give, held, hint, is_stand_in, stand_in, use_up}
 import core.pos.{DOWN, Pos, Vec3, from_y_rot, step_x, step_y, step_z, to_y_rot}
 import core.level.{state}
-import core.stack.{component, component_nbt, save, with_component}
+import core.nbt.{Nbt, heap_size}
+import core.stack.{component, component_nbt, load_all, save_tag, with_component}
 import core.state.{block_of, is_air}
 import core.text.{colored, translate}
 import core.types.{Stack}
@@ -105,7 +108,7 @@ fn take_up(w: mut World, player: u64, hand: i32, e: u64) -> i32 {
     let m = mover_of(w, on_it[0]) else return PASS
     if w.contraptions.movers[m].class != ORIENTED { return PASS }
     let c = w.contraptions.movers[m].con else return PASS
-    if blocks_in(w, c).any(|b| w.contraptions.settings[usize(block_of(b.1))] == NO_PICKUP) {
+    if blocks_in(w, c).any(|b| movement_setting(w, block_of(b.1)) == NO_PICKUP) {
         hint(w, player, colored(translate("create.contraption.minecart_contraption_illegal_pickup"), "red"))
         return PASS
     }
@@ -119,13 +122,29 @@ fn take_up(w: mut World, player: u64, hand: i32, e: u64) -> i32 {
     n.put_direction("InitialOrientation", w.contraptions.movers[m].facing)
     var s = with_component(mut w, Stack.new(item.1), DATA, n.tag())
     if let name = read_entity(w, cart.entity).get("CustomName") { s = with_component(mut w, s, "minecraft:custom_name", name) }
-    if save(w, s).bytes().len() > MOST {
+    if heap_size(save_tag(w, s)) > MOST {
         hint(w, player, colored(translate("create.contraption.minecart_contraption_too_big"), "red"))
         return PASS
     }
     if block_count(w, c) > 200 { award_player(w, player, "cart_pickup") }
     give(mut w, player, s)
     discard(mut w, m)
+    spill_chest(mut w, cart)
     remove(w, cart.entity)
     return SUCCESS
+}
+
+// `AbstractMinecartContainer.remove`: what a chest cart has in it falls out. The server's `discard`
+// leaves that out.
+fn spill_chest(w: mut World, cart: LiveEntity) {
+    if kind(cart) != entity_types.CHEST_MINECART { return }
+    let now = read_entity(w, cart.entity)
+    let inside = load_all(mut w, now.get("Items"))
+    if inside.is_empty() { return }
+    // Emptied first, so nothing's there twice should the server ever do it.
+    var emptied = Nbt.new()
+    emptied.put_list("Items", [])
+    write_entity(w, cart.entity, emptied)
+    let l = level_in(mut w, cart)
+    scatter_all(mut w, l, block_pos(cart), inside)
 }
