@@ -1,0 +1,50 @@
+# In adventure mode nobody places or uses the mod's items on blocks, unless the item says it may be.
+forceload add -16 -16 16 16
+tick 20
+fill -4 79 -4 4 79 4 minecraft:stone
+join Ada
+tp Ada 0 80 0
+gamemode adventure Ada
+setblock 1 79 1 minecraft:oxidized_copper
+item replace entity Ada hotbar.0 with create:andesite_casing 5
+item replace entity Ada hotbar.1 with create:sand_paper
+item replace entity Ada hotbar.2 with create:shaft 5
+item replace entity Ada hotbar.3 with create:andesite_casing[can_place_on={blocks:"minecraft:dirt"}]
+item replace entity Ada hotbar.4 with create:andesite_casing[can_place_on=[{blocks:"minecraft:dirt"},{blocks:["minecraft:stone"]}]]
+item replace entity Ada hotbar.5 with create:sand_paper[can_place_on={blocks:"minecraft:oxidized_copper"}]
+slot 0
+tick 2
+use 2 79 0 up
+tick 1
+execute if block 2 80 0 minecraft:air
+expect Test passed
+slot 1
+tick 2
+use 1 79 1 up
+tick 1
+execute if block 1 79 1 minecraft:oxidized_copper
+expect Test passed
+slot 2
+tick 2
+use 2 79 0 up
+tick 1
+execute if block 2 80 0 minecraft:air
+expect Test passed
+slot 3
+tick 2
+use 2 79 0 up
+tick 1
+execute if block 2 80 0 minecraft:air
+expect Test passed
+slot 4
+tick 2
+use 2 79 0 up
+tick 1
+execute if block 2 80 0 create:andesite_casing
+expect Test passed
+slot 5
+tick 2
+use 1 79 1 up
+tick 1
+execute if block 1 79 1 minecraft:weathered_copper
+expect Test passed
