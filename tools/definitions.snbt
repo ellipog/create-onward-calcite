@@ -57,17 +57,17 @@
     ejector_item: {callbacks: ["tick", "physics", "hurt"], data: [
       {name: "item", codec: "item", default: {}}
     ]},
-    contraption: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+    contraption: {no_physics: true, held: [0.0d, 0.19d, 0.0d], callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "stalled", codec: "bool", default: false},
       {name: "controlled_by", codec: "$optional_uuid", default: {}},
       {name: "coupling", codec: "$optional_uuid", default: {}},
       {name: "initial_orientation", codec: "varint", default: 1}
     ]},
-    stationary_contraption: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+    stationary_contraption: {no_physics: true, callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "stalled", codec: "bool", default: false},
       {name: "controlled_by", codec: "$optional_uuid", default: {}}
     ]},
-    carriage_contraption: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+    carriage_contraption: {no_physics: true, held: [0.0d, 0.19d, 0.0d], callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "stalled", codec: "bool", default: false},
       {name: "controlled_by", codec: "$optional_uuid", default: {}},
       {name: "coupling", codec: "$optional_uuid", default: {}},
@@ -77,11 +77,11 @@
       {name: "scheduled", codec: "bool", default: false}
     ]},
     super_glue: {callbacks: ["tick", "physics", "interact", "hurt"]},
-    gantry_contraption: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
+    gantry_contraption: {no_physics: true, callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "stalled", codec: "bool", default: false},
       {name: "controlled_by", codec: "$optional_uuid", default: {}}
     ]},
-    seat: {callbacks: ["tick", "physics", "interact", "hurt"]},
+    seat: {no_physics: true, callbacks: ["tick", "physics", "interact", "hurt"]},
     potato_projectile: {callbacks: ["tick", "physics", "hurt"]},
     package: {callbacks: ["tick", "physics", "collide", "interact", "hurt"], data: [
       {name: "health", codec: "float", default: 5.0f}
