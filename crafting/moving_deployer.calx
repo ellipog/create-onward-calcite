@@ -42,7 +42,7 @@ fn reach(w: mut World, c: Con, i: usize) -> Vec3 {
 }
 
 /// `getPlayer`: its stand-in, made of the block entity's data the first time.
-fn who_acts(w: mut World, c: Con, i: usize, held_too: bool = true) -> u64 {
+fn who_acts(w: mut World, c: Con, i: usize) -> u64 {
     if let Extra.Player(p) = w.contraptions.all[c].actors[i].extra { return p }
     var n = data_of(w, c, i)
     let owner = n.find_uuid("Owner") ?? NOBODY
@@ -50,11 +50,9 @@ fn who_acts(w: mut World, c: Con, i: usize, held_too: bool = true) -> u64 {
     let p = new_stand_in(mut w, owner, world, Vec3.zero(), 0.0, 0.0)
     w.stand_ins.at[stand_in(p)].on_cart = w.contraptions.all[c].kind == MOUNTED
     load_player(mut w, p, n.compound("Inventory"))
-    if held_too {
-        if let t = w.contraptions.all[c].actors[i].data.get("HeldItem") {
-            let s = load_tag(mut w, t.copy())
-            hold(mut w, p, MAIN_HAND, s)
-        }
+    if let t = w.contraptions.all[c].actors[i].data.get("HeldItem") {
+        let s = load_tag(mut w, t.copy())
+        hold(mut w, p, MAIN_HAND, s)
     }
     n.remove("Inventory")
     let there = w.contraptions.all[c].actors[i].pos
@@ -176,7 +174,11 @@ fn dispose(w: mut World, c: Con, i: usize, p: u64) {
 fn write(w: mut World, c: Con, i: usize) {
     let p = who_acts(mut w, c, i)
     let s = w.stand_ins.at[stand_in(p)].main
-    if s.is_empty() { return }
+    // The original keeps what it held before, and has that in hand again once it's loaded.
+    if s.is_empty() {
+        w.contraptions.all[c].actors[i].data.remove("HeldItem")
+        return
+    }
     let t = save_tag(w, s)
     w.contraptions.all[c].actors[i].data.put("HeldItem", t)
 }
@@ -193,7 +195,7 @@ fn used(w: mut World, player: u64, hand: i32, at: Pos, mover: Mover) -> bool {
         set_data(mut w, c, at, n)
         return true
     }
-    let p = who_acts(mut w, c, i, false)
+    let p = who_acts(mut w, c, i)
     let mine = w.stand_ins.at[stand_in(p)].main
     hold(mut w, player, hand, mine)
     hold(mut w, p, MAIN_HAND, s)
