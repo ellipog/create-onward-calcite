@@ -1,0 +1,8 @@
+# The plugin starts with config.toml's defaults, and clients that know the mod get them before they play.
+forceload add -16 -16 16 16
+tick 20
+join Ada
+setblock 0 80 0 create:creative_motor[facing=up]
+tick 5
+data get block 0 80 0 Speed
+expect 16.0f

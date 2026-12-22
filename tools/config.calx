@@ -4,11 +4,19 @@ import std.env
 import std.fs
 import std.regex.{Regex}
 
-const ENUMS: [(str, i32); 11] = [
+const ENUMS: [(str, i32); 10] = [
     ("DeployerAggroSetting.ALL", 0), ("DeployerAggroSetting.CREEPERS", 1), ("DeployerAggroSetting.NONE", 2),
     ("ContraptionMovementSetting.MOVABLE", 0), ("ContraptionMovementSetting.NO_PICKUP", 1), ("ContraptionMovementSetting.UNMOVABLE", 2),
-    ("BottomlessFluidMode.ALLOW_ALL", 0), ("BottomlessFluidMode.DENY_ALL", 1), ("BottomlessFluidMode.ALLOW_BY_TAG", 2), ("BottomlessFluidMode.DENY_BY_TAG", 3), ("PlacementPatterns.None", 0),
+    ("BottomlessFluidMode.ALLOW_ALL", 0), ("BottomlessFluidMode.DENY_ALL", 1), ("BottomlessFluidMode.ALLOW_BY_TAG", 2), ("BottomlessFluidMode.DENY_BY_TAG", 3),
 ]
+
+/// What the port's settings come to: the fields of `Config`, how each is read, and the file with the defaults.
+struct Out {
+    fields: String = String()
+    set: String = String()
+    file: String = String()
+    path: List<String> = List<String>()
+}
 
 fn snake(name: String) -> String {
     var out = String()
@@ -20,32 +28,144 @@ fn snake(name: String) -> String {
     return out.replace("_r_p_m", "_rpm").replace("_n_b_t", "_nbt")
 }
 
+/// The arguments of a call, split where a comma isn't in quotes.
+fn split_args(text: String) -> List<String> {
+    var out = List<String>()
+    var now = String()
+    var quoted = false
+    for c in text.split("") {
+        if c == "\"" { quoted = not quoted }
+        if c == "," and not quoted {
+            out.push(now.trim().copy())
+            now = String()
+        } else { now.push_str(c) }
+    }
+    if not now.trim().is_empty() { out.push(now.trim().copy()) }
+    return out
+}
+
+fn unquoted(text: String) -> String { return text.trim_prefix("\"").trim_suffix("\"").copy() }
+
+/// The lines of comment after the name, `Comments.x` looked up.
+fn notes(args: List<String>, from: usize, comments: Map<String, String>) -> List<String> {
+    var out = List<String>()
+    for a in args[from..] {
+        if a.starts_with("\"") {
+            out.push(unquoted(a))
+        } else if let text = comments.find(a.trim_prefix("Comments.").copy()) { out.push(text.copy()) } else { panic("no comment {a}") }
+    }
+    return out
+}
+
+fn number(text: String) -> String { return text.replace("_", "").trim_suffix("f").copy() }
+
+/// A limit as a real number.
+fn dotted(text: String) -> String {
+    if text == "MOST" { return String("f64(f32.MAX)") }
+    return if text.contains(".") { text.copy() } else { "{text}.0" }
+}
+
+fn limit(text: String) -> String {
+    if text == "Integer.MAX_VALUE" or text == "Float.MAX_VALUE" { return String("MOST") }
+    if text == "Integer.MIN_VALUE" { return String("LEAST") }
+    return number(text)
+}
+
+/// `Builder.pop`.
+fn pop(out: mut Out, n: i32) { for _ in 0..n { _ = out.path.pop() } }
+
+/// `ConfigBase.registerAll` of a file nested at `depth`.
+fn file(out: mut Out, folder: String, name: String, depth: i32) ! Error {
+    var deep = depth
+    let text = (try fs.read_text("{folder}/{name}.java")) ?? panic("no {name}.java")
+    var comments = Map<String, String>()
+    var comment = Regex.new("static String (\\w+) = \"([^\"]*)\";")!
+    for m in comment.captures_all(text) { comments.insert(m.get(1) ?? String(), m.get(2) ?? String()) }
+    var field = Regex.new("public (?:final )?(?:Config(\\w+)(?:<\\w+>)?|\\w+) (\\w+) = (\\w+)\\(([^;]*)\\);")!
+    for m in field.captures_all(text) {
+        let call = m.get(3) ?? String()
+        let args = split_args((m.get(4) ?? String()).replace("\n", " "))
+        if call == "group" or call == "nested" {
+            let at = i32.parse(args[0])!
+            if deep > at { pop(mut out, deep - at) }
+            deep = at + 1
+            if call == "group" {
+                out.path.push(unquoted(args[1]))
+                header(mut out, notes(args, 2, comments))
+            } else {
+                let class = args[1].trim_suffix("::new").copy()
+                let inner = (try fs.read_text("{folder}/{class}.java")) ?? panic("no {class}.java")
+                var called = Regex.new("return \"([\\w.]+)\"")!
+                var id = String()
+                for c in called.captures_all(inner) { id = c.get(1) ?? String() }
+                if class == "CStress" { id = String("stressValues.v2") }
+                for part in id.split(".") { out.path.push(part.copy()) }
+                if class == "CStress" {
+                    stress(mut out)
+                    continue
+                }
+                header(mut out, notes(args, 2, comments))
+                try file(mut out, folder, class, at)
+            }
+            continue
+        }
+        let at = args.position(|a| a.starts_with("\"")) ?? panic("{name}: {m.get(2)} has no name")
+        let id = snake(m.get(2) ?? String())
+        let key = unquoted(args[at])
+        let path = "{out.path.join(".")}.{key}"
+        for line in notes(args, at + 1, comments) { out.file.push_str("# {line}\n") }
+        let first = args[0].copy()
+        if call == "b" {
+            out.fields.push_str("    pub {id}: bool = {first}\n")
+            out.set.push_str("        \"{path}\" => return flag(v, mut c.{id}),\n")
+            out.file.push_str("{key} = {first}\n")
+        } else if call == "i" {
+            let (low, high) = (if at > 1 { limit(args[1]) } else { String("LEAST") }, if at > 2 { limit(args[2]) } else { String("MOST") })
+            out.fields.push_str("    pub {id}: i32 = {number(first)}\n")
+            out.set.push_str("        \"{path}\" => return whole(v, {low.replace("LEAST", "i32.MIN")}, {high.replace("MOST", "i32.MAX")}, mut c.{id}),\n")
+            if high != "MOST" { out.file.push_str("# {low} to {high}\n") } else if low != "LEAST" { out.file.push_str("# {low} or more\n") }
+            out.file.push_str("{key} = {number(first)}\n")
+        } else if call == "f" {
+            let (low, high) = (limit(args[1]), if at > 2 { limit(args[2]) } else { String("MOST") })
+            let value = if number(first).contains(".") { number(first) } else { "{number(first)}.0" }
+            out.fields.push_str("    pub {id}: f32 = {value}\n")
+            out.set.push_str("        \"{path}\" => return real(v, {dotted(low)}, {dotted(high)}, mut c.{id}),\n")
+            if high != "MOST" { out.file.push_str("# {low} to {high}\n") } else { out.file.push_str("# {low} or more\n") }
+            out.file.push_str("{key} = {value}\n")
+        } else if call == "e" {
+            let kind = first[..first.find(".")! + 1].copy()
+            var n = -1
+            var names = List<String>()
+            for (word, place) in ENUMS {
+                if word == first { n = place }
+                if word.starts_with(kind) { names.push(String(word[kind.len()..])) }
+            }
+            out.fields.push_str("    /// Its place in {names.join(", ")}.\n    pub {id}: i32 = {n}\n")
+            out.set.push_str("        \"{path}\" => return one_of(v, [{names.map(|w| "\"{w}\"").join(", ")}], mut c.{id}),\n")
+            out.file.push_str("# {names.join(", ")}\n{key} = \"{names[usize.wrap(n)]}\"\n")
+        } else { panic("{name}: {call}") }
+    }
+    if deep > depth { pop(mut out, deep - depth) }
+}
+
+fn header(out: mut Out, lines: List<String>) {
+    out.file.push_str("\n")
+    for line in lines { out.file.push_str("# {line}\n") }
+    let path = out.path.join(".")
+    out.file.push_str("[{path}]\n")
+}
+
+/// `CStress`: a table each for what blocks take and give, by the block's name.
+fn stress(out: mut Out) {
+    let path = out.path.join(".")
+    out.file.push_str("\n# The stress impact of single blocks, at one RPM: mechanical_press = 8.0\n[{path}.impact]\n")
+    out.file.push_str("\n# How much stress a source can take on, at one RPM: water_wheel = 32.0\n[{path}.capacity]\n")
+}
+
 fn main() ! Error {
     let args = env.args()
-    var field = Regex.new("public (?:final )?Config(Bool|Int|Float|Enum<\\w+>) (\\w+) = [a-z]\\(\\s*([^,]+),")!
-    var out = String("/// The mod's server settings, at their defaults. Written by `tools/config.calx`.\nmodule core.config\n\npub struct Config \{\n")
-    for name in ["CServer", "CKinetics", "CFluids", "CLogistics", "CRecipes", "CSchematics", "CTrains", "CEquipment"] {
-        let text = try fs.read_text("{args[0]}/{name}.java") else continue
-        for m in field.captures_all(text) {
-            let kind = m.get(1) ?? String()
-            let value = (m.get(3) ?? String()).trim().copy()
-            let id = snake(m.get(2) ?? String())
-            if kind == "Bool" {
-                out.push_str("    pub {id}: bool = {value}\n")
-            } else if kind == "Int" {
-                out.push_str("    pub {id}: i32 = {value.replace("_", "")}\n")
-            } else if kind == "Float" {
-                let number = value.trim_suffix("f").copy()
-                out.push_str("    pub {id}: f32 = {if number.contains(".") { number.copy() } else { "{number}.0" }}\n")
-            } else {
-                var n = -1
-                for (word, place) in ENUMS {
-                    if word == value { n = place }
-                }
-                out.push_str("    /// `{kind}`: {value} is {n}.\n    pub {id}: i32 = {n}\n")
-            }
-        }
-    }
-    out.push_str("\}\n")
-    try fs.write_text("core/config.calx", out)
+    var out = Out {}
+    try file(mut out, args[0], String("CServer"), 0i32)
+    let text = "/// The mod's settings, and `config.toml` with its defaults. Written by `tools/config.calx`.\nmodule core.config\n\nimport core.ranges.\{flag, one_of, real, whole\}\nimport std.toml.\{Toml\}\n\npub struct Config \{\n{out.fields}\}\n\n/// Sets what's at a path of `config.toml`. False where it's none of these, or not of its kind.\npub fn put(c: mut Config, path: String, v: Toml) -> bool \{\n    match path[..] \{\n{out.set}        _ => return false,\n    \}\n\}\n\npub const DEFAULTS: str = ##\"\n{out.file.trim()}\n\"##\n"
+    try fs.write_text("core/config.calx", text)
 }

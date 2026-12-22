@@ -4,6 +4,7 @@ module core.setup
 import calcite.{AbiError, GlobalCtx, LOG_LEVEL_ERROR, LOG_LEVEL_INFO, PERMISSION_DEFAULT_OP_LEVEL_2, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_DATA_COMPONENT_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_PARTICLE_TYPE, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT}
 import core.channels
 import core.player.{GAME_MASTER}
+import core.settings
 import gen.tables.{DEFINITIONS}
 
 pub fn register(ctx: GlobalCtx) ! AbiError {
@@ -37,6 +38,7 @@ pub fn register(ctx: GlobalCtx) ! AbiError {
         count += 1
     }
     try channels.register(ctx)
+    try settings.register(ctx)
     try ctx.permission_register(GAME_MASTER, PERMISSION_DEFAULT_OP_LEVEL_2)
     try ctx.log(LOG_LEVEL_INFO, "registered {count} entries")
 }

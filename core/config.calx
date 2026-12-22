@@ -1,15 +1,31 @@
-/// The mod's server settings, at their defaults. Written by `tools/config.calx`.
+/// The mod's settings, and `config.toml` with its defaults. Written by `tools/config.calx`.
 module core.config
+
+import core.ranges.{flag, one_of, real, whole}
+import std.toml.{Toml}
 
 pub struct Config {
     pub tickrate_sync_timer: i32 = 20
+    pub bulk_pressing: bool = false
+    pub bulk_cutting: bool = false
+    pub allow_brewing_in_mixer: bool = true
+    pub allow_shapeless_in_mixer: bool = true
+    pub allow_shaped_square_in_press: bool = true
+    pub allow_regular_crafting_in_crafter: bool = true
+    pub max_firework_ingredients_in_crafter: i32 = 9
+    pub allow_stonecutting_on_saw: bool = true
+    pub allow_casting_by_spout: bool = true
+    pub display_log_stripping_recipes: bool = true
+    pub light_source_count_for_refined_radiance: i32 = 10
+    pub enable_refined_radiance_recipe: bool = true
+    pub enable_shadow_steel_recipe: bool = true
     pub disable_stress: bool = false
     pub max_belt_length: i32 = 20
     pub max_chain_conveyor_length: i32 = 32
     pub max_chain_conveyor_connections: i32 = 4
     pub crushing_damage: i32 = 4
     pub max_rotation_speed: i32 = 256
-    /// `Enum<DeployerAggroSetting>`: DeployerAggroSetting.CREEPERS is 1.
+    /// Its place in ALL, CREEPERS, NONE.
     pub ignore_deployer_attacks: i32 = 1
     pub kinetic_validation_frequency: i32 = 60
     pub crank_hunger_multiplier: f32 = 0.01
@@ -28,13 +44,13 @@ pub struct Config {
     pub max_cart_coupling_length: i32 = 32
     pub roller_fill_depth: i32 = 12
     pub survival_contraption_pickup: bool = true
-    /// `Enum<ContraptionMovementSetting>`: ContraptionMovementSetting.NO_PICKUP is 1.
+    /// Its place in MOVABLE, NO_PICKUP, UNMOVABLE.
     pub spawner_movement: i32 = 1
-    /// `Enum<ContraptionMovementSetting>`: ContraptionMovementSetting.NO_PICKUP is 1.
+    /// Its place in MOVABLE, NO_PICKUP, UNMOVABLE.
     pub amethyst_movement: i32 = 1
-    /// `Enum<ContraptionMovementSetting>`: ContraptionMovementSetting.UNMOVABLE is 2.
+    /// Its place in MOVABLE, NO_PICKUP, UNMOVABLE.
     pub obsidian_movement: i32 = 2
-    /// `Enum<ContraptionMovementSetting>`: ContraptionMovementSetting.UNMOVABLE is 2.
+    /// Its place in MOVABLE, NO_PICKUP, UNMOVABLE.
     pub reinforced_deepslate_movement: i32 = 2
     pub move_items_to_storage: bool = true
     pub harvest_partially_grown: bool = false
@@ -55,7 +71,7 @@ pub struct Config {
     pub hose_pulley_range: i32 = 128
     pub hose_pulley_block_threshold: i32 = 10000
     pub fill_infinite: bool = false
-    /// `Enum<BottomlessFluidMode>`: BottomlessFluidMode.ALLOW_BY_TAG is 2.
+    /// Its place in ALLOW_ALL, DENY_ALL, ALLOW_BY_TAG, DENY_BY_TAG.
     pub bottomless_fluid_mode: i32 = 2
     pub fluid_fill_place_fluid_source_blocks: bool = true
     pub pipes_place_fluid_source_blocks: bool = true
@@ -70,19 +86,6 @@ pub struct Config {
     pub brass_tunnel_timer: i32 = 10
     pub factory_gauge_timer: i32 = 100
     pub seat_hostile_mobs: bool = true
-    pub bulk_pressing: bool = false
-    pub bulk_cutting: bool = false
-    pub allow_brewing_in_mixer: bool = true
-    pub allow_shapeless_in_mixer: bool = true
-    pub allow_shaped_square_in_press: bool = true
-    pub allow_regular_crafting_in_crafter: bool = true
-    pub max_firework_ingredients_in_crafter: i32 = 9
-    pub allow_stonecutting_on_saw: bool = true
-    pub allow_casting_by_spout: bool = true
-    pub display_log_stripping_recipes: bool = true
-    pub light_source_count_for_refined_radiance: i32 = 10
-    pub enable_refined_radiance_recipe: bool = true
-    pub enable_shadow_steel_recipe: bool = true
     pub creative_print_includes_air: bool = false
     pub max_schematics: i32 = 10
     pub max_total_schematic_size: i32 = 256
@@ -90,6 +93,14 @@ pub struct Config {
     pub schematic_idle_timeout: i32 = 600
     pub schematicannon_delay: i32 = 10
     pub schematicannon_shots_per_gunpowder: i32 = 400
+    pub max_symmetry_wand_range: i32 = 50
+    pub placement_assist_range: i32 = 12
+    pub toolbox_range: i32 = 10
+    pub air_in_backtank: i32 = 900
+    pub enchanted_backtank_capacity: i32 = 300
+    pub max_extendo_grip_actions: i32 = 1000
+    pub max_potato_cannon_shots: i32 = 200
+    pub zapper_undo_log_length: i32 = 10
     pub trains_cause_damage: bool = true
     pub max_track_placement_length: i32 = 32
     pub max_assembly_length: i32 = 128
@@ -101,12 +112,465 @@ pub struct Config {
     pub powered_train_top_speed: f32 = 40.0
     pub powered_train_turning_top_speed: f32 = 20.0
     pub powered_train_acceleration: f32 = 3.0
-    pub max_symmetry_wand_range: i32 = 50
-    pub placement_assist_range: i32 = 12
-    pub toolbox_range: i32 = 10
-    pub air_in_backtank: i32 = 900
-    pub enchanted_backtank_capacity: i32 = 300
-    pub max_extendo_grip_actions: i32 = 1000
-    pub max_potato_cannon_shots: i32 = 200
-    pub zapper_undo_log_length: i32 = 10
 }
+
+/// Sets what's at a path of `config.toml`. False where it's none of these, or not of its kind.
+pub fn put(c: mut Config, path: String, v: Toml) -> bool {
+    match path[..] {
+        "infrastructure.tickrateSyncTimer" => return whole(v, 5, i32.MAX, mut c.tickrate_sync_timer),
+        "recipes.bulkPressing" => return flag(v, mut c.bulk_pressing),
+        "recipes.bulkCutting" => return flag(v, mut c.bulk_cutting),
+        "recipes.allowBrewingInMixer" => return flag(v, mut c.allow_brewing_in_mixer),
+        "recipes.allowShapelessInMixer" => return flag(v, mut c.allow_shapeless_in_mixer),
+        "recipes.allowShapedSquareInPress" => return flag(v, mut c.allow_shaped_square_in_press),
+        "recipes.allowRegularCraftingInCrafter" => return flag(v, mut c.allow_regular_crafting_in_crafter),
+        "recipes.maxFireworkIngredientsInCrafter" => return whole(v, 1, i32.MAX, mut c.max_firework_ingredients_in_crafter),
+        "recipes.allowStonecuttingOnSaw" => return flag(v, mut c.allow_stonecutting_on_saw),
+        "recipes.allowCastingBySpout" => return flag(v, mut c.allow_casting_by_spout),
+        "recipes.displayLogStrippingRecipes" => return flag(v, mut c.display_log_stripping_recipes),
+        "recipes.lightSourceCountForRefinedRadiance" => return whole(v, 1, i32.MAX, mut c.light_source_count_for_refined_radiance),
+        "recipes.enableRefinedRadianceRecipe" => return flag(v, mut c.enable_refined_radiance_recipe),
+        "recipes.enableShadowSteelRecipe" => return flag(v, mut c.enable_shadow_steel_recipe),
+        "kinetics.disableStress" => return flag(v, mut c.disable_stress),
+        "kinetics.maxBeltLength" => return whole(v, 5, i32.MAX, mut c.max_belt_length),
+        "kinetics.maxChainConveyorLength" => return whole(v, 5, i32.MAX, mut c.max_chain_conveyor_length),
+        "kinetics.maxChainConveyorConnections" => return whole(v, 1, i32.MAX, mut c.max_chain_conveyor_connections),
+        "kinetics.crushingDamage" => return whole(v, 0, i32.MAX, mut c.crushing_damage),
+        "kinetics.maxRotationSpeed" => return whole(v, 64, i32.MAX, mut c.max_rotation_speed),
+        "kinetics.ignoreDeployerAttacks" => return one_of(v, ["ALL", "CREEPERS", "NONE"], mut c.ignore_deployer_attacks),
+        "kinetics.kineticValidationFrequency" => return whole(v, 5, i32.MAX, mut c.kinetic_validation_frequency),
+        "kinetics.crankHungerMultiplier" => return real(v, 0.0, 1.0, mut c.crank_hunger_multiplier),
+        "kinetics.minimumWindmillSails" => return whole(v, 0, i32.MAX, mut c.minimum_windmill_sails),
+        "kinetics.windmillSailsPerRPM" => return whole(v, 1, i32.MAX, mut c.windmill_sails_per_rpm),
+        "kinetics.maxEjectorDistance" => return whole(v, 0, i32.MAX, mut c.max_ejector_distance),
+        "kinetics.encasedFan.fanPushDistance" => return whole(v, 5, i32.MAX, mut c.fan_push_distance),
+        "kinetics.encasedFan.fanPullDistance" => return whole(v, 5, i32.MAX, mut c.fan_pull_distance),
+        "kinetics.encasedFan.fanBlockCheckRate" => return whole(v, 10, i32.MAX, mut c.fan_block_check_rate),
+        "kinetics.encasedFan.fanRotationArgmax" => return whole(v, 64, i32.MAX, mut c.fan_rotation_argmax),
+        "kinetics.encasedFan.fanProcessingTime" => return whole(v, 0, i32.MAX, mut c.fan_processing_time),
+        "kinetics.contraptions.maxBlocksMoved" => return whole(v, 1, i32.MAX, mut c.max_blocks_moved),
+        "kinetics.contraptions.maxChassisRange" => return whole(v, 1, i32.MAX, mut c.max_chassis_range),
+        "kinetics.contraptions.maxPistonPoles" => return whole(v, 1, i32.MAX, mut c.max_piston_poles),
+        "kinetics.contraptions.maxRopeLength" => return whole(v, 1, i32.MAX, mut c.max_rope_length),
+        "kinetics.contraptions.maxCartCouplingLength" => return whole(v, 1, i32.MAX, mut c.max_cart_coupling_length),
+        "kinetics.contraptions.rollerFillDepth" => return whole(v, 1, i32.MAX, mut c.roller_fill_depth),
+        "kinetics.contraptions.survivalContraptionPickup" => return flag(v, mut c.survival_contraption_pickup),
+        "kinetics.contraptions.movableSpawners" => return one_of(v, ["MOVABLE", "NO_PICKUP", "UNMOVABLE"], mut c.spawner_movement),
+        "kinetics.contraptions.amethystMovement" => return one_of(v, ["MOVABLE", "NO_PICKUP", "UNMOVABLE"], mut c.amethyst_movement),
+        "kinetics.contraptions.movableObsidian" => return one_of(v, ["MOVABLE", "NO_PICKUP", "UNMOVABLE"], mut c.obsidian_movement),
+        "kinetics.contraptions.movableReinforcedDeepslate" => return one_of(v, ["MOVABLE", "NO_PICKUP", "UNMOVABLE"], mut c.reinforced_deepslate_movement),
+        "kinetics.contraptions.moveItemsToStorage" => return flag(v, mut c.move_items_to_storage),
+        "kinetics.contraptions.harvestPartiallyGrown" => return flag(v, mut c.harvest_partially_grown),
+        "kinetics.contraptions.harvesterReplants" => return flag(v, mut c.harvester_replants),
+        "kinetics.contraptions.minecartContraptionInContainers" => return flag(v, mut c.minecart_contraption_in_containers),
+        "kinetics.contraptions.stabiliseStableContraptions" => return flag(v, mut c.stabilise_stable_contraptions),
+        "kinetics.contraptions.syncPlayerPickupHitboxWithContraptionHitbox" => return flag(v, mut c.sync_player_pickup_hitbox_with_contraption_hitbox),
+        "kinetics.contraptions.noDropWhenContraptionReplaceBlocks" => return flag(v, mut c.no_drop_when_contraption_replace_blocks),
+        "kinetics.stats.mediumSpeed" => return real(v, 0.0, 4096.0, mut c.medium_speed),
+        "kinetics.stats.fastSpeed" => return real(v, 0.0, 65535.0, mut c.fast_speed),
+        "kinetics.stats.mediumStressImpact" => return real(v, 0.0, 4096.0, mut c.medium_stress_impact),
+        "kinetics.stats.highStressImpact" => return real(v, 0.0, 65535.0, mut c.high_stress_impact),
+        "kinetics.stats.mediumCapacity" => return real(v, 0.0, 4096.0, mut c.medium_capacity),
+        "kinetics.stats.highCapacity" => return real(v, 0.0, 65535.0, mut c.high_capacity),
+        "fluids.fluidTankCapacity" => return whole(v, 1, i32.MAX, mut c.fluid_tank_capacity),
+        "fluids.fluidTankMaxHeight" => return whole(v, 1, i32.MAX, mut c.fluid_tank_max_height),
+        "fluids.mechanicalPumpRange" => return whole(v, 1, i32.MAX, mut c.mechanical_pump_range),
+        "fluids.hosePulleyRange" => return whole(v, 1, i32.MAX, mut c.hose_pulley_range),
+        "fluids.hosePulleyBlockThreshold" => return whole(v, -1, i32.MAX, mut c.hose_pulley_block_threshold),
+        "fluids.fillInfinite" => return flag(v, mut c.fill_infinite),
+        "fluids.bottomlessFluidMode" => return one_of(v, ["ALLOW_ALL", "DENY_ALL", "ALLOW_BY_TAG", "DENY_BY_TAG"], mut c.bottomless_fluid_mode),
+        "fluids.fluidFillPlaceFluidSourceBlocks" => return flag(v, mut c.fluid_fill_place_fluid_source_blocks),
+        "fluids.pipesPlaceFluidSourceBlocks" => return flag(v, mut c.pipes_place_fluid_source_blocks),
+        "logistics.defaultExtractionTimer" => return whole(v, 1, i32.MAX, mut c.default_extraction_timer),
+        "logistics.psiTimeout" => return whole(v, 1, i32.MAX, mut c.psi_timeout),
+        "logistics.mechanicalArmRange" => return whole(v, 1, i32.MAX, mut c.mechanical_arm_range),
+        "logistics.packagePortRange" => return whole(v, 1, i32.MAX, mut c.package_port_range),
+        "logistics.linkRange" => return whole(v, 1, i32.MAX, mut c.link_range),
+        "logistics.displayLinkRange" => return whole(v, 1, i32.MAX, mut c.display_link_range),
+        "logistics.vaultCapacity" => return whole(v, 1, 2048, mut c.vault_capacity),
+        "logistics.chainConveyorCapacity" => return whole(v, 1, i32.MAX, mut c.chain_conveyor_capacity),
+        "logistics.brassTunnelTimer" => return whole(v, 1, 10, mut c.brass_tunnel_timer),
+        "logistics.factoryGaugeTimer" => return whole(v, 5, i32.MAX, mut c.factory_gauge_timer),
+        "logistics.seatHostileMobs" => return flag(v, mut c.seat_hostile_mobs),
+        "schematics.creativePrintIncludesAir" => return flag(v, mut c.creative_print_includes_air),
+        "schematics.maxSchematics" => return whole(v, 1, i32.MAX, mut c.max_schematics),
+        "schematics.maxTotalSchematicSize" => return whole(v, 16, i32.MAX, mut c.max_total_schematic_size),
+        "schematics.maxSchematicPacketSize" => return whole(v, 256, 32767, mut c.max_schematic_packet_size),
+        "schematics.schematicIdleTimeout" => return whole(v, 100, i32.MAX, mut c.schematic_idle_timeout),
+        "schematics.schematicannon.schematicannonDelay" => return whole(v, 1, i32.MAX, mut c.schematicannon_delay),
+        "schematics.schematicannon.schematicannonShotsPerGunpowder" => return whole(v, 1, i32.MAX, mut c.schematicannon_shots_per_gunpowder),
+        "equipment.maxSymmetryWandRange" => return whole(v, 10, i32.MAX, mut c.max_symmetry_wand_range),
+        "equipment.placementAssistRange" => return whole(v, 3, i32.MAX, mut c.placement_assist_range),
+        "equipment.toolboxRange" => return whole(v, 1, i32.MAX, mut c.toolbox_range),
+        "equipment.airInBacktank" => return whole(v, 1, i32.MAX, mut c.air_in_backtank),
+        "equipment.enchantedBacktankCapacity" => return whole(v, 1, i32.MAX, mut c.enchanted_backtank_capacity),
+        "equipment.maxExtendoGripActions" => return whole(v, 0, i32.MAX, mut c.max_extendo_grip_actions),
+        "equipment.maxPotatoCannonShots" => return whole(v, 0, i32.MAX, mut c.max_potato_cannon_shots),
+        "equipment.zapperUndoLogLength" => return whole(v, 0, i32.MAX, mut c.zapper_undo_log_length),
+        "trains.trainsCauseDamage" => return flag(v, mut c.trains_cause_damage),
+        "trains.maxTrackPlacementLength" => return whole(v, 16, 128, mut c.max_track_placement_length),
+        "trains.maxAssemblyLength" => return whole(v, 5, 512, mut c.max_assembly_length),
+        "trains.maxBogeyCount" => return whole(v, 1, 200, mut c.max_bogey_count),
+        "trains.manualTrainSpeedModifier" => return real(v, 0.0, f64(f32.MAX), mut c.manual_train_speed_modifier),
+        "trains.trainStats.trainTopSpeed" => return real(v, 0.0, f64(f32.MAX), mut c.train_top_speed),
+        "trains.trainStats.trainTurningTopSpeed" => return real(v, 0.0, f64(f32.MAX), mut c.train_turning_top_speed),
+        "trains.trainStats.trainAcceleration" => return real(v, 0.0, f64(f32.MAX), mut c.train_acceleration),
+        "trains.poweredTrainStats.poweredTrainTopSpeed" => return real(v, 0.0, f64(f32.MAX), mut c.powered_train_top_speed),
+        "trains.poweredTrainStats.poweredTrainTurningTopSpeed" => return real(v, 0.0, f64(f32.MAX), mut c.powered_train_turning_top_speed),
+        "trains.poweredTrainStats.poweredTrainAcceleration" => return real(v, 0.0, f64(f32.MAX), mut c.powered_train_acceleration),
+        _ => return false,
+    }
+}
+
+pub const DEFAULTS: str = ##"
+# The Backbone of Create
+[infrastructure]
+# [in Ticks]
+# The amount of time a server waits before sending out tickrate synchronization packets.
+# These packets help animations to be more accurate when tps is below 20.
+# 5 or more
+tickrateSyncTimer = 20
+
+# Packmakers' control panel for internal recipe compat
+[recipes]
+# Allow the Mechanical Press to process entire stacks at a time.
+bulkPressing = false
+# Allow the Mechanical Saw to process entire stacks at a time.
+bulkCutting = false
+# Allow supported potions to be brewed by a Mechanical Mixer + Basin.
+allowBrewingInMixer = true
+# Allow any shapeless crafting recipes to be processed by a Mechanical Mixer + Basin.
+allowShapelessInMixer = true
+# Allow any single-ingredient 2x2 or 3x3 crafting recipes to be processed by a Mechanical Press + Basin.
+allowShapedSquareInPress = true
+# Allow any standard crafting recipes to be processed by Mechanical Crafters.
+allowRegularCraftingInCrafter = true
+# The Maximum amount of ingredients that can be used to craft Firework Rockets using Mechanical Crafters.
+# 1 or more
+maxFireworkIngredientsInCrafter = 9
+# Allow any stonecutting recipes to be processed by a Mechanical Saw.
+allowStonecuttingOnSaw = true
+# Allow Spouts to interact with Casting Tables and Basins from Tinkers' Construct.
+allowCastingBySpout = true
+# Display vanilla Log-stripping interactions in JEI.
+displayLogStrippingRecipes = true
+# The amount of Light sources destroyed before Chromatic Compound turns into Refined Radiance.
+# 1 or more
+lightSourceCountForRefinedRadiance = 10
+# Allow the standard in-world Refined Radiance recipes.
+enableRefinedRadianceRecipe = true
+# Allow the standard in-world Shadow Steel recipe.
+enableShadowSteelRecipe = true
+
+# Parameters and abilities of Create's kinetic mechanisms
+[kinetics]
+# Disable the Stress mechanic altogether.
+disableStress = false
+# Maximum length in blocks of mechanical belts.
+# 5 or more
+maxBeltLength = 20
+# Maximum length in blocks of chain conveyor connections.
+# 5 or more
+maxChainConveyorLength = 32
+# Maximum amount of connections each chain conveyor can have.
+# 1 or more
+maxChainConveyorConnections = 4
+# Damage dealt by active Crushing Wheels.
+# 0 or more
+crushingDamage = 4
+# [in Revolutions per Minute]
+# Maximum allowed rotation speed for any Kinetic Block.
+# 64 or more
+maxRotationSpeed = 256
+# Select what mobs should ignore Deployers when attacked by them.
+# ALL, CREEPERS, NONE
+ignoreDeployerAttacks = "CREEPERS"
+# Game ticks between Kinetic Blocks checking whether their source is still valid.
+# 5 or more
+kineticValidationFrequency = 60
+# multiplier used for calculating exhaustion from speed when a crank is turned.
+# 0 to 1
+crankHungerMultiplier = 0.01
+# Amount of sail-type blocks required for a windmill to assemble successfully.
+# 0 or more
+minimumWindmillSails = 8
+# Number of sail-type blocks required to increase windmill speed by 1RPM.
+# 1 or more
+windmillSailsPerRPM = 8
+# Max Distance in blocks a Weighted Ejector can throw
+# 0 or more
+maxEjectorDistance = 32
+
+# Encased Fan
+[kinetics.encasedFan]
+# Maximum distance in blocks Fans can push entities.
+# 5 or more
+fanPushDistance = 20
+# Maximum distance in blocks from where Fans can pull entities.
+# 5 or more
+fanPullDistance = 20
+# Game ticks between Fans checking for anything blocking their air flow.
+# 10 or more
+fanBlockCheckRate = 30
+# [in Revolutions per Minute]
+# Rotation speed at which the maximum stats of fans are reached.
+# 64 or more
+fanRotationArgmax = 256
+# Game ticks required for a Fan-based processing recipe to take effect.
+# 0 or more
+fanProcessingTime = 150
+
+# Moving Contraptions
+[kinetics.contraptions]
+# Maximum amount of blocks in a structure movable by Pistons, Bearings or other means.
+# 1 or more
+maxBlocksMoved = 2048
+# Maximum value of a chassis attachment range.
+# 1 or more
+maxChassisRange = 16
+# Maximum amount of extension poles behind a Mechanical Piston.
+# 1 or more
+maxPistonPoles = 64
+# Max length of rope available off a Rope Pulley.
+# 1 or more
+maxRopeLength = 384
+# Maximum allowed distance of two coupled minecarts.
+# 1 or more
+maxCartCouplingLength = 32
+# Maximum depth of blocks filled in using a Mechanical Roller.
+# 1 or more
+rollerFillDepth = 12
+# Whether minecart contraptions can be picked up in survival mode.
+survivalContraptionPickup = true
+# Configure how Spawner blocks can be moved by contraptions.
+# MOVABLE, NO_PICKUP, UNMOVABLE
+movableSpawners = "NO_PICKUP"
+# Configure how Budding Amethyst can be moved by contraptions.
+# MOVABLE, NO_PICKUP, UNMOVABLE
+amethystMovement = "NO_PICKUP"
+# Configure how Obsidian blocks can be moved by contraptions.
+# MOVABLE, NO_PICKUP, UNMOVABLE
+movableObsidian = "UNMOVABLE"
+# Configure how Reinforced Deepslate blocks can be moved by contraptions.
+# MOVABLE, NO_PICKUP, UNMOVABLE
+movableReinforcedDeepslate = "UNMOVABLE"
+# Whether items mined or harvested by contraptions should be placed in their mounted storage.
+moveItemsToStorage = true
+# Whether harvesters should break crops that aren't fully grown.
+harvestPartiallyGrown = false
+# Whether harvesters should replant crops after harvesting.
+harvesterReplants = true
+# Whether minecart contraptions can be placed into container items.
+minecartContraptionInContainers = false
+# Whether stabilised bearings create a separated entity even on non-rotating contraptions.
+# [Technical]
+stabiliseStableContraptions = false
+# Whether the players hitbox should be expanded to the size of the contraption hitbox.
+# [Technical]
+syncPlayerPickupHitboxWithContraptionHitbox = false
+# Whether to prevent block dropping when contraption is placed inside in-world blocks.
+noDropWhenContraptionReplaceBlocks = false
+
+# Configure speed/capacity levels for requirements and indicators.
+[kinetics.stats]
+# [in Revolutions per Minute]
+# Minimum speed of rotation to be considered 'medium'
+# 0 to 4096
+mediumSpeed = 30.0
+# [in Revolutions per Minute]
+# Minimum speed of rotation to be considered 'fast'
+# 0 to 65535
+fastSpeed = 100.0
+# [in Stress Units]
+# Minimum stress impact to be considered 'medium'
+# 0 to 4096
+mediumStressImpact = 4.0
+# [in Stress Units]
+# Minimum stress impact to be considered 'high'
+# 0 to 65535
+highStressImpact = 8.0
+# [in Stress Units]
+# Minimum added Capacity by sources to be considered 'medium'
+# 0 to 4096
+mediumCapacity = 256.0
+# [in Stress Units]
+# Minimum added Capacity by sources to be considered 'high'
+# 0 to 65535
+highCapacity = 1024.0
+
+# The stress impact of single blocks, at one RPM: mechanical_press = 8.0
+[kinetics.stressValues.v2.impact]
+
+# How much stress a source can take on, at one RPM: water_wheel = 32.0
+[kinetics.stressValues.v2.capacity]
+
+# Create's liquid manipulation tools
+[fluids]
+# [in Buckets]
+# The amount of liquid a tank can hold per block.
+# 1 or more
+fluidTankCapacity = 8
+# [in Blocks]
+# The maximum height a fluid tank can reach.
+# 1 or more
+fluidTankMaxHeight = 32
+# [in Blocks]
+# The maximum distance a mechanical pump can push or pull liquids on either side.
+# 1 or more
+mechanicalPumpRange = 16
+# [in Blocks]
+# The maximum distance a hose pulley can draw fluid blocks from.
+# 1 or more
+hosePulleyRange = 128
+# [in Blocks]
+# [-1 to disable this behaviour]
+# The minimum amount of fluid blocks the hose pulley needs to find before deeming it an infinite source.
+# -1 or more
+hosePulleyBlockThreshold = 10000
+# Whether hose pulleys should continue filling up above-threshold sources.
+fillInfinite = false
+# Configure which fluids can be drained infinitely.
+# ALLOW_ALL, DENY_ALL, ALLOW_BY_TAG, DENY_BY_TAG
+bottomlessFluidMode = "ALLOW_BY_TAG"
+# Whether hose pulleys should be allowed to place fluid sources.
+fluidFillPlaceFluidSourceBlocks = true
+# Whether open-ended pipes should be allowed to place fluid sources.
+pipesPlaceFluidSourceBlocks = true
+
+# Tweaks for logistical components
+[logistics]
+# The amount of ticks a funnel waits between item transferrals, when it is not re-activated by redstone.
+# 1 or more
+defaultExtractionTimer = 8
+# The amount of ticks a portable storage interface waits for transfers until letting contraptions move along.
+# 1 or more
+psiTimeout = 60
+# Maximum distance in blocks a Mechanical Arm can reach across.
+# 1 or more
+mechanicalArmRange = 5
+# Maximum distance in blocks a Package Port can be placed at from its target.
+# 1 or more
+packagePortRange = 5
+# Maximum possible range in blocks of redstone link connections.
+# 1 or more
+linkRange = 256
+# Maximum possible distance in blocks between display links and their target.
+# 1 or more
+displayLinkRange = 64
+# The total amount of stacks a vault can hold per block in size.
+# 1 to 2048
+vaultCapacity = 20
+# The amount of packages a chain conveyor can carry at a time.
+# 1 or more
+chainConveyorCapacity = 20
+# The amount of ticks a brass tunnel waits between distributions.
+# 1 to 10
+brassTunnelTimer = 10
+# The amount of ticks a factory gauge waits between requests.
+# 5 or more
+factoryGaugeTimer = 100
+# Whether hostile mobs walking near a seat will start riding it.
+seatHostileMobs = true
+
+# Everything related to Schematic tools
+[schematics]
+# Whether placing a Schematic directly in Creative Mode should replace world blocks with Air
+creativePrintIncludesAir = false
+# The amount of Schematics a player can upload until previous ones are overwritten.
+# 1 or more
+maxSchematics = 10
+# [in KiloBytes]
+# The maximum allowed file size of uploaded Schematics.
+# 16 or more
+maxTotalSchematicSize = 256
+# [in Bytes]
+# The maximum packet size uploaded Schematics are split into.
+# 256 to 32767
+maxSchematicPacketSize = 1024
+# Amount of game ticks without new packets arriving until an active schematic upload process is discarded.
+# 100 or more
+schematicIdleTimeout = 600
+
+# Schematicannon
+[schematics.schematicannon]
+# Amount of game ticks between shots of the cannon. Higher => Slower
+# 1 or more
+schematicannonDelay = 10
+# Amount of blocks a Schematicannon can print per Gunpowder item provided.
+# 1 or more
+schematicannonShotsPerGunpowder = 400
+
+# Equipment and gadgets added by Create
+[equipment]
+# The Maximum Distance to an active mirror for the symmetry wand to trigger.
+# 10 or more
+maxSymmetryWandRange = 50
+# The Maximum Distance a Block placed by Create's placement assist will have to its interaction point.
+# 3 or more
+placementAssistRange = 12
+# The Maximum Distance at which a Toolbox can interact with Players' Inventories.
+# 1 or more
+toolboxRange = 10
+# The Maximum volume of Air that can be stored in a backtank = Seconds of underwater breathing
+# 1 or more
+airInBacktank = 900
+# The volume of Air added by each level of the backtanks Capacity Enchantment
+# 1 or more
+enchantedBacktankCapacity = 300
+# Amount of free Extendo Grip actions provided by one filled Copper Backtank. Set to 0 makes Extendo Grips unbreakable
+# 0 or more
+maxExtendoGripActions = 1000
+# Amount of free Potato Cannon shots provided by one filled Copper Backtank. Set to 0 makes Potato Cannons unbreakable
+# 0 or more
+maxPotatoCannonShots = 200
+# The maximum amount of operations a blockzapper can remember for undoing. (0 to disable undo)
+# 0 or more
+zapperUndoLogLength = 10
+
+# Create's builtin Railway systems
+[trains]
+# Whether moving Trains can hurt colliding mobs and players.
+trainsCauseDamage = true
+# Maximum length of track that can be placed as one batch or turn.
+# 16 to 128
+maxTrackPlacementLength = 32
+# Maximum length of a Train Stations' assembly track.
+# 5 to 512
+maxAssemblyLength = 128
+# Maximum amount of bogeys assembled as a single Train.
+# 1 to 200
+maxBogeyCount = 20
+# Relative speed of a manually controlled Train compared to a Scheduled one.
+# 0 or more
+manualTrainSpeedModifier = 0.75
+
+# Standard Trains
+[trains.trainStats]
+# [in Blocks/Second]
+# The top speed of any assembled Train.
+# 0 or more
+trainTopSpeed = 28.0
+# [in Blocks/Second]
+# The top speed of Trains during a turn.
+# 0 or more
+trainTurningTopSpeed = 14.0
+# [in Blocks/Second²]
+# The acceleration of any assembled Train.
+# 0 or more
+trainAcceleration = 3.0
+
+# Powered Trains
+[trains.poweredTrainStats]
+# [in Blocks/Second]
+# The top speed of powered Trains.
+# 0 or more
+poweredTrainTopSpeed = 40.0
+# [in Blocks/Second]
+# The top speed of powered Trains during a turn.
+# 0 or more
+poweredTrainTurningTopSpeed = 20.0
+# [in Blocks/Second²]
+# The acceleration of powered Trains.
+# 0 or more
+poweredTrainAcceleration = 3.0
+"##

@@ -1,0 +1,120 @@
+/// `config.toml` of the plugin: the port's `config/create/server.json`, with the same names. Clients get
+/// it in the configuration phase, as `SyncConfigTask` sends it.
+module core.settings
+
+import calcite.{AbiError, ConfigTask, Connection, GlobalCtx, NetCtx, PROTOCOL_STATE_CONFIGURATION}
+import core.config.{Config, DEFAULTS, put}
+import core.ranges.{whole_of}
+import core.world.{World}
+import gen.block_names.{BLOCKS}
+import std.json.{Json}
+import std.toml
+import std.toml.{Toml}
+import std.zlib.{Format, compress}
+
+const CHANNEL: str = "create:server_config"
+// The connection a call of the network's is for.
+const CURRENT: u64 = 0x0900000000000000
+const STRESS: str = "kinetics.stressValues.v2."
+
+/// Has the server write the file where there's none, and tells it of the task and its channel.
+pub fn register(ctx: GlobalCtx) ! AbiError {
+    try ctx.config_write_default(String(DEFAULTS))
+    try ctx.channel_register(String(CHANNEL), 1u32 << PROTOCOL_STATE_CONFIGURATION)
+    _ = try ctx.config_task_register(String("sync_config"))
+}
+
+/// Reads the file, as the instance starts.
+pub fn read(w: mut World) {
+    let doc = match w.ctx.config_read() {
+        ok(text) => text,
+        err(e) => {
+            w.failed("config_read", e)
+            return
+        },
+    }
+    let all = match toml.parse(doc) {
+        ok(t) => t,
+        err(e) => {
+            w.say("config.toml: {e}")
+            return
+        },
+    }
+    var c = Config {}
+    var wrong = List<String>()
+    var stress = List<(String, f32)>()
+    each(all, String(), mut c, mut wrong, mut stress)
+    w.config = c
+    for (path, value) in stress {
+        let block = BLOCKS.position(|n| n == "create:{path[path.find(".")! + 1..]}") else {
+            wrong.push("{STRESS}{path}")
+            continue
+        }
+        if path.starts_with("impact.") { w.blocks[block].impact = value } else { w.blocks[block].capacity = value }
+    }
+    for path in wrong { w.say("config.toml: {path} isn't a setting, or can't be that") }
+}
+
+fn each(t: Toml, path: String, c: mut Config, wrong: mut List<String>, stress: mut List<(String, f32)>) {
+    let Toml.Table(m) = t else {
+        if path.starts_with(STRESS) {
+            if let n = t.as_f64() ?? whole_of(t) {
+                stress.push((path[STRESS.len()..].copy(), f32.nearest(n)))
+                return
+            }
+        }
+        if not put(mut c, path.copy(), t) { wrong.push(path.copy()) }
+        return
+    }
+    for (key, value) in m { each(value, if path.is_empty() { key.copy() } else { "{path}.{key}" }, mut c, mut wrong, mut stress) }
+}
+
+/// `SyncConfigTask`: sends what the file says, and lets the client go on.
+pub fn sync(token: u64, target: u64) -> i32 {
+    let ctx = NetCtx { token: token }
+    let (current, task) = (Connection { raw: CURRENT }, ConfigTask { raw: target })
+    if let ok(bytes) = packet(ctx) {
+        // One without the mod doesn't know the channel, and is let in all the same.
+        if let err(_) = ctx.custom_payload_send(current, String(CHANNEL), bytes) {}
+    }
+    return match ctx.config_task_finish(current, task, true, []) {
+        ok => 0,
+        err(e) => e.code,
+    }
+}
+
+// `ServerConfigPacket`: a byte array with the settings as JSON in it, packed by GZIP.
+fn packet(ctx: NetCtx) -> List<u8> ! AbiError {
+    let text = try ctx.config_read()
+    let all = match toml.parse(text) {
+        ok(t) => json(t),
+        err(_) => Json.Object(LinkedMap<String, Json>()),
+    }
+    let packed = compress("{all}".to_bytes(), Format.Gzip, 6)
+    var out = List<u8>()
+    var n = packed.len()
+    while n >= 128 {
+        out.push(u8.wrap(n & 127) | 128)
+        n >>= 7
+    }
+    out.push(u8.wrap(n))
+    out.extend(packed)
+    return out
+}
+
+// `ConfigValue.set`: each setting is an object with its `value`.
+fn json(t: Toml) -> Json {
+    var out = LinkedMap<String, Json>()
+    if let Toml.Table(m) = t {
+        for (key, value) in m { out.insert(key.copy(), json(value)) }
+        return Json.Object(out)
+    }
+    out.insert("value", match t {
+        Str(s) => Json.Str(s.copy()),
+        Int(n) => Json.Int(n),
+        Float(n) => Json.Float(n),
+        Bool(b) => Json.Bool(b),
+        _ => Json.Null,
+    })
+    return Json.Object(out)
+}

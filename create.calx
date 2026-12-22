@@ -1,7 +1,7 @@
 /// Create's server side as a Calcite plugin: what the server calls.
 module create
 
-import calcite.{GlobalCtx, LiveCtx}
+import calcite.{CALL_KIND_CONFIG_TASK, GlobalCtx, LiveCtx}
 import calcite.abi
 import belts.area as belt_area
 import contraptions.area as contraption_area
@@ -12,6 +12,7 @@ import core.files
 import core.menu
 import core.multi
 import core.recipes
+import core.settings
 import core.setup
 import core.smart_tanks
 import core.targets
@@ -40,6 +41,8 @@ fn load(token: u64) -> i32 {
 
 @export_c("calcite_v1_on_call")
 fn call(token: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+    // The network's, which has no world.
+    if kind == CALL_KIND_CONFIG_TASK { return settings.sync(token, target) }
     return abi.live_call(token, kind, target, input_len, create)
 }
 

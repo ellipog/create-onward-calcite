@@ -1,0 +1,36 @@
+/// What `config.toml` can have for a setting, by its kind.
+module core.ranges
+
+import std.toml.{Toml}
+
+/// A whole number as a real one.
+pub fn whole_of(t: Toml) -> f64? { return if let n = t.as_i64() { some(f64.nearest(n)) } else { none } }
+
+/// Whether it's a boolean, which `to` becomes. `ConfigBool`.
+pub fn flag(v: Toml, to: mut bool) -> bool {
+    let Toml.Bool(b) = v else return false
+    to = b
+    return true
+}
+
+/// `IntValue`: one past a limit is the limit.
+pub fn whole(v: Toml, low: i32, high: i32, to: mut i32) -> bool {
+    let n = v.as_i64() else return false
+    to = i32.wrap(n.max(i64(low)).min(i64(high)))
+    return true
+}
+
+/// `FloatValue`.
+pub fn real(v: Toml, low: f64, high: f64, to: mut f32) -> bool {
+    let n = v.as_f64() ?? whole_of(v) else return false
+    to = f32.nearest(n.max(low).min(high))
+    return true
+}
+
+/// `EnumValue`: the place of its name.
+pub fn one_of(v: Toml, names: List<str>, to: mut i32) -> bool {
+    let name = v.as_str() else return false
+    let at = names.position(|n| n == name) else return false
+    to = i32.wrap(at)
+    return true
+}

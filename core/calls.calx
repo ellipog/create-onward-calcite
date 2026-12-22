@@ -11,6 +11,7 @@ import core.placing.{is_block_item, place_item}
 import core.player.{cooling, facing, held}
 import core.pos.{Pos, Vec3}
 import core.serve.{serve}
+import core.settings
 import core.stack.{block_of_item, pack_all, unpack_all}
 import core.state.{block_of, placed_here}
 import core.types.{Stack}
@@ -151,6 +152,7 @@ fn start(w: mut World) {
         }
     }
     _ = numbers_agree(w)
+    settings.read(mut w)
     if let ok(seed) = w.ctx.random_u64() { w.seed = seed | 1 }
     if let ok(bytes) = w.ctx.live_worlds() {
         for h in handles(bytes) { _ = level_of(mut w, h) }
