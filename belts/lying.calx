@@ -70,8 +70,10 @@ pub fn eject(w: World, i: Handle<BeltInv>, t: Transported) {
     _ = spawn_item(w, l, Vec3 { x: at.x, y: at.y + 0.375, z: at.z }, t.stack, going)
 }
 
-/// `ejectAll`.
+/// `ejectAll`, with those that were put on or taken off since it last ran. The Java loses the first
+/// and doubles the others.
 pub fn eject_all(w: mut World, i: Handle<BeltInv>) {
+    _ = settle(mut w, i)
     for t in w.belts.invs[i].items.copy() { eject(w, i, t) }
     w.belts.invs[i].items.clear()
 }
