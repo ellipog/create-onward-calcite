@@ -842,6 +842,11 @@ pub struct Links {
     /// `GenericItemEmptying.emptyItem` with `simulate`: the fluid one of a stack holds, and what's
     /// left of its item.
     pub empty_item: (fn(mut World, Stack) -> (Fluid, Stack))? = none
+    /// `FluidHelper.tryEmptyItemIntoBE` and `tryFillItemFromBE`: player, hand, what's in it, the block
+    /// entity. And `GenericItemFilling.canItemBeFilled` of a stack.
+    pub empty_into: (fn(mut World, u64, i32, Stack, Be) -> bool)? = none
+    pub fill_from: (fn(mut World, u64, i32, Stack, Be) -> bool)? = none
+    pub can_fill: (fn(mut World, Stack) -> bool)? = none
     /// `PackageEntity.getBox` of an entity, `EMPTY` for one that isn't a package.
     pub package_box: (fn(mut World, u64) -> Stack)? = none
     /// `PackageEntity.centerPackage`: draws a package to a place, and tells whether it's been there

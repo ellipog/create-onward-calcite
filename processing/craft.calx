@@ -1,0 +1,175 @@
+/// What a basin makes of what's in it: `BasinRecipe`, with crafting recipes for presses and mixers.
+module processing.craft
+
+import core.inventory.{mark}
+import core.recipes.{HEAT_HEATED, HEAT_SUPERHEATED, RECIPE_COMPACTING, RECIPE_MIXING, RECIPE_POTION, RECIPE_SHAPED, RECIPE_SHAPELESS, roll, takes, takes_fluid}
+import core.stack.{remainder}
+import core.tanks.{fluids_in, mark_tanks, set_fluid}
+import core.types.{Be, Fluid, Stack}
+import core.values.{passes, passes_fluid}
+import core.world.{Inv, Tanks, World}
+import data.recipes.{Need}
+import gen.props
+
+/// `HeatCondition.testBlazeBurner`: whether a `BLAZE_...` heat is enough for a recipe's.
+pub fn hot_enough(wanted: i32, heat: i32) -> bool {
+    if wanted == HEAT_SUPERHEATED { return heat == props.BLAZE_SEETHING }
+    return wanted != HEAT_HEATED or (heat != props.BLAZE_NONE and heat != props.BLAZE_SMOULDERING)
+}
+
+fn is_basin_recipe(kind: u32) -> bool { return kind == RECIPE_COMPACTING or kind == RECIPE_MIXING or kind == RECIPE_POTION }
+
+/// `SizedIngredient.of`: a recipe's ingredients, each kind once with how many of it.
+pub fn sized(w: World, i: usize) -> List<Need> {
+    if w.recipes.all[i].kind != RECIPE_SHAPED { return w.recipes.all[i].needs.copy() }
+    var out = List<Need>()
+    for k in w.recipes.all[i].shape {
+        if k < 0 { continue }
+        let n = w.recipes.all[i].needs[usize.wrap(k)].copy()
+        if let at = out.position(|other| other.items == n.items and other.components == n.components) { out[at].count += 1 } else { out.push(n) }
+    }
+    return out
+}
+
+/// How many ingredients a recipe has as basins count them: the more, the better it fits.
+pub fn weight(w: World, i: usize) -> i32 {
+    let kind = w.recipes.all[i].kind
+    if kind == RECIPE_POTION { return 2 }
+    if is_basin_recipe(kind) { return i32.wrap(w.recipes.all[i].needs.len() + w.recipes.all[i].fluids.len()) }
+    var n = 0
+    for one in sized(w, i) { n += one.count }
+    return n
+}
+
+/// Which slots the ingredients are taken from and how many of each, or none where some are missing.
+/// Each ingredient looks on from where the last one stopped, then at what those before it left out,
+/// and a slot serves one ingredient only.
+fn pick_items(w: World, needs: List<Need>, slots: List<Stack>) -> List<(usize, i32)>? {
+    var used = List<(usize, i32)>()
+    var skipped = List<usize>()
+    var at = 0usize
+    for n in needs {
+        var left = n.count
+        let before = skipped.len()
+        while at < slots.len() and left > 0 {
+            let s = slots[at]
+            if not s.is_empty() {
+                if takes(w, n, s) {
+                    let k = s.count.min(left)
+                    used.push((at, k))
+                    left -= k
+                } else { skipped.push(at) }
+            }
+            at += 1
+        }
+        var i = 0usize
+        var end = before
+        while i < end and left > 0 {
+            let s = slots[skipped[i]]
+            if takes(w, n, s) {
+                let k = s.count.min(left)
+                used.push((skipped.remove(i), k))
+                left -= k
+                end -= 1
+            } else { i += 1 }
+        }
+        if left > 0 { return none }
+    }
+    return some(used)
+}
+
+fn pick_fluids(w: World, r: usize, tanks: List<Fluid>) -> List<(usize, i32)>? {
+    var used = List<(usize, i32)>()
+    var skipped = List<usize>()
+    var at = 0usize
+    for n in w.recipes.all[r].fluids {
+        var left = n.amount
+        let before = skipped.len()
+        while at < tanks.len() and left > 0 {
+            let f = tanks[at]
+            if not f.is_empty() {
+                if takes_fluid(w, n, f) {
+                    let k = f.amount.min(left)
+                    used.push((at, k))
+                    left -= k
+                } else { skipped.push(at) }
+            }
+            at += 1
+        }
+        var i = 0usize
+        var end = before
+        while i < end and left > 0 {
+            let f = tanks[skipped[i]]
+            if takes_fluid(w, n, f) {
+                let k = f.amount.min(left)
+                used.push((skipped.remove(i), k))
+                left -= k
+                end -= 1
+            } else { i += 1 }
+        }
+        if left > 0 { return none }
+    }
+    return some(used)
+}
+
+/// What a basin gives a recipe to work with.
+pub struct Given {
+    pub be: Be
+    pub inv: usize
+    /// `BasinFluidHandler`.
+    pub tanks: Tanks
+    pub heat: i32
+    /// `acceptOutputs`: items, fluids, whether it's only to see.
+    pub accept: fn(mut World, Be, List<Stack>, List<Fluid>, bool) -> bool
+}
+
+/// `matches` and `matchCraftingRecipe`: whether a basin can make a recipe now.
+pub fn can_make(w: mut World, g: Given, r: usize) -> bool {
+    if not hot_enough(heat_of(w, r), g.heat) { return false }
+    if w.recipes.all[r].results.is_empty() {
+        if w.recipes.all[r].fluid_results.is_empty() { return false }
+        let first = w.recipes.all[r].fluid_results[0]
+        if not passes_fluid(mut w, g.be, first) { return false }
+    } else {
+        let first = w.recipes.all[r].results[0].stack
+        if first.is_empty() or not passes(mut w, g.be, first) { return false }
+    }
+    let (out, _, _) = prepared(mut w, g, r) else return false
+    let fluids = w.recipes.all[r].fluid_results.copy()
+    return (g.accept)(mut w, g.be, out, fluids, true)
+}
+
+fn heat_of(w: World, r: usize) -> i32 { return if w.recipes.all[r].kind == RECIPE_POTION { HEAT_HEATED } else { w.recipes.all[r].heat } }
+
+// What comes out, and what's taken from each slot and tank.
+fn prepared(w: mut World, g: Given, r: usize) -> (List<Stack>, List<(usize, i32)>, List<(usize, i32)>)? {
+    let needs = sized(w, r)
+    if needs.is_empty() and not is_basin_recipe(w.recipes.all[r].kind) { return none }
+    let slots = w.invs.at[g.inv].slots.copy()
+    let used = pick_items(w, needs, slots) else return none
+    let there = fluids_in(mut w, g.tanks)
+    let poured = pick_fluids(w, r, there) else return none
+    var out = List<Stack>()
+    for (slot, n) in used {
+        let left = remainder(slots[slot])
+        if not left.is_empty() { for _ in 0..n { out.push(left) } }
+    }
+    if w.recipes.all[r].kind == RECIPE_SHAPED or w.recipes.all[r].kind == RECIPE_SHAPELESS { out.push(w.recipes.all[r].results[0].stack) } else { out.extend(roll(mut w, r)) }
+    return some((out, used, poured))
+}
+
+/// `apply` and `applyCraftingRecipe`: makes it once. False where it can't.
+pub fn make(w: mut World, g: Given, r: usize) -> bool {
+    if not hot_enough(heat_of(w, r), g.heat) { return false }
+    let (out, used, poured) = prepared(mut w, g, r) else return false
+    let fluids = w.recipes.all[r].fluid_results.copy()
+    if not (g.accept)(mut w, g.be, out, fluids, true) { return false }
+    for (slot, n) in used { w.invs.at[g.inv].slots[slot] = w.invs.at[g.inv].slots[slot].less(n) }
+    if not used.is_empty() { mark(mut w, Inv.Own(g.inv)) }
+    if not poured.is_empty() {
+        let there = fluids_in(mut w, g.tanks)
+        for (tank, n) in poured { set_fluid(mut w, g.tanks, tank, there[tank].of_amount(there[tank].amount - n)) }
+        mark_tanks(mut w, g.tanks)
+    }
+    return (g.accept)(mut w, g.be, out, fluids, false)
+}

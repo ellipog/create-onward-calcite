@@ -1,0 +1,120 @@
+/// The mechanical mixer.
+module processing.mixer
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.effects.{sound_named}
+import core.level.{place_of, send}
+import core.nbt.{Nbt}
+import core.pos.{Pos}
+import core.recipes.{RECIPE_MIXING, recipe_named}
+import core.tanks.{fluids_in}
+import core.targets.{defer}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, World}
+import gen.blocks
+import gen.ids
+import kinetics.network.{fast_enough, speed}
+import processing.basin.{given}
+import processing.millstone.{upright}
+import processing.operating.{add_operator, apply_on_basin, basin_gone, basin_of, free_operator, operator_speed}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.MECHANICAL_MIXER)] = BlockClass {
+        wrenchable: true,
+        cog: 1,
+        shaft: some(no_shaft),
+        axis: some(upright),
+        radius: (0.75, 0.85),
+        least_speed: w.config.medium_speed,
+        impact: 4.0,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_MIXER)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(add_operator),
+        free: some(free_operator),
+        tick: some(tick),
+        speed_changed: some(operator_speed),
+        write: some(write),
+        read: some(read),
+    }
+}
+
+fn no_shaft(_w: World, _at: usize, _p: Pos, _s: u32, _d: i32) -> bool { return false }
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if basin_gone(w, be) {
+        w.processing.operators.at[at].removed = false
+        if w.processing.operators.at[at].running {
+            w.processing.operators.at[at].ticks = 40
+            w.processing.operators.at[at].running = false
+        }
+        send(mut w, be)
+        return
+    }
+    if w.processing.operators.at[at].ticks >= 40 {
+        w.processing.operators.at[at].running = false
+        w.processing.operators.at[at].ticks = 0
+        defer(mut w, be)
+        return
+    }
+    if not w.processing.operators.at[at].running { return }
+    let turning = speed(w, be).abs()
+    if turning == 0.0 or not fast_enough(w, be) {
+        let n = w.processing.operators.at[at].ticks
+        if n < 20 { w.processing.operators.at[at].ticks = 40 - n } else if n == 20 { w.processing.operators.at[at].ticks = 21 }
+    }
+    if w.processing.operators.at[at].ticks == 20 {
+        if w.processing.operators.at[at].left < 0 {
+            w.processing.operators.at[at].left = doublings(i32.saturate(512.0 / turning)) * stirs(w, at) + 1
+            swirl(mut w, be, turning)
+        } else {
+            w.processing.operators.at[at].left -= 1
+            if w.processing.operators.at[at].left == 0 {
+                w.processing.operators.at[at].ticks += 1
+                w.processing.operators.at[at].left = -1
+                apply_on_basin(mut w, be, "mixer")
+                send(mut w, be)
+            }
+        }
+    }
+    if w.processing.operators.at[at].ticks != 20 { w.processing.operators.at[at].ticks += 1 }
+}
+
+// `Mth.log2`.
+fn doublings(n: i32) -> i32 {
+    var out = 0
+    var left = n
+    while left > 1 {
+        left >>= 1
+        out += 1
+    }
+    return out
+}
+
+// How long a recipe takes for each doubling of slowness.
+fn stirs(w: World, at: usize) -> i32 {
+    let r = recipe_named(w, w.processing.operators.at[at].recipe) else return 15
+    return if w.recipes.all[r].kind == RECIPE_MIXING { i32.saturate((f64(w.recipes.all[r].time) * 0.15).ceil()) } else { 15 }
+}
+
+fn swirl(w: mut World, be: Be, turning: f32) {
+    let basin = basin_of(w, be) else return
+    let g = given(mut w, basin)
+    if fluids_in(mut w, g.tanks).all(|f| f.is_empty()) { return }
+    let (l, p) = place_of(w, be)
+    sound_named(w, l, p.center(), "minecraft:block.bubble_column.whirlpool_ambient", SOUND_SOURCE_BLOCKS, 0.75, if turning < 65.0 { 0.75 } else { 1.5 })
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let at = w.bes[be].data
+    n.put_bool("Running", w.processing.operators.at[at].running)
+    n.put_i32("Ticks", w.processing.operators.at[at].ticks)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    w.processing.operators.at[at].running = n.bool("Running")
+    w.processing.operators.at[at].ticks = n.i32("Ticks")
+}

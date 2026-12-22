@@ -2,7 +2,7 @@
 module data.processing
 
 import core.nbt.{NIL, Uuid}
-import core.types.{Slab}
+import core.types.{Fluid, Slab, Stack}
 
 /// `MillstoneBlockEntity`.
 pub struct Mill {
@@ -40,6 +40,8 @@ pub struct Crusher {
 pub struct Processing {
     pub mills: Slab<Mill>
     pub crushers: Slab<Crusher>
+    pub basins: Slab<Basin>
+    pub operators: Slab<Operator>
     /// Whether the server tells of entities inside a block and of those that land on one. Till it
     /// does, machines look for them each tick.
     pub hears_inside: bool = false
@@ -47,5 +49,44 @@ pub struct Processing {
 }
 
 impl Processing {
-    pub fn new() -> Processing { return Processing { mills: Slab.new(), crushers: Slab.new() } }
+    pub fn new() -> Processing { return Processing { mills: Slab.new(), crushers: Slab.new(), basins: Slab.new(), operators: Slab.new() } }
+}
+
+/// `BasinBlockEntity`, whose tanks are behaviours.
+pub struct Basin {
+    /// Slots 0 to 8 take ingredients, 9 to 17 hold results.
+    pub inv: usize
+    /// `disableCheck`: results are going in.
+    pub open: bool = false
+    /// `disabledSpoutputs` and `preferredSpoutput`, -1 for none.
+    pub disabled: List<i32>
+    pub preferred: i32 = -1
+    /// `spoutputBuffer` and `spoutputFluidBuffer`: results on their way out through the spout.
+    pub spill: List<Stack>
+    pub spill_fluids: List<Fluid>
+    /// `contentsChanged` and `recipeBackupCheck`.
+    pub changed: bool = true
+    pub backup: i32 = 20
+    /// `visualizedOutputItems` and `visualizedOutputFluids`: what clients see come out next.
+    pub shown: List<Stack>
+    pub shown_fluids: List<Fluid>
+}
+
+/// `BasinOperatingBlockEntity`: a press or a mixer.
+pub struct Operator {
+    /// `basinRemoved`.
+    pub removed: bool = false
+    /// `currentRecipe`, its ID.
+    pub recipe: String
+    pub running: bool = false
+    /// `runningTicks`, and a mixer's `processingTicks`.
+    pub ticks: i32 = 0
+    pub left: i32 = 0
+    /// A press's `PressingBehaviour`: what it works on, whether it's done, when it looks for items
+    /// next, and those it squashed, for clients.
+    pub mode: i32 = 0
+    pub finished: bool = false
+    pub scan: i32 = 10
+    pub squashed: List<Stack>
+    pub tracks: i32 = 0
 }

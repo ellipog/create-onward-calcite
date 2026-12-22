@@ -1,0 +1,570 @@
+/// The basin.
+module processing.basin
+
+import calcite.{SOUND_SOURCE_PLAYERS}
+import core.effects.{sound_named}
+import core.entity.{block_pos, entity, pop}
+import core.inventory.{container_at, fits_all, insert_all, insert_merging, is_nothing, limit, new_inv, space}
+import core.level.{be_at, be_of, notify, place_of, send, set_block, state}
+import core.nbt.{Nbt}
+import core.player.{give}
+import core.pos.{DOWN, HORIZONTALS, Pos, UP, X, axis_of, direction_name, direction_named, direction_on, opposite}
+import core.smart_tanks.{TANKS_SMART, add_tanks, allow, smart}
+import core.stack.{load_all, save_all}
+import core.state.{block_of, default_state, get, is, kind_of, no_collision, with}
+import core.tanks.{fill_all, fill_whole, fills_all, fluid_in, fluids_in, load_fluid, mark_tanks, no_tanks, save_fluid, set_fluid, tanks_at}
+import core.targets.{defer, target_inv}
+import core.transported.{takes_belts, takes_from}
+import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_INPUT_TANK, BEHAVIOUR_OBSERVE, BEHAVIOUR_OUTPUT_TANK, BEHAVIOUR_TANK, BUCKET, Be, EMPTY, Fluid, NO_FLUID, Stack}
+import core.values.{add_filter, passes}
+import core.world.{BeltInputClass, BlockClass, Filter, Inv, InvKind, KindClass, SUCCESS, TRY_EMPTY, TankKind, Tanks, Use, World}
+import data.processing.{Basin}
+import gen.blocks
+import gen.ids
+import gen.vanilla_items
+import gen.props
+import kinetics.network.{speed}
+import processing.common.{drop_all, holds_nothing, is_item, landed, owner, take_landed}
+import processing.craft.{Given}
+import processing.heat.{heat_of}
+import std.nbt.{Tag}
+
+const SLOTS: usize = 18
+const INPUTS: usize = 9
+const INV: u32 = 52
+const TANKS: u32 = 50
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.BASIN)] = BlockClass {
+        placement: some(place),
+        survives: some(survives),
+        wrenchable: true,
+        wrench: some(wrench),
+        use_item: some(use_item),
+        land: some(land),
+        analog: some(analog),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_BASIN)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        before: some(before),
+        tick: some(tick),
+        lazy_tick: some(lazy_tick),
+        removed: some(emptied),
+        destroyed: some(destroyed),
+        write: some(write),
+        read: some(read),
+        items: some(items_of),
+        fluids: some(fluids_of),
+        value_changed: some(filter_set),
+        belt_input: some(BeltInputClass {}),
+    }
+    w.inv_kinds[usize(INV)] = InvKind { may_put: some(may_put), changed: some(touched) }
+    w.tank_kinds[usize(TANKS)] = TankKind { may_fill: some(may_fill), changed: some(tanks_changed), size: some(four), get: some(get_fluid), set: some(put_fluid), capacity: some(a_bucket) }
+}
+
+/// Whether a block entity's a press or a mixer.
+pub fn is_operator(w: World, be: Be) -> bool {
+    let k = w.bes[be].kind
+    return k == ids.BLOCK_ENTITY_MECHANICAL_PRESS or k == ids.BLOCK_ENTITY_MECHANICAL_MIXER
+}
+
+/// `BasinBlock.isBasin`.
+pub fn is_basin(w: World, l: usize, p: Pos) -> bool { return be_of(w, l, p, ids.BLOCK_ENTITY_BASIN) != none }
+
+// BasinBlock
+
+fn place(w: mut World, _u: Use) -> u32 {
+    w.same()
+    return with(default_state(blocks.BASIN), props.FACING, DOWN)
+}
+
+fn survives(w: mut World, l: usize, p: Pos, _s: u32) -> bool {
+    w.same()
+    return if let be = be_at(w, l, p.above()) { not is_operator(w, be) } else { true }
+}
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_BASIN) else return SUCCESS
+    let at = w.bes[be].data
+    if let i = w.processing.basins.at[at].disabled.position(|d| d == u.face) { _ = w.processing.basins.at[at].disabled.remove(i) }
+    if get(w.bes[be].state, props.FACING) == u.face {
+        if w.processing.basins.at[at].preferred == u.face { w.processing.basins.at[at].preferred = -1 }
+        w.processing.basins.at[at].disabled.push(u.face)
+    } else { w.processing.basins.at[at].preferred = u.face }
+    turn_spout(mut w, be)
+    return SUCCESS
+}
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_BASIN) else return TRY_EMPTY
+    if not u.stack.is_empty() {
+        if let f = w.links.empty_into { if f(mut w, u.player, u.hand, u.stack, be) { return SUCCESS } }
+        if let f = w.links.fill_from { if f(mut w, u.player, u.hand, u.stack, be) { return SUCCESS } }
+        if let f = w.links.empty_item {
+            let (fluid, _) = f(mut w, u.stack)
+            if not fluid.is_empty() { return SUCCESS }
+        }
+        if let f = w.links.can_fill { if f(mut w, u.stack) { return SUCCESS } }
+        if u.stack.is(vanilla_items.SPONGE) and soak(mut w, be) { return SUCCESS }
+        return TRY_EMPTY
+    }
+    let inv = w.processing.basins.at[w.bes[be].data].inv
+    var took = false
+    for i in 0..SLOTS {
+        let s = w.invs.at[inv].slots[i]
+        if s.is_empty() { continue }
+        give(mut w, u.player, s)
+        w.invs.at[inv].slots[i] = EMPTY
+        took = true
+    }
+    if took {
+        let pitch = 1.0 + w.random_f32()
+        sound_named(w, u.level, u.pos.center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
+    }
+    emptied(mut w, be)
+    // The port only lets the player's own client know.
+    notify(mut w, be)
+    return SUCCESS
+}
+
+// Empties every tank, and tells whether there was anything in one.
+fn soak(w: mut World, be: Be) -> bool {
+    let t = Tanks.Made(TANKS, be, 0)
+    var drained = false
+    for i in 0usize..4 {
+        if fluid_in(mut w, t, i).is_empty() { continue }
+        set_fluid(mut w, t, i, NO_FLUID)
+        drained = true
+    }
+    if drained { mark_tanks(mut w, t) }
+    return drained
+}
+
+fn land(w: mut World, l: usize, _p: Pos, _s: u32, e: u64) {
+    w.processing.hears_landing = true
+    if is_item(w, e) { drop_in(mut w, l, e) }
+}
+
+// An item that lies in a basin goes into its slots.
+fn drop_in(w: mut World, l: usize, e: u64) {
+    let now = entity(w, e) else return
+    let be = be_of(w, l, block_pos(now), ids.BLOCK_ENTITY_BASIN) else return
+    let inv = Inv.Own(w.processing.basins.at[w.bes[be].data].inv)
+    take_landed(mut w, e, inv)
+}
+
+fn analog(w: mut World, l: usize, p: Pos, _s: u32) -> i32 {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_BASIN) else return 0
+    let inv = w.processing.basins.at[w.bes[be].data].inv
+    var f = 0.0f32
+    var n = 0
+    for i in 0..INPUTS {
+        let s = w.invs.at[inv].slots[i]
+        if s.is_empty() { continue }
+        f += f32.nearest(s.count) / f32.nearest(limit(mut w, Inv.Own(inv), i, s))
+        n += 1
+    }
+    return i32.saturate((f / 9.0 * 14.0).floor()) + if n > 0 { 1 } else { 0 }
+}
+
+/// `BasinBlock.canOutputTo`: whether the spout may point to a side.
+fn can_spout(w: World, l: usize, p: Pos, d: i32) -> bool {
+    let beside = p.to(d)
+    let out = beside.below()
+    let s = state(w, l, beside)
+    if is_funnel(w, s) {
+        if get(s, props.FACING) == d { return false }
+    } else if not no_collision(s) {
+        return false
+    } else if let belt = be_of(w, l, out, ids.BLOCK_ENTITY_BELT) {
+        return speed(w, belt) == 0.0 or belt_way(w, belt) != opposite(d)
+    }
+    let there = be_at(w, l, out) else return false
+    return takes_belts(w, there) and takes_from(w, there, d)
+}
+
+fn is_funnel(w: World, s: u32) -> bool { return if let f = w.links.is_funnel { f(s) } else { false } }
+
+// `BeltBlockEntity.getMovementFacing`.
+fn belt_way(w: World, belt: Be) -> i32 {
+    let along = axis_of(get(w.bes[belt].state, props.FACING))
+    return direction_on(along, (speed(w, belt) < 0.0) == (along == X))
+}
+
+// BasinBlockEntity
+
+fn create(w: mut World, be: Be) {
+    let inv = new_inv(mut w, SLOTS, INV, some(be))
+    w.bes[be].data = w.processing.basins.add(Basin { inv: inv, disabled: [], spill: [], spill_fluids: [], shown: [], shown_fluids: [] })
+    add_filter(mut w, be, Filter { for_recipes: true })
+    add_tanks(mut w, be, BEHAVIOUR_INPUT_TANK, 2, BUCKET, true, some(contents_changed))
+    add_tanks(mut w, be, BEHAVIOUR_OUTPUT_TANK, 2, BUCKET, true, some(contents_changed), false)
+}
+
+fn free(w: mut World, at: usize) {
+    w.invs.give_back(w.processing.basins.at[at].inv)
+    w.processing.basins.give_back(at)
+}
+
+/// `notifyChangeOfContents`.
+pub fn contents_changed(w: mut World, be: Be) { w.processing.basins.at[w.bes[be].data].changed = true }
+
+fn filter_set(w: mut World, be: Be, kind: u32) { if kind == BEHAVIOUR_FILTER { contents_changed(mut w, be) } }
+
+fn items_of(w: mut World, be: Be, _: i32) -> Inv {
+    w.same()
+    return Inv.Own(w.processing.basins.at[w.bes[be].data].inv)
+}
+
+fn fluids_of(w: mut World, be: Be, _: i32) -> Tanks {
+    w.same()
+    return Tanks.Made(TANKS, be, 0)
+}
+
+/// What the basin at a block entity gives a recipe, `BasinInput`.
+pub fn given(w: mut World, be: Be) -> Given {
+    let (l, p) = place_of(w, be)
+    let below = state(w, l, p.below())
+    let heat = heat_of(mut w, below)
+    return Given { be: be, inv: w.processing.basins.at[w.bes[be].data].inv, tanks: Tanks.Made(TANKS, be, 0), heat: heat, accept: accept }
+}
+
+/// `isEmpty`.
+pub fn is_bare(w: mut World, be: Be) -> bool {
+    if not holds_nothing(w, w.processing.basins.at[w.bes[be].data].inv) { return false }
+    return fluids_in(mut w, Tanks.Made(TANKS, be, 0)).all(|f| f.is_empty())
+}
+
+/// `canContinueProcessing`: nothing's still on its way out.
+pub fn ready_for_more(w: World, be: Be) -> bool {
+    let at = w.bes[be].data
+    return w.processing.basins.at[at].spill.is_empty() and w.processing.basins.at[at].spill_fluids.is_empty()
+}
+
+/// What's in the first nine slots.
+pub fn ingredients(w: World, be: Be) -> List<Stack> {
+    var out = List<Stack>()
+    let inv = w.processing.basins.at[w.bes[be].data].inv
+    for i in 0..INPUTS { if not w.invs.at[inv].slots[i].is_empty() { out.push(w.invs.at[inv].slots[i]) } }
+    return out
+}
+
+// BasinInventory
+
+fn may_put(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
+    w.same()
+    let be = owner(w, inv) else return false
+    let at = w.bes[be].data
+    if w.processing.basins.at[at].open { return true }
+    if slot >= INPUTS { return false }
+    for i in 0..slot {
+        let there = w.invs.at[w.processing.basins.at[at].inv].slots[i]
+        if there.is_empty() or there.stacks_with(s) { return false }
+    }
+    return true
+}
+
+fn touched(w: mut World, inv: Inv) {
+    let be = owner(w, inv) else return
+    contents_changed(mut w, be)
+    notify(mut w, be)
+}
+
+// BasinFluidHandler: tanks 0 and 1 hold results, 2 and 3 ingredients.
+
+fn four(w: mut World, _: Tanks) -> usize {
+    w.same()
+    return 4
+}
+
+fn a_bucket(w: mut World, _t: Tanks, _i: usize) -> i32 {
+    w.same()
+    return BUCKET
+}
+
+// Which of its two sets of tanks one is in, and which it is there.
+fn part(w: World, t: Tanks, tank: usize) -> (Tanks, usize) {
+    let Tanks.Made(_, be, _) = t else return (Tanks.Nothing, 0usize)
+    return if tank < 2 { (smart(w, be, BEHAVIOUR_OUTPUT_TANK), tank) } else { (smart(w, be, BEHAVIOUR_INPUT_TANK), tank - 2) }
+}
+
+fn get_fluid(w: mut World, t: Tanks, tank: usize) -> Fluid {
+    let (mine, i) = part(w, t, tank)
+    return fluid_in(mut w, mine, i)
+}
+
+fn put_fluid(w: mut World, t: Tanks, tank: usize, fluid: Fluid) {
+    let (mine, i) = part(w, t, tank)
+    set_fluid(mut w, mine, i, fluid)
+}
+
+fn tanks_changed(w: mut World, t: Tanks) {
+    let Tanks.Made(_, be, _) = t else return
+    let (puts, gives) = (smart(w, be, BEHAVIOUR_INPUT_TANK), smart(w, be, BEHAVIOUR_OUTPUT_TANK))
+    mark_tanks(mut w, puts)
+    mark_tanks(mut w, gives)
+}
+
+fn may_fill(w: mut World, t: Tanks, tank: usize, fluid: Fluid) -> bool {
+    if tank < 2 { return false }
+    for i in 2usize..4 {
+        let there = get_fluid(mut w, t, i)
+        if i != tank and not there.is_empty() and there.mixes_with(fluid) { return false }
+    }
+    return true
+}
+
+// What happens to it
+
+/// The press or mixer two blocks above, `getOperator`.
+fn operator_of(w: World, be: Be) -> Be? {
+    let (l, p) = place_of(w, be)
+    let there = be_at(w, l, p.offset(0, 2, 0)) else return none
+    return if is_operator(w, there) { some(there) } else { none }
+}
+
+/// `onEmptied`.
+fn emptied(w: mut World, be: Be) { if let o = operator_of(w, be) { w.processing.operators.at[w.bes[o].data].removed = true } }
+
+fn destroyed(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let inv = w.processing.basins.at[at].inv
+    drop_all(mut w, be, inv)
+    let (l, p) = place_of(w, be)
+    for s in w.processing.basins.at[at].spill.copy() { pop(mut w, l, p, s) }
+}
+
+// Clients have been sent what came out.
+fn before(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if not w.processing.basins.at[at].shown.is_empty() { w.processing.basins.at[at].shown.clear() }
+    if not w.processing.basins.at[at].shown_fluids.is_empty() { w.processing.basins.at[at].shown_fluids.clear() }
+}
+
+fn lazy_tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    turn_spout(mut w, be)
+    let n = w.processing.basins.at[at].backup
+    w.processing.basins.at[at].backup = n - 1
+    if n > 0 { return }
+    w.processing.basins.at[at].backup = 20
+    if not is_bare(mut w, be) { contents_changed(mut w, be) }
+}
+
+/// `updateSpoutput`.
+fn turn_spout(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    let s = w.bes[be].state
+    var facing = DOWN
+    for d in HORIZONTALS { if can_spout(w, l, p, d) and not w.processing.basins.at[at].disabled.contains(d) { facing = d } }
+    let preferred = w.processing.basins.at[at].preferred
+    if preferred >= 0 and preferred != UP and can_spout(w, l, p, preferred) { facing = preferred }
+    if facing == get(s, props.FACING) { return }
+    _ = set_block(mut w, l, p, with(s, props.FACING, facing))
+    if facing == DOWN or not w.bes.contains(be) { return }
+    let inv = w.processing.basins.at[at].inv
+    for i in INPUTS..SLOTS {
+        let one = w.invs.at[inv].slots[i]
+        if one.is_empty() or not accept(mut w, be, [one], [], true) { continue }
+        _ = accept(mut w, be, [one], [], false)
+        w.invs.at[inv].slots[i] = EMPTY
+    }
+    let tanks = smart(w, be, BEHAVIOUR_OUTPUT_TANK)
+    for i in 0usize..2 {
+        let one = fluid_in(mut w, tanks, i)
+        if one.is_empty() or not accept(mut w, be, [], [one], true) { continue }
+        set_fluid(mut w, tanks, i, NO_FLUID)
+        _ = accept(mut w, be, [], [one], false)
+    }
+    contents_changed(mut w, be)
+    notify(mut w, be)
+}
+
+fn tick(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    for e in landed(w, be) { drop_in(mut w, l, e) }
+    if not ready_for_more(w, be) { spill(mut w, be) }
+    if not w.processing.basins.at[at].changed { return }
+    w.processing.basins.at[at].changed = false
+    if let o = operator_of(w, be) { defer(mut w, o) }
+    for d in HORIZONTALS {
+        let above = p.above().to(d)
+        let s = state(w, l, above)
+        if not is(s, blocks.BASIN) or get(s, props.FACING) != opposite(d) { continue }
+        if let other = be_of(w, l, above, ids.BLOCK_ENTITY_BASIN) { contents_changed(mut w, other) }
+    }
+}
+
+// What the spout pours into: the items and the fluids it holds, and the block entity there.
+fn below_spout(w: mut World, be: Be, d: i32) -> (Inv, Tanks, Be?) {
+    let (l, p) = place_of(w, be)
+    let out = p.below().to(d)
+    let there = be_at(w, l, out)
+    if there == none and kind_of(block_of(state(w, l, out))) == none { return (Inv.Nothing, Tanks.Nothing, none) }
+    var inv = container_at(mut w, l, out, opposite(d))
+    if is_nothing(inv) { if let other = there { inv = target_inv(mut w, other, BEHAVIOUR_OBSERVE) } }
+    return (inv, tanks_at(mut w, l, out, opposite(d)), there)
+}
+
+/// `tryClearingSpoutputOverflow`.
+fn spill(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    if not is(w.bes[be].state, blocks.BASIN) { return }
+    let d = get(w.bes[be].state, props.FACING)
+    let (inv, tanks, there) = below_spout(mut w, be, d)
+    var moved = false
+    var i = 0usize
+    while i < w.processing.basins.at[at].spill.len() {
+        let s = w.processing.basins.at[at].spill[i]
+        if d == DOWN {
+            pop(mut w, l, p, s)
+            _ = w.processing.basins.at[at].spill.remove(i)
+            moved = true
+            continue
+        }
+        if is_nothing(inv) { break }
+        if space(mut w, inv, s.of_count(1)) == 0 or not may_pass(mut w, there, s) {
+            i += 1
+            continue
+        }
+        if w.processing.basins.at[at].shown.len() < 3 { w.processing.basins.at[at].shown.push(s) }
+        moved = true
+        let n = insert_merging(mut w, inv, s)
+        if n == s.count { _ = w.processing.basins.at[at].spill.remove(i) } else {
+            w.processing.basins.at[at].spill[i] = s.less(n)
+            i += 1
+        }
+    }
+    i = 0
+    while i < w.processing.basins.at[at].spill_fluids.len() {
+        let f = w.processing.basins.at[at].spill_fluids[i]
+        if d != DOWN {
+            if no_tanks(tanks) { break }
+            if not force_in(mut w, tanks, f) {
+                i += 1
+                continue
+            }
+            if w.processing.basins.at[at].shown_fluids.len() < 3 { w.processing.basins.at[at].shown_fluids.push(f) }
+        }
+        moved = true
+        _ = w.processing.basins.at[at].spill_fluids.remove(i)
+    }
+    if moved {
+        contents_changed(mut w, be)
+        send(mut w, be)
+    }
+}
+
+// Whether the filter of what the spout pours into lets a stack in; one for recipes doesn't count.
+fn may_pass(w: mut World, there: Be?, s: Stack) -> bool {
+    let other = there else return true
+    for b in w.bes[other].behaviours { if b.kind == BEHAVIOUR_FILTER and w.filters.at[b.at].for_recipes { return true } }
+    return passes(mut w, other, s)
+}
+
+/// `preciseInsert`, or `forcePreciseInsert` for tanks that don't let others fill them.
+fn force_in(w: mut World, t: Tanks, f: Fluid) -> bool {
+    if let Tanks.Own(i) = t {
+        if w.tanks.at[i].kind == TANKS_SMART {
+            if let other = w.tanks.at[i].owner {
+                for kind in [BEHAVIOUR_TANK, BEHAVIOUR_INPUT_TANK, BEHAVIOUR_OUTPUT_TANK] {
+                    let Tanks.Own(j) = smart(w, other, kind) else continue
+                    if j != i { continue }
+                    for b in w.bes[other].behaviours.copy() {
+                        if b.kind != kind { continue }
+                        let (fills, drains) = (w.smart_tanks.at[b.at].fills, w.smart_tanks.at[b.at].drains)
+                        allow(mut w, other, kind, true, drains)
+                        let done = fill_whole(mut w, t, f)
+                        allow(mut w, other, kind, fills, drains)
+                        return done
+                    }
+                }
+            }
+        }
+    }
+    return fill_whole(mut w, t, f)
+}
+
+/// `acceptOutputs`: takes in what a recipe made, or with `simulate` tells whether it would.
+pub fn accept(w: mut World, be: Be, made: List<Stack>, fluids: List<Fluid>, simulate: bool) -> bool {
+    let at = w.bes[be].data
+    w.processing.basins.at[at].open = true
+    allow(mut w, be, BEHAVIOUR_OUTPUT_TANK, true, true)
+    let done = accept_inner(mut w, be, made, fluids, simulate)
+    w.processing.basins.at[at].open = false
+    allow(mut w, be, BEHAVIOUR_OUTPUT_TANK, false, true)
+    return done
+}
+
+fn accept_inner(w: mut World, be: Be, made: List<Stack>, fluids: List<Fluid>, simulate: bool) -> bool {
+    let at = w.bes[be].data
+    if not is(w.bes[be].state, blocks.BASIN) { return false }
+    let mine = smart(w, be, BEHAVIOUR_OUTPUT_TANK)
+    let d = get(w.bes[be].state, props.FACING)
+    if d != DOWN {
+        let (inv, tanks, _) = below_spout(mut w, be, d)
+        if not made.is_empty() and is_nothing(inv) { return false }
+        let no_tank = no_tanks(tanks)
+        // What takes items only leaves the fluids in the basin.
+        if not fluids.is_empty() and no_tank and not take_fluids(mut w, mine, fluids, simulate) { return false }
+        if simulate { return true }
+        for s in made { if not s.is_empty() { w.processing.basins.at[at].spill.push(s) } }
+        if not no_tank { for f in fluids { w.processing.basins.at[at].spill_fluids.push(f) } }
+        return true
+    }
+    let inv = Inv.Own(w.processing.basins.at[at].inv)
+    if simulate { if not fits_all(mut w, inv, made, INPUTS, SLOTS) { return false } } else { _ = insert_all(mut w, inv, made, INPUTS, SLOTS) }
+    return fluids.is_empty() or take_fluids(mut w, mine, fluids, simulate)
+}
+
+fn take_fluids(w: mut World, t: Tanks, fluids: List<Fluid>, simulate: bool) -> bool {
+    if simulate { return fills_all(mut w, t, fluids) }
+    _ = fill_all(mut w, t, fluids)
+    return true
+}
+
+fn filled(all: List<Stack>, from: usize, to: usize) -> List<Stack> {
+    var out = List<Stack>()
+    for i in from..to { if not all[i].is_empty() { out.push(all[i]) } }
+    return out
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let at = w.bes[be].data
+    let slots = w.invs.at[w.processing.basins.at[at].inv].slots.copy()
+    var inv = Nbt.new()
+    inv.put("Input", save_all(w, filled(slots, 0, INPUTS)))
+    inv.put("Output", save_all(w, filled(slots, INPUTS, SLOTS)))
+    n.put_compound("Inventory", inv)
+    if w.processing.basins.at[at].preferred >= 0 { n.put_direction("PreferredSpoutput", w.processing.basins.at[at].preferred) }
+    n.put_list("DisabledSpoutput", w.processing.basins.at[at].disabled.map(|d| Tag.String(direction_name(d))))
+    n.put("Overflow", save_all(w, w.processing.basins.at[at].spill))
+    n.put_list("FluidOverflow", w.processing.basins.at[at].spill_fluids.map(|f| save_fluid(w, f)))
+    if not client { return }
+    n.put("VisualizedItems", save_all(w, w.processing.basins.at[at].shown))
+    n.put_list("VisualizedFluids", w.processing.basins.at[at].shown_fluids.map(|f| save_fluid(w, f)))
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    let inv = n.compound("Inventory")
+    let (put_in, came_out) = (load_all(mut w, inv.get("Input")), load_all(mut w, inv.get("Output")))
+    let i = w.processing.basins.at[at].inv
+    for slot in 0..INPUTS {
+        w.invs.at[i].slots[slot] = if slot < put_in.len() { put_in[slot] } else { EMPTY }
+        w.invs.at[i].slots[slot + INPUTS] = if slot < came_out.len() { came_out[slot] } else { EMPTY }
+    }
+    w.processing.basins.at[at].preferred = n.find_direction("PreferredSpoutput") ?? -1
+    var disabled = List<i32>()
+    for t in n.list("DisabledSpoutput") { if let Tag.String(name) = t { if let d = direction_named(name) { disabled.push(d) } } }
+    w.processing.basins.at[at].disabled = disabled
+    w.processing.basins.at[at].spill = load_all(mut w, n.get("Overflow"))
+    var fluids = List<Fluid>()
+    for t in n.list("FluidOverflow") { fluids.push(load_fluid(mut w, some(t.copy()))) }
+    w.processing.basins.at[at].spill_fluids = fluids
+}

@@ -1,0 +1,273 @@
+/// The mechanical press.
+module processing.press
+
+import core.awards.{award}
+import core.effects.{sound_at}
+import core.entity.{ITEMS, ON_GROUND, entities_in, entity, feet, is, item_of, motion, remove, set_item, spawn_item}
+import core.level.{be_at, place_of, send, state}
+import core.nbt.{Nbt}
+import core.placing.{sounds_of}
+import core.pos.{Aabb, Pos, Vec3}
+import core.recipes.{RECIPE_PRESSING, apply_recipe, recipe_for}
+import core.sounds
+import core.stack.{in_tag, save_all}
+import core.state.{block_of, default_state, with}
+import core.targets.{defer}
+import core.transported.{FAN_NONE, WORK_HOLD, WORK_PASS, another, becomes, holds_transported, is_upright, work_on}
+import core.types.{Be, EMPTY, Stack, Transported}
+import core.world.{BeltWorkClass, BlockClass, KindClass, Use, World}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{axis_faced, heading_state, mirror, shaft_faced, shaft_heading, turn}
+import kinetics.network.{speed}
+import processing.basin.{ingredients, is_basin, ready_for_more}
+import processing.operating.{CYCLE, IN_WORLD, ON_BASIN, ON_BELT, add_operator, apply_on_basin, basin_gone, basin_of, free_operator, operator_speed, start_on_basin, start_press, still_matches}
+
+const SCAN: i32 = 10
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.MECHANICAL_PRESS)] = BlockClass {
+        placement: some(place),
+        survives: some(survives),
+        wrenchable: true,
+        axis: some(axis_faced),
+        shaft: some(shaft_faced),
+        turned: some(turn),
+        mirrored: some(mirror),
+        impact: 8.0,
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_MECHANICAL_PRESS)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(add_operator),
+        free: some(free_operator),
+        before: some(before),
+        tick: some(tick),
+        speed_changed: some(operator_speed),
+        write: some(write),
+        read: some(read),
+        belt_work: some(BeltWorkClass { enters: item_enters, held: item_held }),
+    }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = default_state(blocks.MECHANICAL_PRESS)
+    if let d = shaft_heading(w, u) { return with(s, props.FACING, d) }
+    return heading_state(u, s)
+}
+
+/// `canSurvive` of a press: not right above a basin.
+fn survives(w: mut World, l: usize, p: Pos, _s: u32) -> bool {
+    w.same()
+    return not is_basin(w, l, p.below())
+}
+
+// Clients have been sent what it squashed.
+fn before(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if not w.processing.operators.at[at].squashed.is_empty() { w.processing.operators.at[at].squashed.clear() }
+}
+
+/// `getRunningTickSpeed`.
+fn pace(turning: f32) -> i32 { return if turning == 0.0 { 0 } else { i32.saturate(1.0 + (turning.abs() / 512.0).min(1.0) * 59.0) } }
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if basin_gone(w, be) {
+        w.processing.operators.at[at].removed = false
+        w.processing.operators.at[at].squashed.clear()
+        w.processing.operators.at[at].running = false
+        w.processing.operators.at[at].ticks = 0
+        send(mut w, be)
+        return
+    }
+    let turning = speed(w, be)
+    if not w.processing.operators.at[at].running {
+        if turning != 0.0 { look_around(mut w, be) }
+        return
+    }
+    if w.processing.operators.at[at].ticks == CYCLE / 2 and turning != 0.0 {
+        let mode = w.processing.operators.at[at].mode
+        if mode == IN_WORLD { press_world(mut w, be) }
+        if mode == ON_BASIN { press_basin(mut w, be) }
+        clang(mut w, be, turning)
+        send(mut w, be)
+    }
+    if w.processing.operators.at[at].ticks > CYCLE {
+        w.processing.operators.at[at].finished = true
+        w.processing.operators.at[at].running = false
+        w.processing.operators.at[at].squashed.clear()
+        let again = w.processing.operators.at[at].mode == ON_BASIN and still_matches(mut w, be)
+        let ready = if let basin = basin_of(w, be) { ready_for_more(w, basin) } else { false }
+        if again and ready { start_on_basin(mut w, be) } else { defer(mut w, be) }
+        send(mut w, be)
+        return
+    }
+    let was = w.processing.operators.at[at].ticks
+    let now = was + pace(turning)
+    w.processing.operators.at[at].ticks = if was < CYCLE / 2 and now >= CYCLE / 2 { CYCLE / 2 } else { now }
+}
+
+// Starts on an item that lies below it, now and then.
+fn look_around(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    if w.processing.operators.at[at].scan > 0 { w.processing.operators.at[at].scan -= 1 }
+    if w.processing.operators.at[at].scan > 0 { return }
+    w.processing.operators.at[at].scan = SCAN
+    let there = be_at(w, l, p.offset(0, -2, 0))
+    if let other = there { if holds_transported(w, other) or w.bes[other].kind == ids.BLOCK_ENTITY_BASIN { return } }
+    for e in entities_in(w, l, Aabb.block(p.below()).grown(-0.125), ITEMS) {
+        if not is(e, ON_GROUND) { continue }
+        let s = item_of(mut w, e.entity)
+        if recipe_for(w, RECIPE_PRESSING, s) == none { continue }
+        start_press(mut w, be, IN_WORLD)
+        return
+    }
+}
+
+fn clang(w: mut World, be: Be, turning: f32) {
+    let (l, p) = place_of(w, be)
+    let under = block_of(state(w, l, p.offset(0, -2, 0)))
+    let set = sounds_of(mut w, under)
+    if w.sound_sets[set].breaks == "minecraft:block.wool.break" { sound_at(w, l, p, sounds.MECHANICAL_PRESS_ACTIVATION_ON_BELT) } else {
+        sound_at(w, l, p, sounds.MECHANICAL_PRESS_ACTIVATION, 0.5, 0.75 + turning.abs() / 1024.0)
+    }
+}
+
+/// `applyOnBasin` and `tryProcessInBasin`.
+fn press_basin(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    w.processing.operators.at[at].squashed.clear()
+    apply_on_basin(mut w, be, "compacting")
+    if let basin = basin_of(w, be) {
+        let there = ingredients(w, basin)
+        w.processing.operators.at[at].squashed.extend(there)
+    }
+    send(mut w, be)
+}
+
+/// `applyInWorld`.
+fn press_world(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let at = w.bes[be].data
+    w.processing.operators.at[at].squashed.clear()
+    for e in entities_in(w, l, Aabb.block(p.below()), ITEMS) {
+        if not is(e, ON_GROUND) { continue }
+        w.processing.operators.at[at].scan = 0
+        if press_entity(mut w, be, e.entity) { send(mut w, be) }
+        if not w.config.bulk_pressing { break }
+    }
+}
+
+/// `tryProcessInWorld`.
+fn press_entity(w: mut World, be: Be, e: u64) -> bool {
+    let (l, _) = place_of(w, be)
+    let s = item_of(mut w, e)
+    let r = recipe_for(w, RECIPE_PRESSING, s) else return false
+    let now = entity(w, e) else return false
+    w.processing.operators.at[w.bes[be].data].squashed.push(s)
+    var first = EMPTY
+    if w.config.bulk_pressing or s.count == 1 {
+        let made = apply_recipe(mut w, s.count, r, [s])
+        become(mut w, l, e, made)
+        if not made.is_empty() { first = made[0] }
+    } else {
+        for one in apply_recipe(mut w, 1, r, [s]) {
+            if first.is_empty() { first = one }
+            let going = Vec3 { x: jitter(mut w, 0.05), y: jitter(mut w, 0.05), z: jitter(mut w, 0.05) }
+            _ = spawn_item(w, l, feet(now), one, going)
+        }
+        set_item(w, e, s.less(1))
+    }
+    if not first.is_empty() { pressed(mut w, be, first) }
+    return true
+}
+
+/// `RecipeApplier.applyRecipeOn` an item entity: it becomes the first of what's made, and the rest
+/// lies beside it.
+pub fn become(w: mut World, l: usize, e: u64, made: List<Stack>) {
+    let now = entity(w, e) else return
+    if made.is_empty() {
+        remove(w, e)
+        return
+    }
+    set_item(w, e, made[0])
+    for i in 1..made.len() { _ = spawn_item(w, l, feet(now), made[i], motion(now), 0) }
+    w.same()
+}
+
+/// One coordinate of `VecHelper.offsetRandomly`.
+pub fn jitter(w: mut World, radius: f32) -> f64 { return f64((w.random_f32() - 0.5) * 2.0 * radius) }
+
+/// `onItemPressed`.
+fn pressed(w: mut World, be: Be, s: Stack) {
+    let at = w.bes[be].data
+    award(mut w, be, "press")
+    if in_tag(mut w, s.item, "create:tracks") { w.processing.operators.at[at].tracks += s.count }
+    if w.processing.operators.at[at].tracks >= 1000 {
+        award(mut w, be, "track_crafting")
+        w.processing.operators.at[at].tracks = 0
+    }
+}
+
+// BeltPressingCallbacks
+
+fn item_enters(w: mut World, be: Be, t: mut Transported, _on: Be) -> i32 {
+    let s = t.stack
+    t.stack = s
+    if speed(w, be) == 0.0 { return WORK_PASS }
+    if w.processing.operators.at[w.bes[be].data].running { return WORK_HOLD }
+    if recipe_for(w, RECIPE_PRESSING, s) == none { return WORK_PASS }
+    start_press(mut w, be, ON_BELT)
+    return WORK_HOLD
+}
+
+fn item_held(w: mut World, be: Be, t: mut Transported, on: Be) -> i32 {
+    let at = w.bes[be].data
+    if speed(w, be) == 0.0 or not w.processing.operators.at[at].running { return WORK_PASS }
+    if w.processing.operators.at[at].ticks != CYCLE / 2 { return WORK_HOLD }
+    w.processing.operators.at[at].squashed.clear()
+    let s = t.stack
+    let r = recipe_for(w, RECIPE_PRESSING, s) else return WORK_PASS
+    w.processing.operators.at[at].squashed.push(s)
+    let bulk = w.config.bulk_pressing
+    let made = apply_recipe(mut w, if bulk { s.count } else { 1 }, r, [s])
+    if not made.is_empty() { pressed(mut w, be, made[0]) }
+    t.fan = FAN_NONE
+    t.fan_time = 0
+    var out = List<Transported>()
+    for one in made {
+        var c = another(mut w, t, one)
+        c.locked = true
+        c.angle = if is_upright(mut w, one) { 180 } else { w.random(360) }
+        out.push(c)
+    }
+    if bulk or s.count == 1 { work_on(mut w, on, t, becomes(out)) } else {
+        let left = another(mut w, t, s.less(1))
+        if out.is_empty() { work_on(mut w, on, t, becomes([left])) } else { work_on(mut w, on, t, becomes(out, some(left))) }
+    }
+    send(mut w, be)
+    return WORK_HOLD
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let o = w.processing.operators.at[w.bes[be].data].copy()
+    n.put_bool("Running", o.running)
+    n.put_i32("Mode", o.mode)
+    n.put_bool("Finished", o.finished)
+    n.put_i32("Ticks", o.ticks)
+    if client { n.put("ParticleItems", save_all(w, o.squashed)) }
+    if not w.bes[be].owner.is_nil() { n.put_i32("TracksCreated", o.tracks) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let at = w.bes[be].data
+    w.processing.operators.at[at].running = n.bool("Running")
+    w.processing.operators.at[at].mode = n.i32("Mode")
+    w.processing.operators.at[at].finished = n.bool("Finished")
+    w.processing.operators.at[at].ticks = n.i32("Ticks")
+    w.processing.operators.at[at].tracks = n.i32("TracksCreated")
+}

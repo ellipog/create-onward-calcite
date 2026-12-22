@@ -1,0 +1,20 @@
+/// How hot a block makes what's above it.
+module processing.heat
+
+import core.stack.{block_in_tag}
+import core.state.{block_of, get, has, on}
+import core.world.{World}
+import gen.props
+
+/// `BasinBlockEntity.getHeatLevelOf` a state: a `BLAZE_...` of `gen.props`.
+pub fn heat_of(w: mut World, s: u32) -> i32 {
+    if has(s, props.BLAZE) { return get(s, props.BLAZE) }
+    return if block_in_tag(mut w, block_of(s), "create:passive_boiler_heaters") and not_unheated(mut w, s) { props.BLAZE_SMOULDERING } else { props.BLAZE_NONE }
+}
+
+/// `BlockHelper.isNotUnheated`: false for a campfire that's out and a burner without its blaze.
+pub fn not_unheated(w: mut World, s: u32) -> bool {
+    if has(s, props.LIT) and block_in_tag(mut w, block_of(s), "minecraft:campfires") { return on(s, props.LIT) }
+    if has(s, props.BLAZE) { return get(s, props.BLAZE) != props.BLAZE_NONE }
+    return true
+}

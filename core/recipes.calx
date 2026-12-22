@@ -91,8 +91,10 @@ fn order(w: mut World) {
     for _ in 0..RECIPE_KINDS { w.recipes.by_kind.push([]) }
     w.recipes.by_item = Map<u64, List<usize>>()
     w.recipes.by_fluid = Map<u32, List<usize>>()
+    w.recipes.by_id = Map<String, usize>()
     for i in 0..w.recipes.all.len() {
         let kind = w.recipes.all[i].kind
+        w.recipes.by_id.insert(w.recipes.all[i].id.copy(), i)
         w.recipes.by_kind[usize(kind)].push(i)
         if not w.recipes.all[i].needs.is_empty() {
             for item in w.recipes.all[i].needs[0].items.copy() {
@@ -364,6 +366,9 @@ pub fn recipe_for(w: World, kind: u32, s: Stack, automated: bool = false) -> usi
 }
 
 pub fn recipes_of(w: World, kind: u32) -> List<usize> { return if usize(kind) < w.recipes.by_kind.len() { w.recipes.by_kind[usize(kind)].copy() } else { [] } }
+
+/// The recipe with an ID.
+pub fn recipe_named(w: World, id: String) -> usize? { return w.recipes.by_id.get(id) }
 
 /// Those of some kinds whose first ingredient is one of the items or fluids, in order: where a
 /// search for what a basin can make starts.

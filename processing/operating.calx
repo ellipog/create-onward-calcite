@@ -1,0 +1,155 @@
+/// What presses and mixers do with the basin two blocks below: `BasinOperatingBlockEntity`.
+module processing.operating
+
+import core.awards.{award}
+import core.level.{be_of, place_of, send}
+import core.recipes.{RECIPE_COMPACTING, RECIPE_MIXING, RECIPE_POTION, RECIPE_SHAPED, RECIPE_SHAPELESS, candidates, recipe_named}
+import core.smart_tanks.{send_tanks_now}
+import core.tanks.{fluids_in}
+import core.targets.{add_deferred, defer}
+import core.types.{BEHAVIOUR_INPUT_TANK, Be}
+import core.world.{World}
+import data.processing.{Operator}
+import gen.ids
+import kinetics.network.{fast_enough, speed}
+import processing.basin.{contents_changed, given, is_bare, ready_for_more}
+import processing.craft.{can_make, make, sized, weight}
+
+/// For a kind's `create`.
+pub fn add_operator(w: mut World, be: Be) {
+    w.bes[be].data = w.processing.operators.add(Operator { recipe: String(), squashed: [] })
+    add_deferred(mut w, be, update)
+}
+
+pub fn free_operator(w: mut World, at: usize) { w.processing.operators.give_back(at) }
+
+/// `getBasin`.
+pub fn basin_of(w: World, be: Be) -> Be? {
+    let (l, p) = place_of(w, be)
+    return be_of(w, l, p.offset(0, -2, 0), ids.BLOCK_ENTITY_BASIN)
+}
+
+/// `onSpeedChanged`.
+pub fn operator_speed(w: mut World, be: Be, _: f32) {
+    w.processing.operators.at[w.bes[be].data].removed = false
+    defer(mut w, be)
+}
+
+/// Whether its basin went or was emptied, which takes up its whole tick. Its kind's `tick` ends it.
+pub fn basin_gone(w: World, be: Be) -> bool { return w.processing.operators.at[w.bes[be].data].removed }
+
+fn is_press(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_MECHANICAL_PRESS }
+
+/// `updateBasin`: looks for something to make.
+fn update(w: mut World, be: Be) -> bool {
+    if basin_gone(w, be) { return false }
+    if not fast_enough(w, be) or speed(w, be) == 0.0 or w.processing.operators.at[w.bes[be].data].running { return true }
+    let basin = basin_of(w, be) else return true
+    if not ready_for_more(w, basin) { return true }
+    let r = best_recipe(mut w, be, basin) else return true
+    w.processing.operators.at[w.bes[be].data].recipe = w.recipes.all[r].id.copy()
+    start_on_basin(mut w, be)
+    send(mut w, be)
+    return true
+}
+
+/// `startProcessingBasin`.
+pub fn start_on_basin(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if is_press(w, be) {
+        if w.processing.operators.at[at].running and w.processing.operators.at[at].ticks <= CYCLE / 2 { return }
+        start_press(mut w, be, ON_BASIN)
+    } else {
+        if w.processing.operators.at[at].running and w.processing.operators.at[at].ticks <= 20 { return }
+        w.processing.operators.at[at].running = true
+        w.processing.operators.at[at].ticks = 0
+    }
+}
+
+/// `PressingBehaviour.CYCLE`, and its `Mode`.
+pub const CYCLE: i32 = 240
+pub const IN_WORLD: i32 = 0
+pub const ON_BELT: i32 = 1
+pub const ON_BASIN: i32 = 2
+
+/// `PressingBehaviour.start`.
+pub fn start_press(w: mut World, be: Be, mode: i32) {
+    let at = w.bes[be].data
+    w.processing.operators.at[at].mode = mode
+    w.processing.operators.at[at].running = true
+    w.processing.operators.at[at].ticks = 0
+    w.processing.operators.at[at].squashed.clear()
+    send(mut w, be)
+}
+
+/// `getMatchingRecipes`: of those the basin can make now, the one with the most ingredients.
+fn best_recipe(w: mut World, be: Be, basin: Be) -> usize? {
+    if is_bare(mut w, basin) { return none }
+    let g = given(mut w, basin)
+    var items = List<u32>()
+    for s in w.invs.at[g.inv].slots { if not s.is_empty() and not items.contains(s.item) { items.push(s.item) } }
+    var fluids = List<u32>()
+    for f in basin_fluids(mut w, basin) { if not fluids.contains(f) { fluids.push(f) } }
+    let press = is_press(w, be)
+    let kinds: List<u32> = if press { [RECIPE_SHAPED, RECIPE_SHAPELESS, RECIPE_COMPACTING] } else { [RECIPE_SHAPELESS, RECIPE_POTION, RECIPE_MIXING] }
+    var best: usize? = none
+    var most = 0
+    for r in candidates(w, kinds, items, fluids) {
+        if not (if press { press_takes(w, r) } else { mixer_takes(w, r) }) { continue }
+        let n = weight(w, r)
+        if n > most and can_make(mut w, g, r) {
+            best = some(r)
+            most = n
+        }
+    }
+    return best
+}
+
+fn basin_fluids(w: mut World, basin: Be) -> List<u32> {
+    let g = given(mut w, basin)
+    return fluids_in(mut w, g.tanks).filter(|f| not f.is_empty()).map(|f| f.id)
+}
+
+/// `MechanicalPressBlockEntity.matchStaticFilters`.
+fn press_takes(w: World, r: usize) -> bool { return w.recipes.all[r].kind == RECIPE_COMPACTING or (w.recipes.all[r].automated and can_compress(w, r)) }
+
+/// `MechanicalMixerBlockEntity.matchStaticFilters`.
+fn mixer_takes(w: World, r: usize) -> bool {
+    let kind = w.recipes.all[r].kind
+    if kind == RECIPE_SHAPELESS { return w.config.allow_shapeless_in_mixer and weight(w, r) > 1 and not can_compress(w, r) and w.recipes.all[r].automated }
+    return kind == RECIPE_MIXING or (kind == RECIPE_POTION and w.config.allow_brewing_in_mixer)
+}
+
+/// `canCompress`: a crafting recipe of four or nine of the same.
+pub fn can_compress(w: World, r: usize) -> bool {
+    let kind = w.recipes.all[r].kind
+    if kind != RECIPE_SHAPED and kind != RECIPE_SHAPELESS { return false }
+    if kind == RECIPE_SHAPED and w.recipes.all[r].shape.any(|k| k < 0) { return false }
+    let needs = sized(w, r)
+    return needs.len() == 1 and (needs[0].count == 4 or needs[0].count == 9)
+}
+
+/// `matchBasinRecipe` of the recipe it's at.
+pub fn still_matches(w: mut World, be: Be) -> bool {
+    let basin = basin_of(w, be) else return false
+    let r = recipe_named(w, w.processing.operators.at[w.bes[be].data].recipe) else return false
+    let g = given(mut w, basin)
+    return can_make(mut w, g, r)
+}
+
+/// `applyBasinRecipe`.
+pub fn apply_on_basin(w: mut World, be: Be, name: str) {
+    let r = recipe_named(w, w.processing.operators.at[w.bes[be].data].recipe) else return
+    let basin = basin_of(w, be) else return
+    let was_ready = ready_for_more(w, basin)
+    let g = given(mut w, basin)
+    if not make(mut w, g, r) { return }
+    award(mut w, be, name)
+    send_tanks_now(mut w, basin, BEHAVIOUR_INPUT_TANK)
+    if was_ready and still_matches(mut w, be) {
+        // `continueWithPreviousRecipe`.
+        if not is_press(w, be) { w.processing.operators.at[w.bes[be].data].ticks = 20 }
+        send(mut w, be)
+    }
+    contents_changed(mut w, basin)
+}

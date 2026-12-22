@@ -59,8 +59,9 @@ pub struct Recipes {
     pub by_kind: List<List<usize>>
     pub by_item: Map<u64, List<usize>>
     pub by_fluid: Map<u32, List<usize>>
+    pub by_id: Map<String, usize>
 }
 
 impl Recipes {
-    pub fn new() -> Recipes { return Recipes { all: [], by_kind: [], by_item: Map<u64, List<usize>>(), by_fluid: Map<u32, List<usize>>() } }
+    pub fn new() -> Recipes { return Recipes { all: [], by_kind: [], by_item: Map<u64, List<usize>>(), by_fluid: Map<u32, List<usize>>(), by_id: Map<String, usize>() } }
 }
