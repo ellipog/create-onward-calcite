@@ -50,6 +50,9 @@ isn't ported yet, add the `Links` entry with a comment on what it has to do, and
   packet's `StreamCodec`. `AllHandle.java` in the port has what each does. Packets to the client go out with `send_payload`.
 - **Client NBT**: `write` with `client: true` has to give what the port's `read(view, true)` expects. Call `send(w, be)` for
   `sendData()`, `changed(w, be)` for `setChanged()` and `notify(w, be)` for `notifyUpdate()`. It's written once, when the tick ends.
+- **What a display link reads or writes to**: a `DisplaySource` in `w.display_sources`, a `DisplayTarget` in `w.display_targets`, with the port's
+  ID. `redstone/lines.calx` has what most sources share, `redstone/sources.calx` how they're used. `notifyGatherers` is
+  `w.links.displays_changed`.
 - **Hooks** at fixed moments (every tick, a click before anything else, joining): `w.hooks`.
 
 Good examples to read first: `kinetics/motor.calx` (small), `kinetics/relays.calx` (blocks, items and placing), `equipment/wrench.calx`,
