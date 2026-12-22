@@ -27,7 +27,7 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `Player` save and load | `CreateToolboxData` | equipment | kept data of players |
 | `LivingEntity.swing` | Zappers and extendo grips don't swing | equipment | definition `swings: false` |
 | `LivingEntity.collectEquipmentChanges` | Cardboard armor and netherite diving gear put on or taken off | equipment | hook as a player's equipment changed, or by looking each tick |
-| `LivingEntity.baseTick` air | Diving helmets breathe under water and in lava; chocolate and honey take air as water does | equipment, fluids | field `air`; what fluid eyes are in |
+| `LivingEntity.baseTick` air | Diving helmets breathe under water and in lava; chocolate and honey take air as water does | equipment, fluids | field `air` for the helmets; honey and chocolate wait for the server: `physics` of a fluid (wishlist, Hooks) |
 | `LivingEntity.travelInLava`, `Entity.isUnderWater` | Diving boots walk in lava and sink | equipment | players move on their own client; mobs need fields |
 | `Entity.fireImmune` | A player in netherite diving gear | equipment | field `fire_immune` |
 | `Entity.refreshDimensions` | A player who hides in cardboard armor is a box | equipment | field for the size of a player's box |
@@ -72,11 +72,11 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `BeehiveBlock` | Bees aren't angry at deployers | crafting | the plugin takes the honey itself |
 | `Lectern` and `SignBlockEntity` | Keep a display link's target data | redstone | kept data of block entities that aren't the plugin's |
 | `FlowingFluid.canMaybePassThrough` | Water on a water wheel only flows along its turning | kinetics | hook |
-| `LiquidBlock.shouldSpreadLiquid` | Honey and chocolate make stone with lava | fluids | a table in the fluid's definition |
-| `WalkNodeEvaluator`, `LivingEntity.travelInFluid`, `ItemEntity.tick` | Things swim and mobs walk in honey and chocolate as in water (`#create:water_physics`) | fluids | definition of the fluid |
+| `LiquidBlock.shouldSpreadLiquid` | Honey and chocolate make stone with lava | fluids | waits for the server: `turns_lava` in the fluid's definition (wishlist, Hooks) |
+| `WalkNodeEvaluator`, `LivingEntity.travelInFluid`, `ItemEntity.tick` | Things swim and mobs walk in honey and chocolate as in water (`#create:water_physics`) | fluids | waits for the server: `physics` in the fluid's definition (wishlist, Hooks) |
 | `LevelChunk` | Block entities load and go | core | live calls, there |
 | `ChunkMap.lambda$scheduleUnload` | The same as a chunk goes | core | live call `chunk_unload`, there |
-| `StructureTemplate` | Blocks from a structure start without their old network; entities on contraptions are turned | kinetics, schematics | an event as NBT is put in |
+| `StructureTemplate` | Blocks from a structure start without their old network; entities on contraptions are turned | kinetics, schematics | schematics do both themselves (`schematics/placing.calx`, `schematics/template.calx`); vanilla's own structures wait for the server: a flag as NBT is put in (wishlist, Live functions) |
 | `MapItemSavedData` | Stations on maps | trains | map markers |
 
 ## Data, nothing to do for an area

@@ -1,0 +1,39 @@
+# A deployer on a contraption with a schematic as its filter puts down what the schematic has where it goes, with items from the contraption.
+forceload add -16 -16 47 16
+tick 20
+difficulty peaceful
+setblock 20 81 0 oak_planks
+setblock 21 81 0 gold_block
+setblock 22 81 0 oak_stairs[facing=west]
+setblock 23 81 0 diamond_block
+join Ann
+give Ann create:schematic_and_quill
+tick 5
+payload create:instant_schematic 07726f772e6e627400000500000000510000010000001001
+tick 10
+setblock 0 80 3 create:sticky_mechanical_piston[facing=east,axis_along_first=false]
+setblock -1 80 3 create:piston_extension_pole[facing=east]
+setblock -2 80 3 create:piston_extension_pole[facing=east]
+setblock -3 80 3 create:piston_extension_pole[facing=east]
+setblock 1 80 3 minecraft:slime_block
+setblock 1 80 2 minecraft:chest{Items:[{Slot:0b,id:"minecraft:oak_planks",count:2},{Slot:1b,id:"minecraft:gold_block",count:2},{Slot:2b,id:"minecraft:oak_stairs",count:2}]}
+setblock 1 81 3 create:deployer[facing=south,axis_along_first=true]{Filter:{id:"create:schematic",count:1,components:{"create:schematic_file":"row.nbt","create:schematic_owner":"Ann","create:schematic_deployed":1b,"create:schematic_anchor":[I;1,81,5],"create:schematic_rotation":"none","create:schematic_mirror":"none","create:schematic_bounds":[I;4,1,1]}}}
+tick 2
+data get block 1 81 3
+expect row.nbt
+setblock 0 80 4 create:creative_motor[facing=north]
+tick 150
+execute if block 4 81 3 create:deployer
+expect passed
+execute if block 1 81 5 oak_planks
+expect passed
+execute if block 2 81 5 gold_block
+expect passed
+execute if block 3 81 5 oak_stairs[facing=west]
+expect passed
+# There's no block of diamond on the contraption.
+execute if block 4 81 5 air
+expect passed
+data get block 4 80 2
+expect count: 1, Slot: 1b, id: "minecraft:gold_block"
+expect count: 1, Slot: 2b, id: "minecraft:oak_stairs"
