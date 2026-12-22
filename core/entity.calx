@@ -277,8 +277,8 @@ pub fn pop(w: mut World, l: usize, p: Pos, s: Stack) {
     _ = spawn_item(w, l, at, s, going)
 }
 
-// The game rule `block_drops`.
-fn drops_on(w: World, l: usize) -> bool {
+/// The game rule `block_drops`.
+pub fn drops_on(w: World, l: usize) -> bool {
     if l >= VIRTUAL { return true }
     return if let ok(now) = w.ctx.live_world(host(w, l)) { now.flags & 128 != 0 } else { true }
 }
