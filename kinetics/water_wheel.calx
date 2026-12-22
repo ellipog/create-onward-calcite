@@ -56,6 +56,7 @@ pub fn register(w: mut World) {
         sneak_wrench: some(pick_up_whole),
         removed: some(part_removed),
         before_break: some(part_broken),
+        picked: some(picked_part),
         shape: some(part_shape),
         tick: some(part_tick),
         turned: some(turn),
@@ -304,6 +305,11 @@ fn part_broken(w: mut World, l: usize, p: Pos, s: u32, player: u64) {
 
 // `Vec3i.hashCode`.
 fn java_hash(p: Pos) -> i32 { return p.z.wrapping_mul(31).wrapping_add(p.y).wrapping_mul(31).wrapping_add(p.x) }
+
+fn picked_part(w: mut World, _l: usize, _p: Pos, _s: u32, _data: bool) -> Stack {
+    w.same()
+    return Stack.new(items.LARGE_WATER_WHEEL)
+}
 
 fn part_shape(w: mut World, l: usize, p: Pos, s: u32, _: i32, _there: u32) -> u32 {
     w.same()

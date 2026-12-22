@@ -36,13 +36,18 @@ pub fn register(w: mut World) {
     w.hooks.use_block.push(use_on_block)
     w.hooks.level_tick.push(tick_presses)
     w.menu_kinds[usize(MENU_LINKED_CONTROLLER)] = MenuKind { repeats: true, closed: some(save_menu) }
-    w.blocks[usize(blocks.LECTERN_CONTROLLER)] = BlockClass { use_item: some(use_lectern), use_empty: some(use_lectern_empty), analog: some(analog), needs: some(needs) }
+    w.blocks[usize(blocks.LECTERN_CONTROLLER)] = BlockClass { use_item: some(use_lectern), use_empty: some(use_lectern_empty), analog: some(analog), needs: some(needs), picked: some(picked) }
     w.kinds[usize(ids.BLOCK_ENTITY_LECTERN_CONTROLLER)] = KindClass {
         known: true, create: some(create), free: some(free), tick: some(tick), destroyed: some(drop_controller), write: some(write), read: some(read), safe: some(write_safe),
     }
     w.packets.insert("create:linked_controller_input", input_packet)
     w.packets.insert("create:linked_controller_bind", bind_packet)
     w.packets.insert("create:linked_controller_use_lectern", stop_packet)
+}
+
+fn picked(w: mut World, _l: usize, _p: Pos, _s: u32, _data: bool) -> Stack {
+    w.same()
+    return Stack.new(vanilla_items.LECTERN)
 }
 
 // The item

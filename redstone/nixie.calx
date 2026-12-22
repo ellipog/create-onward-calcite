@@ -32,6 +32,7 @@ pub fn register(w: mut World) {
         use_item: some(use_item),
         wrenchable: true,
         needs: some(needs),
+        picked: some(picked),
     }
     for c in 0..COLORS { w.blocks[usize(blocks.WHITE_NIXIE_TUBE + c)] = row }
     w.kinds[usize(ids.BLOCK_ENTITY_NIXIE_TUBE)] = KindClass { known: true, create: some(create), free: some(free), write: some(write), read: some(read) }
@@ -39,6 +40,11 @@ pub fn register(w: mut World) {
 
 /// `NixieTubeBlock`: orange, or one of the other colors.
 pub fn is_nixie(b: u32) -> bool { return b >= blocks.WHITE_NIXIE_TUBE and b < blocks.WHITE_NIXIE_TUBE + COLORS }
+
+fn picked(w: mut World, _l: usize, _p: Pos, _s: u32, _data: bool) -> Stack {
+    w.same()
+    return Stack.new(items.NIXIE_TUBE)
+}
 
 // `withColor`.
 fn with_color(s: u32, color: i32) -> u32 {

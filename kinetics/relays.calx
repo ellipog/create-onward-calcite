@@ -45,6 +45,7 @@ pub fn register(w: mut World) {
         var cased = pillar(place_pillar)
         cased.sneak_wrench = some(bare_shaft)
         cased.needs = some(needs_shaft)
+        cased.picked = some(picked_casing)
         w.blocks[usize(b)] = cased
     }
     w.kinds[usize(ids.BLOCK_ENTITY_ENCASED_SHAFT)] = plain_kinetic()
@@ -62,6 +63,7 @@ pub fn register(w: mut World) {
         cased.shaft = some(cased_cog_shaft)
         cased.same_kinetics = some(same_shafts)
         cased.needs = some(if large { needs_large_cog } else { needs_cog })
+        cased.picked = some(picked_casing)
         w.blocks[usize(b)] = cased
     }
     w.kinds[usize(ids.BLOCK_ENTITY_ENCASED_COGWHEEL)] = plain_kinetic()
@@ -70,6 +72,7 @@ pub fn register(w: mut World) {
     var gearbox = pillar(place_gearbox)
     gearbox.shaft = some(gearbox_shaft)
     gearbox.drops = some(gearbox_drops)
+    gearbox.picked = some(picked_gearbox)
     w.blocks[usize(blocks.GEARBOX)] = gearbox
     w.kinds[usize(ids.BLOCK_ENTITY_GEARBOX)] = KindClass { known: true, kinetic: true, side_ratio: some(gearbox_ratio) }
 
@@ -378,6 +381,19 @@ fn place_gearbox(w: mut World, u: Use) -> u32 {
 fn gearbox_drops(w: mut World, b: Broken) -> List<Stack> {
     if get(b.state, props.AXIS) != Y { return [Stack.new(items.VERTICAL_GEARBOX)] }
     return if survives_blast(mut w, b.blast) { [Stack.new(items.GEARBOX)] } else { [] }
+}
+
+fn picked_gearbox(w: mut World, _l: usize, _p: Pos, s: u32, _data: bool) -> Stack {
+    w.same()
+    return Stack.new(if get(s, props.AXIS) == Y { items.GEARBOX } else { items.VERTICAL_GEARBOX })
+}
+
+// A cased shaft or cogwheel is picked as its casing.
+fn picked_casing(w: mut World, _l: usize, _p: Pos, s: u32, _data: bool) -> Stack {
+    w.same()
+    let b = block_of(s)
+    let brass = b == blocks.BRASS_ENCASED_SHAFT or b == blocks.BRASS_ENCASED_COGWHEEL or b == blocks.BRASS_ENCASED_LARGE_COGWHEEL
+    return Stack.new(if brass { items.BRASS_CASING } else { items.ANDESITE_CASING })
 }
 
 fn gearbox_shaft(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return axis_of(d) != get(s, props.AXIS) }
