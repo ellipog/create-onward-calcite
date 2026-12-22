@@ -1,0 +1,26 @@
+# A bracket that stands as a block of its own turns under a wrench, and comes off with a sneaking one.
+forceload add -16 -16 16 16
+tick 20
+fill -8 77 -8 8 77 8 minecraft:stone
+setblock 0 80 0 create:metal_bracket[facing=north,axis_along_first=true,type=cog]
+join Ada
+gamemode survival Ada
+item replace entity Ada weapon.mainhand with create:wrench
+tp Ada 2 78 2
+tick 2
+use 0 80 0 up
+tick 1
+execute if block 0 80 0 create:metal_bracket[facing=east,axis_along_first=true,type=cog]
+expect passed
+# From its own side it stays.
+use 0 80 0 east
+tick 1
+execute if block 0 80 0 create:metal_bracket[facing=east,axis_along_first=true,type=cog]
+expect passed
+sneak on
+use 0 80 0 east
+tick 1
+execute if block 0 80 0 minecraft:air
+expect passed
+execute if items entity Ada container.* create:metal_bracket
+expect passed

@@ -60,3 +60,13 @@ expect id: "create:milk"
 tick 60
 data get entity @e[tag=quick,limit=1]
 expect-not minecraft:speed
+
+# A smart pipe put against a block's side faces away from it, wherever they look.
+item replace entity Bob hotbar.4 with create:smart_fluid_pipe
+slot 4
+setblock 10 80 0 minecraft:stone
+tp Bob 10.5 80 -2.5
+look 10 70
+use 10 80 0 north
+execute if block 10 80 -1 create:smart_fluid_pipe[face=wall,facing=north]
+expect passed

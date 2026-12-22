@@ -878,6 +878,7 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     for (who, key) in [("player", "collision_player"), ("item", "collision_item"), ("minecart", "collision_minecart")] {
         if states.position(|s| int(s, key) != int(s, "collision_mob")) != none { apart.push((who, key)) }
     }
+    let holds = states.position(|s| int(s, "support") != int(s, "collision_mob")) != none
     for i in 0..states.len() {
         var s = state_settings(states[i], shapes)
         if not apart.is_empty() {
@@ -887,14 +888,8 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
         }
         // `ScaffoldingBlock.getCollisionShape`: the lower half is there for everyone.
         if class.ends_with(".MetalScaffoldingBlock") { s.insert("scaffold", Tag.Byte(if value_of(given, values_at(given, i), "bottom") == "true" { 0 } else { 1 })) }
-        // `getBlockSupportShape`: a girder's pole holds what's above and below it.
-        if class.ends_with(".GirderBlock") or class.ends_with(".GirderEncasedShaftBlock") {
-            let Tag.List(own_boxes) = boxes(shapes, int(states[i], "collision")) else panic("a shape isn't a list")
-            var all = own_boxes.copy()
-            all.push(Tag.IntArray([4, 0, 4, 12, 16, 12]))
-            s.insert("support", Tag.List(all))
-        }
-        if class.ends_with(".FluidTankBlock") { s.insert("support", Tag.List([Tag.IntArray([0, 0, 0, 16, 16, 16])])) }
+        // `getBlockSupportShape`, where it isn't what a mob meets.
+        if holds { s.insert("support", boxes(shapes, int(states[i], "support"))) }
         if let (weak, strong) = signals_of(id, given, values_at(given, i)) {
             s.insert("weak", weak)
             s.insert("strong", strong)

@@ -9,10 +9,10 @@ import core.level.{be_of, break_block, changed, send, update_comparators}
 import core.nbt.{Nbt}
 import core.placing.{is_block_item}
 import core.player.{CHEST_SLOT, FEET_SLOT, HEAD_SLOT, LEGS_SLOT, creative, feet_of, held, is_stand_in, level_with, set_stack_in, stack_in, subtitle}
-import core.pos.{Pos, UP, Y, opposite}
+import core.pos.{Pos, UP, Y}
 import core.sounds
 import core.stack.{component, component_int, enchantment, in_tag, item_of_block, patch_nbt, with_component, with_patch}
-import core.state.{block_of, default_state, on, with}
+import core.state.{block_of, default_state, on}
 import core.text.{colored, joined, literal, translate}
 import core.types.{Be, Stack}
 import core.world.{BlockClass, Broken, KindClass, Need, SUCCESS, TRY_EMPTY, Use, World}
@@ -21,7 +21,7 @@ import fluids.tank.{signal_for}
 import gen.blocks
 import gen.ids
 import gen.props
-import kinetics.blocks.{heading_state, mirror, shaft_heading, turn}
+import kinetics.blocks.{heading_state, mirror, turn}
 import kinetics.network.{speed}
 import std.nbt.{Tag}
 
@@ -53,8 +53,7 @@ pub fn register(w: mut World) {
 fn place(w: mut World, u: Use) -> u32 {
     let s = default_state(block_for(u.stack))
     w.same()
-    let faced = if let d = shaft_heading(w, u) { with(s, props.FACING, opposite(d)) } else { heading_state(u, s) }
-    return with_water(w, u.level, u.pos, faced)
+    return with_water(w, u.level, u.pos, heading_state(u, s))
 }
 
 fn block_for(s: Stack) -> u32 { return if s.item == item_of_block(blocks.NETHERITE_BACKTANK) { blocks.NETHERITE_BACKTANK } else { blocks.COPPER_BACKTANK } }

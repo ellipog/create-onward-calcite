@@ -5,7 +5,7 @@ import calcite.{BlockUseCall, CALL_KIND_ASYNC, CALL_KIND_CALLBACK, CALL_KIND_LIV
 import core.acts.{item_act}
 import core.check.{numbers_agree}
 import core.effects.{frozen}
-import core.entity.{announce, handles, host_vec, start_watching}
+import core.entity.{announce, entity, handles, host_vec, place, start_watching}
 import core.files.{arrived}
 import core.level.{callback, flush, hear, level_of, load, save_all, tick, unload}
 import core.placing.{is_block_item, place_item, see_placed, watch}
@@ -18,6 +18,8 @@ import core.state.{block_of, placed_here}
 import core.types.{Stack}
 import core.world.{MAIN_HAND, OFF_HAND, PASS, TRY_EMPTY, Use, World, consumes}
 import std.bytes.{f64_le, u32_le, u64_le}
+
+pub fn register(w: mut World) { w.links.got_down = some(got_down) }
 
 /// Handles a call. True where the server is to leave it at that.
 pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
@@ -120,11 +122,7 @@ pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
         let l = level_of(mut w, c.world)
         if let f = w.entities[usize(u32.wrap(c.kind))].shown { w.answer = f(mut w, l, c.entity) }
     } else if what == LIVE_CALL_ENTITY_DISMOUNT {
-        let c = LiveEntityCall.read(input, 0)
-        let l = level_of(mut w, c.world)
-        let to = Vec3 { x: f64_le(input, 40), y: f64_le(input, 48), z: f64_le(input, 56) }
-        let f = w.entities[usize(u32.wrap(c.kind))].left else return false
-        if let there = f(mut w, l, c.entity, u64_le(input, 32), to) { w.answer = host_vec(there).encode() }
+        if let there = left(mut w, input) { w.answer = host_vec(there).encode() }
     } else if what == LIVE_CALL_ENTITY_SAVE {
         let c = LiveEntityCall.read(input, 0)
         let l = level_of(mut w, c.world)
@@ -302,7 +300,26 @@ fn after_mined(w: mut World, player: u64, l: usize, p: Pos, s: u32, tool: Stack,
 }
 
 // After a player's attack hurt a living entity.
-fn after_hit(w: mut World, player: u64, entity: u64) { for f in w.hooks.player_hit.copy() { f(mut w, player, entity) } }
+fn after_hit(w: mut World, player: u64, victim: u64) { for f in w.hooks.player_hit.copy() { f(mut w, player, victim) } }
+
+// Someone got off one of the mod's entities: where they go, if not where the server has them.
+fn left(w: mut World, input: List<u8>) -> Vec3? {
+    let c = LiveEntityCall.read(input, 0)
+    let l = level_of(mut w, c.world)
+    let to = Vec3 { x: f64_le(input, 40), y: f64_le(input, 48), z: f64_le(input, 56) }
+    let f = w.entities[usize(u32.wrap(c.kind))].left else return none
+    return f(mut w, l, c.entity, u64_le(input, 32), to)
+}
+
+// The same within a call of the mod's own, where the server has let them down already. One whose
+// vehicle is gone stays where it is.
+fn got_down(w: mut World, input: List<u8>) {
+    let there = left(mut w, input) else return
+    let rider = u64_le(input, 32)
+    if entity(w, LiveEntityCall.read(input, 0).entity) == none { return }
+    let now = entity(w, rider) else return
+    if now.vehicle == 0 { place(w, rider, there, now.yaw, now.pitch, true) }
+}
 
 fn entity_callback(w: mut World, kind: u32, input: List<u8>) -> bool {
     let bit = u32_le(input, 0)

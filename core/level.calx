@@ -12,7 +12,8 @@ import core.pos.{Pos, Vec3}
 import core.state.{AIR, block_of, is_air, kind_of}
 import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_KINETIC, Be, Behaviour, BlockEntity, Kinetic}
 import core.world.{BehaviourClass, KIND_COUNT, Level, VIRTUAL, World}
-import std.bytes.{u32_le}
+import std.bytes.{u32_le, u64_le}
+import std.nbt.{Tag}
 
 /// `Block.UPDATE_ALL`, `UPDATE_CLIENTS`, and `UPDATE_ALL | UPDATE_KNOWN_SHAPE`.
 pub const UPDATE_ALL: u32 = 3
@@ -22,6 +23,10 @@ pub const UPDATE_KNOWN: u32 = 19
 pub const UPDATE_KNOWN_SHAPE: u32 = 16
 /// A contraption takes it away or puts it back: `isMoving`.
 pub const UPDATE_MOVE_BY_PISTON: u32 = 64
+
+// The bit of `BlockPlaceCall.moved` that says it was taken away without what its block entity does
+// as it goes: `UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`.
+const NOTHING_DROPS: u32 = 2
 
 // `minecraft:dirt`.
 const DIRT: u32 = 10
@@ -117,6 +122,14 @@ pub fn set_block(w: mut World, l: usize, p: Pos, s: u32, flags: u32 = UPDATE_ALL
     if l >= VIRTUAL {
         w.virtuals.at[l - VIRTUAL].blocks.insert(p, s)
         return true
+    }
+    // The server has taken it away already, together with others, and its turn to go is still to
+    // come. What it does until then mustn't put its block back.
+    if let be = be_at(w, l, p) {
+        if block_of(w.bes[be].state) == block_of(s) and block_of(state(w, l, p)) != block_of(s) {
+            w.bes[be].state = s
+            return false
+        }
     }
     let set = match w.ctx.live_block_set(host(w, l), p.x, p.y, p.z, s, flags) {
         ok(done) => done,
@@ -284,19 +297,33 @@ pub fn refresh_signals(w: mut World, l: usize, p: Pos) {
 /// Lets the mod's blocks hear of what the server changed for it since the last call: after
 /// anything that changes blocks but isn't in this module.
 pub fn hear(w: mut World, quiet: bool = false) {
-    // All of it first, since those told may change more.
-    var all = List<List<u8>>()
+    let all = waiting(w)
+    act(mut w, all, quiet)
+}
+
+// Takes all that waits. That has to be done before acting on any of it, since those told may change
+// more.
+fn waiting(w: World) -> List<(u64, List<u8>)> {
+    var all = List<(u64, List<u8>)>()
     loop {
         let e = match w.ctx.live_event() {
             ok(bytes) => bytes,
             err(_) => List<u8>(),
         }
         if e.len() < 12 { break }
-        all.push(e[8..].copy())
+        all.push((u64_le(e, 0), e[8..].copy()))
     }
+    return all
+}
+
+fn act(w: mut World, all: List<(u64, List<u8>)>, quiet: bool) {
     if all.is_empty() { return }
     var later = List<List<u8>>()
-    for e in all {
+    for (target, e) in all {
+        if target == 0 {
+            if let f = w.links.got_down { f(mut w, e[4..].copy()) }
+            continue
+        }
         let bit = u32_le(e, 0)
         if bit == BLOCK_CALLBACK_PLACE or bit == BLOCK_CALLBACK_REMOVE { at_once(mut w, bit, e, quiet) } else if bit > BLOCK_CALLBACK_SHAPE {
             if let f = w.links.block_act { _ = f(mut w, bit, e, false) }
@@ -306,7 +333,16 @@ pub fn hear(w: mut World, quiet: bool = false) {
 }
 
 /// A callback the server calls by itself: its bit, then its input. True where the answer's 1.
+/// What came about with it, such as the other blocks of an explosion, waits behind it, and has to
+/// come before what it sets off itself.
 pub fn callback(w: mut World, e: List<u8>) -> bool {
+    let rest = waiting(w)
+    let answer = called(mut w, e)
+    act(mut w, rest, false)
+    return answer
+}
+
+fn called(w: mut World, e: List<u8>) -> bool {
     let bit = u32_le(e, 0)
     if bit > BLOCK_CALLBACK_SHAPE { return if let f = w.links.block_act { f(mut w, bit, e, true) } else { false } }
     if bit == BLOCK_CALLBACK_PLACE or bit == BLOCK_CALLBACK_REMOVE {
@@ -382,7 +418,7 @@ fn at_once(w: mut World, bit: u32, e: List<u8>, quiet: bool) {
                 w.bes[be].changed = true
                 send(mut w, be)
             } else {
-                destroy(mut w, be, quiet)
+                destroy(mut w, be, quiet or c.moved & NOTHING_DROPS != 0)
             }
         }
         if let f = w.blocks[usize(block_of(c.state))].removed { f(mut w, l, p, c.state, c.old) }
@@ -659,9 +695,20 @@ pub fn load(w: mut World, l: usize, p: Pos, s: u32) {
         ok(b) => b,
         err(_) => List<u8>(),
     }
-    read(mut w, be, Nbt.read(bytes))
+    let n = Nbt.read(bytes)
+    if bare(n) { w.bes[be].changed = n.bool(PLACED) } else { read(mut w, be, n) }
     show(w, be, false)
     refresh_signals(mut w, l, p)
+}
+
+// Whether it's one that was only just made, as by `/setblock` with `strict`: Java reads nothing then.
+fn bare(n: Nbt) -> bool {
+    for (key, value) in n.tags {
+        if ["id", "x", "y", "z", PLACED].any(|k| key == k) { continue }
+        if let Tag.Compound(inside) = value { if key == "components" and inside.is_empty() { continue } }
+        return false
+    }
+    return true
 }
 
 /// Saves and closes one whose chunk goes.

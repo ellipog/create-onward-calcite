@@ -86,3 +86,11 @@ data get block 0 -60 -2
 expect create:polished_rose_quartz
 data get block 0 -58 -2
 expect "minecraft:damage": 1
+
+# A wrench on its back turns it instead.
+setblock 6 -60 8 create:deployer[facing=north,axis_along_first=true]
+item replace entity Steve weapon.mainhand with create:wrench
+tp Steve 6.5 -60 11.5
+use 6 -60 8 up 0.5 1 0.8
+execute if block 6 -60 8 create:deployer[facing=east]
+expect passed

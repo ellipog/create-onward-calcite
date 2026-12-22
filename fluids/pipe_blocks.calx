@@ -1,12 +1,11 @@
 /// Pipes as blocks: the plain one, with a window, in a casing and the smart one.
 module fluids.pipe_blocks
 
-import core.assist.{with_water}
+import core.assist.{nearest_sides, with_water}
 import core.awards.{award_player}
 import core.effects.{break_effects}
 import core.level.{be_at, place_of, schedule, set_block, state}
 import core.placing.{place_sound}
-import core.player.{looking_order}
 import core.pos.{Pos, UP, Vec3, Y, axis_of, clockwise_about, direction_on, opposite}
 import core.state.{block_of, default_state, get, has, on, with, with_flag}
 import core.turning.{mirrored_side, turned_side}
@@ -265,7 +264,7 @@ fn wrench_encased(w: mut World, u: Use) -> i32 {
 
 fn place_smart(w: mut World, u: Use) -> u32 {
     var s = default_state(blocks.SMART_FLUID_PIPE)
-    let order = looking_order(u.yaw, u.pitch)
+    let order = nearest_sides(u)
     let first = order[0]
     if axis_of(first) == Y {
         s = with(with(s, props.FACE, if first == UP { props.FACE_CEILING } else { props.FACE_FLOOR }), props.FACING, heading(u))

@@ -25,7 +25,7 @@ import gen.blocks
 import gen.ids
 import gen.items
 import gen.props
-import kinetics.blocks.{axis_across, facing_axis_side, facing_axis_state, heading, mirror, pick_up, shaft_across, turn, wrench}
+import kinetics.blocks.{axis_across, facing_axis_side, facing_axis_state, heading, mirror, pick_up, shaft_across, turn, turn_block}
 import kinetics.network.{speed}
 import processing.operating.{place_operator}
 import std.nbt.{Tag}
@@ -89,7 +89,7 @@ fn along(u: Use) -> f64 {
 }
 
 fn use_wrench(w: mut World, u: Use) -> i32 {
-    if along(u) <= 0.75 { return wrench(mut w, u) }
+    if along(u) <= 0.75 { return turn_block(mut w, u) }
     let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_DEPLOYER) else return SUCCESS
     let at = w.bes[be].data
     w.crafting.deployers.at[at].punch = not w.crafting.deployers.at[at].punch

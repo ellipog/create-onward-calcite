@@ -33,6 +33,14 @@ setblock 0 81 0 create:creative_motor[facing=down]
 tick 40
 data get block 0 80 0
 expect Air: 1200
+# It faces who puts it down, whatever turns beside it.
+setblock 5 80 5 create:shaft[axis=x]
+item replace entity Ada weapon.mainhand with create:copper_backtank
+tp Ada 5.5 80 7.5
+look 180 60
+use 5 80 5 east
+execute if block 6 80 5 create:copper_backtank[facing=south]
+expect Test passed
 # Broken, it drops with all it had.
 kill @e[type=item]
 setblock 0 80 0 minecraft:air destroy

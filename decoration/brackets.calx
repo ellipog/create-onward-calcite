@@ -1,6 +1,7 @@
 /// Brackets around shafts, cogs and pipes: `BracketedBlockEntityBehaviour`.
 module decoration.brackets
 
+import contraptions.piston.{rotated_facing}
 import contraptions.transform.{apply_state, turn_side}
 import core.effects.{break_effects}
 import core.entity.{pop}
@@ -24,6 +25,8 @@ pub fn register(w: mut World) {
     w.behaviours[usize(BEHAVIOUR_BRACKET)] = BehaviourClass { tick: some(tick), destroyed: some(dropped), free: some(free), write: some(write), read: some(read), safe: true }
     for b in [blocks.WOODEN_BRACKET, blocks.METAL_BRACKET] {
         w.blocks[usize(b)].turned = some(turn)
+        w.blocks[usize(b)].wrenchable = true
+        w.blocks[usize(b)].rotated = some(rotated_facing)
         w.items[usize(item_of(b))].use_on = some(use_bracket)
     }
 }

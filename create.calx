@@ -7,6 +7,7 @@ import belts.area as belt_area
 import contraptions.area as contraption_area
 import core.acts
 import core.calls.{handle}
+import core.calls
 import core.doors
 import core.files
 import core.menu
@@ -49,6 +50,7 @@ fn call(token: u64, kind: u32, target: u64, input_len: u32) -> i32 {
 fn create() -> dyn abi.LiveInstance {
     var w = World.new()
     acts.register(mut w)
+    calls.register(mut w)
     files.register(mut w)
     recipes.register(mut w)
     values.register(mut w)

@@ -1142,6 +1142,8 @@ pub struct TrainClass {
 pub struct Links {
     /// `core.acts.block_act`: the callback's bit, its input, whether the server waits for an answer.
     pub block_act: (fn(mut World, u32, List<u8>, bool) -> bool)? = none
+    /// Someone the mod's own call had get off one of its entities, with `entity_dismount`'s input.
+    pub got_down: fn(mut World, List<u8>)? = none
     /// What a recipe of the mod's for crafting grids makes of a grid's slots, by the recipe's ID.
     pub crafted: (fn(mut World, String, List<Stack>) -> Stack)? = none
     /// `core.values.passes` and `passes_fluid`: whether what's set on a block lets a stack through.
