@@ -1,0 +1,160 @@
+# A toolbox: its menu and compartments, filling a hotbar slot, taking it up and putting it down again.
+forceload add -16 -16 16 16
+tick 20
+join Ada
+gamemode survival Ada
+item replace entity Ada hotbar.0 with create:brown_toolbox[custom_name="Tools",lore=["Mine"]]
+look 0 0
+use 3 -61 0 up
+tick 1
+execute if block 3 -60 0 create:brown_toolbox[facing=north,waterlogged=false]
+expect Test passed
+data get block 3 -60 0
+expect Tools
+expect UniqueId
+expect size: 32
+expect Mine
+# 40 cobblestone go in the first compartment, half of them out again, and one of those in the hotbar.
+item replace entity Ada hotbar.1 with minecraft:cobblestone 40
+slot 8
+use 3 -60 0 north
+tick 2
+data get block 3 -60 0 "calcite:client".OpenCount
+expect 1
+click 60 0 0
+click 0 0 0
+click 0 1 0
+click 59 1 0
+tick 1
+data get block 3 -60 0 Inventory
+expect 0: {count: 20, id: "minecraft:cobblestone"}
+expect Compartments: [{count: 1, id: "minecraft:cobblestone"}
+data get entity Ada Inventory
+expect count: 1, Slot: 0b, id: "minecraft:cobblestone"
+# With shift, stone and diamonds go to compartments of their own; a shulker box doesn't go in.
+close
+clear Ada
+item replace entity Ada hotbar.1 with minecraft:cobblestone 20
+item replace entity Ada hotbar.2 with minecraft:shulker_box
+item replace entity Ada inventory.0 with minecraft:diamond 5
+use 3 -60 0 north
+tick 1
+click 60 0 1
+click 61 0 1
+click 32 0 1
+tick 1
+data get block 3 -60 0 Inventory
+expect 0: {count: 40, id: "minecraft:cobblestone"}
+expect count: 5, id: "minecraft:diamond"
+expect-not shulker
+data get entity Ada Inventory
+expect shulker_box
+close
+tick 2
+data get block 3 -60 0 "calcite:client".OpenCount
+expect 0
+# Slot 5 of the hotbar is filled from the first compartment: half a stack, and again as it's used.
+payload create:toolbox_equip 01000000c000000fc40004
+tick 2
+data get entity Ada Inventory
+expect {count: 32, Slot: 4b, id: "minecraft:cobblestone"}
+data get block 3 -60 0 Inventory
+expect 0: {count: 8, id: "minecraft:cobblestone"}
+item replace entity Ada hotbar.4 with minecraft:cobblestone 30
+tick 1
+data get entity Ada Inventory
+expect {count: 32, Slot: 4b, id: "minecraft:cobblestone"}
+item replace entity Ada hotbar.4 with minecraft:cobblestone 40
+tick 1
+data get entity Ada Inventory
+expect {count: 32, Slot: 4b, id: "minecraft:cobblestone"}
+data get block 3 -60 0 Inventory
+expect 0: {count: 14, id: "minecraft:cobblestone"}
+# Too far away it stays as it is.
+tp Ada 20 -60 0
+tick 1
+item replace entity Ada hotbar.4 with minecraft:cobblestone 1
+tick 2
+data get entity Ada Inventory
+expect {count: 1, Slot: 4b, id: "minecraft:cobblestone"}
+tp Ada 0.5 -60 0.5
+tick 2
+data get entity Ada Inventory
+expect {count: 15, Slot: 4b, id: "minecraft:cobblestone"}
+# Something else in the slot lets go of it.
+item replace entity Ada hotbar.4 with minecraft:dirt
+tick 2
+item replace entity Ada hotbar.4 with minecraft:air
+tick 25
+data get entity Ada Inventory
+expect-not minecraft:cobblestone
+# The diamonds in a slot, which goes back to nothing: what's in it returns.
+payload create:toolbox_equip 01000000c000000fc40103
+tick 2
+data get entity Ada Inventory
+expect {count: 5, Slot: 3b, id: "minecraft:diamond"}
+payload create:toolbox_equip 000003
+tick 2
+data get entity Ada Inventory
+expect-not minecraft:diamond
+data get block 3 -60 0 Inventory
+expect count: 5, id: "minecraft:diamond"
+# All that fits goes in at once, and dirt doesn't.
+item replace entity Ada inventory.3 with minecraft:diamond 7
+item replace entity Ada inventory.4 with minecraft:dirt 7
+payload create:toolbox_dispose_all 000000c000000fc4
+tick 1
+data get entity Ada Inventory
+expect-not minecraft:diamond
+expect count: 7, Slot: 13b, id: "minecraft:dirt"
+data get block 3 -60 0 Inventory
+expect count: 12, id: "minecraft:diamond"
+# A dye gives it another color, with all that's in it.
+item replace entity Ada hotbar.8 with minecraft:red_dye
+use 3 -60 0 north
+tick 1
+execute if block 3 -60 0 create:red_toolbox[facing=north]
+expect Test passed
+data get block 3 -60 0 Inventory
+expect count: 12, id: "minecraft:diamond"
+data get entity Ada Inventory
+expect count: 1, Slot: 8b, id: "minecraft:red_dye"
+# A hit takes it up, with what it filled.
+clear Ada
+payload create:toolbox_equip 01000000c000000fc40103
+tick 2
+data get entity Ada Inventory
+expect {count: 12, Slot: 3b, id: "minecraft:diamond"}
+hit 3 -60 0 north
+tick 2
+execute if block 3 -60 0 minecraft:air
+expect Test passed
+data get entity Ada Inventory
+expect create:red_toolbox
+expect create:toolbox_uuid
+expect Tools
+expect Mine
+expect count: 12, id: "minecraft:diamond"
+expect-not Slot: 3b
+# Down again, and broken: it drops with its contents.
+slot 0
+use 3 -61 0 up
+tick 1
+data get block 3 -60 0 Inventory
+expect count: 12, id: "minecraft:diamond"
+setblock 3 -60 0 minecraft:air destroy
+tick 2
+data get entity @e[type=item,limit=1] Item
+expect create:red_toolbox
+expect create:toolbox_inventory
+expect Tools
+# In creative a hit breaks it.
+gamemode creative Ada
+setblock 3 -60 0 create:blue_toolbox
+clear Ada
+hit 3 -60 0 north
+tick 2
+execute if block 3 -60 0 minecraft:air
+expect Test passed
+data get entity Ada Inventory
+expect-not toolbox

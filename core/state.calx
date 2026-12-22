@@ -212,13 +212,14 @@ pub fn rigid_face(state: u32, d: i32) -> bool {
     return not full_face(state, d) and covers_face(state, d, 0.125)
 }
 
-/// `isFaceSturdy` with `SupportType.CENTER`, for the top and the bottom: the middle two pixels hold things.
+/// `isFaceSturdy` with `SupportType.CENTER`: the middle two pixels hold things, on a side up to ten high.
 pub fn center_face(state: u32, d: i32) -> bool {
     if sturdy(state, d) { return true }
     if full_face(state, d) { return false }
-    let (low, high) = (0.4375, 0.5625)
-    return collision(state).any(|b| (if is_positive(d) { b.max.y >= 1.0 } else { b.min.y <= 0.0 }) and
-        b.min.x <= low and b.max.x >= high and b.min.z <= low and b.max.z >= high)
+    let (a, low, high) = (axis_of(d), 0.4375, 0.5625)
+    return collision(state).any(|b| (if is_positive(d) { b.max.along(a) >= 1.0 } else { b.min.along(a) <= 0.0 }) and
+        (a == 0 or (b.min.x <= low and b.max.x >= high)) and (a == 2 or (b.min.z <= low and b.max.z >= high)) and
+        (a == 1 or (b.min.y <= 0.0 and b.max.y >= 0.625)))
 }
 
 /// `Block.isFaceFull` of its collision shape: whether that covers a whole side of the block.
