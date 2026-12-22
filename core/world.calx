@@ -149,6 +149,20 @@ pub struct BlockClass {
     pub analog: (fn(mut World, usize, Pos, u32) -> i32)? = none
     /// `entityInside`: level, position, state, the entity.
     pub inside: fn(mut World, usize, Pos, u32, u64)? = none
+    /// `EntityControlBlock.onEntityMovement`: an entity that moved stands on it. The same as `inside`.
+    pub land: fn(mut World, usize, Pos, u32, u64)? = none
+    /// `SpecialBlockItemRequirement.getRequiredItems`: what a schematic needs for its state and the
+    /// block entity there. An empty list needs nothing, none can't be placed, `INVALID`.
+    pub needs: (fn(mut World, u32, Be?) -> List<Need>?)? = none
+}
+
+/// `StackRequirement`: something a schematic takes to place a block or an entity.
+pub struct Need {
+    pub stack: Stack
+    /// `ItemUseType.DAMAGE`: it's only worn, not used up.
+    pub damages: bool = false
+    /// `StrictNbtStackRequirement`: its components have to be the same.
+    pub strict: bool = false
 }
 
 /// What an item of the mod's, or a vanilla one the mod adds to, does.
@@ -264,6 +278,9 @@ pub struct KindClass {
     pub create: fn(mut World, Be)? = none
     /// Gives its data's place back once it's gone.
     pub free: fn(mut World, usize)? = none
+    /// At the very start of its tick, before its behaviours' `before`: what `tick` does ahead of
+    /// `super.tick()`.
+    pub before: fn(mut World, Be)? = none
     pub ready: fn(mut World, Be)? = none
     pub tick: fn(mut World, Be)? = none
     pub lazy_tick: fn(mut World, Be)? = none
@@ -645,6 +662,55 @@ pub struct Links {
     /// Values set on a factory gauge: the block entity, player, hand if it was tapped, side, row,
     /// value, whether control was held, which behaviour. True where it's one.
     pub value_settings: (fn(mut World, Be, u64, i32?, i32, i32, i32, bool, i32) -> bool)? = none
+    /// What belts do with the tunnels and the funnels on top of them. The items area fills them in.
+    pub tunnel: TunnelClass? = none
+    pub funnel: FunnelClass? = none
+    /// `DisplayLinkBlock.sendToGatherers` with `AccumulatedItemCountDisplaySource.itemReceived`: so
+    /// many items went through the block at a position, for the display links on it.
+    pub items_counted: fn(mut World, usize, Pos, i32)? = none
+    /// `CardboardArmorHandler.testForStealth` of an entity.
+    pub stealthy: (fn(mut World, u64) -> bool)? = none
+    /// `GenericItemEmptying.emptyItem` with `simulate`: the fluid one of a stack holds, and what's
+    /// left of its item.
+    pub empty_item: (fn(mut World, Stack) -> (Fluid, Stack))? = none
+    /// `PackageEntity.getBox` of an entity, `EMPTY` for one that isn't a package.
+    pub package_box: (fn(mut World, u64) -> Stack)? = none
+    /// `PackageEntity.centerPackage`: draws a package to a place, and tells whether it's been there
+    /// long enough to go in. True for an entity that isn't a package.
+    pub center_package: (fn(mut World, u64, Vec3) -> bool)? = none
+}
+
+/// What belts ask of a tunnel on top of them, a `BeltTunnelBlockEntity`: the block entity given is
+/// one, its kind `BLOCK_ENTITY_ANDESITE_TUNNEL` or `BLOCK_ENTITY_BRASS_TUNNEL`.
+pub struct TunnelClass {
+    /// `flap`: the side, whether it swings inward.
+    pub flap: fn(mut World, Be, i32, bool)
+    /// `BeltTunnelBlock.updateTunnel`: level, the tunnel's position.
+    pub update: fn(mut World, usize, Pos)
+    /// `flaps.containsKey` of a side.
+    pub has_flap: fn(World, Be, i32) -> bool
+    /// The rest is only asked of a brass one. `canInsert`: the side it comes in at, the stack.
+    pub can_insert: fn(mut World, Be, i32, Stack) -> bool
+    /// `hasDistributionBehaviour`, `canTakeItems` and `getStackToDistribute`.
+    pub distributes: fn(World, Be) -> bool
+    pub can_take: fn(World, Be) -> bool
+    pub held: fn(World, Be) -> Stack
+    /// `setStackToDistribute`: the stack, the side it came in at.
+    pub give: fn(mut World, Be, Stack, i32)
+    /// `testFlapFilter`: the side, the stack.
+    pub passes: fn(mut World, Be, i32, Stack) -> bool
+}
+
+/// What belts ask of a belt funnel on top of them, a `FunnelBlockEntity`. Its filter and the
+/// inventory it puts items in are read with `core.values.passes` and `core.targets`, as
+/// `BEHAVIOUR_OBSERVE`, which is `InvManipulationBehaviour.TYPE`.
+pub struct FunnelClass {
+    /// `getAmountToExtract`, and whether `getModeToExtract` isn't `UPTO`.
+    pub asks: fn(World, Be) -> (i32, bool)
+    /// `flap`: whether it swings inward.
+    pub flap: fn(mut World, Be, bool)
+    /// `onTransfer`: the stack.
+    pub moved: fn(mut World, Be, Stack)
 }
 
 /// What's called at set moments, in the order it was added.

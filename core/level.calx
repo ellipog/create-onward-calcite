@@ -384,6 +384,12 @@ fn destroy(w: mut World, be: Be, quiet: bool) {
     close(mut w, be)
 }
 
+/// `Level.removeBlockEntity`: takes the mod's block entity at a position away, but not its block.
+/// Nothing drops.
+pub fn remove_entity(w: mut World, l: usize, p: Pos) {
+    if let be = be_at(w, l, p) { destroy(mut w, be, true) }
+}
+
 fn unlist(w: mut World, be: Be) {
     let (l, p) = (w.bes[be].level, w.bes[be].pos)
     w.bes[be].gone = true
@@ -545,6 +551,8 @@ pub fn tick(w: mut World, l: usize) {
 
 fn tick_one(w: mut World, be: Be) {
     let kind = usize(w.bes[be].kind)
+    if let f = w.kinds[kind].before { f(mut w, be) }
+    if not alive(w, be) { return }
     each(mut w, be, |c| c.before)
     if not alive(w, be) { return }
     if not w.bes[be].ready {
