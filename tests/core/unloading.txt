@@ -1,0 +1,63 @@
+# Chunks go away and come back while machines are at work: each goes on where it was, with what it had.
+gamerule spawn_mobs false
+forceload add 96 -16 128 16
+tick 20
+fill 100 79 -4 116 79 14 minecraft:stone
+setblock 100 80 0 create:depot
+setblock 100 82 -1 create:creative_motor[facing=south]
+setblock 100 82 0 create:mechanical_press[facing=south]
+setblock 109 80 1 create:basin
+setblock 108 81 0 create:creative_motor[facing=up]
+setblock 108 82 0 create:large_cogwheel[axis=y]
+setblock 109 82 1 create:mechanical_mixer
+# An arm across a chunk's edge, from a depot in the one to a depot in the other.
+setblock 112 80 7 create:creative_motor[facing=up]
+setblock 112 81 7 create:cogwheel[axis=y]
+setblock 112 81 6 create:mechanical_arm
+setblock 110 80 6 create:depot
+setblock 114 80 6 create:depot
+setblock 101 81 11 create:creative_motor[facing=north]
+setblock 101 81 10 create:cogwheel[axis=z]
+setblock 100 80 10 create:mechanical_crafter[facing=north,pointing=left]
+setblock 101 80 10 create:mechanical_crafter[facing=north,pointing=left]
+setblock 102 80 10 create:mechanical_crafter[facing=north,pointing=left]
+tick 5
+data merge block 112 81 6 {InteractionPoints:[{Type:"create:depot",Pos:[I;-2,-1,0],Mode:"take"},{Type:"create:depot",Pos:[I;2,-1,0],Mode:"deposit"}]}
+join Ada
+tp Ada 101 80 8
+item replace entity Ada weapon.mainhand with minecraft:wheat 8
+use 100 80 10 north
+use 101 80 10 north
+use 102 80 10 north
+tp Ada 101 80 2
+item replace entity Ada weapon.mainhand with minecraft:iron_ingot
+use 100 80 0 up
+tp Ada 110 80 4
+item replace entity Ada weapon.mainhand with minecraft:gold_ingot 3
+use 110 80 6 up
+execute positioned 109.5 80.8 1.5 run summon item ~ ~ ~ {Item:{id:"minecraft:andesite",count:1}}
+execute positioned 109.5 80.8 1.5 run summon item ~ ~ ~ {Item:{id:"minecraft:iron_nugget",count:1}}
+tick 12
+data get block 100 80 10
+expect-not Phase: "IDLE"
+tp Ada 0 80 0
+tick 1
+forceload remove all
+tick 100
+data get block 100 80 0
+expect not loaded
+# The one half first, then the other.
+forceload add 96 -16 111 16
+tick 20
+forceload add 96 -16 128 16
+tick 400
+data get block 100 80 0
+expect create:iron_sheet
+data get block 109 80 1
+expect create:andesite_alloy
+data get block 110 80 6
+expect-not minecraft:gold_ingot
+data get block 114 80 6
+expect count: 3, id: "minecraft:gold_ingot"
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:bread",count:1}}]
+expect Count: 1
