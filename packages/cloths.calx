@@ -1,0 +1,275 @@
+/// `content/logistics/tableCloth`: table cloths, which show items, or sell what a stock ticker can send.
+module packages.cloths
+
+import core.assist.{by_distance, default_of, place_offer}
+import core.awards.{award_player}
+import core.bytes.{Writer}
+import core.effects.{sound_at, sound_named, survives_blast}
+import core.entity.{scatter}
+import core.level.{UPDATE_ALL, be_of, notify, remove_entity, set_block, state}
+import core.nbt.{Nbt, Uuid}
+import core.player.{facing, give_in_hand, held, hint, hold, may_build, send_watching, set_stack_in, sneaking, stack_in, uuid}
+import core.pos.{Pos, SOUTH, Y, from_y_rot, opposite}
+import core.sounds.{CONFIRM_2, DENY}
+import core.stack.{in_tag, item_of_block, load_all, save_all}
+import core.state.{block_of, on, replaceable, with_flag}
+import core.text.{colored, lang}
+import core.turning.{mirrored_side}
+import core.types.{Be, EMPTY, Stack}
+import core.values.{add_filter, filter_item, is_filter_item}
+import core.world.{BlockClass, Broken, Filter, KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import contraptions.transform.{turn_side}
+import data.contraptions.{Transform}
+import data.packages.{Cloth, Shopping}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import packages.network.{network_of}
+import packages.orders.{count_of, summary}
+import packages.presets.{load_preset, new_preset, preset_at, save_preset, with_preset}
+import packages.shopping.{list_item, list_of, pick, picked_at, totals}
+import packages.ticker.{has_keeper, recent, ticker_at}
+
+const CLOTHS: str = "create:table_cloths"
+
+/// How many items one shows.
+const ROOM: usize = 4
+
+pub fn register(w: mut World) {
+    for b in blocks.WHITE_TABLE_CLOTH..=blocks.COPPER_TABLE_CLOTH {
+        w.blocks[usize(b)] = BlockClass {
+            placed_by: some(take_preset),
+            use_item: some(use_item),
+            wrenchable: true,
+            drops: some(drops),
+            bare: some(|s| not on(s, props.ENTITY)),
+        }
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_TABLE_CLOTH)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        destroyed: some(destroyed),
+        write: some(write),
+        read: some(read),
+        transform: some(transform),
+    }
+}
+
+fn cloth_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_TABLE_CLOTH) }
+
+/// `isShop`.
+fn is_shop(w: World, be: Be) -> bool { return not w.packages.cloths.at[w.bes[be].data].preset.order.is_empty() }
+
+fn toward_player(w: World, player: u64) -> i32 { return opposite(from_y_rot(f64(facing(w, player).0))) }
+
+// The block
+
+fn take_preset(w: mut World, u: Use) {
+    if u.player == 0 { return }
+    let a = preset_at(mut w, u.level, u.player, u.pos, u.stack) else return
+    _ = set_block(mut w, u.level, u.pos, with_flag(u.state, props.ENTITY, true), UPDATE_ALL)
+    let be = cloth_at(w, u.level, u.pos) else return
+    let at = w.bes[be].data
+    w.packages.cloths.at[at].preset = a
+    w.packages.cloths.at[at].owner = some(uuid(w, u.player))
+    w.packages.cloths.at[at].facing = toward_player(w, u.player)
+    notify(mut w, be)
+    award_player(w, u.player, "table_cloth_shop")
+}
+
+fn use_item(w: mut World, u: Use) -> i32 {
+    if u.face == 0 or not may_build(w, u.player) { return TRY_EMPTY }
+    let down = sneaking(w, u.player)
+    if not u.stack.is_empty() and in_tag(mut w, u.stack.item, CLOTHS) {
+        if down { return TRY_EMPTY }
+        var offer: (Pos, u32)? = none
+        for d in by_distance(u.pos, u.hit, [2, 3, 4, 5]) {
+            if not replaceable(state(w, u.level, u.pos.to(d))) { continue }
+            offer = some((u.pos.to(d), default_of(u)))
+            break
+        }
+        _ = place_offer(mut w, u, offer)
+        return SUCCESS
+    }
+    if not on(u.state, props.ENTITY) {
+        if down or u.stack.is_empty() { return TRY_EMPTY }
+        _ = set_block(mut w, u.level, u.pos, with_flag(u.state, props.ENTITY, true), UPDATE_ALL)
+    }
+    let be = cloth_at(w, u.level, u.pos) else return TRY_EMPTY
+    if is_shop(w, be) { shop(mut w, be, u.player) } else { show(mut w, be, u.player) }
+    return SUCCESS
+}
+
+// `getDrops`: a shop keeps what it's set to.
+fn drops(w: mut World, b: Broken) -> List<Stack> {
+    if not survives_blast(mut w, b.blast) { return [] }
+    let plain = Stack.new(item_of_block(block_of(b.state)))
+    let be = b.be else return [plain]
+    if not is_shop(w, be) { return [plain] }
+    let a = w.packages.cloths.at[w.bes[be].data].preset.copy()
+    return [with_preset(mut w, plain, a, b.pos)]
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.packages.cloths.add(Cloth { preset: new_preset(), items: [], facing: SOUTH })
+    add_filter(mut w, be, Filter { count: 1, accepts: some(can_be_price), active: some(is_shop), may: some(may_price), price: true, unsafe_data: true })
+}
+
+fn free(w: mut World, at: usize) { w.packages.cloths.give_back(at) }
+
+fn can_be_price(w: mut World, _be: Be, s: Stack) -> bool {
+    w.same()
+    return not is_filter_item(s.item) and s.item != items.SHOPPING_LIST
+}
+
+// `mayInteract`.
+fn may_price(w: World, be: Be, player: u64) -> bool {
+    let owner = w.packages.cloths.at[w.bes[be].data].owner else return true
+    return owner == uuid(w, player)
+}
+
+fn destroyed(w: mut World, be: Be) {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    let all = w.packages.cloths.at[w.bes[be].data].items.copy()
+    w.packages.cloths.at[w.bes[be].data].items.clear()
+    for s in all { scatter(mut w, l, p, s) }
+}
+
+// `use`: puts an item on it, or takes the last one off.
+fn show(w: mut World, be: Be, player: u64) {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    let at = w.bes[be].data
+    let s = held(mut w, player)
+    if s.is_empty() {
+        let last = w.packages.cloths.at[at].items.pop() else return
+        hold(mut w, player, 0, last)
+        sound_named(w, l, p.center(), "minecraft:entity.item_frame.remove_item", volume: 0.5)
+        if not w.packages.cloths.at[at].items.is_empty() {
+            notify(mut w, be)
+            return
+        }
+        let bare = with_flag(state(w, l, p), props.ENTITY, false)
+        _ = set_block(mut w, l, p, bare, UPDATE_ALL)
+        remove_entity(mut w, l, p)
+        var out = Writer.new()
+        out.pos(p)
+        send_watching(w, l, p, "create:remove_te", out.bytes)
+        return
+    }
+    if w.packages.cloths.at[at].items.len() >= ROOM { return }
+    sound_named(w, l, p.center(), "minecraft:entity.item_frame.add_item", volume: 0.5)
+    w.packages.cloths.at[at].items.push(s.of_count(1))
+    w.packages.cloths.at[at].facing = toward_player(w, player)
+    hold(mut w, player, 0, s.less(1))
+    notify(mut w, be)
+}
+
+// `useShop`: writes what it sells on a shopping list, a new one or the one they have.
+fn shop(w: mut World, be: Be, player: u64) {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    let mine = w.bes[be].data
+    let in_hand = held(mut w, player)
+    var before = EMPTY
+    for slot in 0u32..9 {
+        let s = stack_in(mut w, player, slot)
+        if s.is_empty() or s.item != items.SHOPPING_LIST { continue }
+        before = s
+        set_stack_in(mut w, player, slot, EMPTY)
+    }
+    if not in_hand.is_empty() and in_hand.item == items.SHOPPING_LIST { before = in_hand }
+    if not in_hand.is_empty() and before.is_empty() {
+        refuse(w, l, p)
+        hint(w, player, lang("stock_keeper.shopping_list_empty_hand"))
+        return
+    }
+    if filter_item(w, be).is_empty() {
+        refuse(w, l, p)
+        hint(w, player, lang("stock_keeper.no_price_set"))
+        return
+    }
+    let old: Shopping? = if before.is_empty() { none } else { list_of(w, before) }
+    let there = in_stock(mut w, be, old)
+    let ticker = keeper_of(w, be) else {
+        refuse(w, l, p)
+        hint(w, player, colored(lang("stock_keeper.keeper_missing"), "red"))
+        return
+    }
+    if there == 0 {
+        refuse(w, l, p)
+        hint(w, player, colored(lang("stock_keeper.out_of_stock"), "red"))
+        if not before.is_empty() { give_in_hand(mut w, player, 0, before) }
+        return
+    }
+    let network = network_of(w, ticker)
+    let owner = w.packages.cloths.at[mine].owner ?? Uuid { most: 0, least: 0 }
+    var list = Shopping { picked: [], owner: owner, network: network }
+    var adds = false
+    if let had = old {
+        if had.owner == owner and had.network == network {
+            list = had.copy()
+            adds = true
+        }
+    }
+    if picked_at(list, p) >= there {
+        if let i = list.picked.position(|x| x.0 == p) { list.picked[i].1 = list.picked[i].1.min(there) }
+        hint(w, player, colored(lang("stock_keeper.limited_stock"), "red"))
+    } else {
+        sound_at(w, l, p, CONFIRM_2, 0.5)
+        pick(mut list, p, 1)
+        if not adds {
+            hint(w, player, colored(lang("stock_keeper.use_list_to_add_purchases"), "#EEEEEE"))
+            sound_named(w, l, p.center(), "minecraft:item.book.page_turn", volume: 1.0, pitch: 1.5)
+        }
+    }
+    let address = w.packages.cloths.at[mine].preset.address.copy()
+    let s = list_item(mut w, list, address)
+    give_in_hand(mut w, player, 0, s)
+}
+
+fn refuse(w: World, l: usize, p: Pos) { sound_at(w, l, p, DENY, 0.5) }
+
+// The stock ticker it orders by, where somebody keeps it.
+fn keeper_of(w: World, be: Be) -> Be? {
+    let ticker = ticker_at(w, w.bes[be].level, w.packages.cloths.at[w.bes[be].data].preset.target.plus(w.bes[be].pos)) else return none
+    return if has_keeper(w, ticker) { some(ticker) } else { none }
+}
+
+// `getStockLevelForTrade`: how often it can sell what it does, but for what else is on a list.
+fn in_stock(w: mut World, be: Be, list: Shopping?) -> i32 {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    let at = w.bes[be].data
+    let ticker = ticker_at(w, l, w.packages.cloths.at[at].preset.target.plus(p)) else return 0
+    let there = recent(mut w, ticker)
+    let others = if let other = list { totals(w, l, other, some(p)).0 } else { summary() }
+    var least = i32.MAX
+    for b in w.packages.cloths.at[at].preset.order.stacks {
+        if b.count > 0 { least = least.min((count_of(there, b.stack) - count_of(others, b.stack)) / b.count) }
+    }
+    return least
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    let e = w.packages.cloths.at[w.bes[be].data].copy()
+    n.put("Items", save_all(w, e.items))
+    n.put_direction("Facing", e.facing)
+    n.put_compound("RequestData", save_preset(w, e.preset))
+    if let owner = e.owner { n.put("OwnerUUID", owner.tag()) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let all = load_all(mut w, n.get("Items"))
+    let a = load_preset(mut w, n.compound("RequestData"))
+    w.packages.cloths.at[w.bes[be].data] = Cloth { preset: a, items: all, owner: n.find_uuid("OwnerUUID"), facing: n.find_direction("Facing") ?? 0 }
+}
+
+fn transform(w: mut World, be: Be, t: Transform) {
+    let at = w.bes[be].data
+    var d = mirrored_side(w.packages.cloths.at[at].facing, t.mirror)
+    if t.axis == Y { d = turn_side(t, d) }
+    w.packages.cloths.at[at].facing = d
+    notify(mut w, be)
+}

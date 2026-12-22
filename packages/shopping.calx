@@ -1,0 +1,89 @@
+/// `ShoppingList` and `ShoppingListItem`: what a player has picked at the table cloths of a shop.
+module packages.shopping
+
+import core.effects.{sound_named}
+import core.level.{be_of}
+import core.nbt.{Nbt}
+import core.player.{feet_of, hint, hold, level_with, sneaking}
+import core.pos.{Pos}
+import core.stack.{component, component_text, with_component}
+import core.text.{lang}
+import core.types.{EMPTY, Stack}
+import core.values.{filter_amount, filter_item}
+import core.world.{ItemClass, MAIN_HAND, PASS, SUCCESS, Use, World}
+import calcite.{SOUND_SOURCE_PLAYERS}
+import data.packages.{Shopping, Summary}
+import gen.ids
+import gen.items
+import packages.orders.{add, summary}
+import std.nbt.{Tag}
+
+const LIST: str = "create:shopping_list"
+const ADDRESS: str = "create:shopping_list_address"
+
+pub fn register(w: mut World) { w.items[usize(items.SHOPPING_LIST)] = ItemClass { use_on: some(use_on), use: some(discard) } }
+
+/// `getList`.
+pub fn list_of(w: World, s: Stack) -> Shopping? {
+    let t = component(w, s, LIST) else return none
+    let n = Nbt.of(t.copy())
+    let owner = n.find_uuid("shop_owner") else return none
+    let network = n.find_uuid("shop_network") else return none
+    var out = Shopping { picked: [], owner: owner, network: network }
+    for one in n.compounds("purchases") { out.picked.push((one.pos("second"), one.i32("first"))) }
+    return some(out)
+}
+
+/// `saveList` on a new list.
+pub fn list_item(w: mut World, list: Shopping, address: String) -> Stack {
+    var picked = List<Nbt>()
+    for (p, n) in list.picked {
+        var one = Nbt.new()
+        one.put_i32("first", n)
+        one.put_pos("second", p)
+        picked.push(one)
+    }
+    var n = Nbt.new()
+    n.put_compounds("purchases", picked)
+    n.put("shop_owner", list.owner.tag())
+    n.put("shop_network", list.network.tag())
+    let s = with_component(mut w, Stack.new(items.SHOPPING_LIST), LIST, n.tag())
+    return with_component(mut w, s, ADDRESS, Tag.String(address.copy()))
+}
+
+/// `getAddress`.
+pub fn list_address(w: World, s: Stack) -> String { return component_text(w, s, ADDRESS) ?? String() }
+
+/// `getPurchases`: how often it has what's at a table cloth.
+pub fn picked_at(list: Shopping, p: Pos) -> i32 { return if let i = list.picked.position(|x| x.0 == p) { list.picked[i].1 } else { 0 } }
+
+/// `addPurchases`.
+pub fn pick(list: mut Shopping, p: Pos, more: i32) {
+    if let i = list.picked.position(|x| x.0 == p) { list.picked[i].1 += more } else { list.picked.push((p, more)) }
+}
+
+/// `bakeEntries`: everything on it and what that costs, but for one table cloth's.
+pub fn totals(w: World, l: usize, list: Shopping, ignored: Pos?) -> (Summary, Summary) {
+    var (goods, cost) = (summary(), summary())
+    for (p, n) in list.picked {
+        if ignored == some(p) { continue }
+        let be = be_of(w, l, p, ids.BLOCK_ENTITY_TABLE_CLOTH) else continue
+        let price = filter_item(w, be)
+        add(w, mut cost, price, (if price.is_empty() { 1 } else { filter_amount(w, be).0 }).wrapping_mul(n))
+        for b in w.packages.cloths.at[w.bes[be].data].preset.order.stacks { add(w, mut goods, b.stack, b.count.wrapping_mul(n)) }
+    }
+    return (goods, cost)
+}
+
+// `use`: a player who sneaks throws it away.
+fn discard(w: mut World, player: u64, hand: i32) -> i32 {
+    if hand != MAIN_HAND or not sneaking(w, player) { return PASS }
+    hold(mut w, player, hand, EMPTY)
+    hint(w, player, lang("table_cloth.shopping_list_discarded"))
+    let l = level_with(mut w, player)
+    sound_named(w, l, feet_of(w, player), "minecraft:item.book.page_turn", SOUND_SOURCE_PLAYERS, except: player)
+    return SUCCESS
+}
+
+fn use_on(w: mut World, u: Use) -> i32 { return if u.player == 0 { PASS } else { discard(mut w, u.player, u.hand) } }
+

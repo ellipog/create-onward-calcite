@@ -198,6 +198,57 @@ pub struct Board {
     pub restocker: bool = false
 }
 
+/// `StockTickerBlockEntity`.
+pub struct Ticker {
+    /// `previouslyUsedAddress`.
+    pub address: String
+    /// `receivedPayments`, a place in `w.invs`.
+    pub payments: usize
+    /// `activeLinks`.
+    pub links: i32 = 0
+    /// Filters, or nothing for one that wasn't set.
+    pub categories: List<Stack>
+    /// `hiddenCategoriesByPlayer`.
+    pub hidden: LinkedMap<Uuid, List<i32>>
+}
+
+/// `AutoRequestData`.
+pub struct Preset {
+    pub order: Wanted
+    pub address: String
+    /// `targetOffset`: the stock ticker, from where the block with it is.
+    pub target: Pos
+    pub level: String
+    pub valid: bool = false
+}
+
+/// `RedstoneRequesterBlockEntity`.
+pub struct Requester {
+    /// `allowPartialRequests`.
+    pub partial: bool = false
+    pub order: Wanted
+    pub address: String
+    pub succeeded: bool = false
+    pub powered: bool = false
+}
+
+/// `TableClothBlockEntity`.
+pub struct Cloth {
+    /// A shop, where it orders something.
+    pub preset: Preset
+    /// `manuallyAddedItems`.
+    pub items: List<Stack>
+    pub owner: Uuid? = none
+    pub facing: i32 = 3
+}
+
+/// `ShoppingList`: what was picked at which table cloth and how often, whose shop that is and its network.
+pub struct Shopping {
+    pub picked: List<(Pos, i32)>
+    pub owner: Uuid
+    pub network: Uuid
+}
+
 /// `PackageEntity`.
 pub struct Parcel {
     pub box: Stack = EMPTY
@@ -214,6 +265,9 @@ pub struct Packages {
     pub packagers: Slab<Packager>
     pub boards: Slab<Board>
     pub links: Slab<Link>
+    pub tickers: Slab<Ticker>
+    pub requesters: Slab<Requester>
+    pub cloths: Slab<Cloth>
     /// `LogisticallyLinkedBehaviour.LINKS`.
     pub present: Map<Uuid, Present>
     /// `GlobalLogisticsManager.logisticsNetworks`, whether they were read, and whether they differ from what's saved.
@@ -232,6 +286,9 @@ impl Packages {
             packagers: Slab.new(),
             boards: Slab.new(),
             links: Slab.new(),
+            tickers: Slab.new(),
+            requesters: Slab.new(),
+            cloths: Slab.new(),
             present: Map<Uuid, Present>(),
             networks: LinkedMap<Uuid, Network>(),
             loaded: false,

@@ -1,0 +1,248 @@
+/// `content/logistics/redstoneRequester`: redstone requesters, which send the same order each time they get a signal.
+module packages.requester
+
+import core.bytes.{Reader, Writer}
+import core.level.{UPDATE_ALL, be_of, changed, notify, powered, send, set_block, state}
+import core.menu.{MENU_REDSTONE_REQUESTER, add_ghosts, add_player_slots, new_menu, open_menu}
+import core.nbt.{Nbt}
+import core.player.{held, hold, is_stand_in, level_with, send_near, sneaking}
+import core.pos.{Pos, axis_of}
+import core.stack.{component_nbt, in_tag, with_component}
+import core.state.{block_of, default_state, with, with_flag}
+import core.text.{literal}
+import core.types.{Be}
+import core.values.{configured}
+import core.world.{BlockClass, KindClass, MenuKind, PASS, SUCCESS, Use, World}
+import data.packages.{Big, Preset, Requester, Wanted}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{heading, turn}
+import packages.manager.{network_summary, request}
+import packages.network.{BLOCK_DATA, add_link, linked_item, may_interact_told, network_of, write_network}
+import packages.orders.{count_of, is_all_crafts, listed, load_order, save_order, summed}
+import packages.packager.{FOR_REDSTONE}
+import packages.presets.{preset_at, with_preset}
+
+const GHOSTS: usize = 9
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.REDSTONE_REQUESTER)] = BlockClass {
+        placement: some(place),
+        placed_by: some(take_preset),
+        neighbor: some(neighbor),
+        use_empty: some(use_empty),
+        wrenchable: true,
+        turned: some(turn),
+        analog: some(analog),
+    }
+    w.items[usize(items.REDSTONE_REQUESTER)] = linked_item()
+    w.kinds[usize(ids.BLOCK_ENTITY_REDSTONE_REQUESTER)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        write: some(write),
+        read: some(read),
+        safe: some(write_safe),
+    }
+    w.menu_kinds[usize(MENU_REDSTONE_REQUESTER)] = MenuKind { repeats: true, closed: some(save_menu) }
+    w.packets.insert("create:configure_redstone_requester", configure_packet)
+}
+
+fn requester_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_REDSTONE_REQUESTER) }
+
+// The block
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = with(default_state(blocks.REDSTONE_REQUESTER), props.AXIS, axis_of(heading(u)))
+    return with_flag(s, props.POWERED, powered(w, u.level, u.pos))
+}
+
+fn analog(w: mut World, l: usize, p: Pos, _s: u32) -> i32 {
+    w.same()
+    let be = requester_at(w, l, p) else return 0
+    return if w.packages.requesters.at[w.bes[be].data].succeeded { 15 } else { 0 }
+}
+
+/// `programRequester`: has the redstone requester or the table cloth in a player's hand order the same from a stock ticker.
+pub fn program(w: mut World, player: u64, ticker: Be, order: Wanted, address: String) {
+    let s = held(mut w, player)
+    if s.is_empty() { return }
+    let requests = s.item == items.REDSTONE_REQUESTER
+    if not requests and not in_tag(mut w, s.item, "create:table_cloths") { return }
+    let l = level_with(mut w, player)
+    let a = Preset { order: order.copy(), address: address.copy(), target: w.bes[ticker].pos, level: w.levels[l].name.copy() }
+    var out = with_preset(mut w, s, a, Pos.zero())
+    if requests {
+        var n = component_nbt(w, out, BLOCK_DATA)
+        // What was never tuned gets the type of a stock link, so its block doesn't take the network over.
+        if n.is_empty() { n.put_text("id", "create:packager_link") }
+        n.put("Freq", network_of(w, ticker).tag())
+        out = with_component(mut w, out, BLOCK_DATA, n.tag())
+    }
+    hold(mut w, player, 0, out)
+}
+
+fn take_preset(w: mut World, u: Use) {
+    let be = requester_at(w, u.level, u.pos) else return
+    let a = preset_at(mut w, u.level, u.player, u.pos, u.stack) else return
+    let at = w.bes[be].data
+    w.packages.requesters.at[at].order = a.order.copy()
+    w.packages.requesters.at[at].address = a.address.copy()
+    notify(mut w, be)
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _source: u32, _from: Pos) {
+    let on = powered(w, l, p)
+    _ = set_block(mut w, l, p, with_flag(s, props.POWERED, on), UPDATE_ALL)
+    if block_of(state(w, l, p)) != blocks.REDSTONE_REQUESTER { return }
+    let be = requester_at(w, l, p) else return
+    // `onRedstonePowerChanged`
+    let at = w.bes[be].data
+    if w.packages.requesters.at[at].powered == on { return }
+    w.packages.requesters.at[at].succeeded = false
+    if on { trigger(mut w, be) }
+    if not w.bes.contains(be) { return }
+    w.packages.requesters.at[at].powered = on
+    notify(mut w, be)
+}
+
+fn use_empty(w: mut World, u: Use) -> i32 {
+    let be = requester_at(w, u.level, u.pos) else return PASS
+    if u.player == 0 or sneaking(w, u.player) or is_stand_in(u.player) { return PASS }
+    if not may_interact_told(w, network_of(w, be), u.player) { return SUCCESS }
+    open(mut w, u.player, be)
+    return SUCCESS
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) {
+    w.bes[be].data = w.packages.requesters.add(Requester { order: Wanted.new(), address: String() })
+    w.bes[be].lazy_rate = 10
+    add_link(mut w, be, false)
+}
+
+fn free(w: mut World, at: usize) { w.packages.requesters.give_back(at) }
+
+// `triggerRequest`.
+fn trigger(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let order = w.packages.requesters.at[at].order.copy()
+    if order.is_empty() { return }
+    let network = network_of(w, be)
+    let there = network_summary(mut w, network, true)
+    var any = false
+    for b in listed(summed(w, order.stacks)) {
+        if count_of(there, b.stack) >= b.count {
+            any = true
+        } else if not w.packages.requesters.at[at].partial {
+            show(w, be, false)
+            return
+        }
+    }
+    let address = w.packages.requesters.at[at].address.copy()
+    _ = request(mut w, network, FOR_REDSTONE, order, none, address)
+    show(w, be, any)
+    w.packages.requesters.at[at].succeeded = true
+}
+
+// `RedstoneRequesterEffectPacket`.
+fn show(w: World, be: Be, done: bool) {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    var out = Writer.new()
+    out.pos(p)
+    out.bool(done)
+    send_near(w, l, p, 32.0, "create:redstone_requester_effect", out.bytes)
+}
+
+fn write_order_in(w: World, be: Be, n: mut Nbt) {
+    let e = w.packages.requesters.at[w.bes[be].data].copy()
+    n.put_bool("AllowPartial", e.partial)
+    n.put_text("EncodedAddress", e.address.copy())
+    n.put_compound("EncodedRequest", save_order(w, e.order))
+}
+
+fn write_safe(w: World, be: Be, n: mut Nbt) {
+    write_network(w, be, mut n)
+    write_order_in(w, be, mut n)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    n.put_bool("Powered", w.packages.requesters.at[w.bes[be].data].powered)
+    n.put_bool("Success", w.packages.requesters.at[w.bes[be].data].succeeded)
+    write_order_in(w, be, mut n)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let order = load_order(mut w, n.compound("EncodedRequest"))
+    w.packages.requesters.at[w.bes[be].data] = Requester {
+        partial: n.bool("AllowPartial"),
+        order: order,
+        address: n.text("EncodedAddress"),
+        succeeded: n.bool("Success"),
+        powered: n.bool("Powered"),
+    }
+}
+
+// The menu
+
+fn open(w: mut World, player: u64, be: Be) {
+    var m = new_menu(player, MENU_REDSTONE_REQUESTER, some(be))
+    add_player_slots(mut m)
+    add_ghosts(mut w, mut m, GHOSTS)
+    if let ghosts = m.ghosts {
+        let stacks = w.packages.requesters.at[w.bes[be].data].order.stacks.copy()
+        for i in 0..stacks.len().min(GHOSTS) { w.invs.at[ghosts].slots[i] = stacks[i].stack.of_count(1) }
+    }
+    var out = Writer.new()
+    out.pos(w.bes[be].pos)
+    _ = open_menu(mut w, m, literal(""), out.bytes)
+}
+
+// `saveData`.
+fn save_menu(w: mut World, m: usize) {
+    let be = w.menus[m].be else return
+    let ghosts = w.menus[m].ghosts else return
+    if not w.bes.contains(be) { return }
+    let at = w.bes[be].data
+    var order = w.packages.requesters.at[at].order.copy()
+    var now = List<Big>()
+    for i in 0..w.invs.at[ghosts].slots.len() {
+        let s = w.invs.at[ghosts].slots[i]
+        if s.is_empty() { continue }
+        now.push(Big { stack: s.of_count(1), count: if i < order.stacks.len() { order.stacks[i].count } else { 1 } })
+    }
+    order.stacks = now
+    w.packages.requesters.at[at].order = kept_crafts(w, order)
+    changed(mut w, be)
+    send(mut w, be)
+}
+
+// An order with its recipes only where they still make up what's ordered.
+fn kept_crafts(w: World, order: Wanted) -> Wanted { return if is_all_crafts(w, order) { order.copy() } else { Wanted.of(order.stacks.copy()) } }
+
+// `onRedstoneRequesterConfiguration`.
+fn configure_packet(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    let address = r.text()
+    let partial = r.bool()
+    var amounts = List<i32>()
+    for _ in 0..r.varint() {
+        if r.short { break }
+        amounts.push(r.i32())
+    }
+    if r.short { return }
+    let be = configured(mut w, player, p) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_REDSTONE_REQUESTER { return }
+    let at = w.bes[be].data
+    var order = w.packages.requesters.at[at].order.copy()
+    for i in 0..order.stacks.len().min(amounts.len()) { if not order.stacks[i].stack.is_empty() { order.stacks[i].count = amounts[i] } }
+    w.packages.requesters.at[at].address = address
+    w.packages.requesters.at[at].order = kept_crafts(w, order)
+    w.packages.requesters.at[at].partial = partial
+    notify(mut w, be)
+}
