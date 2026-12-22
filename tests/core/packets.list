@@ -21,7 +21,7 @@ ejector_elytra | setblock 2 80 2 create:weighted_ejector | p:2,80,2 | 0 |
 ejector_award | setblock 2 80 2 create:weighted_ejector | p:2,80,2 | 0 |
 configure_worldshaper | item replace entity Ada weapon.mainhand with create:handheld_worldshaper | b:1 v:1 v:1 v:3 v:3 v:3 v:1 v:1 | 0 | data get entity Ada SelectedItem;expect create:placement_pattern
 place_arm | setblock 2 80 2 create:mechanical_arm;setblock 2 80 4 create:depot | v:1 n:0a08000454797065000c6372656174653a6465706f740b0003506f73000000030000000000000000000000020800044d6f646500076465706f73697400 p:2,80,2 | 0 | data get block 2 80 2;expect create:depot
-chain_conveyor_connection | setblock 2 80 2 create:chain_conveyor;setblock 6 80 6 create:chain_conveyor | p:2,80,2 p:6,80,6 S:01050000 b:1 | 0 | data get block 2 80 2;expect Connections: [[I~ 4, 0, 4]]
+chain_conveyor_connection | setblock 2 80 2 create:chain_conveyor;setblock 6 80 6 create:chain_conveyor | p:2,80,2 p:6,80,6 S:01e9030000 b:1 | 0 | data get block 2 80 2;expect Connections: [[I~ 4, 0, 4]]
 chain_conveyor_riding | setblock 2 80 2 create:chain_conveyor | p:2,80,2 b:0 | 0 |
 chain_package_interaction | setblock 2 80 2 create:chain_conveyor;item replace entity Ada weapon.mainhand with create:cardboard_package_12x12 | p:2,80,2 b:1 p:0,0,0 f:10 b:0 | 0 | data get block 2 80 2;expect create:cardboard_package_12x12
 place_package_port | setblock 2 80 2 create:package_frogport;setblock 4 80 2 create:chain_conveyor | v:0 p:2,0,0 f:10 b:0 b:0 p:2,80,2 | 0 | data get block 2 80 2;expect chain_pos: 10.0f

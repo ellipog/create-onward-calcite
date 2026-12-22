@@ -804,29 +804,29 @@ clear Ada
 tp Ada 1 80 1
 setblock 2 80 2 create:chain_conveyor
 setblock 6 80 6 create:chain_conveyor
-payload create:chain_conveyor_connection 000000800000205000000180000060500105000001
+payload create:chain_conveyor_connection 0000008000002050000001800000605001e903000001
 tick 1
 data get block 2 80 2
 expect Connections: [[I; 4, 0, 4]]
 payload create:chain_conveyor_connection 
 tick 1
-payload create:chain_conveyor_connection 00000080000020500000
+payload create:chain_conveyor_connection 0000008000002050000001
 tick 1
 payload create:chain_conveyor_connection ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 tick 1
-payload create:chain_conveyor_connection 000000000000000000000180000060500105000001
+payload create:chain_conveyor_connection 0000000000000000000001800000605001e903000001
 tick 1
-payload create:chain_conveyor_connection ffffffffffffffff00000180000060500105000001
+payload create:chain_conveyor_connection ffffffffffffffff000001800000605001e903000001
 tick 1
-payload create:chain_conveyor_connection 7fffffffffffffff00000180000060500105000001
+payload create:chain_conveyor_connection 7fffffffffffffff000001800000605001e903000001
 tick 1
-payload create:chain_conveyor_connection 000000800000205000000000000000000105000001
+payload create:chain_conveyor_connection 0000008000002050000000000000000001e903000001
 tick 1
 setblock 2 80 2 create:chain_conveyor
 setblock 6 80 6 create:chain_conveyor
-payload create:chain_conveyor_connection 0000008000002050ffffffffffffffff0105000001
+payload create:chain_conveyor_connection 0000008000002050ffffffffffffffff01e903000001
 tick 1
-payload create:chain_conveyor_connection 00000080000020507fffffffffffffff0105000001
+payload create:chain_conveyor_connection 00000080000020507fffffffffffffff01e903000001
 tick 1
 payload create:chain_conveyor_connection 000000800000205000000180000060500001
 tick 1

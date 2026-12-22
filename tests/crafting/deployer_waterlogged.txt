@@ -1,0 +1,39 @@
+# A deployer with a full bucket waits before a block that's full of water already, and fills one that isn't.
+forceload add -16 -16 16 16
+tick 20
+gamerule spawn_mobs false
+join Steve
+setblock 0 -60 3 create:deployer[facing=south,axis_along_first=true]
+setblock 0 -60 5 minecraft:oak_fence[waterlogged=true]
+tick 5
+item replace entity Steve weapon.mainhand with minecraft:water_bucket
+use 0 -60 3 south 0.5 0.5 1
+setblock 1 -60 3 create:creative_motor[facing=west]
+tick 30
+data get block 0 -60 3
+expect HeldItem: {count: 1, id: "minecraft:water_bucket"}
+tick 30
+data get block 0 -60 3
+expect HeldItem: {count: 1, id: "minecraft:water_bucket"}
+tick 30
+data get block 0 -60 3
+expect HeldItem: {count: 1, id: "minecraft:water_bucket"}
+tick 30
+data get block 0 -60 3
+expect HeldItem: {count: 1, id: "minecraft:water_bucket"}
+tick 30
+data get block 0 -60 3
+expect HeldItem: {count: 1, id: "minecraft:water_bucket"}
+tick 30
+data get block 0 -60 3
+expect HeldItem: {count: 1, id: "minecraft:water_bucket"}
+tick 30
+data get block 0 -60 3
+expect HeldItem: {count: 1, id: "minecraft:water_bucket"}
+tick 30
+data get block 0 -60 3
+expect HeldItem: {count: 1, id: "minecraft:water_bucket"}
+setblock 0 -60 5 minecraft:oak_fence
+tick 110
+execute if block 0 -60 5 minecraft:oak_fence[waterlogged=true]
+expect passed
