@@ -33,3 +33,12 @@ setblock 0 81 0 create:creative_motor[facing=down]
 tick 40
 data get block 0 80 0
 expect Air: 1200
+# Broken, it drops with all it had.
+kill @e[type=item]
+setblock 0 80 0 minecraft:air destroy
+tick 2
+data get entity @e[type=item,limit=1] Item
+expect create:netherite_backtank
+expect "create:banktank_air": 1200
+expect "create:capacity": 1
+expect Big

@@ -1,0 +1,17 @@
+# An arrow rings a bell, and leaves it where it is.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 79 0 minecraft:stone
+setblock 0 80 0 create:haunted_bell[attachment=floor,facing=north]
+setworldspawn 5 80 5
+join Ada
+tick 30
+data get block 0 80 0
+expect EffectTicks: 0
+summon minecraft:arrow 0.5 80.4 3.0 {Motion:[0.0,0.0,-1.2],NoGravity:1b}
+tick 2
+data get block 0 80 0
+expect EffectTicks: 1
+tick 3
+execute if block 0 80 0 create:haunted_bell
+expect Test passed
