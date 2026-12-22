@@ -13,7 +13,7 @@ import contraptions.storage.{store_of, tick_store, use_storage}
 import contraptions.transform.{apply_point, apply_pos, write_transform}
 import core.bytes.{Reader, Writer}
 import core.effects.{clip, sound_at}
-import core.entity.{announce, entity, eyes, feet, kept, place, remove, ride, riders, set_box, spawn}
+import core.entity.{announce, entity, eyes, feet, keep, kept, place, remove, ride, riders, set_box, spawn}
 import core.level.{be_at, loaded as is_loaded}
 import core.menu.{close_menu}
 import core.nbt.{Nbt}
@@ -112,6 +112,9 @@ pub fn add_to_level(w: mut World, m: Mover) -> bool {
     fit_box(w, m)
     show_all(w, m)
     announce(mut w, l, e)
+    // For `/data get`, which doesn't ask `saved_data`.
+    let n = write_mover(mut w, m, false)
+    keep(w, e, n)
     return true
 }
 
