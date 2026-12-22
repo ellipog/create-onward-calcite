@@ -1,0 +1,56 @@
+/// The server's scoreboard, what players' statistics count, and texts that take from both.
+module core.scoreboard
+
+import calcite.{Player}
+import core.bytes.{Reader}
+import core.level.{host}
+import core.nbt.{Nbt}
+import core.player.{name, players}
+import core.pos.{Pos}
+import core.world.{VIRTUAL, World}
+import std.bytes.{i32_le, u32_le}
+import std.nbt.{Tag, encode_any}
+
+/// The scores of an objective, with whose they are, or none where there's no such objective.
+pub fn scores(w: World, objective: String) -> List<(String, i32)>? {
+    let bytes = match w.ctx.live_scores(objective) {
+        ok(b) => b,
+        err(_) => return none,
+    }
+    var out = List<(String, i32)>()
+    var at = 4 + usize(u32_le(bytes, 0))
+    while at + 4 <= bytes.len() {
+        let end = at + 4 + usize(u32_le(bytes, at))
+        out.push((String.from_utf8(bytes[at + 4..end].copy()) ?? String(), i32_le(bytes, end)))
+        at = end + 4
+    }
+    return some(out)
+}
+
+/// `StatTrackingDisplaySource`: the scores of an objective of the mod's, made with a title where
+/// there's none, once each player in the game has what they have of a statistic of `minecraft:custom` there.
+pub fn stat_scores(w: World, objective: String, title: Nbt, stat: String) -> List<(String, i32)>? {
+    if let err(e) = w.ctx.live_objective_add(objective.copy(), "dummy", title.bytes()) { w.failed("live_objective_add", e) }
+    for p in players(w) {
+        let n = match w.ctx.live_player_stat_value(Player { raw: p }, "minecraft:custom", stat.copy()) {
+            ok(value) => value,
+            err(_) => 0,
+        }
+        if let err(e) = w.ctx.live_score_set(objective.copy(), name(w, p), n) { w.failed("live_score_set", e) }
+    }
+    return scores(w, objective)
+}
+
+/// `DynamicComponent.parseCustomText`: a text with its scores, selectors and NBT worked out as a
+/// command block at a position would, or none where one of them can't be read.
+pub fn resolved(w: World, l: usize, p: Pos, text: Tag) -> Tag? {
+    if l >= VIRTUAL { return none }
+    var bytes = List<u8>()
+    encode_any(text, mut bytes)
+    let out = match w.ctx.live_text_resolve(host(w, l), bytes, p.x, p.y, p.z) {
+        ok(b) => b,
+        err(_) => return none,
+    }
+    var r = Reader.new(out)
+    return r.tag()
+}

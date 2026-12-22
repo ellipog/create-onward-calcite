@@ -1074,11 +1074,6 @@ pub struct Links {
     pub pipe_flows: (fn(World, Be) -> List<Fluid>)? = none
     /// `ChainConveyorBlockEntity.getLoopingPackages` of a chain conveyor.
     pub looping_packages: (fn(World, Be) -> List<Stack>)? = none
-    /// The scores of an objective of the level's scoreboard, with whose they are, or none where
-    /// there's no such objective. And `StatTrackingDisplaySource`: the same of one with a name and a
-    /// title it's made with, once the players in the game have what they have of a statistic there.
-    pub scores: (fn(mut World, usize, String) -> List<(String, i32)>?)? = none
-    pub stat_scores: (fn(mut World, usize, String, Nbt, String) -> List<(String, i32)>?)? = none
     /// `ExtendoGripItem.postDamageEntity`: a player hit an entity.
     pub hit_reached: fn(mut World, u64)? = none
     /// `CardboardArmorHandler.testForStealth` of an entity.

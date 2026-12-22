@@ -2,7 +2,7 @@
 module kinetics.turntable
 
 import calcite.{LIVE_FIELD_BODY_YAW, LIVE_FIELD_HEAD_YAW, LIVE_FIELD_ON_GROUND}
-import core.entity.{IS_LIVING, IS_PLAYER, ON_GROUND, entity, feet, is, motion, place, set_field, set_motion}
+import core.entity.{IS_LIVING, IS_PLAYER, ON_GROUND, entity, feet, is, motion, place, set_field, set_motion, set_no_action}
 import core.level.{be_of}
 import core.pos.{DOWN, Pos, Y}
 import core.state.{default_state}
@@ -36,6 +36,7 @@ fn turn_entity(w: mut World, l: usize, p: Pos, _: u32, who: u64) {
     place(w, who, feet(e), e.yaw - by, e.pitch)
     if not is(e, IS_LIVING) { return }
     let head = f64(e.head_yaw - by)
+    set_no_action(w, who, 20)
     set_field(w, who, LIVE_FIELD_BODY_YAW, head)
     set_field(w, who, LIVE_FIELD_HEAD_YAW, head)
     set_field(w, who, LIVE_FIELD_ON_GROUND, 0.0)

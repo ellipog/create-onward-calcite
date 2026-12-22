@@ -1,7 +1,7 @@
 /// Entities, by the server's handles for them: finding, moving, hurting and changing them.
 module core.entity
 
-import calcite.{Aabb as HostBox, Entity, LIVE_ENTITIES_ITEMS, LIVE_ENTITIES_LIVING, LIVE_ENTITIES_OTHERS, LIVE_ENTITIES_OWN, LIVE_ENTITIES_PLAYERS, LIVE_MOVER_SELF, LIVE_PLACE_SET, LIVE_PLACE_TELEPORT, LIVE_REMOVE_DISCARD, LIVE_REMOVE_KILL, LIVE_SLOT_ITEM, LiveEntity, Location, Player, REGISTRY_ENTITY_TYPE, RegistryEntry, Uuid as HostUuid, Vec3 as HostVec}
+import calcite.{Aabb as HostBox, Entity, LIVE_ENTITIES_ITEMS, LIVE_ENTITIES_LIVING, LIVE_ENTITIES_OTHERS, LIVE_ENTITIES_OWN, LIVE_ENTITIES_PLAYERS, LIVE_FIELD_FLOAT_TICKS, LIVE_FIELD_GLIDING, LIVE_FIELD_NO_ACTION_TICKS, LIVE_MOVER_SELF, LIVE_PLACE_SET, LIVE_PLACE_TELEPORT, LIVE_REMOVE_DISCARD, LIVE_REMOVE_KILL, LIVE_SLOT_ITEM, LiveEntity, Location, Player, REGISTRY_ENTITY_TYPE, RegistryEntry, Uuid as HostUuid, Vec3 as HostVec}
 import core.level.{host, level_of}
 import core.nbt.{Nbt, Uuid}
 import core.pos.{Aabb, Pos, Vec3}
@@ -38,8 +38,8 @@ pub const SPECTATOR: u32 = 65536
 pub const FIREPROOF: u32 = 131072
 pub const IGNORES_PISTONS: u32 = 262144
 
-/// `LIVE_FIELD_GLIDING`: flying with an elytra, `setSharedFlag(7)`.
-pub const GLIDING: u32 = 64
+/// Flying with an elytra, `setSharedFlag(7)`.
+pub const GLIDING: u32 = LIVE_FIELD_GLIDING
 
 /// A registry entry's handle by its number.
 pub fn entry(w: World, registry: u32, number: u32) -> RegistryEntry { return RegistryEntry { raw: w.handles[usize(registry)] | u64(number) } }
@@ -347,8 +347,10 @@ pub fn set_synced(w: World, e: u64, place_in: u32, value: List<u8>) {
 }
 
 /// `aboveGroundTickCount = 0`: a player who stands on what the server sees no block in isn't flying.
-/// The server has no call for it yet, so it throws out those who stand on a contraption for long.
-pub fn not_floating(_w: World, _e: u64) {}
+pub fn not_floating(w: World, e: u64) { set_field(w, e, LIVE_FIELD_FLOAT_TICKS, 0.0) }
+
+/// `setNoActionTime`.
+pub fn set_no_action(w: World, e: u64, ticks: i32) { set_field(w, e, LIVE_FIELD_NO_ACTION_TICKS, f64(ticks)) }
 
 /// `setInSittingPose` of a wolf, cat or parrot.
 pub fn sit_pose(w: World, e: LiveEntity, on: bool) {

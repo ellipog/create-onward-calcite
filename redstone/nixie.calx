@@ -6,6 +6,7 @@ import core.level.{alive, be_of, best_signal, notify, place_of, schedule, set_bl
 import core.nbt.{Nbt, text_tag}
 import core.player.{view}
 import core.pos.{DOWN, Pos, UP, Vec3, Y, axis_of, clockwise, from_y_rot, opposite}
+import core.scoreboard.{resolved}
 import core.stack.{component, component_nbt, dye_color}
 import core.state.{block_of, default_state, get, with}
 import core.text.{literal}
@@ -158,7 +159,7 @@ pub fn show_text(w: mut World, l: usize, p: Pos, text: Tag, at: i32) {
     if let now = w.redstone.nixies.at[i].text {
         if now == text { return }
     }
-    w.redstone.nixies.at[i].text = some(text.copy())
+    w.redstone.nixies.at[i].text = resolved(w, l, p, text)
     w.redstone.nixies.at[i].index = at
     tell(mut w, be)
 }

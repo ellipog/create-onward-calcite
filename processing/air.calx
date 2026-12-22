@@ -5,7 +5,7 @@ module processing.air
 import calcite.{LIVE_FIELD_FALL_DISTANCE, LIVE_FIELD_FIRE_TICKS, LIVE_SLOT_BODY, LiveEntity, SOUND_SOURCE_NEUTRAL}
 import core.awards.{award}
 import core.effects.{sound_named}
-import core.entity.{FIREPROOF, IS_ITEM, IS_LIVING, IS_PLAYER, ON_FIRE, SNEAKING, SPECTATOR, add_effect, block_pos, bounds, entities_in, entity, feet, hurt, is, item_of, kind, motion, read, remove, set_field, set_motion, slot, spawn, spawn_item}
+import core.entity.{FIREPROOF, IS_ITEM, IS_LIVING, IS_PLAYER, ON_FIRE, SNEAKING, SPECTATOR, add_effect, block_pos, bounds, entities_in, entity, feet, hurt, is, item_of, kind, motion, not_floating, read, remove, set_field, set_motion, slot, spawn, spawn_item}
 import core.level.{alive, be_at, loaded, place_of, state}
 import core.player.{FLYING, creative, flag, player_of}
 import core.pos.{Aabb, Pos, Vec3, axis_of, is_horizontal, is_positive, opposite}
@@ -168,6 +168,7 @@ pub fn blow(w: mut World, a: mut Air, by: Be, turning: f32) {
         let was = motion(now)
         let more = Vec3 { x: within(flow.x * pull - was.x), y: within(flow.y * pull - was.y), z: within(flow.z * pull - was.z) }
         set_motion(w, e, was + more * 0.125)
+        if is(now, IS_PLAYER) { not_floating(w, e) }
         set_field(w, e, LIVE_FIELD_FALL_DISTANCE, 0.0)
         let k = kind_at(a, f32.nearest(far))
         if k == FAN_NONE { continue }
