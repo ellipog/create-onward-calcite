@@ -3,10 +3,9 @@ module core.recipes
 
 import calcite.{REGISTRY_RECIPE_SERIALIZER}
 import core.level.{host}
-import core.nbt.{Nbt}
 import core.stack.{component, component_nbt, defaults, full_id, item_named, load, max_count, patch_of, remainder, sorted_tag, tag_entries, pack_all, unpack, unpack_all}
 import core.tanks.{fluid_named}
-import core.types.{EMPTY, Fluid, NO_FLUID, Stack}
+import core.types.{EMPTY, Fluid, Stack}
 import core.world.{VIRTUAL, World}
 import data.recipes.{FluidNeed, Need, Output, Recipe}
 import std.bytes.{u32_le}
@@ -60,8 +59,9 @@ pub fn read_recipes(w: mut World) {
     w.recipes.all.clear()
     find_ignored(mut w)
     // `machine_recipe` holds the mod's own types, which the server would refuse in `recipe`.
-    var files = List<(String, String)>()
-    for folder in ["recipe", "machine_recipe"] {
+    // One a pack has in `recipe` takes the place of the mod's with the same ID, even where it's wrong.
+    var files = LinkedMap<String, String>()
+    for folder in ["machine_recipe", "recipe"] {
         let ids = match w.ctx.live_resources(folder) {
             ok(bytes) => text_in(bytes),
             err(e) => {
@@ -72,10 +72,10 @@ pub fn read_recipes(w: mut World) {
         for file in ids.split("\0") {
             let at = file.find(":{folder}/") else continue
             if not file.ends_with(".json") { continue }
-            files.push((file.copy(), "{file[..at]}:{file[at + folder.len() + 2..file.len() - 5]}"))
+            files.insert("{file[..at]}:{file[at + folder.len() + 2..file.len() - 5]}", file.copy())
         }
     }
-    for (file, id) in files {
+    for (id, file) in files {
         let text = match w.ctx.live_resource(file) {
             ok(bytes) => text_in(bytes),
             err(_) => continue,
@@ -84,7 +84,12 @@ pub fn read_recipes(w: mut World) {
             w.say("Recipe {id} isn't JSON")
             continue
         }
-        if let r = read_recipe(mut w, id, j) { w.recipes.all.push(r) }
+        match read_recipe(mut w, id, j) {
+            ok(found) => {
+                if let r = found { w.recipes.all.push(r) }
+            },
+            err(why) => w.say("Recipe {id} isn't used: {why}"),
+        }
     }
     for f in w.hooks.recipes.copy() { f(mut w) }
     order(mut w)
@@ -142,67 +147,124 @@ fn kind_named(name: String) -> u32? {
     return if name.starts_with("minecraft:crafting_") { some(RECIPE_SPECIAL) } else { none }
 }
 
-/// A recipe from its JSON; none where it's of a type that isn't used here, or it's broken.
-pub fn read_recipe(w: mut World, id: String, j: Json) -> Recipe? {
-    let Json.Object(m) = j else return none
+/// A recipe from its JSON; none where it's of a type that isn't used here. It fails with what's wrong
+/// with one the game's own reader would refuse, which is all of it then, not the part that's wrong.
+pub fn read_recipe(w: mut World, id: String, j: Json) -> Recipe? ! String {
+    let Json.Object(m) = j else fail "it isn't an object"
     let kind = kind_named(text_of(j, "type")) else return none
     var r = Recipe { id: id.copy(), kind: kind, needs: [], fluids: [], results: [], fluid_results: [], shape: [], json: Json.Null, automated: not path(id).ends_with("_manual_only"), ignored: false }
     r.ignored = not r.automated or w.recipes.ignored.contains(text_of(j, "type"))
-    r.time = int_of(j, "processing_time", if kind == RECIPE_MIXING { 100 } else { 0 })
-    r.heat = match text_of(j, "heat_requirement") {
-        "heated" => HEAT_HEATED,
-        "superheated" => HEAT_SUPERHEATED,
-        _ => HEAT_NONE,
+    if kind == RECIPE_SPECIAL { return some(r) }
+    if kind == RECIPE_SEQUENCED or kind == RECIPE_BREWING {
+        r.json = j.copy()
+        return some(r)
     }
-    if kind == RECIPE_SEQUENCED or kind == RECIPE_BREWING { r.json = j.copy() }
-    if let t = m.find("target") { r.needs.push(read_need(mut w, t)) }
-    if let t = m.find("ingredient") { r.needs.push(read_need(mut w, t)) }
-    if let Json.Array(list) = m.find("ingredients") {
+    if kind == RECIPE_CRUSHING or kind == RECIPE_CUTTING or kind == RECIPE_MILLING { r.time = try whole(try field(m, "processing_time"), "processing_time") }
+    if kind == RECIPE_MIXING { r.time = if let t = m.find("processing_time") { try whole(t, "processing_time") } else { 100 } }
+    if kind == RECIPE_SHAPED or kind == RECIPE_MECHANICAL { try read_shape(mut w, mut r, m) }
+    // What it's made of.
+    if kind == RECIPE_DEPLOYING or kind == RECIPE_APPLICATION {
+        r.needs.push(try read_need(mut w, try field(m, "target")))
+        if let v = m.find("keep_held_item") { r.keeps_tool = try yes(v, "keep_held_item") }
+    }
+    let basin = kind == RECIPE_MIXING or kind == RECIPE_COMPACTING
+    if basin or kind == RECIPE_SHAPELESS {
+        let list = if let v = m.find("ingredients") { try several(v, "ingredients", 0, 65536) } else if basin { [] } else { fail "it has no ingredients" }
+        if not basin and (list.is_empty() or list.len() > 9) { fail "it has {list.len()} ingredients" }
         for one in list {
-            let n = read_need(mut w, one)
+            let n = try read_need(mut w, one)
             // `SizedIngredient.of`.
             if let at = r.needs.position(|other| same_need(other, n)) { r.needs[at].count += 1 } else { r.needs.push(n) }
         }
+        if let v = m.find("fluid_ingredients") {
+            if basin { for one in try several(v, "fluid_ingredients", 1, 2) { r.fluids.push(try read_fluid_need(mut w, one)) } }
+        }
+    } else if kind != RECIPE_SHAPED and kind != RECIPE_MECHANICAL { r.needs.push(try read_need(mut w, try field(m, "ingredient"))) }
+    if kind == RECIPE_FILLING or kind == RECIPE_POTION { r.fluids.push(try read_fluid_need(mut w, try field(m, "fluid_ingredient"))) }
+    if basin {
+        if let v = m.find("heat_requirement") {
+            r.heat = match if let Json.Str(s) = v { s.copy() } else { String() } {
+                "none" => HEAT_NONE,
+                "heated" => HEAT_HEATED,
+                "superheated" => HEAT_SUPERHEATED,
+                _ => fail "no such heat_requirement: {v}",
+            }
+        }
     }
-    if let t = m.find("fluid_ingredient") { if let f = read_fluid_need(w, t) { r.fluids.push(f) } }
-    if let Json.Array(list) = m.find("fluid_ingredients") {
-        for one in list { if let f = read_fluid_need(w, one) { r.fluids.push(f) } }
+    // What it makes.
+    let most = most_results(kind)
+    if most > 0 {
+        if let v = m.find("results") {
+            for one in try several(v, "results", 1, most) { r.results.push(try read_output(mut w, one)) }
+        } else if kind != RECIPE_MIXING { fail "it has no results" }
+    } else if kind == RECIPE_POTION { r.fluid_results.push(try read_fluid(mut w, try field(m, "result"))) } else { r.results.push(Output { stack: try read_template(mut w, try field(m, "result")) }) }
+    if kind == RECIPE_EMPTYING { r.fluid_results.push(try read_fluid(mut w, try field(m, "fluid_result"))) }
+    if kind == RECIPE_MIXING {
+        if let v = m.find("fluid_results") { for one in try several(v, "fluid_results", 1, 2) { r.fluid_results.push(try read_fluid(mut w, one)) } }
     }
-    if let t = m.find("result") {
-        if kind == RECIPE_POTION { r.fluid_results.push(read_fluid(mut w, t)) } else { r.results.push(read_output(mut w, t)) }
+    if basin {
+        if r.needs.is_empty() and r.fluids.is_empty() { fail "it's made of nothing" }
+        if r.results.is_empty() and r.fluid_results.is_empty() { fail "it makes nothing" }
+        if r.needs.len() > 9 { fail "it has more than 9 different ingredients" }
     }
-    if let Json.Array(list) = m.find("results") {
-        for one in list { r.results.push(read_output(mut w, one)) }
-    }
-    if let t = m.find("fluid_result") { r.fluid_results.push(read_fluid(mut w, t)) }
-    if let Json.Array(list) = m.find("fluid_results") {
-        for one in list { r.fluid_results.push(read_fluid(mut w, one)) }
-    }
-    if let Json.Bool(keeps) = m.find("keep_held_item") { r.keeps_tool = keeps }
-    r.mirrored = kind == RECIPE_SHAPED
-    if let Json.Bool(on) = m.find("accept_mirrored") { r.mirrored = on }
-    if kind == RECIPE_SHAPED or kind == RECIPE_MECHANICAL { read_shape(mut w, mut r, j) }
     return some(r)
 }
 
+/// How many `results` those of a kind may have, 0 for kinds with one `result`.
+fn most_results(kind: u32) -> usize {
+    return match kind {
+        RECIPE_CRUSHING => 7,
+        RECIPE_CUTTING | RECIPE_MILLING | RECIPE_MIXING | RECIPE_COMPACTING | RECIPE_DEPLOYING | RECIPE_APPLICATION => 4,
+        RECIPE_PRESSING => 2,
+        RECIPE_SPLASHING | RECIPE_HAUNTING => 12,
+        _ => 0,
+    }
+}
+
+fn field(m: LinkedMap<String, Json>, key: str) -> Json ! String {
+    if let v = m.find(key) { return v.copy() }
+    fail "it has no {key}"
+}
+
+fn whole(j: Json, key: str) -> i32 ! String {
+    return match j {
+        Json.Int(n) => i32.wrap(n),
+        Json.Float(f) => i32.saturate(f),
+        _ => fail "{key} isn't a number: {j}",
+    }
+}
+
+fn yes(j: Json, key: str) -> bool ! String {
+    let Json.Bool(on) = j else fail "{key} is neither true nor false: {j}"
+    return on
+}
+
+fn several(j: Json, key: str, least: usize, most: usize) -> List<Json> ! String {
+    let Json.Array(list) = j else fail "{key} isn't a list"
+    if list.len() < least or list.len() > most { fail "{key} has {list.len()} entries, not {least} to {most}" }
+    return list.copy()
+}
+
 // `ShapedRecipePattern.unpack`: the pattern without empty rows and columns around it.
-fn read_shape(w: mut World, r: mut Recipe, j: Json) {
-    let rows = j.get("pattern") else return
-    let Json.Array(lines) = rows else return
-    let keys = j.get("key") else return
-    let Json.Object(key) = keys else return
+fn read_shape(w: mut World, r: mut Recipe, m: LinkedMap<String, Json>) ! String {
+    let Json.Object(key) = try field(m, "key") else fail "its key isn't an object"
+    // The mod's own may be of any size.
+    let most = if r.kind == RECIPE_SHAPED { 3usize } else { 65536usize }
+    r.mirrored = r.kind == RECIPE_SHAPED
+    if r.kind == RECIPE_MECHANICAL { if let v = m.find("accept_mirrored") { r.mirrored = try yes(v, "accept_mirrored") } }
     var grid = List<List<char>>()
-    for line in lines {
-        let Json.Str(s) = line else continue
+    for line in try several(try field(m, "pattern"), "pattern", 1, most) {
+        let Json.Str(s) = line else fail "its pattern has a row that isn't text"
         var row = List<char>()
         for c in s.chars() { row.push(c) }
+        if row.len() > most { fail "its pattern is more than {most} wide" }
+        if not grid.is_empty() and row.len() != grid[0].len() { fail "the rows of its pattern aren't equally wide" }
         grid.push(row)
     }
     while not grid.is_empty() and grid[0].all(|c| c == ' ') { _ = grid.remove(0) }
     while not grid.is_empty() and grid[grid.len() - 1].all(|c| c == ' ') { _ = grid.pop() }
-    if grid.is_empty() { return }
-    let wide = grid[0].len()
-    var from = wide
+    if grid.is_empty() { fail "its pattern is empty" }
+    var from = grid[0].len()
     var to = 0usize
     for line in grid {
         for x in 0..line.len() {
@@ -213,38 +275,96 @@ fn read_shape(w: mut World, r: mut Recipe, j: Json) {
     }
     var places = Map<char, i32>()
     for (name, one) in key {
-        for c in name.chars() { places.insert(c, i32.wrap(r.needs.len())) }
-        r.needs.push(read_need(mut w, one))
+        var letters = List<char>()
+        for c in name.chars() { letters.push(c) }
+        if letters.is_empty() or (r.kind == RECIPE_SHAPED and (letters.len() > 1 or letters[0] == ' ')) { fail "its key has \"{name}\"" }
+        if not grid.any(|line| line.contains(letters[0])) { fail "its pattern has no {name}" }
+        places.insert(letters[0], i32.wrap(r.needs.len()))
+        r.needs.push(try read_need(mut w, one))
     }
     r.width = to - from
     r.height = grid.len()
     for line in grid {
-        for x in from..to { r.shape.push(places.get(line[x]) ?? -1) }
+        for x in from..to {
+            if line[x] == ' ' {
+                r.shape.push(-1)
+                continue
+            }
+            let at = places.get(line[x]) else fail "its key has no {line[x]}"
+            r.shape.push(at)
+        }
     }
 }
 
 pub fn text_of(j: Json, key: str) -> String { return if let Json.Str(s) = j.get(key) { s } else { String() } }
 
-fn int_of(j: Json, key: str, other: i32) -> i32 { return if let Json.Int(n) = j.get(key) { i32.wrap(n) } else { other } }
-
 fn same_need(a: Need, b: Need) -> bool { return a.items == b.items and a.components == b.components }
 
-/// `Ingredient.CODEC`: an item, a tag or several items, or one with components it needs.
-pub fn read_need(w: mut World, j: Json) -> Need {
-    var n = Need { items: [], components: LinkedMap<String, Tag>() }
+/// `Ingredient.CODEC`: an item, a tag or several items, or `ComponentsIngredient`, those of another
+/// with components they need.
+pub fn read_need(w: mut World, j: Json) -> Need ! String {
+    var n = Need { items: [], components: LinkedMap<String, Tag>(), native: [] }
     match j {
-        Json.Str(s) => add_items(w, mut n.items, s),
+        Json.Str(s) => {
+            if s.starts_with("#") { n.items = tag_entries(w, "item", full_id(s[1..])) } else { n.items.push(try item_of(j)) }
+        },
         Json.Array(list) => {
-            for one in list { if let Json.Str(s) = one { add_items(w, mut n.items, s) } }
+            if list.is_empty() { fail "an ingredient is an empty list" }
+            for one in list { n.items.push(try item_of(one)) }
         },
         Json.Object(m) => {
-            if let base = m.find("base") { n.items = read_need(mut w, base).items }
-            if let Json.Object(c) = m.find("components") { n.components = components(w, c) }
+            if text_of(j, "fabric:type") != "fabric:components" { fail "no such kind of ingredient: {j}" }
+            n = try read_need(mut w, try field(m, "base"))
+            let Json.Object(c) = try field(m, "components") else fail "an ingredient's components aren't an object"
+            if c.is_empty() { fail "an ingredient asks for no components" }
+            for (id, v) in try checked(mut w, c) {
+                // One that's to be two things at once is never found.
+                let differs = if let was = n.components.find(id) { was != v } else { false }
+                if differs { n.items = [] }
+                n.components.insert(id.copy(), v.copy())
+            }
         },
-        _ => {},
+        _ => fail "not an ingredient: {j}",
     }
     n.items = without_doubles(n.items)
+    n.native = []
+    for (id, v) in n.components {
+        for item in n.items {
+            let plain = if id.starts_with("!") { id[1..] } else { id.copy() }
+            let its_own = defaults(mut w, item)
+            let own_one = its_own.tags.find(plain) else continue
+            if id.starts_with("!") or own_one == v { n.native.push((id.copy(), item)) }
+        }
+    }
     return n
+}
+
+// `Item.CODEC`.
+fn item_of(j: Json) -> u32 ! String {
+    let Json.Str(s) = j else fail "not an item: {j}"
+    let item = item_named(full_id(s)) else fail "no such item: {s}"
+    if item == 0 { fail "an item is air" }
+    return item
+}
+
+/// Components from JSON as the server keeps them. Those of the mod it doesn't know, so they stay as
+/// they're written.
+fn checked(w: mut World, m: LinkedMap<String, Json>) -> LinkedMap<String, Tag> ! String {
+    var out = components(w, m)
+    var known = LinkedMap<String, Json>()
+    for (id, v) in m { if not id.starts_with("create:") and not id.starts_with("!create:") { known.insert(id.copy(), v.copy()) } }
+    if known.is_empty() { return out }
+    var asked = LinkedMap<String, Json>()
+    asked.insert(String("id"), Json.Str(String("minecraft:stick")))
+    asked.insert(String("components"), Json.Object(known))
+    let bytes = match w.ctx.live_stack_json("{Json.Object(asked)}") {
+        ok(b) => b,
+        err(_) => fail "it has components that can't be read",
+    }
+    let s = unpack(mut w, bytes)
+    // What a stick has anyway is left out of its own.
+    for (id, v) in w.patches.rows[usize(s.patch)].tags { if out.contains(id) { out.insert(id.copy(), v.copy()) } }
+    return out
 }
 
 fn without_doubles<T: Order + Equal + Copy>(list: List<T>) -> List<T> {
@@ -253,12 +373,6 @@ fn without_doubles<T: Order + Equal + Copy>(list: List<T>) -> List<T> {
     var out = List<T>()
     for one in all { if out.is_empty() or out[out.len() - 1] != one { out.push(one) } }
     return out
-}
-
-fn add_items(w: World, out: mut List<u32>, name: String) {
-    if name.starts_with("#") {
-        out.extend(tag_entries(w, "item", name[1..]))
-    } else if let item = item_named(name) { out.push(item) }
 }
 
 // Components from JSON, as NBT: a number with a fraction is a double there.
@@ -290,50 +404,78 @@ pub fn json_tag(w: World, j: Json) -> Tag {
     }
 }
 
-/// `ProcessingOutput.CODEC`, which `ItemStackTemplate.CODEC` is a part of.
-pub fn read_output(w: mut World, j: Json) -> Output {
-    if let Json.Str(s) = j { return Output { stack: Stack.new(item_named(s) ?? 0) } }
-    if j.get("components") != none {
-        // The server brings its components to the form the game keeps them in.
-        if let ok(bytes) = w.ctx.live_stack_json("{j}") { return Output { stack: unpack(mut w, bytes), chance: if let Json.Float(f) = j.get("chance") { f32.nearest(f) } else { 1.0 } } }
-    }
-    var n = Nbt.of(json_tag(w, j))
-    n.put("components", Tag.Compound(if let c = j.get("components") { if let Json.Object(m) = c { components(w, m) } else { LinkedMap<String, Tag>() } } else { LinkedMap<String, Tag>() }))
-    let s = load(mut w, n)
-    return Output { stack: s, chance: if n.has("chance") { n.f32("chance") } else { 1.0 } }
+/// `ProcessingOutput.CODEC`.
+pub fn read_output(w: mut World, j: Json) -> Output ! String {
+    let Json.Object(m) = j else fail "not a result: {j}"
+    let chance = if let v = m.find("chance") {
+        match v {
+            Json.Int(n) => f32.nearest(n),
+            Json.Float(f) => f32.nearest(f),
+            _ => fail "chance isn't a number: {v}",
+        }
+    } else { 1.0f32 }
+    return Output { stack: try read_template(mut w, j), chance: chance }
 }
 
-fn read_fluid(w: mut World, j: Json) -> Fluid {
-    let id = fluid_named(text_of(j, "id")) else return NO_FLUID
-    var f = Fluid.new(id, int_of(j, "amount", 1))
-    if let c = j.get("components") {
-        if let Json.Object(m) = c {
-            let tags = components(w, m)
-            f.patch = patch_of(mut w, tags)
-        }
+/// `ItemStackTemplate.CODEC`, which takes an item's ID alone too.
+pub fn read_template(w: mut World, j: Json) -> Stack ! String {
+    let Json.Object(m) = j else return Stack.new(try item_of(j))
+    let item = try item_of(try field(m, "id"))
+    let count = if let v = m.find("count") { try whole(v, "count") } else { 1 }
+    if count < 1 or count > 99 { fail "its count is {count}, not 1 to 99" }
+    var s = Stack.new(item, count)
+    if let v = m.find("components") {
+        let Json.Object(c) = v else fail "components aren't an object: {v}"
+        let tags = try checked(mut w, c)
+        s.patch = patch_of(mut w, tags)
+    }
+    return s
+}
+
+// `FluidStack.CODEC`.
+fn read_fluid(w: mut World, j: Json) -> Fluid ! String {
+    let Json.Object(m) = j else fail "not a fluid: {j}"
+    let id = try fluid_of(try field(m, "id"))
+    // `orElse(1)`: a wrong amount is 1.
+    var amount = 1
+    if let Json.Int(n) = m.find("amount") { amount = i32.wrap(n).max(1) }
+    var f = Fluid.new(id, amount)
+    if let v = m.find("components") {
+        let Json.Object(c) = v else fail "components aren't an object: {v}"
+        let tags = try checked(mut w, c)
+        f.patch = patch_of(mut w, tags)
     }
     return f
 }
 
-/// `FluidIngredient.CODEC`: a fluid, those of a tag, or potions.
-pub fn read_fluid_need(w: World, j: Json) -> FluidNeed? {
-    var n = FluidNeed { fluids: [], components: LinkedMap<String, Tag>(), amount: int_of(j, "amount", 81000), bottle: String(), potions: [] }
-    let tag = text_of(j, "fluid_tag")
-    if not tag.is_empty() {
-        let name = if tag.starts_with("#") { tag[1..] } else { tag.copy() }
-        n.fluids = tag_entries(w, "fluid", name)
-        return some(n)
+fn fluid_of(j: Json) -> u32 ! String {
+    let Json.Str(s) = j else fail "not a fluid: {j}"
+    let id = fluid_named(s) ?? 0
+    if id == 0 { fail "no such fluid: {s}" }
+    return id
+}
+
+/// `FluidIngredient.CODEC`: a fluid, or those of a tag. Potions only come of brewing recipes: their
+/// `type` would have to be the ingredient's kind and the bottle's at once.
+pub fn read_fluid_need(w: mut World, j: Json) -> FluidNeed ! String {
+    let Json.Object(m) = j else fail "not a fluid ingredient: {j}"
+    var n = FluidNeed { fluids: [], components: LinkedMap<String, Tag>(), amount: 81000, bottle: String(), potions: [] }
+    if let v = m.find("amount") { n.amount = try whole(v, "amount") }
+    match text_of(j, "type") {
+        "fluid_stack" => n.fluids.push(try fluid_of(try field(m, "fluid"))),
+        "fluid_tag" => {
+            let tag = text_of(j, "fluid_tag")
+            if not tag.starts_with("#") { fail "a fluid ingredient has no fluid_tag" }
+            n.fluids = tag_entries(w, "fluid", full_id(tag[1..]))
+            return n
+        },
+        _ => fail "no such kind of fluid ingredient: {j}",
     }
-    let fluid = fluid_named(text_of(j, "fluid")) else return none
-    n.fluids.push(fluid)
-    if let Json.Object(m) = j.get("components") { n.components = components(w, m) }
-    n.bottle = text_of(j, "type")
-    if n.bottle == "fluid_stack" { n.bottle = String() }
-    if let p = j.get("potions") {
-        if let Json.Str(s) = p { n.potions.push(full_id(s)) }
-        if let Json.Array(list) = p { for one in list { if let Json.Str(s) = one { n.potions.push(full_id(s)) } } }
+    if let v = m.find("components") {
+        let Json.Object(c) = v else fail "components aren't an object: {v}"
+        n.components = try checked(mut w, c)
     }
-    return some(n)
+    return n
 }
 
 // Looking them up
@@ -342,9 +484,14 @@ pub fn read_fluid_need(w: World, j: Json) -> FluidNeed? {
 pub fn takes(w: World, n: Need, s: Stack) -> bool {
     if s.is_empty() or not n.items.contains(s.item) { return false }
     for (id, v) in n.components {
-        if id.starts_with("!") {
-            if w.patches.rows[usize(s.patch)].tags.contains(id[1..]) { return false }
-        } else if not same_component(w, s.patch, id, v) { return false }
+        let unwanted = id.starts_with("!")
+        let name = if unwanted { id[1..] } else { id.copy() }
+        if let t = w.patches.rows[usize(s.patch)].tags.find(name) {
+            if unwanted or t != v { return false }
+        } else if not w.patches.rows[usize(s.patch)].tags.contains("!{name}") {
+            // What its item has by itself.
+            if n.native.any(|one| one.1 == s.item and one.0 == id) == unwanted { return false }
+        } else if not unwanted { return false }
     }
     return true
 }
