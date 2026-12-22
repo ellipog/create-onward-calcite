@@ -1,9 +1,9 @@
 /// The blaze burner with and without its blaze, the fire in an empty one, and catching a blaze.
 module processing.burner
 
-import calcite.{LIVE_SLOT_ITEM, SOUND_SOURCE_BLOCKS, SOUND_SOURCE_HOSTILE}
+import calcite.{SOUND_SOURCE_BLOCKS, SOUND_SOURCE_HOSTILE}
 import core.effects.{sound_at, sound_named}
-import core.entity.{entity, feet, kind, level_in, remove, set_motion, slot}
+import core.entity.{entity, feet, kind, level_in, remove}
 import core.level.{be_of, host, notify, set_block, state}
 import core.nbt.{Nbt}
 import core.player.{creative, give, held, hold, is_stand_in, wear}
@@ -12,10 +12,9 @@ import core.sounds
 import core.stack.{component, in_tag, pack, remainder, tagged}
 import core.state.{default_state, get, is, with}
 import core.types.{Be, Stack}
-import core.world.{BlockClass, CONSUME, ItemClass, KindClass, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import core.world.{BlockClass, CONSUME, ItemClass, KindClass, Need, PASS, SUCCESS, TRY_EMPTY, Thrown, Use, World}
 import data.processing.{Burner}
 import gen.blocks
-import gen.entity_types
 import gen.ids
 import gen.items
 import gen.props
@@ -384,13 +383,11 @@ fn catch_sounds(w: World, l: usize, at: Vec3) {
 // BlazeBurnerHandler
 
 /// `onProjectileHit`: an egg feeds a burner, and a bottle of water puts the fire in empty ones out.
-fn hit_by(w: mut World, l: usize, e: u64, at: Vec3, p: Pos, side: i32) -> bool {
-    let now = entity(w, e) else return false
-    let type_number = kind(now)
-    if type_number == entity_types.EGG {
-        let be = be_of(w, l, at.block(), ids.BLOCK_ENTITY_BLAZE_HEATER) else return false
-        set_motion(w, e, Vec3.zero())
-        remove(w, e)
+/// The server takes the egg away by itself, as the burner's definition has `absorbs`.
+fn hit_by(w: mut World, t: Thrown) {
+    let l = t.level
+    if t.kind == "minecraft:egg" {
+        let be = be_of(w, l, t.at.block(), ids.BLOCK_ENTITY_BLAZE_HEATER) else return
         let row = w.bes[be].data
         if not w.processing.burners.at[row].creative and w.processing.burners.at[row].fuel != SPECIAL {
             w.processing.burners.at[row].fuel = NORMAL
@@ -399,17 +396,12 @@ fn hit_by(w: mut World, l: usize, e: u64, at: Vec3, p: Pos, side: i32) -> bool {
             notify(mut w, be)
         }
         sound_at(w, l, w.bes[be].pos, sounds.BLAZE_MUNCH)
-        return true
-    }
-    if type_number == entity_types.SPLASH_POTION or type_number == entity_types.LINGERING_POTION {
-        let s = slot(mut w, e, LIVE_SLOT_ITEM)
-        if s.is_empty() or not is_water(w, s) { return false }
-        let beside = p.to(side)
+    } else if (t.kind == "minecraft:splash_potion" or t.kind == "minecraft:lingering_potion") and not t.stack.is_empty() and is_water(w, t.stack) {
+        let beside = t.pos.to(t.side)
         put_out(mut w, l, beside)
-        put_out(mut w, l, p)
+        put_out(mut w, l, t.pos)
         for d in [2, 5, 3, 4] { put_out(mut w, l, beside.to(d)) }
     }
-    return false
 }
 
 // Whether a bottle holds plain water.

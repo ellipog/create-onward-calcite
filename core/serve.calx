@@ -3,14 +3,14 @@
 /// state a block has among those around it.
 module core.serve
 
-import calcite.{LIVE_CALL_BLOCK_ENTITY_DATA, LIVE_CALL_BLOCK_FIT, LIVE_CALL_CHUNK_WATCH, LIVE_CALL_CONTAINER_MAY, LIVE_CALL_CONTAINER_READ, LIVE_CALL_CONTAINER_SET, LIVE_CALL_PAYLOAD}
+import calcite.{LIVE_CALL_BLOCK_ENTITY_DATA, LIVE_CALL_BLOCK_FIT, LIVE_CALL_CHUNK_WATCH, LIVE_CALL_CONTAINER_MAY, LIVE_CALL_CONTAINER_READ, LIVE_CALL_CONTAINER_SET, LIVE_CALL_PAYLOAD, LIVE_CALL_PROJECTILE_HIT}
 import core.inventory.{container_at, is_nothing, mark, may_put, may_take, set, stacks}
 import core.level.{be_at, load_into, level_of, shaped, show}
 import core.nbt.{Nbt}
-import core.pos.{Pos}
+import core.pos.{Pos, Vec3}
 import core.stack.{pack, unpack}
-import core.world.{World}
-import std.bytes.{put_u32_le, u32_le, u64_le}
+import core.world.{Thrown, World}
+import std.bytes.{f64_le, put_u32_le, u32_le, u64_le}
 
 // `BlockBehaviour.UPDATE_SHAPE_ORDER`.
 const SHAPE_ORDER: [i32; 6] = [4, 5, 2, 3, 0, 1]
@@ -21,6 +21,22 @@ pub fn serve(w: mut World, what: u32, input: List<u8>) -> bool {
         let end = 12 + usize(u32_le(input, 8))
         let channel = String.from_utf8(input[12..end].copy()) else return false
         if let f = w.packets.get(channel) { f(mut w, u64_le(input, 0), input[end..].copy()) }
+        return false
+    }
+    if what == LIVE_CALL_PROJECTILE_HIT {
+        let end = 72 + usize(u32_le(input, 68))
+        let t = Thrown {
+            level: level_of(mut w, u64_le(input, 0)),
+            entity: u64_le(input, 8),
+            owner: u64_le(input, 16),
+            pos: place(input, 24),
+            state: u32_le(input, 36),
+            side: i32.wrap(u32_le(input, 40)),
+            at: Vec3 { x: f64_le(input, 44), y: f64_le(input, 52), z: f64_le(input, 60) },
+            kind: String.from_utf8(input[72..end].copy()) ?? String(),
+            stack: unpack(mut w, input[end..].copy()),
+        }
+        for f in w.hooks.projectile_hit.copy() { f(mut w, t.copy()) }
         return false
     }
     if what == LIVE_CALL_CHUNK_WATCH {

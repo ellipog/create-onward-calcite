@@ -1194,12 +1194,27 @@ pub struct Hooks {
     pub recipes: List<fn(mut World)>
     pub joined: List<fn(mut World, u64)>
     pub left: List<fn(mut World, u64)>
-    /// `Projectile.onHit` of a block, before what the server does: level, the projectile, where it hit,
-    /// the block, its side. True where it's used up.
-    pub projectile_hit: List<fn(mut World, usize, u64, Vec3, Pos, i32) -> bool>
     /// A mob died: who and who's behind it, the damage type's ID, what it drops. Gives what it drops
     /// in place of that, or none to leave it.
     pub living_drops: List<fn(mut World, LiveEntityCall, String, List<Stack>) -> List<Stack>?>
+    /// `Projectile.onHit` of a block, any block.
+    pub projectile_hit: List<fn(mut World, Thrown)>
+}
+
+/// A projectile that hit a block. A thrown item is gone by then.
+pub struct Thrown {
+    pub level: usize
+    pub entity: u64
+    /// The player whose it was, or 0.
+    pub owner: u64
+    pub pos: Pos
+    pub state: u32
+    pub side: i32
+    pub at: Vec3
+    /// Its type, such as `minecraft:egg`.
+    pub kind: String
+    /// What a thrown item or an arrow is.
+    pub stack: Stack
 }
 
 pub struct World {

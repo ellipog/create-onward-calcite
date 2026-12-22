@@ -812,6 +812,12 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     if not kind.is_empty() {
         for i in 0..states.len() { settings[i].insert("has_block_entity", Tag.Byte(if bool_of(states[i], "bare") { 0 } else { 1 })) }
     }
+    for i in 0..states.len() {
+        // `BlazeBurnerHandler.feedEgg`.
+        if id == "create:blaze_burner" { settings[i].insert("absorbs", Tag.List(if bool_of(states[i], "bare") { [] } else { [Tag.String("minecraft:egg")] })) }
+        if let way = no_flow_of(id, given, values_at(given, i)) { settings[i].insert("no_flow", way) }
+    }
+    if class.ends_with(".ControllerRailBlock") { m.insert("plain_rail", Tag.Byte(1)) }
     let picked = mine.position(|t| "{t}".contains("pick")) == none and states.position(|s| text(s, "picked") != text(b, "item") and not text(s, "picked").is_empty()) != none
     if picked {
         for i in 0..states.len() { settings[i].insert("picked", Tag.String(text(states[i], "picked"))) }
@@ -866,6 +872,31 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     for i in 0..given.len() { defaults.insert(given[i].0.copy(), Tag.String(chosen[i].copy())) }
     m.insert("default", Tag.Compound(defaults))
     return Tag.Compound(m)
+}
+
+// `FlowingFluidMixin`: water on a water wheel doesn't flow along its axis. A large one's other parts each point to the next one toward its middle.
+fn no_flow_of(id: String, given: List<(String, List<String>)>, values: List<String>) -> Tag? {
+    if id == "create:large_water_wheel" {
+        let axis = value_of(given, values, "axis")
+        if axis != "y" { return some(Tag.String(axis)) }
+    }
+    if id != "create:water_wheel" and id != "create:water_wheel_structure" and id != "create:large_water_wheel" { return none }
+    let facing = value_of(given, values, "facing")
+    if id == "create:water_wheel" and (facing == "east" or facing == "west") { return some(Tag.String("x")) }
+    if id == "create:water_wheel" and (facing == "north" or facing == "south") { return some(Tag.String("z")) }
+    let steps = if id != "create:water_wheel_structure" { [0i32, 0, 0] } else {
+        match facing {
+            "down" => [0i32, -1, 0],
+            "up" => [0i32, 1, 0],
+            "north" => [0i32, 0, -1],
+            "south" => [0i32, 0, 1],
+            "west" => [-1i32, 0, 0],
+            _ => [1i32, 0, 0],
+        }
+    }
+    var out = List<Tag>()
+    for n in steps { out.push(Tag.Int(n)) }
+    return some(Tag.List(out))
 }
 
 // The signals a state gives toward each side, weak and strong, for the blocks this is said of.
