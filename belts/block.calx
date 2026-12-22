@@ -2,23 +2,23 @@
 module belts.block
 
 import calcite.{SOUND_SOURCE_PLAYERS}
-import core.effects.{break_effects, sound_named, survives_blast}
+import core.effects.{sound_named, survives_blast}
 import core.inventory.{container_at, insert, is_nothing}
-import core.level.{UPDATE_ALL, remove_entity, set_block, state}
+import core.level.{state}
 import core.placing.{place_sound}
 import core.player.{creative, give, hold, may_build, use_up}
 import core.pos.{Pos, UP, X, Y, Z, axis_of, axis_step, counter_clockwise, is_horizontal, opposite}
 import core.stack.{block_of_item, dye_color, in_tag}
-import core.state.{AIR, block_of, default_state, get, on, with}
+import core.state.{block_of, get, on, with}
 import core.transported.{becomes, is_package}
 import core.types.{Be, Stack}
 import core.world.{BlockClass, Broken, MAIN_HAND, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
 import data.belts.{NO_CASING}
-import belts.entity.{casing_of, cover, dye, set_casing}
-import belts.lying.{apply, eject_all, near}
+import belts.entity.{casing_of, cover, dye, set_casing, take_down}
+import belts.lying.{apply, near}
 import belts.riding.{landed, touched}
-import belts.segments.{belt_at, controller_of, index, inventory, is_controller}
-import belts.shape.{belt_axis, has_pulley, in_water, is_belt, next_segment, turned}
+import belts.segments.{belt_at, controller_of, index, inventory}
+import belts.shape.{belt_axis, has_pulley, is_belt, next_segment, turned}
 import belts.slicer.{cut, extend}
 import gen.blocks
 import gen.fluids.{WATER}
@@ -81,20 +81,7 @@ fn removed(w: mut World, l: usize, p: Pos, s: u32, now: u32) {
     if w.flags & MOVED != 0 or is_belt(now) { return }
     for forward in [true, false] {
         let next = next_segment(s, p, forward) else continue
-        let there = state(w, l, next)
-        if not is_belt(there) { continue }
-        var pulley = false
-        if let be = belt_at(w, l, next) {
-            if is_controller(w, be) {
-                if let i = inventory(mut w, be) { eject_all(mut w, i) }
-            }
-            pulley = has_pulley(w.bes[be].state)
-        }
-        remove_entity(mut w, l, next)
-        let left = if pulley { with(default_state(blocks.SHAFT), props.AXIS, belt_axis(there)) } else { AIR }
-        let wet = in_water(w, l, next, left)
-        _ = set_block(mut w, l, next, wet, UPDATE_ALL)
-        break_effects(w, l, next, there)
+        if is_belt(state(w, l, next)) { take_down(mut w, l, next) }
     }
 }
 

@@ -90,12 +90,24 @@ fn track_there(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BL
 fn lazy_tick(w: mut World, be: Be) {
     let (l, p) = place_of(w, be)
     for c in curves_of(w, be) {
-        if c.primary { cover(mut w, l, c, false) }
+        if is_ghost(w, l, p, c) {
+            remove_curve(mut w, be, c.key())
+            if not alive(w, be) { return }
+        } else if c.primary { cover(mut w, l, c, false) }
     }
     // The other end of a track through a portal can go while this one's chunk isn't loaded.
     let b = w.trains.tracks.at[w.bes[be].data].bound else return
     let other = level_in(mut w, b.0) else return
     if is_portal(shape_of(w.bes[be].state)) and loaded(w, other, b.1) and not is_track(state(w, other, b.1)) { _ = break_block(mut w, l, p, false) }
+}
+
+// Whether a curve's other end went while this one's chunk wasn't loaded, which the Java would have loaded.
+fn is_ghost(w: World, l: usize, p: Pos, c: Curve) -> bool {
+    if not loaded(w, l, c.key()) { return false }
+    let s = state(w, l, c.key())
+    if not is_track(s) or not on(s, props.TURN) { return true }
+    let other = track_there(w, l, c.key()) else return false
+    return not w.trains.tracks.at[w.bes[other].data].curves.contains(p)
 }
 
 /// `validateConnections`: makes sure the curves' other ends know of them, and drops those that have none.
@@ -107,6 +119,7 @@ pub fn validate(w: mut World, be: Be) {
             invalid.push(key)
             continue
         }
+        if not loaded(w, l, key) { continue }
         let s = state(w, l, key)
         if is_track(s) and not on(s, props.TURN) {
             for v in axes_of(shape_of(s)) {
@@ -166,13 +179,13 @@ fn tell_gone(w: World, l: usize, p: Pos) {
     for player in seen { send_payload(w, player, "create:remove_te", out.bytes) }
 }
 
-/// `removeInboundConnections`: the other ends of its curves lose them; with `discard` they break.
+/// `removeInboundConnections`: the other ends of its curves lose them; with `discard` they break. One in a
+/// chunk that isn't loaded loses it once it is, in `lazy_tick`.
 pub fn remove_inbound(w: mut World, be: Be, discard: bool) {
     let (l, p) = place_of(w, be)
     let at = w.bes[be].data
     for c in curves_of(w, be) {
-        let other = track_there(w, l, c.key()) else return
-        remove_curve(mut w, other, c.blocks.0)
+        if let other = track_there(w, l, c.key()) { remove_curve(mut w, other, c.blocks.0) } else if loaded(w, l, c.key()) { return }
         if not discard { continue }
         if not w.trains.tracks.at[at].cancel_drops { drop_items(mut w, l, c) }
         show_break(w, l, c)

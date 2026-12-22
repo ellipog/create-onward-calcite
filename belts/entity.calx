@@ -2,11 +2,11 @@
 module belts.entity
 
 import core.effects.{break_effects}
-import core.level.{alive, be_of, break_block, changed, loaded, notify, send, state}
+import core.level.{UPDATE_ALL, alive, be_of, break_block, changed, loaded, notify, remove_entity, send, set_block, state}
 import core.nbt.{Nbt}
 import core.pos.{Pos, Vec3, X, axis_of, axis_step, is_horizontal, opposite}
 import core.stack.{COLORS}
-import core.state.{collision, block_of, default_state, get, on, with_flag}
+import core.state.{AIR, collision, block_of, default_state, get, on, with, with_flag}
 import core.targets.{add_version_tracker}
 import core.transported.{another}
 import core.types.{Be, EMPTY, Stack, Transported}
@@ -17,7 +17,7 @@ import belts.lying.{add, apply_at_block, eject_all, has_room, load, near_block, 
 import belts.riding.{carry}
 import belts.running.{run}
 import belts.segments.{belt_at, controller_of, controller_pos, flap_tunnel, forward_speed, index, inventory, is_controller, moving_to, own_inventory, place_on, set_controller}
-import belts.shape.{belt_axis, carries, chain, is_belt, next_segment}
+import belts.shape.{belt_axis, carries, chain, has_pulley, in_water, is_belt, next_segment}
 import gen.blocks
 import gen.ids
 import gen.props
@@ -73,10 +73,47 @@ fn tick(w: mut World, be: Be) {
     if alive(w, be) and speed(w, be) != 0.0 { carry(mut w, be) }
 }
 
+/// Takes away one block of a belt that broke: what lies on the belt drops, and a pulley leaves its shaft.
+pub fn take_down(w: mut World, l: usize, p: Pos) {
+    let s = state(w, l, p)
+    var pulley = false
+    if let be = belt_at(w, l, p) {
+        if is_controller(w, be) {
+            if let i = inventory(mut w, be) { eject_all(mut w, i) }
+        }
+        pulley = has_pulley(w.bes[be].state)
+    }
+    remove_entity(mut w, l, p)
+    let left = if pulley { with(default_state(blocks.SHAFT), props.AXIS, belt_axis(s)) } else { AIR }
+    let wet = in_water(w, l, p, left)
+    _ = set_block(mut w, l, p, wet, UPDATE_ALL)
+    break_effects(w, l, p, s)
+}
+
+// Whether the belt goes on on both sides of a block. Where it broke while this part's chunk wasn't loaded,
+// which the Java would have loaded, this part goes too.
+fn look_around(w: mut World, be: Be) {
+    let (l, p, s) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    if not is_belt(state(w, l, p)) { return }
+    for forward in [true, false] {
+        let next = next_segment(s, p, forward) else continue
+        if not loaded(w, l, next) { return }
+        if not is_belt(state(w, l, next)) {
+            take_down(mut w, l, p)
+            return
+        }
+    }
+    w.belts.all.at[w.bes[be].data].whole = true
+}
+
 /// `BeltBlock.initBelt`: a belt whose length isn't known finds its whole chain, and breaks where
 /// that isn't one.
 fn join_up(w: mut World, be: Be) {
-    if w.belts.all.at[w.bes[be].data].length != 0 { return }
+    let mine = w.bes[be].data
+    if w.belts.all.at[mine].length != 0 {
+        if not w.belts.all.at[mine].whole { look_around(mut w, be) }
+        return
+    }
     let (l, p) = (w.bes[be].level, w.bes[be].pos)
     if not is_belt(state(w, l, p)) { return }
     var first = p

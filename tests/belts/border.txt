@@ -1,0 +1,52 @@
+# A belt whose far half lies in a chunk that isn't loaded breaks: that half goes too, once it's loaded, and drops what it carried.
+gamerule spawn_mobs false
+forceload add 0 0 63 15
+tick 20
+setblock 42 80 0 create:shaft[axis=z]
+setblock 58 80 0 create:shaft[axis=z]
+setblock 50 79 2 minecraft:stone
+setworldspawn 50 80 2
+join Pat
+item replace entity Pat weapon.mainhand with create:belt_connector
+tp Pat 43 80 2
+tick 3
+use 42 80 0 up
+tick 6
+tp Pat 57 80 2
+tick 3
+use 58 80 0 up
+tick 5
+execute if block 50 80 0 create:belt[part=middle]
+expect passed
+data get block 42 80 0
+expect Length: 17
+summon item 56.5 81.2 0.5 {Item:{id:"minecraft:diamond",count:3}}
+summon item 44.5 81.2 0.5 {Item:{id:"minecraft:emerald",count:3}}
+tick 20
+execute if entity @e[type=item]
+expect failed
+forceload remove all
+forceload add 0 0
+tp Pat 1000 80 2
+tick 100
+data get block 50 80 0
+expect not loaded
+data get block 44 80 0
+expect Index: 2
+setblock 44 80 0 minecraft:air
+tick 5
+execute if block 47 80 0 create:belt
+expect failed
+execute if block 42 80 0 create:belt
+expect failed
+forceload add 32 0 63 15
+tick 60
+execute if block 48 80 0 create:belt
+expect failed
+execute if block 57 80 0 create:belt
+expect failed
+execute if block 58 80 0 create:shaft
+expect passed
+execute as @e[type=item] run data get entity @s Item
+expect minecraft:diamond
+expect minecraft:emerald
