@@ -16,12 +16,78 @@ pub struct Network {
     pub unloaded: i32 = 0
 }
 
+/// `HandCrankBlockEntity` and `ValveHandleBlockEntity`.
+pub struct Crank {
+    /// For how many more ticks it turns.
+    pub in_use: i32 = 0
+    pub backwards: bool = false
+    pub cooldown: i32 = 0
+    pub start_angle: i32 = 0
+    pub target_angle: i32 = 0
+    pub total_ticks: i32 = 0
+}
+
+/// `WaterWheelBlockEntity`.
+pub struct WaterWheel {
+    pub score: i32 = 0
+    /// The state of the planks it's made of.
+    pub material: u32
+}
+
+/// `GaugeBlockEntity`: `dialTarget` and its color.
+pub struct Gauge {
+    pub dial: f32 = 0.0
+    pub color: i32 = 0
+}
+
+/// `CuckooClockBlockEntity`.
+pub struct Clock {
+    /// `Animation`, a `SHOW_...` of `kinetics.clock`.
+    pub shows: usize
+    pub progress: i32 = 0
+    /// `sendAnimationUpdate`: clients aren't told yet that it starts.
+    pub started: bool = false
+}
+
+/// `Instruction`: a place in `INSTRUCTIONS` and in `MODIFIERS`, and its value.
+pub struct Instruction {
+    pub kind: i32
+    pub modifier: i32 = 1
+    pub value: i32 = 1
+}
+
+/// `SequencedGearshiftBlockEntity`.
+pub struct Sequencer {
+    pub instructions: List<Instruction>
+    /// `currentInstruction`, -1 while it's idle, how long it takes and how far it is.
+    pub at: i32 = -1
+    pub duration: i32 = -1
+    pub progress: f32 = 0.0
+    pub timer: i32 = 0
+    pub was_powered: bool = false
+}
+
 pub struct Kinetics {
     /// Which of `networks` an ID is, for each level.
     pub ids: List<Map<u64, usize>>
     pub networks: Slab<Network>
+    pub cranks: Slab<Crank>
+    pub wheels: Slab<WaterWheel>
+    pub gauges: Slab<Gauge>
+    pub clocks: Slab<Clock>
+    pub sequencers: Slab<Sequencer>
 }
 
 impl Kinetics {
-    pub fn new() -> Kinetics { return Kinetics { ids: [], networks: Slab.new() } }
+    pub fn new() -> Kinetics {
+        return Kinetics {
+            ids: [],
+            networks: Slab.new(),
+            cranks: Slab.new(),
+            wheels: Slab.new(),
+            gauges: Slab.new(),
+            clocks: Slab.new(),
+            sequencers: Slab.new(),
+        }
+    }
 }

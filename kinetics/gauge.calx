@@ -1,0 +1,159 @@
+/// The speedometer and the stressometer.
+module kinetics.gauge
+
+import core.awards.{award}
+import core.bytes.{Reader}
+import core.level.{alive, be_at, changed, send, state}
+import core.lerp.{near}
+import core.nbt.{Nbt}
+import core.pos.{EAST, NORTH, Pos, SOUTH, WEST, X, Y, axis_of, is_positive, opposite}
+import core.state.{default_state, with, with_flag}
+import core.types.{Be}
+import core.values.{configured}
+import core.world.{BlockClass, KindClass, Use, World}
+import data.kinetics.{Gauge}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{axis_across, facing_axis_state, heading, looking, mirror, shaft_across, turn}
+import kinetics.network.{network_size, network_told, shaft_toward, speed, speed_level}
+
+pub fn register(w: mut World) {
+    for (b, placement) in [(blocks.SPEEDOMETER, place_speed), (blocks.STRESSOMETER, place_stress)] {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(placement),
+            wrenchable: true,
+            turned: some(turn),
+            mirrored: some(mirror),
+            shaft: some(shaft_across),
+            axis: some(axis_across),
+            analog: some(analog),
+        }
+    }
+    var meter = KindClass { known: true, kinetic: true, create: some(create), free: some(free), write: some(write), read: some(read), speed_changed: some(show_speed) }
+    w.kinds[usize(ids.BLOCK_ENTITY_SPEEDOMETER)] = meter
+    meter.speed_changed = some(stress_speed_changed)
+    meter.network_changed = some(show_stress)
+    w.kinds[usize(ids.BLOCK_ENTITY_STRESSOMETER)] = meter
+    w.packets.insert("create:observer_stressometer", observed)
+}
+
+fn place_speed(w: mut World, u: Use) -> u32 {
+    w.same()
+    return place(w, u, default_state(blocks.SPEEDOMETER))
+}
+
+fn place_stress(w: mut World, u: Use) -> u32 {
+    w.same()
+    return place(w, u, default_state(blocks.STRESSOMETER))
+}
+
+fn place(w: World, u: Use, s: u32) -> u32 {
+    let against = u.pos.to(opposite(u.face))
+    let ahead = heading(u)
+    if not shaft_toward(w, u.level, against, state(w, u.level, against), u.face) { return facing_axis_state(w, u, s, u.face, axis_of(ahead) != X) }
+    let positive = is_positive(looking(u))
+    let (d, along_first) = match axis_of(u.face) {
+        X => (if positive { NORTH } else { SOUTH }, true),
+        Y => (opposite(ahead), axis_of(ahead) == X),
+        _ => (if positive { WEST } else { EAST }, false),
+    }
+    return with_flag(with(s, props.FACING, d), props.AXIS_ALONG_FIRST, along_first)
+}
+
+fn analog(w: mut World, l: usize, p: Pos, _: u32) -> i32 {
+    w.same()
+    let be = be_at(w, l, p) else return 0
+    return i32.saturate((dial_of(w, be) * 14.0).max(0.0).min(15.0).ceil())
+}
+
+fn create(w: mut World, be: Be) {
+    let i = w.kinetics.gauges.add(Gauge {})
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.kinetics.gauges.give_back(i) }
+
+/// `dialTarget`.
+pub fn dial_of(w: World, be: Be) -> f32 { return w.kinetics.gauges.at[w.bes[be].data].dial }
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let g = w.kinetics.gauges.at[w.bes[be].data]
+    n.put_f32("Value", g.dial)
+    n.put_i32("Color", g.color)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    w.kinetics.gauges.at[i] = Gauge { dial: n.f32("Value"), color: n.i32("Color") }
+}
+
+// `Color.mixColors`.
+fn mixed(a: i32, b: i32, part: f32) -> i32 {
+    var out = 0
+    for shift in [16, 8, 0] {
+        let (from, to) = (a >> shift & 255, b >> shift & 255)
+        out |= i32.saturate(f32.nearest(from) + f32.nearest(to - from) * part) << shift
+    }
+    return out
+}
+
+fn lerp(part: f32, from: f32, to: f32) -> f32 { return from + part * (to - from) }
+
+/// `SpeedGaugeBlockEntity.getDialTarget`.
+pub fn speed_dial(w: World, turning: f32) -> f32 {
+    let v = turning.abs()
+    let (medium, fast, most) = (w.config.medium_speed, w.config.fast_speed, f32.nearest(w.config.max_rotation_speed))
+    if v == 0.0 { return 0.0 }
+    if v < medium { return lerp(v / medium, 0.0, 0.45) }
+    if v < fast { return lerp((v - medium) / (fast - medium), 0.45, 0.75) }
+    return lerp((v - fast) / (most - fast), 0.75, 1.125)
+}
+
+fn show_speed(w: mut World, be: Be, _: f32) {
+    let now = speed(w, be)
+    let color = match speed_level(w, now) {
+        3 => 0xFF55FF,
+        2 => 0x0084FF,
+        1 => 0x22FF22,
+        _ => 0,
+    }
+    let i = w.bes[be].data
+    w.kinetics.gauges.at[i] = Gauge { dial: speed_dial(w, now), color: mixed(color, 0xFFFFFF, 0.25) }
+    changed(mut w, be)
+}
+
+// `StressGaugeBlockEntity.updateFromNetwork`.
+fn show_stress(w: mut World, be: Be) {
+    let (i, k) = (w.bes[be].data, w.bes[be].kin)
+    let dial = if w.config.disable_stress or (not k.overstressed and k.capacity == 0.0) { 0.0f32 } else if k.overstressed { 1.125f32 } else { k.stress / k.capacity }
+    w.kinetics.gauges.at[i].dial = dial
+    if dial > 0.0 {
+        w.kinetics.gauges.at[i].color = if dial < 0.5 { mixed(0x00FF00, 0xFFFF00, dial * 2.0) } else if dial < 1.0 { mixed(0xFFFF00, 0xFF0000, dial * 2.0 - 1.0) } else { 0xFF0000 }
+    }
+    send(mut w, be)
+    changed(mut w, be)
+}
+
+fn stress_speed_changed(w: mut World, be: Be, _: f32) {
+    let k = w.bes[be].kin
+    if speed(w, be) == 0.0 {
+        let i = w.bes[be].data
+        w.kinetics.gauges.at[i].dial = 0.0
+        changed(mut w, be)
+        return
+    }
+    let size = network_size(mut w, be)
+    if alive(w, be) { network_told(mut w, be, k.capacity, k.stress, size) }
+}
+
+// `onGaugeObserved`.
+fn observed(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    if r.short { return }
+    let be = configured(mut w, player, p) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_STRESSOMETER { return }
+    award(mut w, be, "stressometer")
+    if near(dial_of(w, be), 1.0) { award(mut w, be, "stressometer_maxed") }
+}

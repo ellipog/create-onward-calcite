@@ -1,0 +1,48 @@
+/// The turntable and the flywheel.
+module kinetics.turntable
+
+import calcite.{LIVE_FIELD_BODY_YAW, LIVE_FIELD_HEAD_YAW, LIVE_FIELD_ON_GROUND}
+import core.entity.{IS_LIVING, IS_PLAYER, ON_GROUND, entity, feet, is, motion, place, set_field, set_motion}
+import core.level.{be_of}
+import core.pos.{DOWN, Pos, Y}
+import core.state.{default_state}
+import core.world.{BlockClass, KindClass, Use, World}
+import gen.blocks
+import gen.ids
+import kinetics.blocks.{pillar, pillar_state}
+import kinetics.network.{speed}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.TURNTABLE)] = BlockClass { wrenchable: true, shaft: some(shaft_below), axis: some(upright), inside: some(turn_entity), impact: 4.0 }
+    w.kinds[usize(ids.BLOCK_ENTITY_TURNTABLE)] = KindClass { known: true, kinetic: true }
+    var flywheel = pillar(place_flywheel)
+    flywheel.radius = (1.75, 2.0)
+    w.blocks[usize(blocks.FLYWHEEL)] = flywheel
+    w.kinds[usize(ids.BLOCK_ENTITY_FLYWHEEL)] = KindClass { known: true, kinetic: true }
+}
+
+fn shaft_below(_w: World, _at: usize, _p: Pos, _s: u32, d: i32) -> bool { return d == DOWN }
+
+fn upright(_: u32) -> i32 { return Y }
+
+// `entityInside`. Players are turned by their own client.
+fn turn_entity(w: mut World, l: usize, p: Pos, _: u32, who: u64) {
+    w.same()
+    let e = entity(w, who) else return
+    if not is(e, ON_GROUND) or e.vy > 0.0 or e.y < f64(p.y) + 0.5 or is(e, IS_PLAYER) { return }
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_TURNTABLE) else return
+    let by = speed(w, be) * 3.0 / 10.0
+    if by == 0.0 { return }
+    place(w, who, feet(e), e.yaw - by, e.pitch)
+    if not is(e, IS_LIVING) { return }
+    let head = f64(e.head_yaw - by)
+    set_field(w, who, LIVE_FIELD_BODY_YAW, head)
+    set_field(w, who, LIVE_FIELD_HEAD_YAW, head)
+    set_field(w, who, LIVE_FIELD_ON_GROUND, 0.0)
+    set_motion(w, who, motion(e), true)
+}
+
+fn place_flywheel(w: mut World, u: Use) -> u32 {
+    w.same()
+    return pillar_state(w, u, default_state(blocks.FLYWHEEL))
+}

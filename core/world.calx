@@ -148,6 +148,8 @@ pub struct BlockClass {
     /// `getAnalogOutputSignal`, -1 for nothing. Level, position, state.
     pub signals: (fn(mut World, usize, Pos, u32) -> (u32, u32))? = none
     pub analog: (fn(mut World, usize, Pos, u32) -> i32)? = none
+    /// `playerWillDestroy`: level, position, state, player. Its block entity is still there.
+    pub before_break: fn(mut World, usize, Pos, u32, u64)? = none
     /// `entityInside`: level, position, state, the entity.
     pub inside: fn(mut World, usize, Pos, u32, u64)? = none
     /// `EntityControlBlock.onEntityMovement`: an entity that moved stands on it. The same as `inside`.
@@ -789,6 +791,8 @@ pub struct Links {
     /// Values set on a factory gauge: the block entity, player, hand if it was tapped, side, row,
     /// value, whether control was held, which behaviour. True where it's one.
     pub value_settings: (fn(mut World, Be, u64, i32?, i32, i32, i32, bool, i32) -> bool)? = none
+    /// `GantryCarriageBlockEntity.queueAssembly` of a carriage.
+    pub assemble_carriage: fn(mut World, Be)? = none
     /// What belts do with the tunnels and the funnels on top of them. The items area fills them in.
     pub tunnel: TunnelClass? = none
     pub funnel: FunnelClass? = none

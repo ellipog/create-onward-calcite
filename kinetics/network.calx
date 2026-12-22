@@ -192,6 +192,12 @@ fn tell(w: mut World, n: usize, be: Be) {
     network_told(mut w, be, most, now, size)
 }
 
+/// `KineticNetwork.getSize` of the network a block entity is in.
+pub fn network_size(w: mut World, be: Be) -> i32 {
+    let n = network(mut w, be) else return 0
+    return w.kinetics.networks.at[n].unloaded + i32.wrap(w.kinetics.networks.at[n].members.len())
+}
+
 /// `updateCapacityFor`.
 pub fn set_capacity(w: mut World, be: Be, gives: f32) {
     let n = network(mut w, be) else return
@@ -243,8 +249,8 @@ fn sum_of(w: World, all: LinkedMap<Be, f32>, sources: bool, gone: mut List<Be>) 
 
 // KineticBlockEntity
 
-// `updateFromNetwork`.
-fn network_told(w: mut World, be: Be, most: f32, now: f32, size: i32) {
+/// `updateFromNetwork`.
+pub fn network_told(w: mut World, be: Be, most: f32, now: f32, size: i32) {
     w.bes[be].kin.dirty = false
     w.bes[be].kin.capacity = most
     w.bes[be].kin.stress = now

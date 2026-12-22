@@ -1,0 +1,300 @@
+/// The sequenced gearshift and its instructions.
+module kinetics.sequencer
+
+import core.bytes.{Reader}
+import core.level.{alive, be_of, notify, powered, schedule, send, set_block}
+import core.nbt.{Nbt, text_tag}
+import core.pos.{Pos, Y, axis_of}
+import core.stack.{block_of_item}
+import core.state.{cycled, default_state, get, on, with, with_flag}
+import core.types.{Be, Sequence}
+import core.values.{configured}
+import core.world.{KindClass, SUCCESS, TRY_EMPTY, Use, World}
+import data.kinetics.{Instruction, Sequencer}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{heading, looking, pillar, shaft_axis, turn, turn_block}
+import kinetics.network.{INSTRUCTIONS, TURN_ANGLE, TURN_DISTANCE, angular, detach, full_speed, has_source, linear, rotates, source_side, speed}
+
+const DELAY: i32 = 2
+const AWAIT: i32 = 3
+const END: i32 = 4
+
+/// `InstructionSpeedModifiers`, by number, and how many times as fast each turns.
+pub const MODIFIERS: [str; 4] = ["forward_fast", "forward", "back", "back_fast"]
+const TIMES: [i32; 4] = [2, 1, -1, -2]
+
+pub fn register(w: mut World) {
+    var c = pillar(place)
+    c.shaft = some(shaft)
+    c.axis = some(axis)
+    c.neighbor = some(neighbor)
+    c.tick = some(block_tick)
+    c.same_kinetics = some(never)
+    c.use_item = some(use_gearshift)
+    c.wrench = some(wrench)
+    c.transform = some(transform)
+    c.analog = some(analog)
+    w.blocks[usize(blocks.SEQUENCED_GEARSHIFT)] = c
+    w.kinds[usize(ids.BLOCK_ENTITY_SEQUENCED_GEARSHIFT)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        write: some(write),
+        read: some(read),
+        speed_changed: some(speed_changed),
+        side_ratio: some(side_ratio),
+        sequence_from: some(keep_sequence),
+    }
+    w.packets.insert("create:configure_sequencer", configure)
+}
+
+// SequencedGearshiftBlock
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let looks = axis_of(looking(u))
+    let along = if u.sneaking { looks } else { shaft_axis(w, u) ?? looks }
+    let s = with_flag(default_state(blocks.SEQUENCED_GEARSHIFT), props.VERTICAL, along == Y)
+    return with(s, props.AXIS, if along == Y { axis_of(heading(u)) } else { along })
+}
+
+fn axis(s: u32) -> i32 { return if on(s, props.VERTICAL) { Y } else { get(s, props.AXIS) } }
+
+fn shaft(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return axis_of(d) == axis(s) }
+
+fn never(_old: u32, _new: u32) -> bool { return false }
+
+fn neighbor(w: mut World, l: usize, p: Pos, _: u32, _source: u32, _from: Pos) {
+    w.same()
+    schedule(w, l, p, 1)
+}
+
+fn block_tick(w: mut World, l: usize, p: Pos, s: u32) {
+    let now = powered(w, l, p)
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_SEQUENCED_GEARSHIFT) else return
+    power(mut w, be, now, get(s, props.STATE) != 0)
+}
+
+// Anyone else's click opens the screen, which the client does.
+fn use_gearshift(w: mut World, u: Use) -> i32 {
+    w.same()
+    if u.stack.item == items.WRENCH { return TRY_EMPTY }
+    let b = if u.stack.is_empty() { 0u32 } else { block_of_item(u.stack.item) }
+    return if b != 0 and rotates(w, default_state(b)) and axis_of(u.face) == axis(u.state) { TRY_EMPTY } else { SUCCESS }
+}
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    var v = u
+    if axis_of(u.face) != Y and get(u.state, props.AXIS) != axis_of(u.face) { v.state = cycled(u.state, props.VERTICAL) }
+    return turn_block(mut w, v)
+}
+
+fn analog(w: mut World, _at: usize, _p: Pos, s: u32) -> i32 {
+    w.same()
+    return get(s, props.STATE)
+}
+
+fn transform(s: u32, quarters: i32, about: i32, _: i32) -> u32 {
+    if about == Y { return turn(s, quarters) }
+    if quarters & 1 == 0 { return s }
+    if about != get(s, props.AXIS) { return cycled(s, props.VERTICAL) }
+    return if on(s, props.VERTICAL) { cycled(cycled(s, props.VERTICAL), props.AXIS) } else { s }
+}
+
+// Instruction
+
+/// `Instruction.createDefault`.
+pub fn default_instructions() -> List<Instruction> { return [Instruction { kind: TURN_ANGLE, value: 90 }, Instruction { kind: END }] }
+
+fn turns(i: Instruction) -> bool { return i.kind == TURN_ANGLE or i.kind == TURN_DISTANCE }
+
+// `getSpeedModifier`.
+fn times(i: Instruction) -> i32 { return if turns(i) { TIMES[usize.wrap(i.modifier)] } else { 0 } }
+
+// `getDuration`. Always too long: what it turns stops early.
+fn duration(i: Instruction, progress: f32, turning: f32) -> i32 {
+    let target = f64(f32.nearest(i.value) - progress)
+    if i.kind == DELAY { return i32.saturate(target) }
+    if i.kind == AWAIT { return -1 }
+    if not turns(i) { return 0 }
+    let v = (turning * f32.nearest(TIMES[usize.wrap(i.modifier)])).abs()
+    return i32.saturate((target / f64(if i.kind == TURN_ANGLE { angular(v) } else { linear(v) })).ceil()).wrapping_add(2)
+}
+
+// `getTickProgress`.
+fn tick_progress(i: Instruction, turning: f32) -> f32 {
+    return match i.kind {
+        TURN_ANGLE => angular(turning),
+        TURN_DISTANCE => linear(turning),
+        DELAY => 1.0,
+        _ => 0.0,
+    }
+}
+
+// SequencedGearshiftBlockEntity
+
+fn create(w: mut World, be: Be) {
+    let i = w.kinetics.sequencers.add(Sequencer { instructions: default_instructions() })
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.kinetics.sequencers.give_back(i) }
+
+fn instruction(w: World, i: usize, n: i32) -> Instruction? {
+    return if n >= 0 and usize.wrap(n) < w.kinetics.sequencers.at[i].instructions.len() { some(w.kinetics.sequencers.at[i].instructions[usize.wrap(n)]) } else { none }
+}
+
+// `getModifier`.
+fn modifier(w: World, i: usize) -> i32 { return if let now = instruction(w, i, w.kinetics.sequencers.at[i].at) { times(now) } else { 0 } }
+
+fn side_ratio(w: World, be: Be, d: i32) -> f32 {
+    return if not has_source(w, be) or d == source_side(w, be) { 1.0 } else { f32.nearest(modifier(w, w.bes[be].data)) }
+}
+
+fn keep_sequence(w: mut World, _be: Be, _from: Be) { w.same() }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    let at = w.kinetics.sequencers.at[i].at
+    if at == -1 or w.kinetics.sequencers.at[i].duration < 0 { return }
+    if w.kinetics.sequencers.at[i].timer < w.kinetics.sequencers.at[i].duration {
+        let by = if let now = instruction(w, i, at) { tick_progress(now, full_speed(w, be)) } else { 0.0f32 }
+        w.kinetics.sequencers.at[i].timer += 1
+        w.kinetics.sequencers.at[i].progress += by
+        return
+    }
+    run(mut w, be, at + 1)
+}
+
+fn speed_changed(w: mut World, be: Be, was: f32) {
+    let i = w.bes[be].data
+    if was.abs() == full_speed(w, be).abs() { return }
+    let now = instruction(w, i, w.kinetics.sequencers.at[i].at) else return
+    if speed(w, be) == 0.0 {
+        run(mut w, be, -1)
+        if not alive(w, be) { return }
+    }
+    w.kinetics.sequencers.at[i].duration = duration(now, w.kinetics.sequencers.at[i].progress, full_speed(w, be))
+    w.kinetics.sequencers.at[i].timer = 0
+}
+
+// `onRedstoneUpdate`.
+fn power(w: mut World, be: Be, now: bool, running: bool) {
+    let i = w.bes[be].data
+    if not w.kinetics.sequencers.at[i].was_powered and now {
+        // `risingFlank`
+        let at = w.kinetics.sequencers.at[i].at
+        if let doing = instruction(w, i, at) {
+            w.kinetics.sequencers.at[i].was_powered = true
+            if doing.kind == AWAIT {
+                run(mut w, be, at + 1)
+                if not alive(w, be) { return }
+            }
+        }
+    }
+    w.kinetics.sequencers.at[i].was_powered = now
+    if w.kinetics.sequencers.at[i].at != -1 or now == running { return }
+    if not powered(w, w.bes[be].level, w.bes[be].pos) {
+        show_step(mut w, be, 0)
+    } else if speed(w, be) != 0.0 {
+        run(mut w, be, 0)
+    }
+}
+
+fn show_step(w: mut World, be: Be, step: i32) {
+    let (l, p, s) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    _ = set_block(mut w, l, p, with(s, props.STATE, step))
+}
+
+/// `run`: starts an instruction, or stops where there's none.
+pub fn run(w: mut World, be: Be, n: i32) {
+    let i = w.bes[be].data
+    let next = instruction(w, i, n) ?? Instruction { kind: END }
+    if next.kind == END {
+        if modifier(w, i) != 0 { detach(mut w, be) }
+        w.kinetics.sequencers.at[i].at = -1
+        w.kinetics.sequencers.at[i].duration = -1
+        w.kinetics.sequencers.at[i].progress = 0.0
+        w.kinetics.sequencers.at[i].timer = 0
+        w.bes[be].kin.sequence = none
+        if powered(w, w.bes[be].level, w.bes[be].pos) { send(mut w, be) } else { show_step(mut w, be, 0) }
+        return
+    }
+    detach(mut w, be)
+    let turning = full_speed(w, be)
+    w.kinetics.sequencers.at[i].duration = duration(next, 0.0, turning)
+    w.kinetics.sequencers.at[i].at = n
+    w.kinetics.sequencers.at[i].progress = 0.0
+    w.kinetics.sequencers.at[i].timer = 0
+    let given = f64(turning * f32.nearest(times(next)))
+    w.bes[be].kin.sequence = if turns(next) { some(Sequence { instruction: next.kind, ratio: if given == 0.0 { 0.0 } else { f64(next.value) / given } }) } else { none }
+    show_step(mut w, be, n + 1)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let i = w.bes[be].data
+    n.put_i32("InstructionIndex", w.kinetics.sequencers.at[i].at)
+    n.put_i32("InstructionDuration", w.kinetics.sequencers.at[i].duration)
+    n.put_f32("InstructionProgress", w.kinetics.sequencers.at[i].progress)
+    n.put_i32("Timer", w.kinetics.sequencers.at[i].timer)
+    n.put_bool("PrevPowered", w.kinetics.sequencers.at[i].was_powered)
+    var all = List<Nbt>()
+    for one in w.kinetics.sequencers.at[i].instructions {
+        var t = Nbt.new()
+        t.put("Type", text_tag(INSTRUCTIONS[usize.wrap(one.kind)]))
+        t.put("Modifier", text_tag(MODIFIERS[usize.wrap(one.modifier)]))
+        t.put_i32("Value", one.value)
+        all.push(t)
+    }
+    if not all.is_empty() { n.put_compounds("Instructions", all) }
+}
+
+fn place_in(names: List<str>, name: String) -> i32? {
+    for i in 0..names.len() {
+        if name == names[i] { return some(i32.wrap(i)) }
+    }
+    return none
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    var all = List<Instruction>()
+    for t in n.compounds("Instructions") {
+        let kind = place_in(INSTRUCTIONS.to_list(), t.text("Type")) else continue
+        let modifier_at = place_in(MODIFIERS.to_list(), t.text("Modifier")) else continue
+        all.push(Instruction { kind: kind, modifier: modifier_at, value: t.i32("Value") })
+    }
+    let i = w.bes[be].data
+    w.kinetics.sequencers.at[i] = Sequencer {
+        instructions: if n.has("Instructions") { all } else { default_instructions() },
+        at: n.i32("InstructionIndex"),
+        duration: n.i32("InstructionDuration"),
+        progress: n.f32("InstructionProgress"),
+        timer: n.i32("Timer"),
+        was_powered: n.bool("PrevPowered"),
+    }
+}
+
+// `onConfigureSequencedGearshift`.
+fn configure(w: mut World, player: u64, data: List<u8>) {
+    var r = Reader.new(data.copy())
+    let p = r.pos()
+    var all = List<Instruction>()
+    for _ in 0..r.varint() {
+        let (kind, modifier_at, value) = (r.varint(), r.varint(), r.varint())
+        if r.short or kind < 0 or kind > END or modifier_at < 0 or modifier_at > 3 { return }
+        all.push(Instruction { kind: kind, modifier: modifier_at, value: value })
+    }
+    if r.short { return }
+    let be = configured(mut w, player, p) else return
+    if w.bes[be].kind != ids.BLOCK_ENTITY_SEQUENCED_GEARSHIFT { return }
+    run(mut w, be, -1)
+    if not alive(w, be) { return }
+    let i = w.bes[be].data
+    w.kinetics.sequencers.at[i].instructions = all
+    notify(mut w, be)
+}

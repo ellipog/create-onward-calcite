@@ -1,0 +1,201 @@
+/// The gantry shaft. The carriage on it is `contraptions`'.
+module kinetics.gantry
+
+import core.assist.{place_offer, pole_offer}
+import core.level.{UPDATE_CLIENTS, alive, be_of, loaded, powered, set_block, state}
+import core.pos.{DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, X, Y, axis_of, axis_step, direction_between, opposite}
+import core.state.{block_of, default_state, get, on, with, with_flag}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, TRY_EMPTY, Use, World, consumes}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{axis_faced, facing_state, mirror, shaft_faced, turn, turn_block}
+import kinetics.network.{detach, kinetic_at, linear, speed}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.GANTRY_SHAFT)] = BlockClass {
+        placement: some(place),
+        placed: some(placed),
+        neighbor: some(neighbor),
+        shape: some(shape),
+        use_item: some(extend),
+        wrenchable: true,
+        wrench: some(wrench),
+        turned: some(turn),
+        mirrored: some(mirror),
+        shaft: some(shaft_faced),
+        axis: some(axis_faced),
+        same_kinetics: some(same_power),
+        radius: (0.25, 0.35),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_GANTRY_SHAFT)] = KindClass {
+        known: true,
+        kinetic: true,
+        shows_sequence: true,
+        speed_changed: some(speed_changed),
+        ratio: some(ratio),
+        connects: some(connects),
+    }
+}
+
+fn is_shaft(s: u32) -> bool { return block_of(s) == blocks.GANTRY_SHAFT }
+
+// Whether a block is part of the same row as a shaft that faces `d`.
+fn in_row(s: u32, d: i32) -> bool { return is_shaft(s) and get(s, props.FACING) == d }
+
+fn same_power(old: u32, new: u32) -> bool { return on(old, props.POWERED) == on(new, props.POWERED) }
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    var s = facing_state(w, u, default_state(blocks.GANTRY_SHAFT))
+    let behind = state(w, u.level, u.pos.to(opposite(get(s, props.FACING))))
+    let row = if is_shaft(behind) { behind } else { state(w, u.level, u.pos.to(opposite(u.face))) }
+    if is_shaft(row) and axis_faced(row) == axis_faced(s) {
+        let d = get(row, props.FACING)
+        s = with(s, props.FACING, if u.sneaking { opposite(d) } else { d })
+    }
+    return with_flag(s, props.POWERED, should_power(w, u.level, u.pos, s))
+}
+
+// `PlacementHelper`: another one goes on at the end of the row.
+fn extend(w: mut World, u: Use) -> i32 {
+    if u.stack.item != items.GANTRY_SHAFT or u.stack.is_empty() { return TRY_EMPTY }
+    let (p, s) = pole_offer(w, u, row_axis, props.FACING) else return TRY_EMPTY
+    return place_offer(mut w, u, some((p, with(s, props.POWERED, get(u.state, props.POWERED)))))
+}
+
+fn row_axis(s: u32) -> i32 { return if is_shaft(s) { axis_faced(s) } else { -1 } }
+
+fn shape(w: mut World, _at: usize, _p: Pos, s: u32, d: i32, there: u32) -> u32 {
+    w.same()
+    let faces = get(s, props.FACING)
+    if axis_of(d) != axis_of(faces) { return s }
+    // A row goes from its start, the way it faces, to its end.
+    let part = get(s, props.PART)
+    let ahead = d == faces
+    // What it is with a neighbour on this side alone, and on the other alone.
+    let (this_side, other_side) = if ahead { (props.PART_START, props.PART_END) } else { (props.PART_END, props.PART_START) }
+    let next = if in_row(there, faces) {
+        if part == other_side { props.PART_MIDDLE } else if part == props.PART_SINGLE { this_side } else { part }
+    } else {
+        if part == props.PART_MIDDLE { other_side } else if part == this_side { props.PART_SINGLE } else { part }
+    }
+    return with(s, props.PART, next)
+}
+
+fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
+    if not is_shaft(old) { return }
+    let (was, now) = (get(old, props.PART), get(s, props.PART))
+    if (was != props.PART_MIDDLE and now == props.PART_MIDDLE) or (was == props.PART_SINGLE and now != props.PART_SINGLE) {
+        if let be = be_of(w, l, p, ids.BLOCK_ENTITY_GANTRY_SHAFT) { assemble_carriages(mut w, be) }
+    }
+}
+
+fn wrench(w: mut World, u: Use) -> i32 {
+    let result = turn_block(mut w, u)
+    if consumes(result) {
+        let now = state(w, u.level, u.pos)
+        neighbor(mut w, u.level, u.pos, now, block_of(u.state), u.pos)
+    }
+    return result
+}
+
+fn should_power(w: World, l: usize, p: Pos, s: u32) -> bool {
+    if powered(w, l, p) { return true }
+    let faces = get(s, props.FACING)
+    for d in [faces, opposite(faces)] {
+        let there = state(w, l, p.to(d))
+        if in_row(there, faces) and on(there, props.POWERED) { return true }
+    }
+    return false
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, _from: Pos) {
+    if not is_shaft(s) { return }
+    let was = on(s, props.POWERED)
+    let now = powered(w, l, p)
+    if not was and not now and should_power(w, l, p, s) {
+        _ = set_block(mut w, l, p, with_flag(s, props.POWERED, true))
+        return
+    }
+    if was == now { return }
+    var row = List<Pos>()
+    let faces = get(s, props.FACING)
+    for d in [faces & 6, faces | 1] {
+        var at = p.to(d)
+        while loaded(w, l, at) {
+            let there = state(w, l, at)
+            if not in_row(there, faces) { break }
+            // Another signal keeps the row powered.
+            if not now and on(there, props.POWERED) and powered(w, l, at) { return }
+            if on(there, props.POWERED) == now { break }
+            row.push(at)
+            at = at.to(d)
+        }
+    }
+    row.push(p)
+    for at in row {
+        let there = state(w, l, at)
+        if let be = kinetic_at(w, l, at) { detach(mut w, be) }
+        if is_shaft(there) { _ = set_block(mut w, l, at, with_flag(there, props.POWERED, now), UPDATE_CLIENTS) }
+    }
+}
+
+// GantryShaftBlockEntity
+
+fn speed_changed(w: mut World, be: Be, _: f32) { assemble_carriages(mut w, be) }
+
+// `checkAttachedCarriageBlocks`.
+fn assemble_carriages(w: mut World, be: Be) {
+    if not assembles(w, be) { return }
+    let assemble = w.links.assemble_carriage else return
+    let (l, p, s) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    for d in 0..6 {
+        if axis_of(d) == axis_faced(s) { continue }
+        let there = state(w, l, p.to(d))
+        if block_of(there) != blocks.GANTRY_CARRIAGE or get(there, props.FACING) != d { continue }
+        if let carriage = be_of(w, l, p.to(d), ids.BLOCK_ENTITY_GANTRY_PINION) { assemble(mut w, carriage) }
+        if not alive(w, be) { return }
+    }
+}
+
+/// `canAssembleOn`: whether a carriage on it would go somewhere.
+pub fn assembles(w: World, be: Be) -> bool {
+    let s = w.bes[be].state
+    if not is_shaft(s) or on(s, props.POWERED) { return false }
+    let v = carriage_speed(w, be)
+    let part = get(s, props.PART)
+    return (part == props.PART_END and v < 0.0) or (part == props.PART_MIDDLE and v != 0.0) or (part == props.PART_START and v > 0.0)
+}
+
+/// `getPinionMovementSpeed`: how far along the row a carriage goes in a tick.
+pub fn carriage_speed(w: World, be: Be) -> f32 { return if is_shaft(w.bes[be].state) { linear(-speed(w, be)).max(-0.49).min(0.49) } else { 0.0 } }
+
+// Whether `to` is a carriage that sits on this shaft.
+fn holds(w: World, from: Be, to: Be) -> bool {
+    let s = w.bes[to].state
+    let d = direction_between(w.bes[from].pos, w.bes[to].pos) else return false
+    return block_of(s) == blocks.GANTRY_CARRIAGE and get(s, props.FACING) == d
+}
+
+fn connects(w: World, from: Be, to: Be) -> bool { return holds(w, from, to) }
+
+fn ratio(w: World, from: Be, to: Be, by_axis: bool, _: bool) -> f32 {
+    let s = w.bes[from].state
+    if by_axis or not on(s, props.POWERED) or not holds(w, from, to) { return 0.0 }
+    return pinion_ratio(get(s, props.FACING), get(w.bes[to].state, props.FACING))
+}
+
+/// `GantryCarriageBlockEntity.getGantryPinionModifier`: how a shaft that faces `shaft` turns the
+/// pinion of a carriage that faces `pinion`, and the other way round.
+pub fn pinion_ratio(shaft: i32, pinion: i32) -> f32 {
+    let way = f32.nearest(axis_step(shaft))
+    let turned = match axis_of(shaft) {
+        Y => pinion == NORTH or pinion == EAST,
+        X => pinion == DOWN or pinion == SOUTH,
+        _ => pinion == UP or pinion == WEST,
+    }
+    return if turned { -way } else { way }
+}

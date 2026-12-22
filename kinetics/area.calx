@@ -2,12 +2,26 @@
 module kinetics.area
 
 import core.world.{World}
+import kinetics.clock
+import kinetics.crank
+import kinetics.gantry
+import kinetics.gauge
 import kinetics.motor
 import kinetics.network
 import kinetics.relays
+import kinetics.sequencer
+import kinetics.turntable
+import kinetics.water_wheel
 
 pub fn register(w: mut World) {
     network.register(mut w)
     relays.register(mut w)
     motor.register(mut w)
+    crank.register(mut w)
+    water_wheel.register(mut w)
+    gauge.register(mut w)
+    sequencer.register(mut w)
+    gantry.register(mut w)
+    clock.register(mut w)
+    turntable.register(mut w)
 }

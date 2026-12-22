@@ -484,7 +484,8 @@ pub fn flush(w: mut World) {
     }
 }
 
-fn show(w: World, be: Be, now: bool) {
+/// Has clients get it as it is now: with `now` those who see it already too, else only who comes later.
+pub fn show(w: World, be: Be, now: bool) {
     let (l, p) = place_of(w, be)
     let bytes = write(w, be, true).bytes()
     if let err(x) = w.ctx.live_block_entity_write(host(w, l), p.x, p.y, p.z, [], bytes, now) { w.failed("live_block_entity_write", x) }

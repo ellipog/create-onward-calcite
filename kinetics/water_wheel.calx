@@ -1,0 +1,314 @@
+/// Water wheels, small and large, and the blocks a large one takes up.
+module kinetics.water_wheel
+
+import core.assist.{sides_off}
+import core.awards.{award}
+import core.effects.{break_effects, destroy_progress}
+import core.flow.{flow}
+import core.level.{alive, be_of, break_block, changed, notify, schedule, set_block, set_lazy_rate, state}
+import core.nbt.{Nbt}
+import core.placing.{place_at, place_use}
+import core.player.{creative}
+import core.pos.{Pos, Vec3, axis_of, clockwise_about, direction_on, opposite}
+import core.stack.{block_in_tag, block_of_item}
+import core.state.{AIR, block_of, default_state, fluid, get, on, replaceable, state_tag, tag_state, with, with_flag}
+import core.types.{Be, Stack}
+import core.world.{BlockClass, FAIL, KindClass, PASS, TRY_EMPTY, SUCCESS, Use, World}
+import data.kinetics.{WaterWheel}
+import gen.blocks
+import gen.fluids
+import gen.ids
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import kinetics.blocks.{axis_faced, axis_prop, facing_state, mirror, pick_up, pillar, pillar_state, shaft_faced, turn}
+import kinetics.network.{regenerate}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.WATER_WHEEL)] = BlockClass {
+        placement: some(place_small),
+        survives: some(small_survives),
+        use_item: some(use_wheel),
+        shape: some(small_shape),
+        placed: some(wheel_placed),
+        tick: some(small_tick),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+        shaft: some(shaft_faced),
+        axis: some(axis_faced),
+        radius: (1.0, 1.125),
+        capacity: 32.0,
+    }
+    var large = pillar(place_large)
+    large.use_item = some(use_wheel)
+    large.wrench = some(leave_it)
+    large.shape = some(large_shape)
+    large.placed = some(wheel_placed)
+    large.tick = some(large_tick)
+    large.radius = (2.25, 2.5)
+    large.capacity = 128.0
+    w.blocks[usize(blocks.LARGE_WATER_WHEEL)] = large
+    w.blocks[usize(blocks.WATER_WHEEL_STRUCTURE)] = BlockClass {
+        use_item: some(use_part),
+        wrenchable: true,
+        wrench: some(leave_it),
+        sneak_wrench: some(pick_up_whole),
+        removed: some(part_removed),
+        before_break: some(part_broken),
+        shape: some(part_shape),
+        tick: some(part_tick),
+        turned: some(turn),
+        mirrored: some(mirror),
+    }
+    w.items[usize(items.LARGE_WATER_WHEEL)].use_on = some(use_large_item)
+    for kind in [ids.BLOCK_ENTITY_WATER_WHEEL, ids.BLOCK_ENTITY_LARGE_WATER_WHEEL] {
+        w.kinds[usize(kind)] = KindClass {
+            known: true,
+            kinetic: true,
+            generator: true,
+            create: some(create),
+            free: some(free),
+            lazy_tick: some(find_flow),
+            write: some(write),
+            read: some(read),
+            safe: some(write_material),
+            generated: some(wheel_speed),
+        }
+    }
+}
+
+// WaterWheelBlock
+
+fn place_small(w: mut World, u: Use) -> u32 {
+    w.same()
+    return facing_state(w, u, default_state(blocks.WATER_WHEEL))
+}
+
+// Only end to end with another.
+fn small_survives(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    let along = axis_faced(s)
+    for d in 0..6 {
+        let there = state(w, l, p.to(d))
+        if block_of(there) == blocks.WATER_WHEEL and (axis_faced(there) != along or along != axis_of(d)) { return false }
+    }
+    return true
+}
+
+fn small_shape(w: mut World, l: usize, p: Pos, s: u32, _: i32, _there: u32) -> u32 {
+    w.same()
+    schedule(w, l, p, 1)
+    return s
+}
+
+fn wheel_placed(w: mut World, l: usize, p: Pos, _: u32, _old: u32) {
+    w.same()
+    schedule(w, l, p, 1)
+}
+
+fn small_tick(w: mut World, l: usize, p: Pos, _: u32) {
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_WATER_WHEEL) else return
+    find_flow(mut w, be)
+}
+
+// WaterWheelBlockEntity
+
+fn is_large(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_LARGE_WATER_WHEEL }
+
+fn wheel_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_WATER_WHEEL) ?? be_of(w, l, p, ids.BLOCK_ENTITY_LARGE_WATER_WHEEL) }
+
+fn create(w: mut World, be: Be) {
+    let i = w.kinetics.wheels.add(WaterWheel { material: default_state(vanilla_blocks.SPRUCE_PLANKS) })
+    w.bes[be].data = i
+    set_lazy_rate(mut w, be, 60)
+}
+
+fn free(w: mut World, i: usize) { w.kinetics.wheels.give_back(i) }
+
+fn use_wheel(w: mut World, u: Use) -> i32 {
+    let be = wheel_at(w, u.level, u.pos) else return TRY_EMPTY
+    return set_material(mut w, be, u.stack)
+}
+
+// `applyMaterialIfValid`.
+fn set_material(w: mut World, be: Be, s: Stack) -> i32 {
+    let b = if s.is_empty() { 0u32 } else { block_of_item(s.item) }
+    if b == 0 { return TRY_EMPTY }
+    let (i, material) = (w.bes[be].data, default_state(b))
+    if material == w.kinetics.wheels.at[i].material or not block_in_tag(mut w, b, "create:water_wheel_planks") { return TRY_EMPTY }
+    w.kinetics.wheels.at[i].material = material
+    notify(mut w, be)
+    break_effects(w, w.bes[be].level, w.bes[be].pos, material)
+    return SUCCESS
+}
+
+// `getOffsetsToCheck`: beside a small wheel; around a large one, but for its corners.
+fn around(large: bool, along: i32) -> List<Pos> {
+    var out = List<Pos>()
+    for d in sides_off(along) {
+        if not large {
+            out.push(Pos.zero().to(d))
+            continue
+        }
+        let middle = Pos.zero().toward(d, 2)
+        out.push(middle)
+        for side in sides_off(along, axis_of(d)) { out.push(middle.to(side)) }
+    }
+    return out
+}
+
+// `determineAndApplyFlowScore`.
+fn find_flow(w: mut World, be: Be) {
+    let (l, p, s, large) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state, is_large(w, be))
+    let along = if large { axis_prop(s) } else { axis_faced(s) }
+    var score = 0
+    var lava = false
+    for o in around(large, along) {
+        let there = p + o
+        let what = state(w, l, there)
+        lava = lava or fluid(what) == fluids.LAVA
+        let run = if block_of(what) == vanilla_blocks.BUBBLE_COLUMN { Vec3 { x: 0.0, y: if on(what, props.DRAG) { -1.0 } else { 1.0 }, z: 0.0 } } else { flow(mut w, l, there) }
+        let across = run.with(along, 0.0)
+        if across.length_squared() == 0.0 { continue }
+        let dot = across.normalized().dot(o.corner().normalized().rotated(90.0, along))
+        if dot.abs() > 0.5 { score += if dot > 0.0 { 1 } else { -1 } }
+    }
+    if score != 0 { award(mut w, be, if lava { "lava_wheel" } else { "water_wheel" }) }
+    let i = w.bes[be].data
+    if score == w.kinetics.wheels.at[i].score { return }
+    w.kinetics.wheels.at[i].score = score
+    regenerate(mut w, be)
+    if alive(w, be) { changed(mut w, be) }
+}
+
+fn wheel_speed(w: World, be: Be) -> f32 { return f32.nearest(w.kinetics.wheels.at[w.bes[be].data].score.max(-1).min(1) * (if is_large(w, be) { 4 } else { 8 })) }
+
+fn write_material(w: World, be: Be, n: mut Nbt) { n.put("Material", state_tag(w.kinetics.wheels.at[w.bes[be].data].material)) }
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    n.put_i32("FlowScore", w.kinetics.wheels.at[w.bes[be].data].score)
+    write_material(w, be, mut n)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    w.kinetics.wheels.at[i].score = n.i32("FlowScore")
+    let t = n.get("Material") else return
+    let material = tag_state(t)
+    w.kinetics.wheels.at[i].material = if material == AIR { default_state(vanilla_blocks.SPRUCE_PLANKS) } else { material }
+}
+
+// LargeWaterWheelBlock
+
+fn place_large(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = pillar_state(w, u, default_state(blocks.LARGE_WATER_WHEEL))
+    let along = axis_prop(s)
+    for x in -1..2 {
+        for y in -1..2 {
+            for z in -1..2 {
+                let o = Pos.new(x, y, z)
+                if o.along(along) != 0 or o.is_zero() { continue }
+                if not replaceable(state(w, u.level, u.pos + o)) { return AIR }
+            }
+        }
+    }
+    return with_flag(s, props.EXTENSION, block_of(state(w, u.level, u.pos.to(direction_on(along, false)))) == blocks.LARGE_WATER_WHEEL)
+}
+
+// `LargeWaterWheelBlockItem.place`: a block further from what's clicked where it doesn't fit.
+fn use_large_item(w: mut World, u: Use) -> i32 {
+    let v = place_use(w, u)
+    let result = place_at(mut w, v, blocks.LARGE_WATER_WHEEL)
+    if result != FAIL or axis_of(u.face) == axis_prop(pillar_state(w, v, default_state(blocks.LARGE_WATER_WHEEL))) { return result }
+    let p = v.pos.to(u.face)
+    var further = u
+    further.pos = p
+    further.state = state(w, u.level, p)
+    further.hit = p.center() + Vec3.unit(u.face) * 0.5
+    let next = place_use(w, further)
+    return place_at(mut w, next, blocks.LARGE_WATER_WHEEL)
+}
+
+fn leave_it(w: mut World, _: Use) -> i32 {
+    w.same()
+    return PASS
+}
+
+fn large_shape(w: mut World, _at: usize, _p: Pos, s: u32, d: i32, there: u32) -> u32 {
+    w.same()
+    return if d == direction_on(axis_prop(s), false) { with_flag(s, props.EXTENSION, block_of(there) == blocks.LARGE_WATER_WHEEL) } else { s }
+}
+
+fn large_tick(w: mut World, l: usize, p: Pos, s: u32) {
+    let along = axis_prop(s)
+    for side in sides_off(along) {
+        for corner in [false, true] {
+            let toward = if corner { clockwise_about(side, along) } else { side }
+            let there = (if corner { p.to(side) } else { p }).to(toward)
+            let now = state(w, l, there)
+            let part = with(default_state(blocks.WATER_WHEEL_STRUCTURE), props.FACING, opposite(toward))
+            if now == part { continue }
+            if not replaceable(now) {
+                _ = break_block(mut w, l, p, false)
+                return
+            }
+            _ = set_block(mut w, l, there, part)
+        }
+    }
+    let be = be_of(w, l, p, ids.BLOCK_ENTITY_LARGE_WATER_WHEEL) else return
+    find_flow(mut w, be)
+}
+
+// WaterWheelStructuralBlock
+
+// `stillValid` and `getMaster`: the wheel a part belongs to, or none.
+fn whole(w: World, l: usize, p: Pos, s: u32) -> Pos? {
+    let d = get(s, props.FACING)
+    let next = p.to(d)
+    let there = state(w, l, next)
+    if block_of(there) == blocks.WATER_WHEEL_STRUCTURE {
+        let e = get(there, props.FACING)
+        return if is_wheel_across(state(w, l, next.to(e)), e) { some(next.to(e)) } else { none }
+    }
+    return if is_wheel_across(there, d) { some(next) } else { none }
+}
+
+fn is_wheel_across(s: u32, d: i32) -> bool { return block_of(s) == blocks.LARGE_WATER_WHEEL and axis_prop(s) != axis_of(d) }
+
+fn use_part(w: mut World, u: Use) -> i32 {
+    let p = whole(w, u.level, u.pos, u.state) else return FAIL
+    let be = wheel_at(w, u.level, p) else return FAIL
+    return set_material(mut w, be, u.stack)
+}
+
+fn pick_up_whole(w: mut World, u: Use) -> i32 {
+    var v = u
+    if let p = whole(w, u.level, u.pos, u.state) {
+        v.pos = p
+        v.state = state(w, u.level, p)
+    }
+    return pick_up(mut w, v)
+}
+
+fn part_removed(w: mut World, l: usize, p: Pos, s: u32, _: u32) {
+    if let at = whole(w, l, p, s) { _ = break_block(mut w, l, at) }
+}
+
+fn part_broken(w: mut World, l: usize, p: Pos, s: u32, player: u64) {
+    let at = whole(w, l, p, s) else return
+    destroy_progress(w, l, java_hash(at), at, -1)
+    if creative(w, player) { _ = break_block(mut w, l, at, false) }
+}
+
+// `Vec3i.hashCode`.
+fn java_hash(p: Pos) -> i32 { return p.z.wrapping_mul(31).wrapping_add(p.y).wrapping_mul(31).wrapping_add(p.x) }
+
+fn part_shape(w: mut World, l: usize, p: Pos, s: u32, _: i32, _there: u32) -> u32 {
+    w.same()
+    schedule(w, l, whole(w, l, p, s) ?? p, 1)
+    return s
+}
+
+fn part_tick(w: mut World, l: usize, p: Pos, s: u32) { if whole(w, l, p, s) == none { _ = set_block(mut w, l, p, AIR) } }

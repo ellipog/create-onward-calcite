@@ -21,9 +21,9 @@ expect Size: 8
 setblock 4 80 2 minecraft:redstone_block
 tick 5
 data get block 3 80 1
-expect Speed: -16.0f
-data get block 3 80 3
 expect Speed: 16.0f
+data get block 3 80 3
+expect Speed: -16.0f
 setblock 0 80 0 minecraft:air
 tick 5
 data get block 3 80 3

@@ -1,0 +1,104 @@
+/// The cuckoo clock, and the mysterious one.
+module kinetics.clock
+
+import calcite.{LIVE_EXPLOSION_BLOCK}
+import core.awards.{award_near}
+import core.effects.{conditions, explode}
+import core.level.{break_block, place_of, send, show}
+import core.nbt.{Nbt, text_tag}
+import core.pos.{Pos, opposite}
+import core.stack.{block_of_item}
+import core.state.{block_of, default_state, get, with}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, Use, World}
+import data.kinetics.{Clock}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{axis_faced, heading_state, mirror, shaft_heading, turn}
+import kinetics.network.{speed}
+
+// `Animation`.
+const SHOW_PIG: usize = 0
+const SHOW_CREEPER: usize = 1
+const SHOW_SURPRISE: usize = 2
+const SHOW_NONE: usize = 3
+const SHOWS: [str; 4] = ["pig", "creeper", "surprise", "none"]
+
+// The markers `noon` and `night` of the day's timeline.
+const DAY: i64 = 24000
+const NOON: i64 = 6000
+const NIGHT: i64 = 13000
+
+pub fn register(w: mut World) {
+    for b in [blocks.CUCKOO_CLOCK, blocks.MYSTERIOUS_CUCKOO_CLOCK] {
+        w.blocks[usize(b)] = BlockClass {
+            placement: some(place),
+            wrenchable: true,
+            turned: some(turn),
+            mirrored: some(mirror),
+            shaft: some(shaft_behind),
+            axis: some(axis_faced),
+            impact: 1.0,
+        }
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_CUCKOO_CLOCK)] = KindClass { known: true, kinetic: true, create: some(create), free: some(free), tick: some(tick), write: some(write) }
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = default_state(block_of_item(u.stack.item))
+    return if let d = shaft_heading(w, u) { with(s, props.FACING, opposite(d)) } else { heading_state(u, s) }
+}
+
+fn shaft_behind(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return d == opposite(get(s, props.FACING)) }
+
+fn create(w: mut World, be: Be) {
+    let i = w.kinetics.clocks.add(Clock { shows: SHOW_NONE })
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.kinetics.clocks.give_back(i) }
+
+fn tick(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.kinetics.clocks.at[i].started {
+        // Clients were told. Those who come later don't see it start.
+        w.kinetics.clocks.at[i].started = false
+        show(w, be, false)
+    }
+    if speed(w, be) == 0.0 { return }
+    let (l, p) = place_of(w, be)
+    if w.kinetics.clocks.at[i].shows == SHOW_NONE {
+        // The End's clock has no such times.
+        if w.levels[l].name == "minecraft:the_end" { return }
+        let now = conditions(w, l).day_time
+        if now % DAY == NOON {
+            start(mut w, be, SHOW_PIG)
+        } else if (now + 500) % DAY == NIGHT {
+            start(mut w, be, SHOW_CREEPER)
+        }
+        return
+    }
+    let was = w.kinetics.clocks.at[i].progress
+    w.kinetics.clocks.at[i].progress = was + 1
+    if was > 100 { w.kinetics.clocks.at[i].shows = SHOW_NONE }
+    if w.kinetics.clocks.at[i].shows == SHOW_SURPRISE and was + 1 == 50 {
+        _ = break_block(mut w, l, p, false)
+        explode(mut w, l, p.center(), 3.0, LIVE_EXPLOSION_BLOCK, false, 0, "create:cuckoo_surprise")
+    }
+}
+
+// `startAnimation`.
+fn start(w: mut World, be: Be, shows: usize) {
+    let i = w.bes[be].data
+    let surprise = block_of(w.bes[be].state) == blocks.MYSTERIOUS_CUCKOO_CLOCK
+    w.kinetics.clocks.at[i] = Clock { shows: if surprise { SHOW_SURPRISE } else { shows }, started: true }
+    if shows == SHOW_CREEPER { award_near(mut w, be, "cuckoo_clock", 32.0) }
+    send(mut w, be)
+}
+
+fn write(w: World, be: Be, n: mut Nbt, client: bool) {
+    let c = w.kinetics.clocks.at[w.bes[be].data]
+    if client and c.started { n.put("Animation", text_tag(SHOWS[c.shows])) }
+}

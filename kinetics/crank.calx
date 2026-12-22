@@ -1,0 +1,239 @@
+/// The hand crank and the valve handles.
+module kinetics.crank
+
+import calcite.{LIVE_FIELD_EXHAUSTION}
+import core.assist.{with_water}
+import core.awards.{award_player}
+import core.entity.{set_field}
+import core.level.{alive, be_of, break_block, set_block, state}
+import core.nbt.{Nbt}
+import core.player.{INVULNERABLE, body, flag, held, player, sneaking, spectator}
+import core.pos.{Pos, opposite}
+import core.stack.{block_of_item, dye_color}
+import core.state.{block_of, copied, default_state, get, no_collision, with}
+import core.types.{Be, Sequence}
+import core.values.{SCROLL_VALVE, add_scroll, scroll}
+import core.world.{BlockClass, KindClass, OFF_HAND, SUCCESS, TRY_EMPTY, Use, World}
+import data.kinetics.{Crank}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{axis_faced, mirror, shaft_facing, turn}
+import kinetics.network.{TURN_ANGLE, angular, full_speed, generated, regenerate, toward}
+
+// `getRotationSpeed`.
+const TURNS: f32 = 32.0
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.HAND_CRANK)] = crank(use_crank)
+    for color in 0..17u32 {
+        var valve = crank(use_valve)
+        valve.keeps_entity = true
+        w.blocks[usize(blocks.COPPER_VALVE_HANDLE + color)] = valve
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_HAND_CRANK)] = KindClass {
+        known: true,
+        kinetic: true,
+        generator: true,
+        create: some(create_crank),
+        free: some(free),
+        tick: some(tick_crank),
+        write: some(write),
+        read: some(read),
+        generated: some(crank_speed),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_VALVE_HANDLE)] = KindClass {
+        known: true,
+        kinetic: true,
+        generator: true,
+        create: some(create_valve),
+        free: some(free),
+        tick: some(tick_valve),
+        write: some(write_valve),
+        read: some(read_valve),
+        generated: some(crank_speed),
+        sequence_from: some(keep_sequence),
+        tapped: some(tap_valve),
+    }
+    w.hooks.block_first.push(crank_first)
+}
+
+fn crank(using: fn(mut World, Use) -> i32) -> BlockClass {
+    return BlockClass {
+        placement: some(place),
+        survives: some(survives),
+        neighbor: some(neighbor),
+        use_item: some(using),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+        shaft: some(shaft_behind),
+        axis: some(axis_faced),
+        capacity: 8.0,
+    }
+}
+
+fn is_valve(b: u32) -> bool { return b >= blocks.COPPER_VALVE_HANDLE and b <= blocks.BLACK_VALVE_HANDLE }
+
+fn is_crank(b: u32) -> bool { return b == blocks.HAND_CRANK or is_valve(b) }
+
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = with_water(w, u.level, u.pos, default_state(block_of_item(u.stack.item)))
+    if let d = shaft_facing(w, u) {
+        if not u.sneaking { return with(s, props.FACING, opposite(d)) }
+    }
+    return with(s, props.FACING, u.face)
+}
+
+fn survives(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    return not no_collision(state(w, l, p.to(opposite(get(s, props.FACING)))))
+}
+
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, from: Pos) {
+    // Where a server doesn't tell which block changed, `from` is the crank's own place.
+    if from != p and from != p.to(opposite(get(s, props.FACING))) { return }
+    if not survives(mut w, l, p, s) { _ = break_block(mut w, l, p) }
+}
+
+fn shaft_behind(_w: World, _at: usize, _p: Pos, s: u32, d: i32) -> bool { return d == opposite(get(s, props.FACING)) }
+
+// `onBlockActivated`: it's used although they're sneaking.
+fn crank_first(w: mut World, u: Use) -> bool {
+    w.same()
+    return u.hand != OFF_HAND and u.stack.item != items.WRENCH and is_crank(block_of(u.state))
+}
+
+fn use_crank(w: mut World, u: Use) -> i32 {
+    if spectator(w, u.player) { return TRY_EMPTY }
+    if let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_HAND_CRANK) { turn_crank(mut w, be, u.sneaking) }
+    if u.stack.item != items.EXTENDO_GRIP and not flag(w, u.player, INVULNERABLE) {
+        set_field(w, body(w, u.player), LIVE_FIELD_EXHAUSTION, f64(TURNS * w.config.crank_hunger_multiplier))
+    }
+    if let now = player(w, u.player) {
+        if now.food == 0 { award_player(w, u.player, "hand_crank") }
+    }
+    return SUCCESS
+}
+
+/// `HandCrankBlockEntity.turn`.
+pub fn turn_crank(w: mut World, be: Be, back: bool) {
+    let i = w.bes[be].data
+    let starts = generated(w, be) == 0.0 or back != w.kinetics.cranks.at[i].backwards
+    w.kinetics.cranks.at[i].in_use = 10
+    w.kinetics.cranks.at[i].backwards = back
+    if starts { regenerate(mut w, be) }
+}
+
+fn create_crank(w: mut World, be: Be) {
+    let i = w.kinetics.cranks.add(Crank {})
+    w.bes[be].data = i
+}
+
+fn free(w: mut World, i: usize) { w.kinetics.cranks.give_back(i) }
+
+fn crank_speed(w: World, be: Be) -> f32 {
+    let c = w.kinetics.cranks.at[w.bes[be].data]
+    let s = w.bes[be].state
+    if c.in_use == 0 { return toward(0.0, get(s, props.FACING)) }
+    let clockwise = if is_valve(block_of(s)) { (scroll(w, be) < 0) != c.backwards } else { c.backwards }
+    return toward(if clockwise { -TURNS } else { TURNS }, get(s, props.FACING))
+}
+
+fn tick_crank(w: mut World, be: Be) {
+    let i = w.bes[be].data
+    if w.kinetics.cranks.at[i].in_use <= 0 { return }
+    w.kinetics.cranks.at[i].in_use -= 1
+    if w.kinetics.cranks.at[i].in_use == 0 {
+        w.bes[be].kin.sequence = none
+        regenerate(mut w, be)
+    }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let c = w.kinetics.cranks.at[w.bes[be].data]
+    n.put_i32("InUse", c.in_use)
+    n.put_bool("Backwards", c.backwards)
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let i = w.bes[be].data
+    w.kinetics.cranks.at[i].in_use = n.i32("InUse")
+    w.kinetics.cranks.at[i].backwards = n.bool("Backwards")
+}
+
+// ValveHandleBlock
+
+fn use_valve(w: mut World, u: Use) -> i32 {
+    let color = dye_color(mut w, u.stack)
+    if color >= 0 {
+        let dyed = blocks.WHITE_VALVE_HANDLE + u32.wrap(color)
+        if dyed != block_of(u.state) {
+            _ = set_block(mut w, u.level, u.pos, copied(u.state, dyed))
+            return SUCCESS
+        }
+    }
+    if let be = be_of(w, u.level, u.pos, ids.BLOCK_ENTITY_VALVE_HANDLE) { _ = activate(mut w, be, u.sneaking) }
+    return SUCCESS
+}
+
+// `onShortInteract`, which is the same as using it.
+fn tap_valve(w: mut World, be: Be, who: u64, hand: i32) {
+    let (l, p, s) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    let stack = held(mut w, who, hand)
+    let sneaks = sneaking(w, who)
+    _ = use_valve(mut w, Use { player: who, hand: hand, stack: stack, level: l, pos: p, state: s, face: get(s, props.FACING), hit: p.center(), sneaking: sneaks })
+}
+
+fn create_valve(w: mut World, be: Be) {
+    create_crank(mut w, be)
+    add_scroll(mut w, be, -180, 180, 45, SCROLL_VALVE)
+}
+
+/// `ValveHandleBlockEntity.activate`: turns by the angle that's set. False while it's turning.
+pub fn activate(w: mut World, be: Be, back: bool) -> bool {
+    let i = w.bes[be].data
+    if full_speed(w, be) != 0.0 or w.kinetics.cranks.at[i].in_use > 0 or w.kinetics.cranks.at[i].cooldown > 0 { return false }
+    let value = scroll(w, be)
+    let target = value.abs()
+    // Always too far: what it turns stops early.
+    let ticks = i32.saturate((f64(target) / f64(angular(TURNS))).ceil()) + 2
+    w.kinetics.cranks.at[i] = Crank {
+        in_use: ticks,
+        backwards: back,
+        cooldown: 0,
+        target_angle: (if target > 135 { 180 } else { 90 }) * value.max(-1).min(1),
+        total_ticks: ticks,
+    }
+    w.bes[be].kin.sequence = some(Sequence { instruction: TURN_ANGLE, ratio: f64(target) / f64(TURNS) })
+    regenerate(mut w, be)
+    if alive(w, be) { w.kinetics.cranks.at[i].cooldown = 4 }
+    return true
+}
+
+fn keep_sequence(w: mut World, _be: Be, _from: Be) { w.same() }
+
+fn tick_valve(w: mut World, be: Be) {
+    tick_crank(mut w, be)
+    if not alive(w, be) { return }
+    let i = w.bes[be].data
+    if w.kinetics.cranks.at[i].in_use == 0 and w.kinetics.cranks.at[i].cooldown > 0 { w.kinetics.cranks.at[i].cooldown -= 1 }
+}
+
+fn write_valve(w: World, be: Be, n: mut Nbt, client: bool) {
+    write(w, be, mut n, client)
+    let c = w.kinetics.cranks.at[w.bes[be].data]
+    n.put_i32("TotalUseTicks", c.total_ticks)
+    n.put_i32("StartAngle", c.start_angle)
+    n.put_i32("TargetAngle", c.target_angle)
+}
+
+fn read_valve(w: mut World, be: Be, n: Nbt, client: bool) {
+    read(mut w, be, n, client)
+    let i = w.bes[be].data
+    w.kinetics.cranks.at[i].total_ticks = n.i32("TotalUseTicks")
+    w.kinetics.cranks.at[i].start_angle = n.i32("StartAngle")
+    w.kinetics.cranks.at[i].target_angle = n.i32("TargetAngle")
+}
