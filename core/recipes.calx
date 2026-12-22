@@ -1,8 +1,9 @@
 /// The recipes of the data packs, the mod's and the game's own, and what they make.
 module core.recipes
 
+import calcite.{REGISTRY_RECIPE_SERIALIZER}
 import core.nbt.{Nbt}
-import core.stack.{component, component_nbt, defaults, full_id, item_named, load, max_count, patch_of, remainder, tag_entries, tagged}
+import core.stack.{component, component_nbt, defaults, full_id, item_named, load, max_count, patch_of, remainder, sorted_tag, tag_entries}
 import core.tanks.{fluid_named}
 import core.types.{EMPTY, Fluid, NO_FLUID, Stack}
 import core.world.{World}
@@ -55,6 +56,7 @@ pub fn register(w: mut World) {
 /// Reads every recipe of the data packs again. `w.hooks.recipes` adds those that come of others.
 pub fn read_recipes(w: mut World) {
     w.recipes.all.clear()
+    find_ignored(mut w)
     let ids = match w.ctx.live_resources("recipe") {
         ok(bytes) => text_in(bytes),
         err(e) => {
@@ -78,6 +80,16 @@ pub fn read_recipes(w: mut World) {
     }
     for f in w.hooks.recipes.copy() { f(mut w) }
     order(mut w)
+}
+
+/// The types of recipes that `create:automation_ignore` names.
+fn find_ignored(w: mut World) {
+    w.recipes.ignored = Set<String>()
+    let entries = tag_entries(w, "minecraft:recipe_serializer", "create:automation_ignore")
+    if entries.is_empty() { return }
+    for name in TYPES {
+        if let ok(e) = w.ctx.id_resolve(REGISTRY_RECIPE_SERIALIZER, name) { if entries.contains(u32.wrap(e.raw & 0xFFFFFFFF)) { w.recipes.ignored.insert(String(name)) } }
+    }
 }
 
 /// Sorts them as the server does and looks up which take what. Call it once more were added.
@@ -126,7 +138,8 @@ fn kind_named(name: String) -> u32? {
 pub fn read_recipe(w: mut World, id: String, j: Json) -> Recipe? {
     let Json.Object(m) = j else return none
     let kind = kind_named(text_of(j, "type")) else return none
-    var r = Recipe { id: id.copy(), kind: kind, needs: [], fluids: [], results: [], fluid_results: [], shape: [], json: Json.Null, automated: not path(id).ends_with("_manual_only") }
+    var r = Recipe { id: id.copy(), kind: kind, needs: [], fluids: [], results: [], fluid_results: [], shape: [], json: Json.Null, automated: not path(id).ends_with("_manual_only"), ignored: false }
+    r.ignored = not r.automated or w.recipes.ignored.contains(text_of(j, "type"))
     r.time = int_of(j, "processing_time", if kind == RECIPE_MIXING { 100 } else { 0 })
     r.heat = match text_of(j, "heat_requirement") {
         "heated" => HEAT_HEATED,
@@ -202,7 +215,7 @@ fn read_shape(w: mut World, r: mut Recipe, j: Json) {
     }
 }
 
-fn text_of(j: Json, key: str) -> String { return if let Json.Str(s) = j.get(key) { s } else { String() } }
+pub fn text_of(j: Json, key: str) -> String { return if let Json.Str(s) = j.get(key) { s } else { String() } }
 
 fn int_of(j: Json, key: str, other: i32) -> i32 { return if let Json.Int(n) = j.get(key) { i32.wrap(n) } else { other } }
 
@@ -241,11 +254,11 @@ fn add_items(w: World, out: mut List<u32>, name: String) {
 }
 
 // Components from JSON, as NBT: a number with a fraction is a double there.
-fn components(w: World, m: LinkedMap<String, Json>) -> LinkedMap<String, Tag> {
+pub fn components(w: World, m: LinkedMap<String, Json>) -> LinkedMap<String, Tag> {
     var out = LinkedMap<String, Tag>()
     for (key, v) in m {
         let name = if key.starts_with("!") { "!{full_id(key[1..])}" } else { full_id(key) }
-        out.insert(name, json_tag(w, v))
+        out.insert(name, sorted_tag(json_tag(w, v)))
     }
     return out
 }
@@ -524,9 +537,6 @@ pub fn remaining(grid: List<Stack>) -> List<Stack> { return grid.map(|s| remaind
 
 /// Whether an item has a default component, such as `minecraft:food`.
 pub fn is_by_default(w: mut World, item: u32, id: str) -> bool { return defaults(mut w, item).has(id) }
-
-/// `shouldIgnoreInAutomation` of a serializer's name.
-pub fn ignored_type(w: mut World, id: u32) -> bool { return tagged(mut w, "recipe_serializer", "create:automation_ignore", id) }
 
 /// A component of a stack as NBT, `none` where it has none of its own.
 pub fn own_component(w: World, s: Stack, id: str) -> Tag? { return component(w, s, id) }

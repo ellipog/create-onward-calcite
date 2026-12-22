@@ -1,0 +1,115 @@
+/// Mixing potions: a mixer's recipe for each of a brewing stand's, `PotionRecipe`.
+module processing.potions
+
+import calcite.{REGISTRY_POTION, RegistryEntry}
+import core.nbt.{Nbt}
+import core.recipes.{HEAT_HEATED, RECIPE_BREWING, RECIPE_POTION, components, read_need, text_of}
+import core.stack.{full_id, item_named, patch_of, tag_entries}
+import core.types.{Fluid}
+import core.world.{World}
+import data.recipes.{FluidNeed, Recipe}
+import gen.fluids.{POTION, WATER}
+import gen.vanilla_items
+import std.json.{Json}
+import std.nbt.{Tag}
+
+const AMOUNT: i32 = 81000
+
+pub fn register(w: mut World) { w.hooks.recipes.push(add_mixing) }
+
+fn add_mixing(w: mut World) {
+    for i in 0..w.recipes.all.len() {
+        if w.recipes.all[i].kind != RECIPE_BREWING { continue }
+        let j = w.recipes.all[i].json.copy()
+        let id = w.recipes.all[i].id.replace(":", "/")
+        w.recipes.all[i].json = Json.Null
+        if let r = mixing(mut w, "create:{id}", j) { w.recipes.all.push(r) }
+    }
+}
+
+// `createFromBrewing`.
+fn mixing(w: mut World, id: own String, j: Json) -> Recipe? {
+    let input = j.get("input") else return none
+    let reagent = j.get("reagent") else return none
+    let output = j.get("output") else return none
+    let need = fluid_need(mut w, input) else return none
+    let item = reagent.get("item") else return none
+    let made = item_named(full_id(text_of(output, "id"))) else return none
+    var tags = LinkedMap<String, Tag>()
+    if let c = output.get("components") {
+        if let Json.Object(m) = c {
+            let given_components = components(w, m)
+            if let t = given_components.find("minecraft:potion_contents") { tags.insert(String("minecraft:potion_contents"), contents(t)) }
+        }
+    }
+    tags.insert(String("create:potion_fluid_bottle_type"), Tag.String(bottle_of(made)))
+    var result = Fluid.new(POTION, AMOUNT)
+    result.patch = patch_of(mut w, tags)
+    let given = read_need(mut w, item)
+    return some(Recipe { id: id, kind: RECIPE_POTION, needs: [given], fluids: [need], results: [], fluid_results: [result], heat: HEAT_HEATED, automated: true, ignored: false, shape: [], json: Json.Null })
+}
+
+// `PotionContents.CODEC`, which takes a potion's ID alone too.
+fn contents(t: Tag) -> Tag {
+    var n = Nbt.new()
+    match t {
+        Tag.String(s) => n.put_text("potion", full_id(s)),
+        Tag.Compound(m) => {
+            n.tags = m.copy()
+            if let Tag.String(s) = m.find("potion") { n.put_text("potion", full_id(s)) }
+        },
+        _ => {},
+    }
+    return n.tag()
+}
+
+// `FluidPotionIngredient.of`: none where it's of several items or says nothing of potions. One that
+// asks for effects is left out too, as only the server knows a potion's.
+fn fluid_need(w: mut World, j: Json) -> FluidNeed? {
+    let item = j.get("item") else return none
+    let wants = j.get("potion_contents") else return none
+    let items = read_need(mut w, item).items
+    if items.len() != 1 or wants.get("effects") != none { return none }
+    let bottle = bottle_of(items[0])
+    var n = FluidNeed { fluids: [POTION], components: LinkedMap<String, Tag>(), amount: AMOUNT, bottle: bottle.copy(), potions: [] }
+    let potions = wants.get("potions") else return some(n)
+    n.potions = potions_of(w, potions)
+    if n.potions.len() == 1 and n.potions[0] == "minecraft:water" {
+        n.fluids = [WATER]
+        if bottle == "regular" {
+            n.bottle = String()
+            n.potions = []
+        }
+    }
+    return some(n)
+}
+
+fn potions_of(w: World, j: Json) -> List<String> {
+    var out = List<String>()
+    match j {
+        Json.Str(s) => if s.starts_with("#") { out.extend(tagged_potions(w, s[1..])) } else { out.push(full_id(s)) },
+        Json.Array(list) => {
+            for one in list { if let Json.Str(s) = one { out.push(full_id(s)) } }
+        },
+        _ => {},
+    }
+    return out
+}
+
+fn tagged_potions(w: World, tag: String) -> List<String> {
+    var out = List<String>()
+    let any = match w.ctx.id_resolve(REGISTRY_POTION, "minecraft:water") {
+        ok(e) => e.raw & 0xFFFFFFFF00000000,
+        err(_) => return out,
+    }
+    for n in tag_entries(w, "minecraft:potion", tag) {
+        if let ok(name) = w.ctx.id_name(RegistryEntry { raw: any | u64(n) }) { out.push(name) }
+    }
+    return out
+}
+
+/// `bottleTypeFromItem`, `BottleType` by its name.
+fn bottle_of(item: u32) -> String {
+    if item == vanilla_items.LINGERING_POTION { return "lingering" }
+    return if item == vanilla_items.SPLASH_POTION { "splash" } else { "regular" }
+}

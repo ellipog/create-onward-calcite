@@ -1,0 +1,58 @@
+/// Item application by hand: something in hand used on a block that a recipe makes another of it
+/// with, such as casings of logs. `content/kinetics/deployer/ManualApplicationHelper`.
+module processing.application
+
+import calcite.{SOUND_SOURCE_PLAYERS}
+import core.awards.{award_player}
+import core.effects.{sound_named}
+import core.entity.{pop}
+import core.level.{UPDATE_ALL, break_block, set_block}
+import core.placing.{sounds_of}
+import core.player.{creative, give_in_hand, hold, wear}
+import core.recipes.{RECIPE_APPLICATION, assemble, recipe_takes, recipes_for}
+import core.stack.{block_of_item, full_component, item_of_block, max_damage, remainder}
+import core.state.{block_of, copied, is_air}
+import core.types.{Stack}
+import core.world.{PASS, SUCCESS, Use, World}
+import gen.blocks
+import gen.vanilla_blocks
+
+pub fn register(w: mut World) { w.hooks.use_block.push(apply_by_hand) }
+
+// `manualApplicationRecipesApplyInWorld`.
+fn apply_by_hand(w: mut World, u: Use) -> i32 {
+    if u.stack.is_empty() or is_air(u.state) { return PASS }
+    let block = Stack.new(item_of_block(block_of(u.state)))
+    let fitting = recipes_for(w, RECIPE_APPLICATION, block).filter(|r| recipe_takes(w, r, 1, u.stack))
+    if fitting.is_empty() { return PASS }
+    let r = fitting[0]
+    let set = sounds_of(mut w, vanilla_blocks.COPPER_BLOCK)
+    sound_named(w, u.level, u.pos.center(), w.sound_sets[set].breaks, SOUND_SOURCE_PLAYERS, 1.0, 1.45)
+    _ = break_block(mut w, u.level, u.pos, false)
+    let made = assemble(mut w, r, block)
+    for k in 0..made.len() {
+        let placed = block_of_item(made[k].item)
+        if k > 0 or placed == 0 {
+            pop(mut w, u.level, u.pos, made[k])
+            continue
+        }
+        let s = copied(u.state, placed)
+        _ = set_block(mut w, u.level, u.pos, s, UPDATE_ALL)
+        award_for(w, u.player, placed)
+    }
+    if full_component(mut w, u.stack, "minecraft:unbreakable") != none or creative(w, u.player) or w.recipes.all[r].keeps_tool { return SUCCESS }
+    if max_damage(mut w, u.stack) > 0 {
+        wear(mut w, u.player, u.hand)
+        return SUCCESS
+    }
+    hold(mut w, u.player, u.hand, u.stack.less(1))
+    let left = remainder(u.stack)
+    if not left.is_empty() { give_in_hand(mut w, u.player, u.hand, left) }
+    return SUCCESS
+}
+
+fn award_for(w: World, player: u64, placed: u32) {
+    for (casing, name) in [(blocks.ANDESITE_CASING, "andesite_casing"), (blocks.BRASS_CASING, "brass_casing"), (blocks.COPPER_CASING, "copper_casing"), (blocks.RAILWAY_CASING, "train_casing")] {
+        if placed == casing { award_player(w, player, name) }
+    }
+}

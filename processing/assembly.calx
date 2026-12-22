@@ -1,0 +1,200 @@
+/// Sequenced assembly: the recipe of each of its steps, `content/processing/sequenced`. What they're
+/// done to is the transitional item with how far it is, which each step takes from the one before.
+module processing.assembly
+
+import core.nbt.{Nbt, text_tag}
+import core.recipes.{RECIPE_SEQUENCED, components, read_fluid_need, read_need, read_output, read_recipe, text_of}
+import core.stack.{defaults, description_id, full_id, has_component, item_name, patch_of, sorted_tag}
+import core.tanks.{fluid_text}
+import core.text.{colored, joined, literal, translate}
+import core.types.{Fluid, Stack}
+import core.world.{World}
+import data.recipes.{Output}
+import std.json.{Json}
+import std.nbt.{Tag}
+
+const INGREDIENT: str = "$ingredient"
+const RESULT: str = "$result"
+/// Stands for the transitional item in a step's JSON until it's read.
+const HERE: str = "create:sequenced_assembly_step"
+const PROGRESS: str = "create:sequenced_assembly_progress"
+const JUNK: str = "create:sequenced_assembly_junk"
+
+pub fn register(w: mut World) { w.hooks.recipes.push(add_steps) }
+
+// `SequencedAssemblyRecipeMapCodec.decode`, for each of them.
+fn add_steps(w: mut World) {
+    var number = 0
+    for i in 0..w.recipes.all.len() {
+        if w.recipes.all[i].kind != RECIPE_SEQUENCED { continue }
+        let j = w.recipes.all[i].json.copy()
+        let id = w.recipes.all[i].id.copy()
+        w.recipes.all[i].json = Json.Null
+        if not add_steps_of(mut w, j, number + 1) {
+            w.say("Recipe {id} has less than two steps, or no result")
+            continue
+        }
+        number += 1
+    }
+}
+
+fn add_steps_of(w: mut World, j: Json, number: i32) -> bool {
+    let Json.Array(sequence) = j.get("sequence") else return false
+    let first = j.get("ingredient") else return false
+    let transitional = j.get("transitional_item") else return false
+    let end = j.get("result") else return false
+    let loops = if let Json.Int(n) = j.get("loops") { i32.wrap(n) } else { 1 }
+    let size = i32.wrap(sequence.len()) * loops
+    if size <= 1 { return false }
+    let half = read_output(mut w, transitional).stack
+    let made = read_output(mut w, end)
+    if half.is_empty() or made.stack.is_empty() { return false }
+    var names = List<Nbt>()
+    for step in sequence { names.push(name_of(mut w, step)) }
+    let junk = junk_tag(w, j, made.chance)
+    let path = {
+        let name = item_name(made.stack.item)
+        name[(name.find(":") ?? 0) + 1..]
+    }
+    // What the item has once the step before is done.
+    var tags = w.patches.rows[usize(half.patch)].tags.copy()
+    for i in 0..size {
+        let step = sequence[usize.wrap(i) % sequence.len()].copy()
+        let given = if i == 0 { first.copy() } else { stand_in(half.item, "base") }
+        let result = if i == size - 1 { without_chance(end) } else { stand_in(half.item, "id") }
+        var found = false
+        let half_done = replaced(step, INGREDIENT, given, mut found)
+        found = false
+        let whole = replaced(half_done, RESULT, result, mut found)
+        let r = read_recipe(mut w, "create:sequenced_assembly_{number}_{path}_{i + 1}", whole) else continue
+        var out = r
+        if i > 0 {
+            for k in 0..out.needs.len() {
+                if out.needs[k].components.contains(HERE) { out.needs[k].components = tags.copy() }
+            }
+        }
+        if i < size - 1 {
+            tags.insert(String(PROGRESS), Tag.Float(f32.nearest(i + 1) / f32.nearest(size)))
+            tags.insert(String("minecraft:lore"), sorted_tag(Tag.List(lore(names, i + 1, size))))
+            var all = tags.copy()
+            if i == size - 2 { all.insert(String(JUNK), junk.copy()) }
+            let patch = patch_of(mut w, all)
+            for k in 0..out.results.len() {
+                let o = out.results[k]
+                if has_component(w, o.stack, HERE) { out.results[k] = Output { stack: Stack { item: half.item, count: half.count, patch: patch } } }
+            }
+        }
+        w.recipes.all.push(out)
+    }
+    return true
+}
+
+// The transitional item as an ingredient, `base`, or as a result, `id`.
+fn stand_in(item: u32, key: str) -> Json {
+    var mark = LinkedMap<String, Json>()
+    mark.insert(String(HERE), Json.Int(1))
+    var m = LinkedMap<String, Json>()
+    m.insert(String(key), Json.Str(item_name(item)))
+    m.insert(String("components"), Json.Object(mark))
+    return Json.Object(m)
+}
+
+fn without_chance(j: Json) -> Json {
+    let Json.Object(m) = j else return j.copy()
+    var out = m.copy()
+    _ = out.remove("chance")
+    return Json.Object(out)
+}
+
+// `getReplace`: the first value that's `id`, looking into each one before the next, turned into `value`.
+fn replaced(j: Json, id: str, value: Json, found: mut bool) -> Json {
+    if found { return j.copy() }
+    return match j {
+        Json.Str(s) => if s == id {
+            found = true
+            value.copy()
+        } else { j.copy() },
+        Json.Array(list) => {
+            var out = List<Json>()
+            for one in list { out.push(replaced(one, id, value, mut found)) }
+            Json.Array(out)
+        },
+        Json.Object(m) => {
+            var out = LinkedMap<String, Json>()
+            for (key, one) in m { out.insert(key.copy(), replaced(one, id, value, mut found)) }
+            Json.Object(out)
+        },
+        _ => j.copy(),
+    }
+}
+
+// `SequencedAssemblyJunk`.
+fn junk_tag(w: World, j: Json, chance: f32) -> Tag {
+    var out = List<Tag>()
+    if let Json.Array(list) = j.get("junks") {
+        for one in list {
+            let Json.Object(m) = one else continue
+            var n = Nbt.new()
+            n.put_text("id", full_id(text_of(one, "id")))
+            if let Json.Int(count) = m.find("count") { if count != 1 { n.put_i32("count", i32.wrap(count)) } }
+            if let Json.Object(c) = m.find("components") { n.put("components", Tag.Compound(components(w, c))) }
+            let odds = if let Json.Float(f) = m.find("chance") { f32.nearest(f) } else if let Json.Int(f) = m.find("chance") { f32.nearest(f) } else { 1.0 }
+            if odds != 1.0 { n.put_f32("chance", odds) }
+            out.push(n.tag())
+        }
+    }
+    var n = Nbt.new()
+    n.put_f32("chance", chance)
+    n.put_list("junks", out)
+    return sorted_tag(n.tag())
+}
+
+// What the item says of itself: how far it is and the next steps.
+fn lore(names: List<Nbt>, done: i32, size: i32) -> List<Tag> {
+    var progress = translate("create.recipe.assembly.progress")
+    progress.put_list("with", [Tag.Int(done), Tag.Int(size)])
+    var out = List<Tag>()
+    out.push(text_tag(""))
+    out.push(line(translate("create.recipe.sequenced_assembly"), "gray"))
+    out.push(line(progress, "dark_gray"))
+    out.push(line(translate("create.recipe.assembly.next", [names[usize.wrap(done) % names.len()].copy()]), "aqua"))
+    for i in done + 1..(done + 3).min(size) { out.push(line(joined(literal("-> "), names[usize.wrap(i) % names.len()]), "dark_aqua")) }
+    return out
+}
+
+fn line(t: own Nbt, color: str) -> Tag {
+    var n = colored(t, color)
+    n.put_bool("italic", false)
+    return n.tag()
+}
+
+// `AllAssemblyRecipeNames.get`.
+fn name_of(w: mut World, step: Json) -> Nbt {
+    let kind = text_of(step, "type")
+    if kind == "create:deploying" {
+        let ingredient = step.get("ingredient") else return literal("Invalid")
+        let need = read_need(mut w, ingredient)
+        if need.items.is_empty() { return literal("Invalid") }
+        // The port has a kind of text of its own here that looks up the same name.
+        let item = need.items[0]
+        let name = if let t = defaults(mut w, item).get("minecraft:item_name") { Nbt.of(t) } else { translate(description_id(item)) }
+        return translate("create.recipe.assembly.deploying_item", [name])
+    }
+    if kind == "create:filling" {
+        let ingredient = step.get("fluid_ingredient") else return literal("Invalid")
+        let need = read_fluid_need(w, ingredient) else return literal("Invalid")
+        if need.fluids.is_empty() or (not need.bottle.is_empty() and need.potions.is_empty()) { return literal("Invalid") }
+        var tags = need.components.copy()
+        if not need.bottle.is_empty() {
+            var contents = Nbt.new()
+            contents.put_text("potion", need.potions[0].copy())
+            tags.insert(String("minecraft:potion_contents"), contents.tag())
+            tags.insert(String("create:potion_fluid_bottle_type"), Tag.String(need.bottle.copy()))
+        }
+        var f = Fluid.new(need.fluids[0], need.amount)
+        f.patch = patch_of(mut w, tags)
+        return translate("create.recipe.assembly.spout_filling_fluid", [fluid_text(w, f)])
+    }
+    let name = if kind.starts_with("create:") { kind[7..] } else { kind.replace(":", ".") }
+    return translate("create.recipe.assembly.{name}")
+}

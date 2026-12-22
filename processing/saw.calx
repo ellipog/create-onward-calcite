@@ -314,7 +314,7 @@ fn recipe_now(w: mut World, be: Be, s: Stack, plus: bool) -> (usize, Stack)? {
     if s.is_empty() { return none }
     let at = w.bes[be].data
     let kinds: List<u32> = if w.config.allow_stonecutting_on_saw { [RECIPE_CUTTING, RECIPE_STONECUTTING] } else { [RECIPE_CUTTING] }
-    let all = candidates(w, kinds, [s.item], []).filter(|r| w.recipes.all[r].automated and recipe_takes(w, r, 0, s))
+    let all = candidates(w, kinds, [s.item], []).filter(|r| not w.recipes.all[r].ignored and recipe_takes(w, r, 0, s))
     if filter_item(w, be).is_empty() {
         let index = w.processing.saws.at[at].index
         if index < i32.wrap(all.len()) {

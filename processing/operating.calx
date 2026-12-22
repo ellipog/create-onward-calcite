@@ -117,12 +117,12 @@ fn basin_fluids(w: mut World, basin: Be) -> List<u32> {
 }
 
 /// `MechanicalPressBlockEntity.matchStaticFilters`.
-fn press_takes(w: World, r: usize) -> bool { return w.recipes.all[r].kind == RECIPE_COMPACTING or (w.recipes.all[r].automated and can_compress(w, r)) }
+fn press_takes(w: World, r: usize) -> bool { return w.recipes.all[r].kind == RECIPE_COMPACTING or (not w.recipes.all[r].ignored and can_compress(w, r)) }
 
 /// `MechanicalMixerBlockEntity.matchStaticFilters`.
 fn mixer_takes(w: World, r: usize) -> bool {
     let kind = w.recipes.all[r].kind
-    if kind == RECIPE_SHAPELESS { return w.config.allow_shapeless_in_mixer and weight(w, r) > 1 and not can_compress(w, r) and w.recipes.all[r].automated }
+    if kind == RECIPE_SHAPELESS { return w.config.allow_shapeless_in_mixer and weight(w, r) > 1 and not can_compress(w, r) and not w.recipes.all[r].ignored }
     return kind == RECIPE_MIXING or (kind == RECIPE_POTION and w.config.allow_brewing_in_mixer)
 }
 

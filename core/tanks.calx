@@ -3,8 +3,10 @@
 module core.tanks
 
 import core.level.{be_at}
+import core.nbt.{Nbt}
 import core.pos.{Pos}
 import core.stack.{full_id, patch_of}
+import core.text.{translate}
 import core.types.{Be, Fluid, NO_FLUID}
 import core.world.{PickFluid, TankInv, Tanks, VIRTUAL, World}
 import gen.fluids.{FLUIDS}
@@ -290,4 +292,26 @@ pub fn load_fluid(w: mut World, t: Tag?) -> Fluid {
     var fluid = Fluid.new(id, amount)
     if let Tag.Compound(c) = m.find("components") { fluid.patch = patch_of(mut w, c.copy()) }
     return fluid
+}
+
+/// `FluidStack.getName`: the name of the fluid's block, or a potion's.
+pub fn fluid_text(w: World, fluid: Fluid) -> Nbt {
+    let name = fluid_name(fluid.id)
+    if name != "create:potion" { return translate("block.{name.replace(":", ".")}") }
+    let tags = w.patches.rows[usize(fluid.patch)].tags.copy()
+    let item = match if let Tag.String(b) = tags.find("create:potion_fluid_bottle_type") { b.copy() } else { String() } {
+        "lingering" => "lingering_potion",
+        "splash" => "splash_potion",
+        _ => "potion",
+    }
+    var potion = String("empty")
+    if let t = tags.find("minecraft:potion_contents") {
+        let n = Nbt.of(t.copy())
+        // `Potion.name`: the long and strong ones have the name of the plain one.
+        if let own_name = n.find_text("custom_name") { potion = own_name } else if let id = n.find_text("potion") {
+            potion = id[(id.find(":") ?? 0) + 1..]
+            for start in ["long_", "strong_"] { if potion.starts_with(start) { potion = potion[start.len()..] } }
+        }
+    }
+    return translate("item.minecraft.{item}.effect.{potion}")
 }

@@ -2,6 +2,8 @@
 module processing.area
 
 import core.world.{World}
+import processing.application
+import processing.assembly
 import processing.basin
 import processing.burner
 import processing.crusher
@@ -9,6 +11,7 @@ import processing.millstone
 import processing.drill
 import processing.fan
 import processing.mixer
+import processing.potions
 import processing.press
 import processing.saw
 
@@ -22,4 +25,7 @@ pub fn register(w: mut World) {
     drill.register(mut w)
     saw.register(mut w)
     fan.register(mut w)
+    application.register(mut w)
+    assembly.register(mut w)
+    potions.register(mut w)
 }

@@ -21,7 +21,7 @@ pub fn patch_of(w: mut World, tags: LinkedMap<String, Tag>) -> u32 {
     for (k, _) in tags { keys.push(k.copy()) }
     keys.sort()
     var sorted = LinkedMap<String, Tag>()
-    for k in keys { sorted.insert(k.copy(), tags[k].copy()) }
+    for k in keys { sorted.insert(k.copy(), sorted_tag(tags[k])) }
     var bytes = List<u8>()
     encode_any(Tag.Compound(sorted.copy()), mut bytes)
     if let n = w.patches.by_bytes.get(bytes) { return n }
@@ -29,6 +29,22 @@ pub fn patch_of(w: mut World, tags: LinkedMap<String, Tag>) -> u32 {
     w.patches.by_bytes.insert(bytes.copy(), n)
     w.patches.rows.push(Patch { tags: sorted, bytes: bytes })
     return n
+}
+
+/// The same NBT with the keys of its compounds in one order, for comparing.
+pub fn sorted_tag(t: Tag) -> Tag {
+    return match t {
+        Tag.Compound(m) => {
+            var keys = List<String>()
+            for (k, _) in m { keys.push(k.copy()) }
+            keys.sort()
+            var out = LinkedMap<String, Tag>()
+            for k in keys { out.insert(k.copy(), sorted_tag(m[k])) }
+            Tag.Compound(out)
+        },
+        Tag.List(list) => Tag.List(list.map(|one| sorted_tag(one))),
+        _ => t.copy(),
+    }
 }
 
 /// The component `id` the stack has of its own, not its item's default. A removed one gives none.

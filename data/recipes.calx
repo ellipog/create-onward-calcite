@@ -42,6 +42,8 @@ pub struct Recipe {
     pub keeps_tool: bool = false
     /// `CAN_BE_AUTOMATED`.
     pub automated: bool
+    /// `shouldIgnoreInAutomation`: that, or its type is in `create:automation_ignore`.
+    pub ignored: bool
     /// A shaped one's rows, each place the number of its need or -1, and whether it may be mirrored.
     pub width: usize = 0
     pub height: usize = 0
@@ -60,8 +62,10 @@ pub struct Recipes {
     pub by_item: Map<u64, List<usize>>
     pub by_fluid: Map<u32, List<usize>>
     pub by_id: Map<String, usize>
+    /// The types in `create:automation_ignore`.
+    pub ignored: Set<String>
 }
 
 impl Recipes {
-    pub fn new() -> Recipes { return Recipes { all: [], by_kind: [], by_item: Map<u64, List<usize>>(), by_fluid: Map<u32, List<usize>>(), by_id: Map<String, usize>() } }
+    pub fn new() -> Recipes { return Recipes { all: [], by_kind: [], by_item: Map<u64, List<usize>>(), by_fluid: Map<u32, List<usize>>(), by_id: Map<String, usize>(), ignored: Set<String>() } }
 }
