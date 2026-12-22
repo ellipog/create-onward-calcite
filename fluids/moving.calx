@@ -1,0 +1,80 @@
+/// Fluid tanks on contraptions: `FluidTankMountedStorage`, `CreativeFluidTankMountedStorage` and
+/// `FluidTankMovementBehavior`.
+module fluids.moving
+
+import core.level.{be_at, changed, send}
+import core.multi.{is_controller}
+import core.nbt.{Nbt}
+import core.pos.{Pos}
+import core.tanks.{load_fluid, new_tanks, save_fluid}
+import core.types.{Be, Fluid}
+import core.world.{MountedFluidsClass, MovementClass, TankKind, World}
+import data.contraptions.{MOUNT_CREATIVE_FLUID_TANK, MOUNT_FLUID_TANK, Mounted, SYNCED}
+import fluids.tank.{is_vessel}
+import gen.blocks
+import gen.ids
+
+/// The row of `w.tank_kinds` for a creative tank that's carried: nobody hears of what's taken.
+const TANKS_CARRIED: u32 = 205
+
+pub fn register(w: mut World) {
+    w.tank_kinds[usize(TANKS_CARRIED)] = TankKind { endless: true }
+    w.mounted_fluids[usize(MOUNT_FLUID_TANK)] = MountedFluidsClass { mount: some(mount_tank), unmount: some(unmount_tank), write: some(write_tank), read: some(read_tank), synced: true }
+    w.mounted_fluids[usize(MOUNT_CREATIVE_FLUID_TANK)] = MountedFluidsClass { mount: some(mount_creative), write: some(write_creative), read: some(read_creative) }
+    // Clients tick it, for the fluid to rise and fall smoothly.
+    w.movements[usize(blocks.FLUID_TANK)] = MovementClass { known: true, always: true }
+}
+
+fn carried(w: mut World, kind: u8, most: i32, f: Fluid) -> Mounted {
+    let at = new_tanks(mut w, 1, most, if kind == MOUNT_FLUID_TANK { SYNCED } else { TANKS_CARRIED })
+    w.tanks.at[at].fluids[0] = f
+    return Mounted { kind: kind, at: at, data: Nbt.new() }
+}
+
+fn mount_tank(w: mut World, _l: usize, _p: Pos, _s: u32, be: Be?) -> Mounted? {
+    let there = be else return none
+    if not is_vessel(w, there) or not is_controller(w, there) { return none }
+    let t = w.fluids.vessels.at[w.bes[there].data].tanks
+    let (most, f) = (w.tanks.at[t].capacity, w.tanks.at[t].fluids[0])
+    return some(carried(mut w, MOUNT_FLUID_TANK, most, f))
+}
+
+fn unmount_tank(w: mut World, m: Mounted, l: usize, p: Pos, _s: u32) {
+    let be = be_at(w, l, p) else return
+    if not is_vessel(w, be) or not is_controller(w, be) { return }
+    let t = w.fluids.vessels.at[w.bes[be].data].tanks
+    w.tanks.at[t].fluids[0] = w.tanks.at[m.at].fluids[0]
+    changed(mut w, be)
+    send(mut w, be)
+}
+
+// The copy's room is how many tanks it has, one, which nothing asks for as it has no end.
+fn mount_creative(w: mut World, _l: usize, _p: Pos, _s: u32, be: Be?) -> Mounted? {
+    let there = be else return none
+    if w.bes[there].kind != ids.BLOCK_ENTITY_CREATIVE_FLUID_TANK { return none }
+    let t = w.fluids.vessels.at[w.bes[there].data].tanks
+    let f = w.tanks.at[t].fluids[0]
+    return some(carried(mut w, MOUNT_CREATIVE_FLUID_TANK, 1, f))
+}
+
+fn write_tank(w: World, m: Mounted, n: mut Nbt) {
+    n.put_i32("capacity", w.tanks.at[m.at].capacity)
+    n.put("fluid", save_fluid(w, w.tanks.at[m.at].fluids[0]))
+}
+
+fn read_tank(w: mut World, n: Nbt) -> Mounted? {
+    let f = load_fluid(mut w, n.get("fluid"))
+    return some(carried(mut w, MOUNT_FLUID_TANK, n.i32("capacity"), f))
+}
+
+fn write_creative(w: World, m: Mounted, n: mut Nbt) {
+    var value = Nbt.new()
+    write_tank(w, m, mut value)
+    n.put_compound("value", value)
+}
+
+fn read_creative(w: mut World, n: Nbt) -> Mounted? {
+    let value = n.compound("value")
+    let f = load_fluid(mut w, value.get("fluid"))
+    return some(carried(mut w, MOUNT_CREATIVE_FLUID_TANK, value.i32("capacity"), f))
+}

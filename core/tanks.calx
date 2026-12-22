@@ -151,10 +151,23 @@ pub fn fluids_in(w: mut World, t: Tanks) -> List<Fluid> {
 
 fn endless(w: World, t: Tanks) -> bool { return if let Tanks.Own(i) = t { w.tank_kinds[usize(w.tanks.at[i].kind)].endless } else { false } }
 
+fn endless_at(w: mut World, t: Tanks, tank: usize) -> bool {
+    let Tanks.Joined(i) = t else return endless(w, t)
+    let (one, at) = part(mut w, i, tank)
+    return endless_at(mut w, one, at)
+}
+
 fn pour(w: mut World, t: Tanks, fluid: Fluid, really: bool) -> i32 {
     if fluid.is_empty() { return 0 }
     if endless(w, t) { return fluid.amount }
     var left = fluid.amount
+    if let Tanks.Joined(j) = t {
+        for each in w.joined_tanks.at[j].copy() {
+            if left == 0 { break }
+            left -= pour(mut w, each, fluid.of_amount(left), really)
+        }
+        return fluid.amount - left
+    }
     for i in 0..tank_count(mut w, t) {
         if left == 0 { break }
         // Asked before it's read: the hose pulley's second tank takes from the world to answer.
@@ -240,12 +253,16 @@ fn take(w: mut World, t: Tanks, most: i32, pick: PickFluid, really: bool, exact:
         if let be = also {
             if let f = w.links.passes_fluid { if not f(mut w, be, head) { continue } }
         }
-        if endless(w, t) { return head.of_amount(most) }
+        if endless_at(mut w, t, at) { return head.of_amount(most) }
         var left = List<(usize, Fluid)>()
         var got = 0
         for i in at..count {
             let f = if i == at { head } else { fluid_in(mut w, t, i) }
             if f.is_empty() or not f.mixes_with(head) or (i != at and not may_drain(mut w, t, i, f)) { continue }
+            if endless_at(mut w, t, i) {
+                got = most
+                break
+            }
             let n = f.amount.min(most - got)
             let rest = f.of_amount(f.amount - n)
             if really and not exact { set_fluid(mut w, t, i, rest) } else { left.push((i, rest)) }

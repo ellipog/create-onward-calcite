@@ -5,6 +5,7 @@ import core.world.{World}
 import fluids.drain
 import fluids.hose
 import fluids.items
+import fluids.moving
 import fluids.pipe_blocks
 import fluids.pipes
 import fluids.pump
@@ -28,4 +29,5 @@ pub fn register(w: mut World) {
     drain.register(mut w)
     world_fluids.register(mut w)
     hose.register(mut w)
+    moving.register(mut w)
 }

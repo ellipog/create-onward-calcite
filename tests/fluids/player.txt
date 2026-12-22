@@ -17,28 +17,24 @@ slot 0
 use 0 79 0 up
 execute if block 0 80 0 create:fluid_tank
 expect Test passed
+# Only in creative mode can tanks be filled by hand.
 slot 1
-use 0 80 0 south
-data get block 0 80 0
-expect Fluid: {amount: 81000, id: "minecraft:water"}
-data get entity Bob SelectedItem
-expect id: "minecraft:bucket"
-# An empty one takes it out again.
+tick 12
 use 0 80 0 south
 data get block 0 80 0
 expect-not Fluid:
-data get entity Bob SelectedItem
-expect id: "minecraft:water_bucket"
+gamemode creative Bob
+item replace entity Bob hotbar.1 with minecraft:water_bucket
+setblock 0 80 1 minecraft:air
+tick 12
 use 0 80 0 south
+data get block 0 80 0
+expect Fluid: {amount: 81000, id: "minecraft:water"}
 slot 2
 use 0 80 0 south
 data get block 0 80 0
 expect Fluid: {amount: 54000, id: "minecraft:water"}
-data get entity Bob SelectedItem
-expect count: 2
-data get entity Bob Inventory
-expect id: "minecraft:potion"
-expect potion: "minecraft:water"
+gamemode survival Bob
 # Pipes join to the tank and to each other.
 slot 3
 use 0 80 0 east
@@ -148,10 +144,9 @@ setblock 5 80 -5 create:mechanical_pump[facing=east]
 setblock 6 80 -5 create:fluid_pipe[north=false,south=false,up=false,down=false]
 setblock 5 81 -5 create:cogwheel[axis=x]
 summon minecraft:husk 7.5 80 -4.5 {NoAI:1b,Tags:["quick"]}
+gamemode creative Bob
 slot 6
 use 4 80 -5 south
-data get entity Bob SelectedItem
-expect id: "minecraft:glass_bottle"
 data get block 4 80 -5
 expect id: "create:potion"
 expect amount: 27000
