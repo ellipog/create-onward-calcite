@@ -1,0 +1,270 @@
+/// Sliding and folding doors and the trapdoors that go with them: `SlidingDoorBlock`,
+/// `SlidingDoorBlockEntity`, `TrainTrapdoorBlock`. The shapes of `SlidingDoorShapes` are in the
+/// definition of each state.
+module decoration.doors
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.assist.{default_of, with_water}
+import core.effects.{conditions, game_event, level_event, sound_named}
+import core.lerp.{CHASE_LINEAR, Lerped}
+import core.level.{UPDATE_ALL, UPDATE_CLIENTS, be_at, be_of, place_of, powered, set_block, state}
+import core.player.{body, creative, held}
+import core.pos.{Pos, UP, Y, axis_of, clockwise, counter_clockwise, opposite, step_x, step_z}
+import core.stack.{in_tag}
+import core.state.{AIR, FULL_COLLISION, block_has, block_of, cycled, flag, get, on, replaceable, with, with_flag}
+import core.types.{Be}
+import core.world.{BlockClass, KindClass, SUCCESS, Use, World}
+import data.decoration.{Door}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.blocks.{heading, mirror, turn}
+
+pub const DOORS: [u32; 5] = [blocks.ANDESITE_DOOR, blocks.BRASS_DOOR, blocks.COPPER_DOOR, blocks.TRAIN_DOOR, blocks.FRAMED_GLASS_DOOR]
+pub const TRAPDOORS: [u32; 2] = [blocks.TRAIN_TRAPDOOR, blocks.FRAMED_GLASS_TRAPDOOR]
+
+/// `UPDATE_CLIENTS | UPDATE_IMMEDIATE`.
+const AT_ONCE: u32 = 10
+
+pub fn register(w: mut World) {
+    let door = BlockClass {
+        placement: some(place),
+        placed_by: some(place_upper),
+        placed: some(placed),
+        survives: some(stays),
+        shape: some(shape),
+        neighbor: some(neighbor),
+        use_empty: some(use_door),
+        before_break: some(broken),
+        bare: some(is_upper),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirrored),
+    }
+    for b in DOORS { w.blocks[usize(b)] = door }
+    let trapdoor = BlockClass {
+        placement: some(place_trapdoor),
+        neighbor: some(trapdoor_neighbor),
+        use_empty: some(use_trapdoor),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+    }
+    for b in TRAPDOORS { w.blocks[usize(b)] = trapdoor }
+    w.kinds[usize(ids.BLOCK_ENTITY_SLIDING_DOOR)] = KindClass { known: true, create: some(create), free: some(free), tick: some(tick) }
+}
+
+/// Whether it's a `SlidingDoorBlock`.
+pub fn is_sliding(s: u32) -> bool { return DOORS.contains(block_of(s)) }
+
+fn is_upper(s: u32) -> bool { return get(s, props.HALF) == props.HALF_UPPER }
+
+// Placing
+
+// Shut: it looks for a signal once it is there.
+fn place(w: mut World, u: Use) -> u32 {
+    w.same()
+    let now = conditions(w, u.level)
+    if u.pos.y >= now.min_y + now.height - 1 or not replaceable(state(w, u.level, u.pos.above())) { return AIR }
+    let s = with(default_of(u), props.FACING, heading(u))
+    return with(with(s, props.HINGE, if hinge_right(w, u) { props.HINGE_RIGHT } else { props.HINGE_LEFT }), props.HALF, props.HALF_LOWER)
+}
+
+// `getHinge`: away from the side with more blocks, on the other side of a door that's there, or
+// where it was clicked.
+fn hinge_right(w: World, u: Use) -> bool {
+    let d = heading(u)
+    let (left, right) = (u.pos.to(counter_clockwise(d)), u.pos.to(clockwise(d)))
+    let more = full(w, u.level, right) + full(w, u.level, right.above()) - full(w, u.level, left) - full(w, u.level, left.above())
+    let (door_left, door_right) = (is_lower_door(state(w, u.level, left)), is_lower_door(state(w, u.level, right)))
+    if (door_left and not door_right) or more > 0 { return true }
+    if (door_right and not door_left) or more < 0 { return false }
+    let (x, z) = (u.hit.x - f64(u.pos.x), u.hit.z - f64(u.pos.z))
+    return (step_x(d) < 0 and z < 0.5) or (step_x(d) > 0 and z > 0.5) or (step_z(d) < 0 and x > 0.5) or (step_z(d) > 0 and x < 0.5)
+}
+
+fn full(w: World, l: usize, p: Pos) -> i32 { return if flag(state(w, l, p), FULL_COLLISION) { 1 } else { 0 } }
+
+fn is_lower_door(s: u32) -> bool { return block_has(block_of(s), props.HINGE) and get(s, props.HALF) == props.HALF_LOWER }
+
+// `setPlacedBy`.
+fn place_upper(w: mut World, u: Use) { _ = set_block(mut w, u.level, u.pos.above(), with(u.state, props.HALF, props.HALF_UPPER), UPDATE_ALL) }
+
+// `onPlace`: it looks for a signal in its next tick.
+fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
+    if block_of(old) == block_of(s) { return }
+    if let be = be_of(w, l, p, ids.BLOCK_ENTITY_SLIDING_DOOR) { w.decoration.doors.at[w.bes[be].data].deferred = true }
+}
+
+fn stays(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    return not is_upper(s) or block_of(state(w, l, p.below())) == block_of(s)
+}
+
+// `updateShape`: each half does as the other does, and goes with it.
+fn shape(w: mut World, _l: usize, _p: Pos, s: u32, d: i32, there: u32) -> u32 {
+    w.same()
+    if axis_of(d) != Y or is_upper(s) == (d == UP) { return s }
+    return if block_of(there) == block_of(s) and is_upper(there) != is_upper(s) { with(there, props.HALF, get(s, props.HALF)) } else { AIR }
+}
+
+fn mirrored(s: u32, how: i32) -> u32 { return if how == 0 { s } else { cycled(mirror(s, how), props.HINGE) } }
+
+// `playerWillDestroy`: where nothing is to drop, the lower half goes without a drop as well.
+fn broken(w: mut World, l: usize, p: Pos, s: u32, player: u64) {
+    if not is_upper(s) { return }
+    let tool = held(mut w, player)
+    if not creative(w, player) and in_tag(mut w, tool.item, "minecraft:pickaxes") { return }
+    let below = state(w, l, p.below())
+    if block_of(below) != block_of(s) or is_upper(below) { return }
+    _ = set_block(mut w, l, p.below(), AIR, 35)
+    level_event(w, l, p.below(), 2001, i32.wrap(below), player)
+}
+
+// Opening
+
+/// Where the other door of a double door is.
+pub fn other_place(p: Pos, s: u32) -> Pos {
+    let d = get(s, props.FACING)
+    return p.to(if get(s, props.HINGE) == props.HINGE_LEFT { clockwise(d) } else { counter_clockwise(d) })
+}
+
+/// `isDoubleDoor`: whether another is the other door of a double door, and not yet as open as this.
+pub fn is_double(s: u32, other: u32) -> bool {
+    if block_of(other) != block_of(s) or get(other, props.HINGE) == get(s, props.HINGE) { return false }
+    return get(other, props.FACING) == get(s, props.FACING) and on(other, props.OPEN) != on(s, props.OPEN) and get(other, props.HALF) == get(s, props.HALF)
+}
+
+/// `setOpen`: opens or closes it, and the other door of a double door with it.
+pub fn set_open(w: mut World, l: usize, p: Pos, s: u32, open: bool, who: u64 = 0) {
+    if not is_sliding(s) or on(s, props.OPEN) == open { return }
+    let now = with_flag(s, props.OPEN, open)
+    _ = set_block(mut w, l, p, now, AT_ONCE)
+    let there = other_place(p, now)
+    let other = state(w, l, there)
+    if is_double(now, other) { set_open(mut w, l, there, other, open, who) }
+    door_sound(mut w, l, p, open, 0)
+    game_event(w, l, p.center(), opened(open), who)
+}
+
+fn opened(open: bool) -> String { return if open { "minecraft:block_open" } else { "minecraft:block_close" } }
+
+fn door_sound(w: mut World, l: usize, p: Pos, open: bool, except: u64) {
+    let pitch = w.random_f32() * 0.1 + 0.9
+    sound_named(w, l, p.center(), if open { "minecraft:block.iron_door.open" } else { "minecraft:block.iron_door.close" }, SOUND_SOURCE_BLOCKS, 1.0, pitch, except)
+}
+
+// `useWithoutItem`.
+fn use_door(w: mut World, u: Use) -> i32 {
+    let who = body(w, u.player)
+    var (p, s) = (u.pos, u.state)
+    // The second time around it's the other door of a double door.
+    for _ in 0..2 {
+        s = cycled(s, props.OPEN)
+        let open = on(s, props.OPEN)
+        _ = set_block(mut w, u.level, p, s, AT_ONCE)
+        game_event(w, u.level, p.center(), opened(open), who)
+        let there = other_place(p, s)
+        let other = state(w, u.level, there)
+        if is_double(s, other) {
+            p = there
+            s = other
+            continue
+        }
+        if open {
+            door_sound(mut w, u.level, p, true, u.player)
+            game_event(w, u.level, p.center(), opened(true), who)
+        }
+        break
+    }
+    return SUCCESS
+}
+
+fn half_beside(p: Pos, s: u32) -> Pos { return if is_upper(s) { p.below() } else { p.above() } }
+
+// `isDoorPowered`: either half of it, or of the other door of a double door.
+fn is_powered(w: World, l: usize, p: Pos, s: u32) -> bool {
+    let there = other_place(p, s)
+    if is_double(cycled(s, props.OPEN), state(w, l, there)) and (powered(w, l, there) or powered(w, l, half_beside(there, s))) { return true }
+    return powered(w, l, p) or powered(w, l, half_beside(p, s))
+}
+
+// `neighborChanged`.
+fn neighbor(w: mut World, l: usize, p: Pos, s: u32, source: u32, _: Pos) {
+    if source == block_of(s) { return }
+    let power = is_powered(w, l, p, s)
+    if power == on(s, props.POWERED) { return }
+    if let be = be_of(w, l, if is_upper(s) { p.below() } else { p }, ids.BLOCK_ENTITY_SLIDING_DOOR) {
+        if w.decoration.doors.at[w.bes[be].data].deferred { return }
+    }
+    let now = with_flag(with_flag(s, props.POWERED, power), props.OPEN, power)
+    if power != on(s, props.OPEN) {
+        door_sound(mut w, l, p, power, 0)
+        game_event(w, l, p.center(), opened(power))
+        let there = other_place(p, now)
+        let other = state(w, l, there)
+        if is_double(now, other) { _ = set_block(mut w, l, there, with_flag(with_flag(other, props.POWERED, power), props.OPEN, power), UPDATE_CLIENTS) }
+    }
+    _ = set_block(mut w, l, p, now, UPDATE_CLIENTS)
+}
+
+// The block entity of the lower half
+
+fn create(w: mut World, be: Be) {
+    var animation = Lerped {}
+    animation.start(if on(w.bes[be].state, props.OPEN) { 1.0 } else { 0.0 })
+    w.bes[be].data = w.decoration.doors.add(Door { animation: animation })
+}
+
+fn free(w: mut World, at: usize) { w.decoration.doors.give_back(at) }
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    let (l, p) = place_of(w, be)
+    if w.decoration.doors.at[at].deferred {
+        w.decoration.doors.at[at].deferred = false
+        let s = w.bes[be].state
+        neighbor(mut w, l, p, s, 0, p)
+        if be_at(w, l, p) != some(be) { return }
+    }
+    let open = on(w.bes[be].state, props.OPEN)
+    let settled = w.decoration.doors.at[at].animation.settled()
+    w.decoration.doors.at[at].animation.chase(if open { 1.0 } else { 0.0 }, 0.15, CHASE_LINEAR)
+    w.decoration.doors.at[at].animation.tick()
+    if not open and not settled and w.decoration.doors.at[at].animation.settled() {
+        sound_named(w, l, p.center(), "minecraft:block.iron_door.close", SOUND_SOURCE_BLOCKS, 0.5, 1.0)
+    }
+}
+
+// Trapdoors
+
+fn place_trapdoor(w: mut World, u: Use) -> u32 {
+    w.same()
+    var s = default_of(u)
+    let beside = not u.replaces and axis_of(u.face) != Y
+    let top = if beside { u.hit.y - f64(u.pos.y) > 0.5 } else { u.face != UP }
+    s = with(with(s, props.FACING, if beside { u.face } else { opposite(heading(u)) }), props.HALF, if top { props.HALF_TOP } else { props.HALF_BOTTOM })
+    if powered(w, u.level, u.pos) { s = with_flag(with_flag(s, props.OPEN, true), props.POWERED, true) }
+    return with_water(w, u.level, u.pos, s)
+}
+
+fn trapdoor_sound(w: mut World, l: usize, p: Pos, open: bool, except: u64, who: u64) {
+    let pitch = w.random_f32() * 0.1 + 0.9
+    sound_named(w, l, p.center(), if open { "minecraft:block.iron_trapdoor.open" } else { "minecraft:block.iron_trapdoor.close" }, SOUND_SOURCE_BLOCKS, 1.0, pitch, except)
+    game_event(w, l, p.center(), opened(open), who)
+}
+
+fn use_trapdoor(w: mut World, u: Use) -> i32 {
+    let s = cycled(u.state, props.OPEN)
+    _ = set_block(mut w, u.level, u.pos, s, UPDATE_CLIENTS)
+    let who = body(w, u.player)
+    trapdoor_sound(mut w, u.level, u.pos, on(s, props.OPEN), u.player, who)
+    return SUCCESS
+}
+
+fn trapdoor_neighbor(w: mut World, l: usize, p: Pos, s: u32, _: u32, _from: Pos) {
+    let power = powered(w, l, p)
+    if power == on(s, props.POWERED) { return }
+    if on(s, props.OPEN) != power { trapdoor_sound(mut w, l, p, power, 0, 0) }
+    _ = set_block(mut w, l, p, with_flag(with_flag(s, props.OPEN, power), props.POWERED, power), UPDATE_CLIENTS)
+}

@@ -1,0 +1,74 @@
+# A placard keeps an item and gives a signal for a second when it's shown the same one.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+setblock 2 80 3 minecraft:stone
+setblock 2 80 4 minecraft:redstone_lamp
+join Ada
+gamemode survival Ada
+item replace entity Ada hotbar.0 with create:placard 4
+item replace entity Ada hotbar.1 with minecraft:diamond 5
+item replace entity Ada hotbar.2 with minecraft:emerald 5
+item replace entity Ada hotbar.3 with minecraft:diamond[custom_name="Mine"] 1
+tick 2
+slot 0
+use 2 80 3 north
+execute if block 2 80 2 create:placard[face=wall,facing=north,powered=false]
+expect Test passed
+# It takes one of what's in hand.
+slot 1
+use 2 80 2 north
+data get block 2 80 2 "calcite:client"
+expect Item: {count: 1, id: "minecraft:diamond"}
+data get entity Ada SelectedItem
+expect count: 4
+# Another item gives nothing, nor the same with other components.
+slot 2
+use 2 80 2 north
+execute if block 2 80 2 create:placard[powered=true]
+expect Test failed
+slot 3
+use 2 80 2 north
+execute if block 2 80 2 create:placard[powered=true]
+expect Test failed
+# The same gives a signal through the block it's on, and stays in hand.
+slot 1
+use 2 80 2 north
+execute if block 2 80 2 create:placard[powered=true]
+expect Test passed
+execute if block 2 80 4 minecraft:redstone_lamp[lit=true]
+expect Test passed
+data get entity Ada SelectedItem
+expect count: 4
+tick 15
+execute if block 2 80 2 create:placard[powered=true]
+expect Test passed
+tick 10
+execute if block 2 80 2 create:placard[powered=false]
+expect Test passed
+execute if block 2 80 4 minecraft:redstone_lamp[lit=false]
+expect Test passed
+# An empty hand does nothing.
+slot 7
+use 2 80 2 north
+data get block 2 80 2 "calcite:client"
+expect minecraft:diamond
+# Hitting it gives the item back.
+hit 2 80 2 north
+clear Ada minecraft:diamond 0
+expect Found 6
+execute if data block 2 80 2 "calcite:client".Item
+expect Test failed
+# On the floor it faces whoever put it there, and falls off with what it's on, with its item.
+slot 0
+use -2 79 2 up
+execute if block -2 80 2 create:placard[face=floor,facing=north]
+expect Test passed
+slot 2
+use -2 80 2 up
+setblock -2 79 2 minecraft:air
+tick 2
+execute if block -2 80 2 minecraft:air
+expect Test passed
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:emerald"}}]
+expect Test passed

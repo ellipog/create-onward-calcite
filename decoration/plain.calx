@@ -1,0 +1,158 @@
+/// Blocks and items of the decoration area that do little: casings, cardboard, pillars that join,
+/// and nuggets of experience. `CasingBlock`, `CardboardBlock`, `ConnectedPillarBlock`,
+/// `LayeredBlock`, `ExperienceNuggetItem`.
+module decoration.plain
+
+import core.assist.{default_of}
+import core.entity.{set_motion, spawn}
+import core.level.{UPDATE_ALL, loaded, schedule, set_block, state}
+import core.nbt.{Nbt}
+import core.player.{eyes_of, facing, held, hold, level_with, sneaking, view}
+import core.pos.{DOWN, EAST, NORTH, Pos, SOUTH, UP, Vec3, WEST, X, Y, axis_of, direction_on, opposite}
+import core.state.{block_of, get, on, with, with_flag}
+import core.world.{BlockClass, CONSUME, FAIL, SUCCESS, Use, World}
+import gen.blocks
+import gen.entity_types
+import gen.items
+import gen.props
+import kinetics.blocks.{heading, turn}
+
+const CASINGS: [u32; 6] = [
+    blocks.ANDESITE_CASING, blocks.BRASS_CASING, blocks.COPPER_CASING, blocks.SHADOW_STEEL_CASING, blocks.REFINED_RADIANCE_CASING, blocks.RAILWAY_CASING,
+]
+
+const PILLARS: [u32; 14] = [
+    blocks.GRANITE_PILLAR, blocks.DIORITE_PILLAR, blocks.ANDESITE_PILLAR, blocks.CALCITE_PILLAR, blocks.DRIPSTONE_PILLAR, blocks.DEEPSLATE_PILLAR,
+    blocks.TUFF_PILLAR, blocks.ASURINE_PILLAR, blocks.CRIMSITE_PILLAR, blocks.LIMESTONE_PILLAR, blocks.OCHRUM_PILLAR, blocks.SCORIA_PILLAR,
+    blocks.SCORCHIA_PILLAR, blocks.VERIDIUM_PILLAR,
+]
+
+pub fn register(w: mut World) {
+    for b in CASINGS {
+        w.blocks[usize(b)].wrenchable = true
+        w.blocks[usize(b)].wrench = some(leave)
+    }
+    for b in [blocks.CARDBOARD_BLOCK, blocks.BOUND_CARDBOARD_BLOCK] { w.blocks[usize(b)] = BlockClass { placement: some(place_cardboard), turned: some(turn) } }
+    let pillar = BlockClass { placement: some(place_pillar), placed: some(placed), tick: some(tick), shape: some(shape), removed: some(removed), turned: some(turn) }
+    for b in PILLARS { w.blocks[usize(b)] = pillar }
+    w.items[usize(items.EXPERIENCE_NUGGET)].use = some(use_nugget)
+}
+
+// `CasingBlock.onWrenched`: only sneaking takes it.
+fn leave(w: mut World, _: Use) -> i32 {
+    w.same()
+    return FAIL
+}
+
+fn place_cardboard(w: mut World, u: Use) -> u32 {
+    w.same()
+    return with(default_of(u), props.AXIS, axis_of(heading(u)))
+}
+
+// Pillars, whose sides join to those beside them where all of both columns are alike
+
+// `LayeredBlock.getStateForPlacement`: along the one it's put on.
+fn place_pillar(w: mut World, u: Use) -> u32 {
+    w.same()
+    let plain = default_of(u)
+    let on_it = state(w, u.level, u.pos.to(opposite(u.face)))
+    let axis = if block_of(on_it) == block_of(plain) and (u.player == 0 or not sneaking(w, u.player)) { get(on_it, props.AXIS) } else { axis_of(u.face) }
+    return with_column(w, u.level, u.pos, with(plain, props.AXIS, axis))
+}
+
+fn alike(s: u32, other: u32) -> bool { return block_of(other) == block_of(s) and get(other, props.AXIS) == get(s, props.AXIS) }
+
+// `connection`: the property for a side, none along its axis.
+fn side_prop(axis: i32, d: i32) -> u32? {
+    if axis_of(d) == axis { return none }
+    let as_upright = if axis == Y {
+        d
+    } else if axis == X {
+        if d == UP { EAST } else if d == DOWN { WEST } else { d }
+    } else {
+        if d == UP { WEST } else if d == DOWN { EAST } else if d == WEST { SOUTH } else { NORTH }
+    }
+    return some(if as_upright == NORTH { props.NORTH } else if as_upright == SOUTH { props.SOUTH } else if as_upright == EAST { props.EAST } else { props.WEST })
+}
+
+fn joined(s: u32, d: i32, yes: bool) -> u32 { return if let prop = side_prop(get(s, props.AXIS), d) { with_flag(s, prop, yes) } else { s } }
+
+fn is_joined(s: u32, d: i32) -> bool { return if let prop = side_prop(get(s, props.AXIS), d) { on(s, prop) } else { false } }
+
+// `updateColumn`: looks along the column and the one beside it for where only one of them goes on.
+fn with_column(w: World, l: usize, p: Pos, s: u32) -> u32 {
+    let axis = get(s, props.AXIS)
+    var out = s
+    for d in 0..6i32 {
+        if axis_of(d) == axis { continue }
+        out = joined(out, d, column_joins(w, l, p, s, d, axis))
+    }
+    return out
+}
+
+fn column_joins(w: World, l: usize, p: Pos, s: u32, d: i32, axis: i32) -> bool {
+    for along in [direction_on(axis, false), direction_on(axis, true)] {
+        var at = p
+        for _ in 0..1000 {
+            if not loaded(w, l, at) { break }
+            let mine = at == p or alike(s, state(w, l, at))
+            let other = alike(s, state(w, l, at.to(d)))
+            if not mine and not other { break }
+            if mine != other { return false }
+            at = at.to(along)
+        }
+    }
+    return true
+}
+
+fn placed(w: mut World, l: usize, p: Pos, s: u32, old: u32) {
+    w.same()
+    if block_of(old) != block_of(s) { schedule(w, l, p, 1) }
+}
+
+fn tick(w: mut World, l: usize, p: Pos, s: u32) {
+    if alike(s, state(w, l, p.to(direction_on(get(s, props.AXIS), false)))) { return }
+    let next = with_column(w, l, p, s)
+    _ = set_block(mut w, l, p, next, UPDATE_ALL)
+}
+
+fn shape(w: mut World, _l: usize, _p: Pos, s: u32, d: i32, there: u32) -> u32 {
+    w.same()
+    if not alike(s, there) { return joined(s, d, false) }
+    return if axis_of(d) == get(s, props.AXIS) { there } else { joined(s, d, is_joined(there, opposite(d))) }
+}
+
+fn removed(w: mut World, l: usize, p: Pos, gone: u32, _: u32) {
+    let axis = get(gone, props.AXIS)
+    for d in [direction_on(axis, false), direction_on(axis, true)] {
+        let there = state(w, l, p.to(d))
+        if not alike(gone, there) { continue }
+        let next = with_column(w, l, p.to(d), there)
+        _ = set_block(mut w, l, p.to(d), next, UPDATE_ALL)
+    }
+}
+
+// `ExperienceNuggetItem.use`: three points for each, thrown the way they look. Sneaking uses one.
+fn use_nugget(w: mut World, player: u64, hand: i32) -> i32 {
+    let s = held(mut w, player, hand)
+    let used = if sneaking(w, player) { 1 } else { s.count }
+    let total = 3 * used
+    let orbs = if used == 1 { 1 } else { 5 }
+    let each = (1 + total / orbs).max(1)
+    let l = level_with(mut w, player)
+    let (yaw, pitch) = facing(w, player)
+    let look = view(yaw, pitch)
+    let side = look.cross(Vec3 { x: -0.75, y: 0.0, z: 0.0 }.rotated(-f64(yaw), Y))
+    let from = eyes_of(w, player) + look * 0.5 + side
+    for i in 0..orbs {
+        let value = each.min(total - i * each)
+        if value == 0 { continue }
+        let off = Vec3 { x: w.random_f64() - 0.5, y: w.random_f64() - 0.5, z: w.random_f64() - 0.5 }
+        var data = Nbt.new()
+        data.put_i32("Value", value)
+        let e = spawn(w, l, entity_types.EXPERIENCE_ORB, from, 0.0, 0.0, data.bytes())
+        if e != 0 { set_motion(w, e, look * 0.2 + Vec3 { x: 0.0, y: 0.2, z: 0.0 } + off.normalized() * 0.1) }
+    }
+    hold(mut w, player, hand, s.less(used))
+    return if s.count > used { SUCCESS } else { CONSUME }
+}

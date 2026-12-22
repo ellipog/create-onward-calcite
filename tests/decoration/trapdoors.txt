@@ -1,0 +1,35 @@
+# Train trapdoors open by hand though they're of metal, and by redstone.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+setblock 2 81 3 minecraft:stone
+join Ada
+gamemode survival Ada
+item replace entity Ada hotbar.0 with create:train_trapdoor 8
+tick 2
+slot 0
+use 2 81 3 north 0.5 0.8 0.0
+execute if block 2 81 2 create:train_trapdoor[facing=north,half=top,open=false,powered=false]
+expect Test passed
+use -1 79 2 up
+execute if block -1 80 2 create:train_trapdoor[facing=north,half=bottom,open=false]
+expect Test passed
+slot 7
+use -1 80 2 up
+execute if block -1 80 2 create:train_trapdoor[open=true]
+expect Test passed
+use -1 80 2 north
+execute if block -1 80 2 create:train_trapdoor[open=false]
+expect Test passed
+setblock -2 80 2 minecraft:redstone_block
+execute if block -1 80 2 create:train_trapdoor[open=true,powered=true]
+expect Test passed
+setblock -2 80 2 minecraft:air
+execute if block -1 80 2 create:train_trapdoor[open=false,powered=false]
+expect Test passed
+# In a place with a signal it goes in open.
+setblock 0 80 4 minecraft:redstone_block
+slot 0
+use 0 79 3 up
+execute if block 0 80 3 create:train_trapdoor[open=true,powered=true]
+expect Test passed

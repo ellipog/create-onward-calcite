@@ -1,0 +1,155 @@
+/// Metal ladders and metal scaffolding: `MetalLadderBlock`, `MetalScaffoldingBlock`,
+/// `MetalScaffoldingBlockItem`.
+module decoration.ladders
+
+import core.assist.{default_of, nearest_sides, place_offer, with_water}
+import core.effects.{conditions}
+import core.level.{state}
+import core.placing.{place_at}
+import core.player.{hint, may_build, reach_grown, sneaking}
+import core.pos.{DOWN, NORTH, Pos, UP, Vec3, Y, axis_of, is_horizontal, opposite}
+import core.stack.{block_of_item}
+import core.state.{AIR, block_of, get, item_of, replaceable, sturdy, with, with_flag}
+import core.text.{colored, number, translate}
+import core.world.{BlockClass, FAIL, TRY_EMPTY, Use, World}
+import gen.blocks
+import gen.props
+import gen.vanilla_blocks
+import kinetics.blocks.{heading, mirror, turn}
+
+const LADDERS: [u32; 3] = [blocks.ANDESITE_LADDER, blocks.BRASS_LADDER, blocks.COPPER_LADDER]
+const SCAFFOLDS: [u32; 3] = [blocks.ANDESITE_SCAFFOLDING, blocks.BRASS_SCAFFOLDING, blocks.COPPER_SCAFFOLDING]
+
+pub fn register(w: mut World) {
+    let ladder = BlockClass {
+        placement: some(place_ladder),
+        survives: some(hangs),
+        shape: some(ladder_shape),
+        use_item: some(use_ladder),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+    }
+    for b in LADDERS { w.blocks[usize(b)] = ladder }
+    let scaffold = BlockClass { placement: some(place_scaffold), survives: some(always), shape: some(scaffold_shape), wrenchable: true }
+    for b in SCAFFOLDS {
+        w.blocks[usize(b)] = scaffold
+        w.items[usize(item_of(b))].use_on = some(use_scaffold)
+    }
+}
+
+// Ladders
+
+// `canSurvive`: on a sturdy side, or below a ladder like it.
+fn hangs(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    let d = get(s, props.FACING)
+    if sturdy(state(w, l, p.to(opposite(d))), d) { return true }
+    let above = state(w, l, p.above())
+    return block_of(above) == block_of(s) and get(above, props.FACING) == d
+}
+
+fn ladder_shape(w: mut World, l: usize, p: Pos, s: u32, _: i32, _there: u32) -> u32 { return if hangs(mut w, l, p, s) { s } else { AIR } }
+
+fn place_ladder(w: mut World, u: Use) -> u32 {
+    let plain = default_of(u)
+    if not u.replaces {
+        let on_it = state(w, u.level, u.pos.to(opposite(u.face)))
+        if block_of(on_it) == block_of(plain) and get(on_it, props.FACING) == u.face { return AIR }
+    }
+    for d in nearest_sides(u) {
+        if axis_of(d) == Y { continue }
+        let s = with(plain, props.FACING, opposite(d))
+        if hangs(mut w, u.level, u.pos, s) { return with_water(w, u.level, u.pos, s) }
+    }
+    return AIR
+}
+
+fn is_ladder(s: u32) -> bool { return block_of(s) == vanilla_blocks.LADDER or LADDERS.contains(block_of(s)) }
+
+// `useItemOn` with its placement helper: the next one below, or above for who looks up.
+fn use_ladder(w: mut World, u: Use) -> i32 {
+    if sneaking(w, u.player) or not may_build(w, u.player) or not LADDERS.contains(block_of_item(u.stack.item)) { return TRY_EMPTY }
+    let d = if u.pitch < 0.0 { UP } else { DOWN }
+    let most = w.config.placement_assist_range + (if reach_grown(w, u.player) { 4 } else { 0 })
+    var (count, p) = (0, u.pos.to(d))
+    while is_ladder(state(w, u.level, p)) {
+        count += 1
+        p = p.to(d)
+    }
+    if count >= most or not hangs(mut w, u.level, p, u.state) or not replaceable(state(w, u.level, p)) { return TRY_EMPTY }
+    return place_offer(mut w, u, some((p, with(default_of(u), props.FACING, get(u.state, props.FACING)))))
+}
+
+// Scaffolding. It never falls, so its `tick` does nothing.
+
+fn always(w: mut World, _l: usize, _p: Pos, _s: u32) -> bool {
+    w.same()
+    return true
+}
+
+// `ScaffoldingBlock.getStateForPlacement`, which only counts vanilla's scaffolding.
+fn place_scaffold(w: mut World, u: Use) -> u32 {
+    w.same()
+    let s = default_of(u)
+    let below = state(w, u.level, u.pos.below())
+    var far = 7
+    if block_of(below) != vanilla_blocks.SCAFFOLDING and sturdy(below, UP) {
+        far = 0
+    } else {
+        if block_of(below) == vanilla_blocks.SCAFFOLDING { far = get(below, props.DISTANCE) }
+        for d in NORTH..6 {
+            let beside = state(w, u.level, u.pos.to(d))
+            if block_of(beside) == vanilla_blocks.SCAFFOLDING { far = far.min(get(beside, props.DISTANCE) + 1) }
+        }
+    }
+    return with_water(w, u.level, u.pos, with_flag(with(s, props.DISTANCE, far), props.BOTTOM, far > 0 and block_of(below) != block_of(s)))
+}
+
+fn scaffold_shape(w: mut World, l: usize, p: Pos, s: u32, d: i32, _: u32) -> u32 {
+    w.same()
+    if d != DOWN { return s }
+    let below = state(w, l, p.below())
+    return with_flag(s, props.BOTTOM, block_of(below) != block_of(s) and not sturdy(below, UP))
+}
+
+// `updatePlacementContext`: used on scaffolding like it, it goes on top, or out the way they look
+// from its top, or toward the side clicked for who sneaks, past those that are there.
+fn use_scaffold(w: mut World, u: Use) -> i32 {
+    let block = block_of_item(u.stack.item)
+    var v = u
+    v.replaces = block_of(u.state) == block or replaceable(u.state)
+    if not v.replaces {
+        v.pos = u.pos.to(u.face)
+        v.state = state(w, u.level, v.pos)
+    }
+    if block_of(v.state) == block {
+        let side = if u.sneaking { if u.inside { opposite(u.face) } else { u.face } } else if u.face == UP { heading(u) } else { UP }
+        let p = scaffold_end(w, v, block, side) else return FAIL
+        v.pos = p
+        v.state = state(w, u.level, p)
+        v.face = side
+        v.hit = p.center() + Vec3.unit(side) * 0.5
+        v.inside = false
+        v.replaces = true
+    }
+    return place_at(mut w, v, block)
+}
+
+// The first place without it, no further out than seven.
+fn scaffold_end(w: World, u: Use, block: u32, side: i32) -> Pos? {
+    let now = conditions(w, u.level)
+    let top = now.min_y + now.height - 1
+    var (p, out) = (u.pos.to(side), 0)
+    while out < 7 {
+        if p.y < now.min_y or p.y > top {
+            if u.player != 0 and p.y > top { hint(w, u.player, colored(translate("build.tooHigh", [number(top)]), "red")) }
+            return none
+        }
+        let s = state(w, u.level, p)
+        if block_of(s) != block { return if replaceable(s) { some(p) } else { none } }
+        p = p.to(side)
+        if is_horizontal(side) { out += 1 }
+    }
+    return none
+}

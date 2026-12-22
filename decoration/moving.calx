@@ -1,0 +1,177 @@
+/// Doors and trapdoors on contraptions: `SlidingDoorMovementBehaviour`, `DoorMovingInteraction`,
+/// `TrapdoorMovingInteraction`.
+module decoration.moving
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import contraptions.contraption.{block_in, find_boxes}
+import contraptions.mover.{change_block, con_of, turn}
+import core.doors.{doors_of, opens}
+import core.effects.{game_event, sound_named}
+import core.level.{alive, set_block, state}
+import core.player.{feet_of, level_with}
+import core.pos.{Pos, Vec3, axis_of, direction_on, nearest_direction}
+import core.stack.{block_in_tag}
+import core.state.{BLOCKS, block_name, block_of, cycled, get, has, on, with_flag}
+import core.types.{Be}
+import core.world.{InteractionClass, MovementClass, World}
+import data.contraptions.{Con, ELEVATOR, Extra, Mover}
+import decoration.doors.{DOORS, TRAPDOORS, is_double, is_sliding, other_place, set_open}
+import gen.props
+
+pub fn register(w: mut World) {
+    for b in DOORS {
+        w.movements[usize(b)] = MovementClass { known: true, always: true, tick: some(tick) }
+        w.interactions[usize(b)] = InteractionClass { known: true, used: some(use_door) }
+    }
+    for b in TRAPDOORS { w.interactions[usize(b)] = InteractionClass { known: true, used: some(use_trapdoor) } }
+    w.hooks.started.push(find_wooden)
+}
+
+// Vanilla's own, by their tags.
+fn find_wooden(w: mut World) {
+    for b in 0..BLOCKS {
+        if w.interactions[usize(b)].known { continue }
+        if block_in_tag(mut w, b, "minecraft:wooden_doors") {
+            w.interactions[usize(b)] = InteractionClass { known: true, used: some(use_door) }
+        } else if block_in_tag(mut w, b, "minecraft:wooden_trapdoors") or block_in_tag(mut w, b, "minecraft:fence_gates") {
+            w.interactions[usize(b)] = InteractionClass { known: true, used: some(use_trapdoor) }
+        }
+    }
+}
+
+// Opening by itself
+
+fn tick(w: mut World, c: Con, i: usize) {
+    let p = w.contraptions.all[c].actors[i].pos
+    let s = block_in(w, c, p) else return
+    let open = should_open(mut w, c, i)
+    if not should_update(mut w, c, i, open) or on(s, props.OPEN) == open or not has(s, props.OPEN) { return }
+    let m = w.contraptions.all[c].mover else return
+    change_block(mut w, m, p, cycled(s, props.OPEN))
+    let there = other_half(p, s)
+    if let other = block_in(w, c, there) {
+        if has(other, props.OPEN) {
+            change_block(mut w, m, there, cycled(other, props.OPEN))
+            find_boxes(mut w, c)
+        }
+    }
+    // The door it stands before in the level does the same.
+    let at = w.contraptions.all[c].actors[i].position else return
+    let (l, facing) = (w.contraptions.all[c].world, facing_now(w, c, i, m))
+    let before = at.block().to(facing)
+    let outside = state(w, l, before)
+    if has(outside, props.HINGE) and has(outside, props.OPEN) and axis_of(get(outside, props.FACING)) == axis_of(facing) { open_outside(mut w, l, before, outside, open) }
+    if open { sound_named(w, l, at.block().center(), "minecraft:block.iron_door.open", SOUND_SOURCE_BLOCKS, 0.125, 1.0) }
+}
+
+fn other_half(p: Pos, s: u32) -> Pos { return if get(s, props.HALF) == props.HALF_LOWER { p.above() } else { p.below() } }
+
+// `DoorBlock.setOpen` of any door.
+fn open_outside(w: mut World, l: usize, p: Pos, s: u32, open: bool) {
+    if is_sliding(s) {
+        set_open(mut w, l, p, s, open)
+        return
+    }
+    if on(s, props.OPEN) == open { return }
+    _ = set_block(mut w, l, p, with_flag(s, props.OPEN, open), 10)
+    let pitch = w.random_f32() * 0.1 + 0.9
+    sound_named(w, l, p.center(), "minecraft:block.{door_kind(s)}.{if open { "open" } else { "close" }}", SOUND_SOURCE_BLOCKS, 1.0, pitch)
+    game_event(w, l, p.center(), if open { "minecraft:block_open" } else { "minecraft:block_close" })
+}
+
+// `BlockSetType.doorOpen`, by the door's name.
+fn door_kind(s: u32) -> str {
+    let name = block_name(block_of(s))
+    if name.contains("copper") { return "copper_door" }
+    if name.contains("iron") { return "iron_door" }
+    if name.contains("cherry") { return "cherry_wood_door" }
+    if name.contains("bamboo") { return "bamboo_wood_door" }
+    return if name.contains("crimson") or name.contains("warped") { "nether_wood_door" } else { "wooden_door" }
+}
+
+// `shouldUpdate`: only as it changes, and not open from the start.
+fn should_update(w: mut World, c: Con, i: usize, open: bool) -> bool {
+    if w.contraptions.all[c].actors[i].first and open { return false }
+    let known = w.contraptions.all[c].actors[i].data.has("Open")
+    let was = w.contraptions.all[c].actors[i].data.bool("Open")
+    w.contraptions.all[c].actors[i].data.put_bool("Open", open)
+    return not known or was != open
+}
+
+// `shouldOpen`: where it stands still, as the elevator's contact or the train's station says.
+fn should_open(w: mut World, c: Con, i: usize) -> bool {
+    if w.contraptions.all[c].actors[i].disabled { return false }
+    let m = w.contraptions.all[c].mover else return false
+    let still = w.contraptions.all[c].actors[i].motion.length() < 0.0078125 and not w.contraptions.movers[m].stalled
+    if not still and not (w.contraptions.all[c].kind == ELEVATOR and w.contraptions.all[c].arrived) {
+        w.contraptions.all[c].actors[i].extra = Extra.Nothing
+        return false
+    }
+    if let Extra.Controls(be) = w.contraptions.all[c].actors[i].extra {
+        if alive(w, be) { return opens_at(w, c, i, m, be) }
+    }
+    w.contraptions.all[c].actors[i].extra = Extra.Nothing
+    var found: Be? = none
+    for f in [w.links.elevator_doors, w.links.station_doors] {
+        if let ask = f { found = found ?? ask(w, c) }
+    }
+    let be = found else return false
+    w.contraptions.all[c].actors[i].extra = Extra.Controls(be)
+    return opens_at(w, c, i, m, be)
+}
+
+fn opens_at(w: World, c: Con, i: usize, m: Mover, be: Be) -> bool { return opens(doors_of(w, be), facing_now(w, c, i, m)) }
+
+// `getDoorFacing`: away from the middle of the contraption, as that's turned now.
+fn facing_now(w: World, c: Con, i: usize, m: Mover) -> i32 {
+    let a = w.contraptions.all[c].actors[i].copy()
+    let facing = get(a.state, props.FACING)
+    let axis = axis_of(facing)
+    let middle = if let b = w.contraptions.all[c].bounds { b.center() } else { Vec3.zero() }
+    let off = a.pos.center() + Vec3.unit(facing) * -0.45 - middle
+    let away = direction_on(axis, off.along(axis) >= 0.0)
+    return nearest_direction(turn(w, m, Vec3.unit(away)))
+}
+
+// By hand
+
+// `DoorMovingInteraction`: both halves, and the other door of a sliding double door.
+fn use_door(w: mut World, player: u64, _hand: i32, p: Pos, m: Mover) -> bool {
+    let c = con_of(w, m) else return false
+    let s = block_in(w, c, p) else return false
+    let next = cycled(s, props.OPEN)
+    swing(mut w, c, m, p, s)
+    if is_sliding(s) {
+        let there = other_place(p, next)
+        if let other = block_in(w, c, there) {
+            if is_double(next, other) { swing(mut w, c, m, there, other) }
+        }
+        if on(next, props.OPEN) { hand_sound(mut w, player, "minecraft:block.iron_door.open") }
+    } else { hand_sound(mut w, player, if on(next, props.OPEN) { "minecraft:block.wooden_door.open" } else { "minecraft:block.wooden_door.close" }) }
+    find_boxes(mut w, c)
+    return true
+}
+
+fn swing(w: mut World, c: Con, m: Mover, p: Pos, s: u32) {
+    let there = other_half(p, s)
+    if let other = block_in(w, c, there) {
+        if has(other, props.OPEN) { change_block(mut w, m, there, cycled(other, props.OPEN)) }
+    }
+    change_block(mut w, m, p, cycled(s, props.OPEN))
+}
+
+fn use_trapdoor(w: mut World, player: u64, _hand: i32, p: Pos, m: Mover) -> bool {
+    let c = con_of(w, m) else return false
+    let s = block_in(w, c, p) else return false
+    hand_sound(mut w, player, if on(s, props.OPEN) { "minecraft:block.wooden_trapdoor.close" } else { "minecraft:block.wooden_trapdoor.open" })
+    change_block(mut w, m, p, cycled(s, props.OPEN))
+    find_boxes(mut w, c)
+    return true
+}
+
+// Where the player stands. Their client plays it for them.
+fn hand_sound(w: mut World, player: u64, id: str) {
+    let pitch = w.random_f32() * 0.1 + 0.9
+    let l = level_with(mut w, player)
+    sound_named(w, l, feet_of(w, player).block().center(), String(id), SOUND_SOURCE_BLOCKS, 0.3, pitch, player)
+}

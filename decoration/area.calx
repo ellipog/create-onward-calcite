@@ -4,10 +4,20 @@ module decoration.area
 import core.world.{World}
 import decoration.brackets
 import decoration.copycats
+import decoration.doors
 import decoration.girders
+import decoration.ladders
+import decoration.moving
+import decoration.placards
+import decoration.plain
 
 pub fn register(w: mut World) {
     brackets.register(mut w)
     copycats.register(mut w)
+    doors.register(mut w)
     girders.register(mut w)
+    ladders.register(mut w)
+    moving.register(mut w)
+    placards.register(mut w)
+    plain.register(mut w)
 }

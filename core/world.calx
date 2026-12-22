@@ -1037,6 +1037,11 @@ pub struct Links {
     pub floor_passed: fn(mut World, Con, usize, Pos)? = none
     /// `GantryCarriageBlockEntity.queueAssembly` of a carriage.
     pub assemble_carriage: fn(mut World, Be)? = none
+    /// `getElevatorDoorControl` and `getTrainStationDoorControl`: the block entity with the
+    /// `DoorControlBehaviour` of where a contraption stopped, none for other contraptions. The areas of
+    /// elevators and trains fill them in.
+    pub elevator_doors: (fn(World, Con) -> Be?)? = none
+    pub station_doors: (fn(World, Con) -> Be?)? = none
     /// `CopycatBlock.getMaterial` at a position, a state of air where there's none.
     pub copycat_material: (fn(World, usize, Pos) -> u32)? = none
     /// `PackageEntity.tossedBy`: the player who threw it, 0 for none.

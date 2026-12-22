@@ -1,0 +1,78 @@
+# Sliding doors go up in two halves, open by hand and by redstone, and open the other of a double door.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+join Ada
+gamemode survival Ada
+item replace entity Ada hotbar.0 with create:andesite_door 8
+item replace entity Ada hotbar.1 with create:brass_door 8
+item replace entity Ada hotbar.2 with create:wrench
+tick 2
+slot 0
+use 0 79 3 up 0.8 1.0 0.5
+execute if block 0 80 3 create:andesite_door[half=lower,facing=south,hinge=left,open=false,powered=false]
+expect Test passed
+execute if block 0 81 3 create:andesite_door[half=upper,facing=south,hinge=left,open=false]
+expect Test passed
+# The one beside it has its hinge on the other side.
+use -1 79 3 up 0.8 1.0 0.5
+execute if block -1 80 3 create:andesite_door[half=lower,facing=south,hinge=right]
+expect Test passed
+# By hand both open, each with both halves.
+slot 7
+use 0 81 3 north
+execute if block 0 80 3 create:andesite_door[open=true]
+expect Test passed
+execute if block 0 81 3 create:andesite_door[open=true]
+expect Test passed
+execute if block -1 80 3 create:andesite_door[open=true]
+expect Test passed
+execute if block -1 81 3 create:andesite_door[open=true]
+expect Test passed
+use -1 80 3 north
+execute if block 0 81 3 create:andesite_door[open=false]
+expect Test passed
+execute if block -1 80 3 create:andesite_door[open=false]
+expect Test passed
+# A signal at one opens both.
+setblock 1 80 3 minecraft:redstone_block
+execute if block 0 80 3 create:andesite_door[open=true,powered=true]
+expect Test passed
+execute if block -1 80 3 create:andesite_door[open=true]
+expect Test passed
+execute if block -1 81 3 create:andesite_door[open=true]
+expect Test passed
+setblock 1 80 3 minecraft:air
+execute if block 0 80 3 create:andesite_door[open=false,powered=false]
+expect Test passed
+execute if block -1 80 3 create:andesite_door[open=false]
+expect Test passed
+# One that's put down beside a signal opens once it has looked.
+setblock 4 80 3 minecraft:redstone_block
+slot 1
+use 3 79 3 up
+tick 2
+execute if block 3 80 3 create:brass_door[open=true,powered=true]
+expect Test passed
+execute if block 3 81 3 create:brass_door[open=true]
+expect Test passed
+# It stands without a floor, and goes with either half.
+setblock 3 79 3 minecraft:air
+execute if block 3 80 3 create:brass_door
+expect Test passed
+setblock 3 81 3 minecraft:air
+execute if block 3 80 3 minecraft:air
+expect Test passed
+# There's no room for it below something.
+setblock -4 81 2 minecraft:stone
+use -4 79 2 up
+execute if block -4 80 2 minecraft:air
+expect Test passed
+# A wrench doesn't turn it, as each half does as the other does.
+slot 2
+setblock -1 80 3 minecraft:air
+use 0 80 3 up
+execute if block 0 80 3 create:andesite_door[facing=south]
+expect Test passed
+execute if block 0 81 3 create:andesite_door[facing=south]
+expect Test passed

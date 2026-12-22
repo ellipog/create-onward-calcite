@@ -1,0 +1,173 @@
+/// Placards, which hold an item and give a signal when they're shown the same one: `PlacardBlock`,
+/// `PlacardBlockEntity`. The signals of each state are in its definition.
+module decoration.placards
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.assist.{nearest_sides, with_water}
+import core.effects.{sound_at, sound_named}
+import core.entity.{pop}
+import core.level.{be_at, notify, place_of, set_block, state, update_neighbors}
+import core.nbt.{Nbt}
+import core.player.{creative, give, hold, may_build, sneaking}
+import core.pos.{Pos, UP, Y, axis_of, from_y_rot, opposite}
+import core.sounds
+import core.stack.{load_tag, save_tag}
+import core.state.{AIR, block_of, default_state, no_collision, on, with, with_flag}
+import core.types.{Be, EMPTY, Stack}
+import core.values.{is_filter_item}
+import core.world.{BlockClass, FAIL, KindClass, Need, SUCCESS, TRY_EMPTY, Use, World}
+import data.decoration.{Placard}
+import gen.blocks
+import gen.ids
+import gen.items
+import gen.props
+import kinetics.blocks.{mirror, turn}
+import redstone.blocks.{away}
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.PLACARD)] = BlockClass {
+        placement: some(place),
+        survives: some(hangs),
+        shape: some(shape),
+        removed: some(removed),
+        use_item: some(use_item),
+        attack: some(attack),
+        wrenchable: true,
+        turned: some(turn),
+        mirrored: some(mirror),
+        needs: some(needs),
+    }
+    w.kinds[usize(ids.BLOCK_ENTITY_PLACARD)] = KindClass {
+        known: true,
+        create: some(create),
+        free: some(free),
+        tick: some(tick),
+        destroyed: some(dropped),
+        write: some(write),
+        read: some(read),
+    }
+}
+
+// `canAttachLenient`: on anything that isn't walked through.
+fn hangs(w: mut World, l: usize, p: Pos, s: u32) -> bool {
+    w.same()
+    return not no_collision(state(w, l, p.to(opposite(away(s)))))
+}
+
+fn place(w: mut World, u: Use) -> u32 {
+    let plain = default_state(blocks.PLACARD)
+    let heading = from_y_rot(f64(u.yaw))
+    for d in nearest_sides(u) {
+        let s = if axis_of(d) != Y {
+            with(with(plain, props.FACE, props.FACE_WALL), props.FACING, opposite(d))
+        } else if d == UP {
+            with(with(plain, props.FACE, props.FACE_CEILING), props.FACING, heading)
+        } else {
+            with(with(plain, props.FACE, props.FACE_FLOOR), props.FACING, opposite(heading))
+        }
+        if hangs(mut w, u.level, u.pos, s) { return with_water(w, u.level, u.pos, s) }
+    }
+    return AIR
+}
+
+fn shape(w: mut World, l: usize, p: Pos, s: u32, d: i32, _: u32) -> u32 { return if opposite(away(s)) == d and not hangs(mut w, l, p, s) { AIR } else { s } }
+
+fn removed(w: mut World, l: usize, p: Pos, gone: u32, _: u32) {
+    if on(gone, props.POWERED) { tell_beside(mut w, l, p, gone) }
+}
+
+// `updateNeighbours`: those beside it, and beside what it's on.
+fn tell_beside(w: mut World, l: usize, p: Pos, s: u32) {
+    update_neighbors(mut w, l, p, some(block_of(s)))
+    update_neighbors(mut w, l, p.to(opposite(away(s))), some(block_of(s)))
+}
+
+// `useItemOn`: hangs an item on it, or compares one with what's there.
+fn use_item(w: mut World, u: Use) -> i32 {
+    if sneaking(w, u.player) { return TRY_EMPTY }
+    let be = be_at(w, u.level, u.pos) else return TRY_EMPTY
+    let at = w.bes[be].data
+    let there = w.decoration.placards.at[at].held
+    if may_build(w, u.player) and not u.stack.is_empty() and there.is_empty() {
+        sound_named(w, u.level, u.pos.center(), "minecraft:entity.item_frame.add_item", SOUND_SOURCE_BLOCKS, 1.0, 1.0)
+        w.decoration.placards.at[at].held = u.stack.of_count(1)
+        notify(mut w, be)
+        if not creative(w, u.player) { hold(mut w, u.player, u.hand, u.stack.less(1)) }
+        return SUCCESS
+    }
+    if there.is_empty() or u.stack.is_empty() or on(u.state, props.POWERED) { return FAIL }
+    if not same(mut w, there, u.stack) {
+        sound_at(w, u.level, u.pos, sounds.DENY)
+        return SUCCESS
+    }
+    sound_at(w, u.level, u.pos, sounds.CONFIRM)
+    _ = set_block(mut w, u.level, u.pos, with_flag(u.state, props.POWERED, true))
+    tell_beside(mut w, u.level, u.pos, u.state)
+    w.decoration.placards.at[at].ticks = 19
+    notify(mut w, be)
+    return SUCCESS
+}
+
+// Whether a filter lets it through, or it's the same item with the same components.
+fn same(w: mut World, there: Stack, s: Stack) -> bool {
+    if is_filter_item(there.item) {
+        if let f = w.filter { return f(mut w, there, s) }
+    }
+    return there.item == s.item and there.patch == s.patch
+}
+
+// `attack`: takes the item off.
+fn attack(w: mut World, l: usize, p: Pos, _: u32, player: u64) {
+    let be = be_at(w, l, p) else return
+    let at = w.bes[be].data
+    let there = w.decoration.placards.at[at].held
+    if there.is_empty() { return }
+    give(mut w, player, there)
+    sound_named(w, l, p.center(), "minecraft:entity.item_frame.remove_item", SOUND_SOURCE_BLOCKS, 1.0, 1.0)
+    w.decoration.placards.at[at].held = EMPTY
+    notify(mut w, be)
+}
+
+// `getRequiredItems`: what hangs on it has to be the same as well.
+fn needs(w: mut World, _: u32, be: Be?) -> List<Need>? {
+    w.same()
+    var out: List<Need> = [Need { stack: Stack.new(items.PLACARD) }]
+    if let b = be {
+        let there = w.decoration.placards.at[w.bes[b].data].held
+        if not there.is_empty() { out.push(Need { stack: there, strict: true }) }
+    }
+    return some(out)
+}
+
+// The block entity
+
+fn create(w: mut World, be: Be) { w.bes[be].data = w.decoration.placards.add(Placard {}) }
+
+fn free(w: mut World, at: usize) { w.decoration.placards.give_back(at) }
+
+fn tick(w: mut World, be: Be) {
+    let at = w.bes[be].data
+    if w.decoration.placards.at[at].ticks == 0 { return }
+    w.decoration.placards.at[at].ticks -= 1
+    if w.decoration.placards.at[at].ticks > 0 { return }
+    let ((l, p), s) = (place_of(w, be), w.bes[be].state)
+    _ = set_block(mut w, l, p, with_flag(s, props.POWERED, false))
+    tell_beside(mut w, l, p, s)
+}
+
+fn dropped(w: mut World, be: Be) {
+    let (l, p) = place_of(w, be)
+    let there = w.decoration.placards.at[w.bes[be].data].held
+    if not there.is_empty() { pop(mut w, l, p, there) }
+}
+
+fn write(w: World, be: Be, n: mut Nbt, _: bool) {
+    let now = w.decoration.placards.at[w.bes[be].data]
+    n.put_i32("PoweredTicks", now.ticks)
+    if not now.held.is_empty() { n.put("Item", save_tag(w, now.held)) }
+}
+
+fn read(w: mut World, be: Be, n: Nbt, _: bool) {
+    let there = if let t = n.get("Item") { load_tag(mut w, t) } else { EMPTY }
+    w.decoration.placards.at[w.bes[be].data] = Placard { held: there, ticks: n.i32("PoweredTicks") }
+}

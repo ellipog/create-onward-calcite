@@ -1,0 +1,74 @@
+# Metal ladders hang on a wall or on the ladder above, and go on up or down as they look.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+fill 1 80 4 1 84 4 minecraft:stone
+join Ada
+gamemode survival Ada
+item replace entity Ada hotbar.0 with create:andesite_ladder 16
+item replace entity Ada hotbar.1 with create:brass_scaffolding 32
+tick 2
+slot 0
+look 0 0
+use 1 83 4 north
+execute if block 1 83 3 create:andesite_ladder[facing=north]
+expect Test passed
+# Looking down it goes on down, also where there's no wall, as it hangs on the one above.
+setblock 1 82 4 minecraft:air
+look 0 10
+use 1 83 3 north
+execute if block 1 82 3 create:andesite_ladder[facing=north]
+expect Test passed
+use 1 83 3 north
+execute if block 1 81 3 create:andesite_ladder[facing=north]
+expect Test passed
+# Looking up it goes on up.
+look 0 -10
+use 1 81 3 north
+execute if block 1 84 3 create:andesite_ladder[facing=north]
+expect Test passed
+# But not where it would have nothing to hang on.
+use 1 81 3 north
+execute if block 1 85 3 minecraft:air
+expect Test passed
+# Without the ones above and a wall it falls.
+setblock 1 81 4 minecraft:air
+setblock 1 83 3 minecraft:air
+execute if block 1 82 3 minecraft:air
+expect Test passed
+execute if block 1 81 3 minecraft:air
+expect Test passed
+# Scaffolding stands anywhere, and grows from its top the way they look and from its sides up.
+look 0 0
+slot 1
+use -1 79 3 up
+execute if block -1 80 3 create:brass_scaffolding[bottom=false,distance=0]
+expect Test passed
+use -1 80 3 north
+execute if block -1 81 3 create:brass_scaffolding[bottom=false]
+expect Test passed
+use -1 81 3 up
+execute if block -1 81 4 create:brass_scaffolding[bottom=true,distance=7]
+expect Test passed
+tick 5
+execute if block -1 81 4 create:brass_scaffolding[bottom=true]
+expect Test passed
+# Sneaking it goes toward the side that was clicked.
+sneak on
+use -1 81 3 west
+sneak off
+execute if block -2 81 3 create:brass_scaffolding
+expect Test passed
+# What's put below it holds its floor up.
+setblock -1 80 4 minecraft:stone
+execute if block -1 81 4 create:brass_scaffolding[bottom=false]
+expect Test passed
+# It goes no further out than seven.
+fill -8 81 4 -8 81 7 minecraft:air
+fill -4 82 -1 -4 82 5 create:brass_scaffolding
+use -4 82 -1 up
+execute if block -4 82 6 create:brass_scaffolding
+expect Test passed
+use -4 82 -1 up
+execute if block -4 82 7 create:brass_scaffolding
+expect Test failed

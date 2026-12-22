@@ -1,0 +1,79 @@
+# Pillars join beside each other, cardboard lies as they look, casings aren't turned, and nuggets give experience.
+forceload add -16 -16 16 16
+tick 20
+fill -8 78 -8 8 79 8 minecraft:stone
+join Ada
+gamemode survival Ada
+item replace entity Ada hotbar.0 with create:granite_pillar 16
+item replace entity Ada hotbar.1 with create:cardboard_block 4
+item replace entity Ada hotbar.2 with create:wrench
+item replace entity Ada hotbar.3 with create:experience_nugget 10
+item replace entity Ada hotbar.4 with create:andesite_casing 4
+tick 2
+slot 0
+use 2 79 2 up
+tick 2
+execute if block 2 80 2 create:granite_pillar[axis=y,north=false,east=false,south=false,west=false]
+expect Test passed
+use 3 79 2 up
+tick 2
+execute if block 2 80 2 create:granite_pillar[east=true,west=false]
+expect Test passed
+execute if block 3 80 2 create:granite_pillar[west=true,east=false]
+expect Test passed
+# One that's longer no longer joins, until the other is as long.
+use 2 80 2 up
+tick 2
+execute if block 2 80 2 create:granite_pillar[east=false]
+expect Test passed
+execute if block 2 81 2 create:granite_pillar[east=false]
+expect Test passed
+execute if block 3 80 2 create:granite_pillar[west=false]
+expect Test passed
+use 3 80 2 up
+tick 2
+execute if block 2 80 2 create:granite_pillar[east=true]
+expect Test passed
+execute if block 3 81 2 create:granite_pillar[west=true]
+expect Test passed
+# It takes the axis of the one it's put on, unless they sneak.
+use 2 80 2 north
+execute if block 2 80 1 create:granite_pillar[axis=y]
+expect Test passed
+setblock 2 80 1 minecraft:air
+sneak on
+use 2 80 2 north
+sneak off
+execute if block 2 80 1 create:granite_pillar[axis=z]
+expect Test passed
+# Cardboard lies along the way they look.
+slot 1
+look 90 0
+use -2 79 2 up
+execute if block -2 80 2 create:cardboard_block[axis=x]
+expect Test passed
+look 0 0
+use -3 79 2 up
+execute if block -3 80 2 create:cardboard_block[axis=z]
+expect Test passed
+# A wrench leaves a casing as it is.
+slot 4
+use 0 79 3 up
+slot 2
+use 0 80 3 up
+execute if block 0 80 3 create:andesite_casing
+expect Test passed
+# Sneaking uses one nugget, for three points. Otherwise all go, in five orbs.
+slot 3
+look 180 0
+sneak on
+use-item
+sneak off
+data get entity Ada SelectedItem
+expect count: 9
+use-item
+data get entity Ada SelectedItem
+expect-not experience_nugget
+tick 100
+experience query Ada levels
+expect 3 experience levels

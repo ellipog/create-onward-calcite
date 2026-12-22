@@ -105,6 +105,8 @@ pub enum Extra {
     Lerp(Lerped)
     /// `ElevatorFloorSelection`: its index, the floor it's about.
     Floor(i32, i32)
+    /// `SlidingDoorMovementBehaviour`: the block entity that says which doors open.
+    Controls(Be)
 }
 
 /// `MountedItemStorage` and `MountedFluidStorage`: its type, a `MOUNT_...`, and a place in `w.invs` or
