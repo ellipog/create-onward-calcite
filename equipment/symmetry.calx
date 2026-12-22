@@ -2,16 +2,16 @@
 /// `SymmetryHandler` and `SymmetryWandItem`.
 module equipment.symmetry
 
-import core.breaking.{after_break}
+import core.breaking.{after_break, mine_with}
 import core.bytes.{Reader, Writer}
 import core.effects.{break_effects, drops, game_event}
 import core.entity.{entity, pop, watchers}
 import core.level.{loaded, set_block, shaped, state, update_one}
 import core.nbt.{Nbt}
 import core.placing.{can_stay, place_sound, placed_by, unobstructed}
-import core.player.{body, cooldown, count_stat, creative, hand_slot, held, hold, is_stand_in, may_change, send_payload, set_stack_in, sneaking, stack_in, wear}
+import core.player.{body, cooldown, count_stat, creative, hand_slot, held, hold, is_stand_in, may_change, send_payload, set_stack_in, sneaking, stack_in}
 import core.pos.{NORTH, Pos, SOUTH, Vec3, from_y_rot}
-import core.stack.{component_int, component_nbt, full_component, has_component, item_name, item_of_block, with_component}
+import core.stack.{component_int, component_nbt, has_component, item_name, item_of_block, with_component}
 import core.state.{block_of, default_state, fluid, get, hardness, has, is_air, on, replaceable, with, with_flag}
 import core.turning.{mirrored, mirrored_side, rotated, turned_side}
 import core.types.{Stack}
@@ -409,9 +409,7 @@ fn remove(w: mut World, player: u64, slot: u32, l: usize, p: Pos, s: u32) {
         _ = set_block(mut w, l, image.at, 0)
         if free { continue }
         let tool = held(mut w, player)
-        if hardness(there) != 0.0 {
-            if let t = full_component(mut w, tool, "minecraft:tool") { wear(mut w, player, MAIN_HAND, Nbt.of(t).i32("damage_per_block", 1)) }
-        }
+        mine_with(mut w, player, tool, there)
         // They come out where the player broke theirs.
         let who = body(w, player)
         for one in drops(mut w, l, p, there, tool, who) { pop(mut w, l, p, one) }

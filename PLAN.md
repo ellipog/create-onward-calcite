@@ -31,7 +31,7 @@ on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
 | crafting | crafter, deployer, mechanical arm, blueprint, toolbox | all of it; deployers using vanilla blocks and eating through the server's own code not connected yet |
 | items | depot, ejector, funnel, tunnel, chute, vault, filters, crates | all of it, reviewed against the Java |
 | fluids | tanks, pipes, pumps, spout, drain, hose pulley, boilers, steam engines, whistles | all of it, reviewed against the Java; honey and chocolate that flow, make stone with lava and are swum in like water wait for the server |
-| redstone | links, displays, nixie tubes, contacts, controllers, logic | all of it; packets, minecarts on controller rails, wire connections and scores wait for the server; reviewed against the Java, but for the controller |
+| redstone | links, displays, nixie tubes, contacts, controllers, logic | all of it; packets, minecarts on controller rails, wire connections and scores wait for the server; reviewed against the Java |
 | contraptions | assembly, collision, actors, pistons, bearings, pulleys, gantries, elevators, carts, glue | all of it, compared with the Java; shears, flint and steel, bone meal, boats, armor and full buckets in moving dispensers wait for the next server |
 | trains | tracks, graph, stations, signals, observers, schedules, bogeys, carriages, maps | all of it; loading saved trains not run yet; stations on maps wait for the server; reviewed against the Java, and timed with 20,000 nodes and 50 trains |
 | packages | packager, links, factory gauges, stock, requesters, table cloths, ports, chain conveyors | all of it, reviewed against the Java; packages from `/summon` wait for the server |
