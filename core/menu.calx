@@ -91,11 +91,16 @@ pub fn menu_of(w: World, p: u64) -> usize? { return w.menus.position(|m| m.playe
 /// The menu of that kind a player has open.
 pub fn menu_of_kind(w: World, p: u64, kind: u32) -> usize? { return w.menus.position(|m| m.player == p and m.kind == kind) }
 
-/// `MenuProvider.openHandledScreen`: `data` is what `createMenu` writes for the client.
+/// `MenuProvider.openHandledScreen`: `data` is what `createMenu` writes for the client. The server
+/// only gives the window its number, for which any menu type does.
 pub fn open_menu(w: mut World, m: own OpenMenu, title: Nbt, data: List<u8>) -> bool {
     let p = m.player
     close_menu(mut w, p)
-    let window = match w.ctx.live_menu_open(Player { raw: p }, RegistryEntry { raw: 0 }, []) {
+    let any = match w.ctx.id_resolve(REGISTRY_MENU, "minecraft:generic_9x3") {
+        ok(id) => id,
+        err(_) => RegistryEntry { raw: 0 },
+    }
+    let window = match w.ctx.live_menu_open(Player { raw: p }, any, []) {
         ok(n) => n,
         err(e) => {
             w.failed("live_menu_open", e)

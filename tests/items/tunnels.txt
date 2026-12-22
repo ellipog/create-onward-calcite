@@ -8,18 +8,20 @@ setblock 3 80 0 create:belt[facing=east,part=middle,slope=horizontal,casing=true
 setblock 4 80 0 create:belt[facing=east,part=end,slope=horizontal]
 tick 2
 # It goes where there's no casing under it, and puts one on the belt, as an item does.
-join Pat
-tp Pat 2.5 82 3.5
-item replace entity Pat weapon.mainhand with create:andesite_tunnel 2
-use 2 80 0 up
+setblock 0 -60 -3 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 -60 -3 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 -60 -3 create:belt[facing=east,part=end,slope=horizontal]
 tick 2
-execute if block 2 81 0 create:andesite_tunnel[axis=x,shape=straight]
+join Pat
+item replace entity Pat weapon.mainhand with create:andesite_tunnel 2
+use 1 -60 -3 up
+tick 2
+execute if block 1 -59 -3 create:andesite_tunnel[axis=x,shape=straight]
 expect Test passed
-data get block 2 80 0
+data get block 1 -60 -3
 expect Casing: "andesite"
-data get block 2 81 0
+data get block 1 -59 -3
 expect Flaps: ["west", "east"]
-setblock 2 81 0 minecraft:air
 # A depot at each side makes a crossing, and one at the left alone a tee.
 setblock 3 80 1 create:depot
 setblock 3 80 -1 create:depot
@@ -72,6 +74,7 @@ data get block 3 80 -1 HeldItem
 expect dirt
 # It drops what it holds, and goes with its belt.
 data merge block 3 81 0 {StackToDistribute:{id:"minecraft:apple",count:3},DistributionProgress:-1.0f}
+tick 1
 setblock 3 81 0 minecraft:air
 tick 1
 execute positioned 3 81 0 run data get entity @e[type=item,distance=..3,limit=1,sort=nearest] Item

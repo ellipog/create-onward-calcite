@@ -2,6 +2,7 @@
 forceload add -16 -16 16 16
 tick 20
 setblock 0 80 0 create:depot
+setblock 1 79 0 minecraft:stone
 setblock 1 80 0 minecraft:comparator[facing=west]
 setblock 0 81 0 minecraft:hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:gold_ingot",count:32}]}
 tick 300

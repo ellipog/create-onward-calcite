@@ -2,6 +2,7 @@
 forceload add 160 160 176 176
 tick 20
 setblock 165 80 165 create:depot
+setblock 166 79 165 minecraft:stone
 setblock 166 80 165 minecraft:comparator[facing=west]
 data merge block 165 80 165 {HeldItem:{Item:{id:"minecraft:iron_ingot",count:32},Pos:0.0f,PrevPos:0.0f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"},Inventory:[{id:"minecraft:gold_ingot",count:3}]}
 tick 2

@@ -9,7 +9,7 @@ import core.player.{hand_slot, hint, is_stand_in, set_stack_in, stack_in}
 import core.pos.{Pos, is_horizontal, opposite}
 import core.sounds
 import core.stack.{fits_in_boxes}
-import core.state.{default_state, get, on, with, with_flag}
+import core.state.{block_of, default_state, get, on, with, with_flag}
 import core.text.{translate}
 import core.transported.{is_package}
 import core.types.{Be}
@@ -32,6 +32,13 @@ pub fn register(w: mut World) {
         mirrored: some(mirror),
     }
     w.kinds[usize(ids.BLOCK_ENTITY_ITEM_HATCH)] = KindClass { known: true, create: some(create) }
+    w.hooks.block_first.push(hatch_first)
+}
+
+// `shouldCancelInteraction`: it's used while they sneak too.
+fn hatch_first(w: mut World, u: Use) -> bool {
+    w.same()
+    return block_of(u.state) == blocks.ITEM_HATCH
 }
 
 fn create(w: mut World, be: Be) { add_filter(mut w, be, Filter {}) }

@@ -2,7 +2,8 @@
 forceload add -16 -16 16 16
 tick 20
 join Pat
-tp Pat 0.5 80 0.5
+# The client says it knows `create:open_screen`.
+payload minecraft:register 6372656174653a6f70656e5f73637265656e
 item replace entity Pat weapon.mainhand with create:filter
 use-item
 tick 1

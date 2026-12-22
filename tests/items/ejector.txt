@@ -37,7 +37,8 @@ expect iron_ingot
 expect count: 4
 data get block 0 80 0
 expect State: "charged"
-expect-not EarlyTarget
+# It came down on the depot, which counts as something in the way.
+expect EarlyTargetPos: [I; 0, 80, -5]
 # The depot has something, so it waits till that's gone.
 data merge block 0 81 0 {Item:{id:"minecraft:gold_ingot",count:4},ItemPosition:0.5f}
 tick 40
