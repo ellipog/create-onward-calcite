@@ -67,8 +67,8 @@ pub fn read_attribute(n: Nbt) -> Attribute? {
     let row = place(NAMES[..], id[7..]) else return none
     let kind = u32.wrap(row)
     var a = Attribute { kind: kind, text: String(), number: 0 }
-    if kind < ATTRIBUTE_IN_TAG { return some(a) }
     let value = n.get("value") else return none
+    if kind < ATTRIBUTE_IN_TAG { return some(a) }
     if kind == ATTRIBUTE_BOOK_COPY {
         let copy_of = value.as_int() else return none
         a.number = i32.wrap(copy_of)

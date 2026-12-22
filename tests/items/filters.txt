@@ -44,172 +44,172 @@ data merge block -8 82 -4 {Item:{id:"minecraft:iron_ingot",count:1},ItemPosition
 setblock -6 80 -8 create:depot
 setblock -6 81 -8 create:smart_chute[powered=false]
 setblock -6 82 -8 create:chute
-data merge block -6 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:placeable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -6 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:placeable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -6 82 -8 {Item:{id:"minecraft:stone",count:1},ItemPosition:0.5f}
 setblock -6 80 -4 create:depot
 setblock -6 81 -4 create:smart_chute[powered=false]
 setblock -6 82 -4 create:chute
-data merge block -6 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:placeable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -6 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:placeable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -6 82 -4 {Item:{id:"minecraft:coal",count:1},ItemPosition:0.5f}
 setblock -4 80 -8 create:depot
 setblock -4 81 -8 create:smart_chute[powered=false]
 setblock -4 82 -8 create:chute
-data merge block -4 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:consumable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -4 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:consumable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -4 82 -8 {Item:{id:"minecraft:apple",count:1},ItemPosition:0.5f}
 setblock -4 80 -4 create:depot
 setblock -4 81 -4 create:smart_chute[powered=false]
 setblock -4 82 -4 create:chute
-data merge block -4 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:consumable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -4 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:consumable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -4 82 -4 {Item:{id:"minecraft:coal",count:1},ItemPosition:0.5f}
 setblock -2 80 -8 create:depot
 setblock -2 81 -8 create:smart_chute[powered=false]
 setblock -2 82 -8 create:chute
-data merge block -2 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:enchanted"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -2 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:enchanted",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -2 82 -8 {Item:{id:"minecraft:iron_sword",count:1,components:{"minecraft:enchantments":{"minecraft:sharpness":2}}},ItemPosition:0.5f}
 setblock -2 80 -4 create:depot
 setblock -2 81 -4 create:smart_chute[powered=false]
 setblock -2 82 -4 create:chute
-data merge block -2 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:enchanted"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -2 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:enchanted",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -2 82 -4 {Item:{id:"minecraft:iron_sword",count:1},ItemPosition:0.5f}
 setblock 0 80 -8 create:depot
 setblock 0 81 -8 create:smart_chute[powered=false]
 setblock 0 82 -8 create:chute
-data merge block 0 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:max_enchanted"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 0 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:max_enchanted",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 0 82 -8 {Item:{id:"minecraft:iron_sword",count:1,components:{"minecraft:enchantments":{"minecraft:sharpness":5}}},ItemPosition:0.5f}
 setblock 0 80 -4 create:depot
 setblock 0 81 -4 create:smart_chute[powered=false]
 setblock 0 82 -4 create:chute
-data merge block 0 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:max_enchanted"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 0 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:max_enchanted",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 0 82 -4 {Item:{id:"minecraft:iron_sword",count:1,components:{"minecraft:enchantments":{"minecraft:sharpness":2}}},ItemPosition:0.5f}
 setblock 2 80 -8 create:depot
 setblock 2 81 -8 create:smart_chute[powered=false]
 setblock 2 82 -8 create:chute
-data merge block 2 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:renamed"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 2 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:renamed",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 2 82 -8 {Item:{id:"minecraft:coal",count:1,components:{"minecraft:custom_name":"Bob"}},ItemPosition:0.5f}
 setblock 2 80 -4 create:depot
 setblock 2 81 -4 create:smart_chute[powered=false]
 setblock 2 82 -4 create:chute
-data merge block 2 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:renamed"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 2 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:renamed",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 2 82 -4 {Item:{id:"minecraft:coal",count:1},ItemPosition:0.5f}
 setblock 4 80 -8 create:depot
 setblock 4 81 -8 create:smart_chute[powered=false]
 setblock 4 82 -8 create:chute
-data merge block 4 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:damaged"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 4 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:damaged",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 4 82 -8 {Item:{id:"minecraft:iron_sword",count:1,components:{"minecraft:damage":50}},ItemPosition:0.5f}
 setblock 4 80 -4 create:depot
 setblock 4 81 -4 create:smart_chute[powered=false]
 setblock 4 82 -4 create:chute
-data merge block 4 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:damaged"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 4 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:damaged",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 4 82 -4 {Item:{id:"minecraft:iron_sword",count:1},ItemPosition:0.5f}
 setblock 6 80 -8 create:depot
 setblock 6 81 -8 create:smart_chute[powered=false]
 setblock 6 82 -8 create:chute
-data merge block 6 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:badly_damaged"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 6 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:badly_damaged",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 6 82 -8 {Item:{id:"minecraft:iron_sword",count:1,components:{"minecraft:damage":240}},ItemPosition:0.5f}
 setblock 6 80 -4 create:depot
 setblock 6 81 -4 create:smart_chute[powered=false]
 setblock 6 82 -4 create:chute
-data merge block 6 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:badly_damaged"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 6 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:badly_damaged",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 6 82 -4 {Item:{id:"minecraft:iron_sword",count:1,components:{"minecraft:damage":50}},ItemPosition:0.5f}
 setblock 8 80 -8 create:depot
 setblock 8 81 -8 create:smart_chute[powered=false]
 setblock 8 82 -8 create:chute
-data merge block 8 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:not_stackable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 8 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:not_stackable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 8 82 -8 {Item:{id:"minecraft:iron_sword",count:1},ItemPosition:0.5f}
 setblock 8 80 -4 create:depot
 setblock 8 81 -4 create:smart_chute[powered=false]
 setblock 8 82 -4 create:chute
-data merge block 8 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:not_stackable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 8 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:not_stackable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 8 82 -4 {Item:{id:"minecraft:coal",count:1},ItemPosition:0.5f}
 setblock 10 80 -8 create:depot
 setblock 10 81 -8 create:smart_chute[powered=false]
 setblock 10 82 -8 create:chute
-data merge block 10 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:equipable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 10 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:equipable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 10 82 -8 {Item:{id:"minecraft:iron_helmet",count:1},ItemPosition:0.5f}
 setblock 10 80 -4 create:depot
 setblock 10 81 -4 create:smart_chute[powered=false]
 setblock 10 82 -4 create:chute
-data merge block 10 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:equipable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 10 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:equipable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 10 82 -4 {Item:{id:"minecraft:coal",count:1},ItemPosition:0.5f}
 setblock 12 80 -8 create:depot
 setblock 12 81 -8 create:smart_chute[powered=false]
 setblock 12 82 -8 create:chute
-data merge block 12 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:furnace_fuel"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 12 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:furnace_fuel",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 12 82 -8 {Item:{id:"minecraft:coal",count:1},ItemPosition:0.5f}
 setblock 12 80 -4 create:depot
 setblock 12 81 -4 create:smart_chute[powered=false]
 setblock 12 82 -4 create:chute
-data merge block 12 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:furnace_fuel"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 12 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:furnace_fuel",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 12 82 -4 {Item:{id:"minecraft:iron_ingot",count:1},ItemPosition:0.5f}
 setblock 14 80 -8 create:depot
 setblock 14 81 -8 create:smart_chute[powered=false]
 setblock 14 82 -8 create:chute
-data merge block 14 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:compostable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 14 81 -8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:compostable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 14 82 -8 {Item:{id:"minecraft:wheat_seeds",count:1},ItemPosition:0.5f}
 setblock 14 80 -4 create:depot
 setblock 14 81 -4 create:smart_chute[powered=false]
 setblock 14 82 -4 create:chute
-data merge block 14 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:compostable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 14 81 -4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:compostable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 14 82 -4 {Item:{id:"minecraft:iron_ingot",count:1},ItemPosition:0.5f}
 setblock -14 80 4 create:depot
 setblock -14 81 4 create:smart_chute[powered=false]
 setblock -14 82 4 create:chute
-data merge block -14 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:washable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -14 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:washable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -14 82 4 {Item:{id:"minecraft:gravel",count:1},ItemPosition:0.5f}
 setblock -14 80 8 create:depot
 setblock -14 81 8 create:smart_chute[powered=false]
 setblock -14 82 8 create:chute
-data merge block -14 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:washable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -14 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:washable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -14 82 8 {Item:{id:"minecraft:iron_ingot",count:1},ItemPosition:0.5f}
 setblock -12 80 4 create:depot
 setblock -12 81 4 create:smart_chute[powered=false]
 setblock -12 82 4 create:chute
-data merge block -12 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:hauntable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -12 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:hauntable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -12 82 4 {Item:{id:"minecraft:sand",count:1},ItemPosition:0.5f}
 setblock -12 80 8 create:depot
 setblock -12 81 8 create:smart_chute[powered=false]
 setblock -12 82 8 create:chute
-data merge block -12 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:hauntable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -12 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:hauntable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -12 82 8 {Item:{id:"minecraft:iron_ingot",count:1},ItemPosition:0.5f}
 setblock -10 80 4 create:depot
 setblock -10 81 4 create:smart_chute[powered=false]
 setblock -10 82 4 create:chute
-data merge block -10 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:crushable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -10 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:crushable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -10 82 4 {Item:{id:"minecraft:gravel",count:1},ItemPosition:0.5f}
 setblock -10 80 8 create:depot
 setblock -10 81 8 create:smart_chute[powered=false]
 setblock -10 82 8 create:chute
-data merge block -10 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:crushable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -10 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:crushable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -10 82 8 {Item:{id:"minecraft:stick",count:1},ItemPosition:0.5f}
 setblock -8 80 4 create:depot
 setblock -8 81 4 create:smart_chute[powered=false]
 setblock -8 82 4 create:chute
-data merge block -8 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:smeltable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -8 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:smeltable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -8 82 4 {Item:{id:"minecraft:raw_iron",count:1},ItemPosition:0.5f}
 setblock -8 80 8 create:depot
 setblock -8 81 8 create:smart_chute[powered=false]
 setblock -8 82 8 create:chute
-data merge block -8 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:smeltable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -8 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:smeltable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -8 82 8 {Item:{id:"minecraft:stick",count:1},ItemPosition:0.5f}
 setblock -6 80 4 create:depot
 setblock -6 81 4 create:smart_chute[powered=false]
 setblock -6 82 4 create:chute
-data merge block -6 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:smokable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -6 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:smokable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -6 82 4 {Item:{id:"minecraft:beef",count:1},ItemPosition:0.5f}
 setblock -6 80 8 create:depot
 setblock -6 81 8 create:smart_chute[powered=false]
 setblock -6 82 8 create:chute
-data merge block -6 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:smokable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -6 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:smokable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -6 82 8 {Item:{id:"minecraft:raw_iron",count:1},ItemPosition:0.5f}
 setblock -4 80 4 create:depot
 setblock -4 81 4 create:smart_chute[powered=false]
 setblock -4 82 4 create:chute
-data merge block -4 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:blastable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -4 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:blastable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -4 82 4 {Item:{id:"minecraft:raw_iron",count:1},ItemPosition:0.5f}
 setblock -4 80 8 create:depot
 setblock -4 81 8 create:smart_chute[powered=false]
 setblock -4 82 8 create:chute
-data merge block -4 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:blastable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block -4 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_disj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:blastable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block -4 82 8 {Item:{id:"minecraft:beef",count:1},ItemPosition:0.5f}
 setblock -2 80 4 create:depot
 setblock -2 81 4 create:smart_chute[powered=false]
@@ -284,22 +284,22 @@ data merge block 10 82 8 {Item:{id:"minecraft:written_book",count:1},ItemPositio
 setblock 12 80 4 create:depot
 setblock 12 81 4 create:smart_chute[powered=false]
 setblock 12 82 4 create:chute
-data merge block 12 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"blacklist","create:attribute_filter_matched_attributes":[{attribute:{type:"create:placeable"},inverted:0b},{attribute:{type:"create:consumable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 12 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"blacklist","create:attribute_filter_matched_attributes":[{attribute:{type:"create:placeable",value:{}},inverted:0b},{attribute:{type:"create:consumable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 12 82 4 {Item:{id:"minecraft:stick",count:1},ItemPosition:0.5f}
 setblock 12 80 8 create:depot
 setblock 12 81 8 create:smart_chute[powered=false]
 setblock 12 82 8 create:chute
-data merge block 12 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"blacklist","create:attribute_filter_matched_attributes":[{attribute:{type:"create:placeable"},inverted:0b},{attribute:{type:"create:consumable"},inverted:0b}]}},FilterAmount:99,UpTo:1b}
+data merge block 12 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"blacklist","create:attribute_filter_matched_attributes":[{attribute:{type:"create:placeable",value:{}},inverted:0b},{attribute:{type:"create:consumable",value:{}},inverted:0b}]}},FilterAmount:99,UpTo:1b}
 data merge block 12 82 8 {Item:{id:"minecraft:apple",count:1},ItemPosition:0.5f}
 setblock 14 80 4 create:depot
 setblock 14 81 4 create:smart_chute[powered=false]
 setblock 14 82 4 create:chute
-data merge block 14 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_conj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:furnace_fuel"},inverted:0b},{attribute:{type:"create:placeable"},inverted:1b}]}},FilterAmount:99,UpTo:1b}
+data merge block 14 81 4 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_conj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:furnace_fuel",value:{}},inverted:0b},{attribute:{type:"create:placeable",value:{}},inverted:1b}]}},FilterAmount:99,UpTo:1b}
 data merge block 14 82 4 {Item:{id:"minecraft:coal",count:1},ItemPosition:0.5f}
 setblock 14 80 8 create:depot
 setblock 14 81 8 create:smart_chute[powered=false]
 setblock 14 82 8 create:chute
-data merge block 14 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_conj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:furnace_fuel"},inverted:0b},{attribute:{type:"create:placeable"},inverted:1b}]}},FilterAmount:99,UpTo:1b}
+data merge block 14 81 8 {Filter:{id:"create:attribute_filter",count:1,components:{"create:attribute_filter_whitelist_mode":"whitelist_conj","create:attribute_filter_matched_attributes":[{attribute:{type:"create:furnace_fuel",value:{}},inverted:0b},{attribute:{type:"create:placeable",value:{}},inverted:1b}]}},FilterAmount:99,UpTo:1b}
 data merge block 14 82 8 {Item:{id:"minecraft:coal_block",count:1},ItemPosition:0.5f}
 tick 80
 # A list lets through what's in it.
