@@ -85,7 +85,7 @@ fill -1 79 -3 1 86 -3 minecraft:air
 setblock 0 81 0 minecraft:air
 fill -2 79 -8 2 79 -3 minecraft:stone
 tick 100
-summon minecraft:pig 0.5 80.9 0.5
+summon minecraft:pig 0.5 82 0.5
 tick 60
 execute positioned 0.5 80 -4.5 if entity @e[type=minecraft:pig,distance=..4]
 expect Test passed

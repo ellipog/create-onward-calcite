@@ -2,13 +2,12 @@
 forceload add -16 -16 16 16
 tick 20
 join Pat
-# The client says it knows `create:open_screen`.
 payload minecraft:register 6372656174653a6f70656e5f73637265656e
 item replace entity Pat weapon.mainhand with create:filter
 use-item
 tick 1
-got create:open_screen
-expect create:open_screen
+got custom_payload
+expect 6372656174653a6f70656e5f73637265656e
 # Keep out, with components, and an apple in the fourth place.
 payload create:configure_filter 0200
 payload create:configure_filter 0300
@@ -52,9 +51,9 @@ tick 1
 data get entity Pat SelectedItem
 expect To Oslo
 # Sneaking doesn't open one.
-got create:open_screen
+got custom_payload
 sneak on
 use-item
 tick 1
-got create:open_screen
-expect-not create:open_screen
+got custom_payload
+expect-not 6372656174653a6f70656e5f73637265656e

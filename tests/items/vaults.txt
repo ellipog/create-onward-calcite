@@ -40,8 +40,9 @@ expect 1
 data get block 0 82 0
 expect-not iron_ingot
 tick 80
+# One lies on the depot and one on top of that, in the funnel's way.
 data get block 0 80 0 Inventory
-expect []
+expect count: 1
 # A crate gives what its filter shows without end, sixteen at a time here.
 setblock 8 82 0 create:creative_crate[facing=up]
 setblock 8 81 0 create:chute

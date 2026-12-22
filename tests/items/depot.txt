@@ -1,4 +1,4 @@
-# A hopper fills a depot, comparators read it, a hopper below empties it, and what lies on it drops.
+# A hopper puts one item on a depot, comparators read it, a hopper below empties it, and what lies on it drops.
 forceload add -16 -16 16 16
 tick 20
 setblock 0 80 0 create:depot
@@ -7,15 +7,21 @@ setblock 1 80 0 minecraft:comparator[facing=west]
 setblock 0 81 0 minecraft:hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:gold_ingot",count:32}]}
 tick 300
 data get block 0 81 0 Items
-expect []
+expect count: 31
 data get block 0 80 0
 expect id: "minecraft:gold_ingot"
 expect HeldItem
 expect "calcite:client"
-expect count: 32
+expect count: 1
+data get block 1 80 0
+expect OutputSignal: 1
+setblock 0 81 0 minecraft:air
+data merge block 0 80 0 {HeldItem:{Item:{id:"minecraft:gold_ingot",count:32},Pos:0.5f,PrevPos:0.5f,Offset:0.0f,PrevOffset:0.0f,InSegment:0,Angle:10,InDirection:"up"}}
+setblock 1 80 0 minecraft:air
+setblock 1 80 0 minecraft:comparator[facing=west]
+tick 4
 data get block 1 80 0
 expect OutputSignal: 8
-setblock 0 81 0 minecraft:air
 # A hopper below takes it away.
 setblock 0 79 0 minecraft:hopper
 tick 300
