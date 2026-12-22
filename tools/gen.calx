@@ -13,7 +13,7 @@ import std.nbt.{Tag, encode_any, parse_snbt}
 const DIRECTIONS: [str; 6] = ["down", "up", "north", "south", "west", "east"]
 
 // The vanilla block each class of the mod's behaves as in the server's own code.
-const TEMPLATES: [(str, str); 21] = [
+const TEMPLATES: [(str, str); 20] = [
     ("mc.world.level.block.StairBlock", "minecraft:stone_stairs"),
     ("mc.world.level.block.WeatheringCopperStairBlock", "minecraft:stone_stairs"),
     ("mc.world.level.block.SlabBlock", "minecraft:stone_slab"),
@@ -31,11 +31,15 @@ const TEMPLATES: [(str, str); 21] = [
     ("content.decoration.TrainTrapdoorBlock", "minecraft:oak_trapdoor"),
     ("content.decoration.MetalLadderBlock", "minecraft:ladder"),
     ("content.decoration.MetalScaffoldingBlock", "minecraft:scaffolding"),
-    ("content.redstone.rail.ControllerRailBlock", "minecraft:powered_rail"),
+    ("content.redstone.rail.ControllerRailBlock", "minecraft:detector_rail"),
     ("content.redstone.link.controller.LecternControllerBlock", "minecraft:lectern"),
     ("infrastructure.fluids.FluidBlock", "minecraft:water"),
-    ("content.redstone.diodes.PoweredLatchBlock", "minecraft:repeater"),
 ]
+
+// The blocks whose state alone says what signals they give, so the server knows them for each state:
+// `getSignal` and `getDirectSignal`. The lamp's differ beside a comparator or another lamp, which the
+// plugin tells the server.
+const DIODES: [str; 5] = ["create:pulse_repeater", "create:pulse_extender", "create:pulse_timer", "create:powered_latch", "create:powered_toggle_latch"]
 
 struct Property {
     name: String
@@ -616,7 +620,15 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
         given.push((p.at(0)!.as_str()!, values))
     }
     var settings = List<LinkedMap<String, Tag>>()
-    for s in states { settings.push(state_settings(s, shapes)) }
+    let id = text(b, "id")
+    for i in 0..states.len() {
+        var s = state_settings(states[i], shapes)
+        if let (weak, strong) = signals_of(id, given, values_at(given, i)) {
+            s.insert("weak", weak)
+            s.insert("strong", strong)
+        }
+        settings.push(s)
+    }
     var overrides = List<Tag>()
     var by_properties = LinkedMap<String, LinkedMap<String, LinkedMap<String, Tag>>>()
     let alike = template_properties.contains(template) and template_properties[template] == "{b.get("properties")!}"
@@ -667,6 +679,40 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     for i in 0..given.len() { defaults.insert(given[i].0.copy(), Tag.String(chosen[i].copy())) }
     m.insert("default", Tag.Compound(defaults))
     return Tag.Compound(m)
+}
+
+// The signals a state gives toward each side, weak and strong, for the blocks this is said of.
+fn signals_of(id: String, given: List<(String, List<String>)>, values: List<String>) -> (Tag, Tag)? {
+    let facing = direction(value_of(given, values, "facing"))
+    var weak: List<i32> = [0, 0, 0, 0, 0, 0]
+    var strong: List<i32> = [0, 0, 0, 0, 0, 0]
+    if DIODES.any(|d| id == d) {
+        if (value_of(given, values, "powering") == "true") != (value_of(given, values, "inverted") == "true") {
+            weak[usize.wrap(facing)] = 15
+            strong[usize.wrap(facing)] = 15
+        }
+    } else if id == "create:redstone_contact" or id == "create:desk_bell" or id == "create:rose_quartz_lamp" {
+        let on = value_of(given, values, if id == "create:rose_quartz_lamp" { "powering" } else { "powered" }) == "true"
+        if on { weak = [15, 15, 15, 15, 15, 15] }
+        if on and id == "create:redstone_contact" { weak[usize.wrap(facing ^ 1)] = 0 }
+        if on and id == "create:desk_bell" { strong[usize.wrap(facing)] = 15 }
+    } else if id == "create:content_observer" {
+        if value_of(given, values, "powered") == "true" {
+            weak = [15, 15, 15, 15, 15, 15]
+            let target = value_of(given, values, "target")
+            weak[usize.wrap(if target == "ceiling" { 0 } else if target == "floor" { 1 } else { facing ^ 1 })] = 0
+        }
+    } else {
+        return none
+    }
+    return some((Tag.IntArray(weak), Tag.IntArray(strong)))
+}
+
+fn value_of(given: List<(String, List<String>)>, values: List<String>, name: str) -> String {
+    for i in 0..given.len() {
+        if given[i].0 == name { return values[i].copy() }
+    }
+    return String()
 }
 
 // The values of the state at `offset`, the last property changing fastest.
