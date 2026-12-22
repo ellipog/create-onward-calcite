@@ -1,0 +1,44 @@
+# Blocks of a contraption that have no room drop with what their items keep: a name, patterns, sherds and whose head it is.
+forceload add -16 -16 16 16
+tick 20
+gamerule spawn_mobs false
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+fill -3 81 0 4 81 0 minecraft:slime_block
+setblock -3 82 0 minecraft:red_banner{CustomName:"Flag",patterns:[{pattern:"minecraft:rhombus",color:"cyan"}],components:{"minecraft:rarity":"rare"}}
+setblock -2 82 0 minecraft:decorated_pot{sherds:{back:{id:"minecraft:arms_up_pottery_sherd"},front:{id:"minecraft:heart_pottery_sherd"}}}
+setblock -1 82 0 minecraft:player_head{profile:{name:"Someone"},note_block_sound:"minecraft:entity.pig.ambient",custom_name:"Who"}
+setblock 0 82 0 minecraft:chest{CustomName:"Loot"}
+setblock 1 82 0 minecraft:white_shulker_box{CustomName:"Box",lock:{items:"minecraft:stick"}}
+setblock 2 82 0 minecraft:copper_golem_statue[copper_golem_pose=sitting]{components:{"minecraft:custom_name":"Rusty"}}
+setblock 3 82 0 minecraft:skeleton_skull{custom_name:"Bones"}
+setblock 4 82 0 minecraft:white_banner
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 2
+execute if entity @e[type=create:stationary_contraption]
+expect Count: 1
+execute if block -3 82 0 minecraft:air
+expect Test passed
+fill -3 81 0 4 82 0 minecraft:bedrock
+setblock 0 79 0 minecraft:air
+tick 5
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+data modify storage t:t all set value []
+execute as @e[type=item] run data modify storage t:t all append from entity @s Item
+data get storage t:t all
+expect "minecraft:banner_patterns": [{color: "cyan", pattern: "minecraft:rhombus"}]
+expect "minecraft:custom_name": "Flag"
+expect "minecraft:rarity": "rare"
+expect "minecraft:pot_decorations"
+expect minecraft:arms_up_pottery_sherd
+expect minecraft:heart_pottery_sherd
+expect "minecraft:note_block_sound": "minecraft:entity.pig.ambient"
+expect "minecraft:profile"
+expect "minecraft:custom_name": "Who"
+expect {components: {"minecraft:custom_name": "Loot"}, count: 1, id: "minecraft:chest"}
+expect "minecraft:custom_name": "Box"
+expect "minecraft:lock"
+expect "minecraft:custom_name": "Rusty"
+expect copper_golem_pose: "sitting"
+expect {components: {"minecraft:custom_name": "Bones"}, count: 1, id: "minecraft:skeleton_skull"}
+expect {count: 1, id: "minecraft:white_banner"}

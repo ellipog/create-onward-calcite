@@ -59,8 +59,8 @@ Fabric mod.
 - Machines and contraptions neither take from nor change a place that another plugin guards against plugins, such as a
   land claim. Contraptions stop before it, and what one would put down inside it drops instead.
 - Maps from a world of the Fabric mod lose their station marks. Use the map on the station again to get them back.
-- The striated ores generate even with `disableWorldGen` on.
-- A banner or decorated pot that a contraption has no room to put down drops without its patterns or sherds.
+- There's no `disableWorldGen`. To keep zinc and the striated ores out of new chunks, leave
+  `minecraft/worldgen/biome` out of the plugin's `data/` folder.
 - Contraptions don't push leash knots.
 - Mobs never go for a deployer that hits them, as with `ignoreDeployerAttacks = "ALL"`, whatever that setting is.
 - `minecartContraptionInContainers` does nothing: minecart contraptions never go into shulker boxes, toolboxes or packages.

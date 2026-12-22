@@ -437,7 +437,11 @@ fn drop_unplaced(w: mut World, c: Con, l: usize, at: Pos, p: Pos, s: u32, drop: 
     let boxed = in_shulker_box(s)
     if drop {
         for one in drops(mut w, l, at, s) {
-            let full = if boxed and one.item == item_of(block_of(s)) { with_contents(mut w, one, held, known) } else { one }
+            var full = one
+            if one.item == item_of(block_of(s)) {
+                full = with_saved(mut w, one, s, known)
+                if boxed { full = with_contents(mut w, full, held) }
+            }
             pop(mut w, l, at, full)
         }
     }
@@ -461,9 +465,29 @@ fn held_by(w: mut World, c: Con, p: Pos, s: u32, n: Nbt) -> List<Stack> {
 
 fn in_shulker_box(s: u32) -> bool { return block_of(s) >= vanilla_blocks.SHULKER_BOX and block_of(s) <= vanilla_blocks.BLACK_SHULKER_BOX }
 
-// A shulker box keeps what's in it, and its name.
-fn with_contents(w: mut World, box: Stack, held: List<Stack>, n: Nbt) -> Stack {
-    var full = box
+// `copy_components` in the loot tables of the server's blocks: what a block's item keeps of its block entity.
+fn with_saved(w: mut World, item: Stack, s: u32, n: Nbt) -> Stack {
+    let b = block_of(s)
+    let banner = block_in_tag(mut w, b, "minecraft:banners")
+    let kept = n.compound("components")
+    var full = item
+    for key in ["CustomName", "custom_name"] { if let name = n.get(key) { full = with_component(mut w, full, "minecraft:custom_name", name) } }
+    if let name = kept.get("minecraft:custom_name") { full = with_component(mut w, full, "minecraft:custom_name", name) }
+    if banner {
+        let patterns = n.list("patterns")
+        if not patterns.is_empty() { full = with_component(mut w, full, "minecraft:banner_patterns", Tag.List(patterns)) }
+        for id in ["minecraft:item_name", "minecraft:tooltip_display", "minecraft:rarity"] { if let t = kept.get(id) { full = with_component(mut w, full, id, t) } }
+    }
+    if b == vanilla_blocks.DECORATED_POT { if let sherds = n.get("sherds") { full = with_component(mut w, full, "minecraft:pot_decorations", sherds) } }
+    if b == vanilla_blocks.PLAYER_HEAD or b == vanilla_blocks.PLAYER_WALL_HEAD {
+        if let profile = n.get("profile") { full = with_component(mut w, full, "minecraft:profile", profile) }
+        if let sound = n.get("note_block_sound") { full = with_component(mut w, full, "minecraft:note_block_sound", sound) }
+    }
+    if in_shulker_box(s) { if let lock = n.get("lock") { full = with_component(mut w, full, "minecraft:lock", lock) } }
+    return full
+}
+
+fn with_contents(w: mut World, box: Stack, held: List<Stack>) -> Stack {
     var slots = List<Tag>()
     for i in 0..held.len() {
         if held[i].is_empty() { continue }
@@ -472,9 +496,7 @@ fn with_contents(w: mut World, box: Stack, held: List<Stack>, n: Nbt) -> Stack {
         one.put("item", save_tag(w, held[i]))
         slots.push(one.tag())
     }
-    if not slots.is_empty() { full = with_component(mut w, full, "minecraft:container", Tag.List(slots)) }
-    if let name = n.get("CustomName") { full = with_component(mut w, full, "minecraft:custom_name", name) }
-    return full
+    return if slots.is_empty() { box } else { with_component(mut w, box, "minecraft:container", Tag.List(slots)) }
 }
 
 // What a block of the contraption saved, as its block entity at `at` is to read it.
