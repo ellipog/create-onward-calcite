@@ -1,0 +1,173 @@
+/// Open ends of pipes: `OpenEndedPipe`, what they take out of the block before them and put there.
+/// Each function is given the pipe, its place in `w.fluids.pipes`, its level and the side.
+module fluids.open_ends
+
+import core.awards.{award}
+import core.flow.{is_full_source}
+import core.level.{UPDATE_ALL, be_at, loaded, set_block, state}
+import core.pos.{Aabb, DOWN, Pos}
+import core.state.{default_state, fluid, has, replaceable, with_flag}
+import core.types.{BUCKET, Fluid, NO_FLUID}
+import core.world.{World}
+import data.fluids.{Face}
+import fluids.liquids.{drain_block, evaporates, has_block, hiss, liquid, refills}
+import fluids.spills.{spill, spills}
+import gen.blocks
+import gen.fluids as kinds
+import gen.props
+import gen.vanilla_blocks
+
+/// `stream`: what's there to take. What it pulls out of the world only counts from the next time.
+pub fn end_fluid(w: mut World, at: usize, l: usize, f: Face) -> Fluid {
+    if not reached(w, at, l, f) { return NO_FLUID }
+    let held = w.fluids.pipes.at[at].sides[usize.wrap(f.side)].end.fluid
+    if held.is_empty() { pull(mut w, at, l, f) }
+    return held
+}
+
+fn reached(w: World, at: usize, l: usize, f: Face) -> bool {
+    return w.fluids.pipes.at[at].sides[usize.wrap(f.side)].end.placed and loaded(w, l, f.pos.to(f.side))
+}
+
+// `getStack` of the slot that takes from the world.
+fn pull(w: mut World, at: usize, l: usize, f: Face) {
+    let taken = take_out(mut w, at, l, f, true)
+    w.fluids.pipes.at[at].sides[usize.wrap(f.side)].end.fluid = taken
+}
+
+/// `count`.
+pub fn end_count(w: mut World, at: usize, l: usize, f: Face, what: Fluid, most: i32) -> i32 {
+    let held = w.fluids.pipes.at[at].sides[usize.wrap(f.side)].end.fluid
+    if not held.is_empty() and not held.mixes_with(what) { return 0 }
+    if held.amount >= most { return most }
+    let more = take_out(mut w, at, l, f, false)
+    return (held.amount + if more.mixes_with(what) { more.amount } else { 0 }).min(most)
+}
+
+/// `extract`.
+pub fn end_take(w: mut World, at: usize, l: usize, f: Face, what: Fluid, most: i32) -> i32 {
+    if not reached(w, at, l, f) { return 0 }
+    let d = usize.wrap(f.side)
+    var left = most
+    let held = w.fluids.pipes.at[at].sides[d].end.fluid
+    if not held.is_empty() and held.mixes_with(what) {
+        w.fluids.pipes.at[at].sides[d].end.fluid = held.of_amount(held.amount - left)
+        if held.amount >= left {
+            settle(mut w, at, l, f)
+            return most
+        }
+        left -= held.amount
+    }
+    if w.fluids.pipes.at[at].sides[d].end.fluid.is_empty() {
+        pull(mut w, at, l, f)
+        let now = w.fluids.pipes.at[at].sides[d].end.fluid
+        if not now.is_empty() and now.mixes_with(what) {
+            let n = now.amount.min(left)
+            if now.amount > n { w.fluids.pipes.at[at].sides[d].end.fluid = now.of_amount(now.amount - n) }
+            left -= n
+        }
+    }
+    if left == most { return 0 }
+    settle(mut w, at, l, f)
+    return most - left
+}
+
+/// `insert`.
+pub fn end_give(w: mut World, at: usize, l: usize, f: Face, what: Fluid, most: i32) -> i32 {
+    if not put_down(mut w, at, l, f, what, false) { return 0 }
+    let d = usize.wrap(f.side)
+    var held = w.fluids.pipes.at[at].sides[d].end.fluid
+    if not held.is_empty() and not held.mixes_with(what) { held = NO_FLUID }
+    let room = if spills(mut w, what.id) and not has_block(what.id) { 81 } else { BUCKET }
+    let n = most.min(room - held.amount)
+    if n <= 0 {
+        w.fluids.pipes.at[at].sides[d].end.fluid = held
+        return 0
+    }
+    w.fluids.pipes.at[at].sides[d].end.fluid = what.of_amount(held.amount + n)
+    settle(mut w, at, l, f)
+    return n
+}
+
+// `markDirty`: what's in it runs out, and once it's a whole block of it that's placed.
+fn settle(w: mut World, at: usize, l: usize, f: Face) {
+    let d = usize.wrap(f.side)
+    let held = w.fluids.pipes.at[at].sides[d].end.fluid
+    let before = w.fluids.pipes.at[at].sides[d].end.before
+    if held.amount > before {
+        if spills(mut w, held.id) { spill(mut w, l, area(f), held) }
+        if (held.amount == BUCKET or not has_block(held.id)) and put_down(mut w, at, l, f, held, true) { w.fluids.pipes.at[at].sides[d].end.fluid = NO_FLUID }
+        w.fluids.pipes.at[at].sides[d].end.pulling = false
+    } else if held.amount < before { w.fluids.pipes.at[at].sides[d].end.pulling = true }
+    w.fluids.pipes.at[at].sides[d].end.before = w.fluids.pipes.at[at].sides[d].end.fluid.amount
+}
+
+// `getAOE`.
+fn area(f: Face) -> Aabb {
+    let box = Aabb.block(f.pos.to(f.side))
+    return Aabb.new(box.min.x, box.min.y - if f.side == DOWN { 2.0 } else { 1.0 }, box.min.z, box.max.x, box.max.y, box.max.z)
+}
+
+fn praise(w: mut World, l: usize, p: Pos, name: str) { if let be = be_at(w, l, p) { award(mut w, be, name) } }
+
+// `removeFluidFromSpace`.
+fn take_out(w: mut World, at: usize, l: usize, f: Face, really: bool) -> Fluid {
+    if not reached(w, at, l, f) { return NO_FLUID }
+    let p = f.pos.to(f.side)
+    let s = state(w, l, p)
+    let held = drain_block(mut w, l, p, s, really)
+    if not held.is_empty() {
+        if really and has(s, props.HONEY_LEVEL) and held.id == kinds.HONEY { praise(mut w, l, f.pos, "honey_drain") }
+        return held
+    }
+    let logged = has(s, props.WATERLOGGED)
+    if (not logged and not replaceable(s)) or not is_full_source(s) { return NO_FLUID }
+    let out = Fluid.new(fluid(s), BUCKET)
+    if not really { return out }
+    if out.id == kinds.WATER { praise(mut w, l, f.pos, "water_supply") }
+    if logged {
+        _ = set_block(mut w, l, p, with_flag(s, props.WATERLOGGED, false), UPDATE_ALL)
+    } else if not refills(w, l, p, out.id) { _ = set_block(mut w, l, p, liquid(out.id, 14), UPDATE_ALL) }
+    return out
+}
+
+// `provideFluidToSpace`.
+fn put_down(w: mut World, at: usize, l: usize, f: Face, what: Fluid, really: bool) -> bool {
+    if not reached(w, at, l, f) { return false }
+    let p = f.pos.to(f.side)
+    let s = state(w, l, p)
+    let logged = has(s, props.WATERLOGGED)
+    if (not logged and not replaceable(s)) or what.is_empty() { return false }
+    if not has_block(what.id) { return true }
+    let there = fluid(s)
+    if there != 0 and there != what.id {
+        if let made = spilled_on(there, is_full_source(s), what.id) { _ = set_block(mut w, l, p, made, UPDATE_ALL) }
+        return false
+    }
+    if is_full_source(s) or (logged and what.id != kinds.WATER) { return false }
+    if not really or not w.config.pipes_place_fluid_source_blocks { return true }
+    if evaporates(mut w, l, what.id) {
+        hiss(mut w, l, p)
+        return true
+    }
+    _ = set_block(mut w, l, p, if logged { with_flag(s, props.WATERLOGGED, true) } else { liquid(what.id) }, UPDATE_ALL)
+    return true
+}
+
+// `AllFlowCollision.Spill`: what a fluid out of a pipe makes of another one in the world.
+fn spilled_on(there: u32, source: bool, pipe: u32) -> u32? {
+    if there == kinds.LAVA and pipe == kinds.WATER { return some(default_state(if source { vanilla_blocks.OBSIDIAN } else { vanilla_blocks.COBBLESTONE })) }
+    if there == kinds.WATER and pipe == kinds.LAVA { return some(default_state(if source { vanilla_blocks.STONE } else { vanilla_blocks.COBBLESTONE })) }
+    // They leave a source of lava alone.
+    if there == kinds.LAVA and source { return none }
+    return if there == kinds.LAVA or pipe == kinds.LAVA { mixed(there, pipe) } else { none }
+}
+
+/// `AllFlowCollision.Flow`: the block two fluids that meet in a pipe leave.
+pub fn mixed(a: u32, b: u32) -> u32? {
+    if a != kinds.LAVA and b != kinds.LAVA { return none }
+    let other = if a == kinds.LAVA { b } else { a }
+    if other == kinds.WATER { return some(default_state(vanilla_blocks.COBBLESTONE)) }
+    if other == kinds.HONEY { return some(default_state(blocks.LIMESTONE)) }
+    return if other == kinds.CHOCOLATE { some(default_state(blocks.SCORIA)) } else { none }
+}

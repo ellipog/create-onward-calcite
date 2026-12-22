@@ -1,10 +1,171 @@
-/// What pipes, pumps, tanks, spouts and drains keep.
+/// What pipes, pumps, tanks, boilers, spouts, drains and hose pulleys keep.
 module data.fluids
 
+import core.lerp.{Lerped}
+import core.pos.{Pos}
+import core.types.{Fluid, NO_FLUID, Slab, Stack}
+
+/// `FluidTransportBehaviour.UpdatePhase`.
+pub const PHASE_WAIT: u8 = 0
+pub const PHASE_FLIP: u8 = 1
+pub const PHASE_IDLE: u8 = 2
+
+/// What a side of a pipe is joined to, `FlowSource`: nothing worked out yet, an open end, something
+/// that holds fluids, another pipe, or something in the way.
+pub const SOURCE_NONE: u8 = 0
+pub const SOURCE_OPEN: u8 = 1
+pub const SOURCE_TANKS: u8 = 2
+pub const SOURCE_PIPE: u8 = 3
+pub const SOURCE_BLOCKED: u8 = 4
+
+/// `PipeConnection.Flow`.
+pub struct Flow {
+    pub inbound: bool
+    pub fluid: Fluid
+    pub progress: Lerped
+    pub complete: bool = false
+}
+
+/// `OpenEndedPipe`: what's between a pipe's open end and the block before it.
+pub struct OpenEnd {
+    pub fluid: Fluid = NO_FLUID
+    /// `previousAmount`.
+    pub before: i32 = 0
+    /// `wasPulling`.
+    pub pulling: bool = false
+    /// Its pipe ticked since it was made, so it knows its level.
+    pub placed: bool = false
+}
+
+/// `PipeConnection`: one side of a pipe.
+pub struct PipeSide {
+    /// Whether something can flow through it at all.
+    pub has: bool = false
+    pub inward: f32 = 0.0
+    pub outward: f32 = 0.0
+    pub source: u8 = 0
+    pub was_source: u8 = 0
+    /// What the source gives can be reached: its `manageSource` ran.
+    pub found: bool = false
+    pub end: OpenEnd = OpenEnd {}
+    pub flow: Flow? = none
+    /// A place in `networks`.
+    pub network: usize? = none
+}
+
+/// `FluidTransportBehaviour`.
+pub struct Pipe {
+    pub phase: u8 = 0
+    pub sides: [PipeSide; 6]
+}
+
+/// `BlockFace`.
+pub struct Face {
+    pub pos: Pos
+    pub side: i32
+}
+
+pub struct FaceSource {
+    pub face: Face
+    /// A `SOURCE_...`.
+    pub source: u8
+}
+
+/// `FluidNetwork`: what one side of a pipe that takes fluid in feeds.
+pub struct FluidNetwork {
+    pub level: usize
+    pub start: Face
+    pub speed: i32 = 0
+    pub pause: i32 = 2
+    pub queued: List<Face>
+    pub frontier: List<Face>
+    pub visited: Set<Pos>
+    pub fluid: Fluid = NO_FLUID
+    pub targets: List<FaceSource>
+}
+
+/// `PumpBlockEntity`.
+pub struct Pump {
+    /// `sidesToUpdate`: in front and behind.
+    pub front: bool = false
+    pub back: bool = false
+    pub flip: bool = false
+}
+
+/// `FluidTankBlockEntity`, its boiler too.
+pub struct Vessel {
+    /// `tankInventory`, a place in `w.tanks`.
+    pub tanks: usize
+    pub creative: bool = false
+    pub luminosity: i32 = 0
+    pub level: Lerped = Lerped {}
+    pub force_level: bool = true
+    pub cooldown: i32 = 0
+    pub queued: bool = false
+    pub boiler: Boiler = Boiler {}
+}
+
+/// `BoilerData`.
+pub struct Boiler {
+    pub gathered: i32 = 0
+    pub samples: [f32; 10] = [0.0; 10]
+    pub sample: i32 = 0
+    pub next_sample: i32 = 0
+    pub needs_heat: bool = false
+    pub passive: bool = false
+    pub heat: i32 = 0
+    pub supply: f32 = 0.0
+    pub engines: i32 = 0
+    pub whistles: i32 = 0
+    /// Clients are to work out how they show it.
+    pub update: bool = false
+}
+
+/// `SpoutBlockEntity`.
+pub struct Spout {
+    pub ticks: i32 = -1
+    pub splash: bool = false
+    /// `BlockSpoutingBehaviour` it works with, 0 for none.
+    pub custom: u32 = 0
+    pub chocolate_berries: bool = false
+    pub honey_apple: bool = false
+    pub sweet_roll: bool = false
+}
+
+/// `WhistleBlockEntity`.
+pub struct Whistle {
+    pub pitch: i32 = 0
+}
+
+/// `SteamEngineBlockEntity` and `PoweredShaftBlockEntity`.
+pub struct Engine {
+    pub target: Pos? = none
+}
+
+pub struct PoweredShaft {
+    pub direction: i32 = 1
+    pub warmup: i32 = 3
+    pub engine: Pos? = none
+    pub power: f32 = 0.0
+    pub block: u32 = 0
+}
+
+/// A stack that's in an item drain is a `Transported`; its place here says the rest.
+pub struct Drain {
+    pub ticks: i32 = 0
+    /// What clients are shown being drained.
+    pub shown: Fluid = NO_FLUID
+    pub held: Stack? = none
+}
+
 pub struct Fluids {
-    pub any: bool = false
+    pub pipes: Slab<Pipe>
+    pub networks: Slab<FluidNetwork>
+    pub pumps: Slab<Pump>
 }
 
 impl Fluids {
-    pub fn new() -> Fluids { return Fluids {} }
+    pub fn new() -> Fluids {
+        return Fluids { pipes: Slab<Pipe>.new(), networks: Slab<FluidNetwork>.new(), pumps: Slab<Pump>.new() }
+    }
 }

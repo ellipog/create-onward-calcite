@@ -57,6 +57,8 @@ pub struct Config {
     pub fill_infinite: bool = false
     /// `Enum<BottomlessFluidMode>`: BottomlessFluidMode.ALLOW_BY_TAG is 2.
     pub bottomless_fluid_mode: i32 = 2
+    pub fluid_fill_place_fluid_source_blocks: bool = true
+    pub pipes_place_fluid_source_blocks: bool = true
     pub default_extraction_timer: i32 = 8
     pub psi_timeout: i32 = 60
     pub mechanical_arm_range: i32 = 5
@@ -106,4 +108,5 @@ pub struct Config {
     pub enchanted_backtank_capacity: i32 = 300
     pub max_extendo_grip_actions: i32 = 1000
     pub max_potato_cannon_shots: i32 = 200
+    pub zapper_undo_log_length: i32 = 10
 }

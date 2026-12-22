@@ -22,7 +22,7 @@ fn snake(name: String) -> String {
 
 fn main() ! Error {
     let args = env.args()
-    var field = Regex.new("public final Config(Bool|Int|Float|Enum<\\w+>) (\\w+) = [a-z]\\(\\s*([^,]+),")!
+    var field = Regex.new("public (?:final )?Config(Bool|Int|Float|Enum<\\w+>) (\\w+) = [a-z]\\(\\s*([^,]+),")!
     var out = String("/// The mod's server settings, at their defaults. Written by `tools/config.calx`.\nmodule core.config\n\npub struct Config \{\n")
     for name in ["CServer", "CKinetics", "CFluids", "CLogistics", "CRecipes", "CSchematics", "CTrains", "CEquipment"] {
         let text = try fs.read_text("{args[0]}/{name}.java") else continue

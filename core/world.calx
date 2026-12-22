@@ -734,6 +734,9 @@ pub struct TankKind {
     pub changed: fn(mut World, Tanks)? = none
     /// It takes and gives without end, as a creative tank does.
     pub endless: bool = false
+    /// It's an `InterfaceFluidHandler`: pipes that draw from it call `changed` every tick, so it
+    /// stays engaged.
+    pub engages: bool = false
     pub size: (fn(mut World, Tanks) -> usize)? = none
     pub get: (fn(mut World, Tanks, usize) -> Fluid)? = none
     pub set: fn(mut World, Tanks, usize, Fluid)? = none

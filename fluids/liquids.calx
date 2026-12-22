@@ -1,0 +1,120 @@
+/// Fluids in the world, as pipes and hose pulleys take them up and put them down.
+module fluids.liquids
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.effects.{conditions, sound_named}
+import core.flow.{is_full_source}
+import core.level.{UPDATE_ALL, set_block, state}
+import core.pos.{Aabb, HORIZONTALS, Pos, axis_of, is_positive, opposite}
+import core.stack.{block_in_tag, fluid_in_tag}
+import core.state.{block_of, collision, default_state, fluid, get, has, is_solid, no_collision, with}
+import core.types.{BUCKET, Fluid, NO_FLUID}
+import core.world.{World}
+import gen.blocks
+import gen.fluids
+import gen.props
+import gen.vanilla_blocks
+
+/// What a bottle holds, `BottleFluidInventory.CAPACITY`.
+pub const BOTTLE: i32 = 27000
+
+/// `FluidHelper.hasBlockState`: whether a fluid can be in the world.
+pub fn has_block(id: u32) -> bool { return id == fluids.WATER or id == fluids.LAVA or id == fluids.HONEY or id == fluids.CHOCOLATE }
+
+/// `FluidState.createLegacyBlock` of a fluid's source, with `level` for one that flows.
+pub fn liquid(id: u32, level: i32 = 0) -> u32 {
+    let block = if id == fluids.WATER {
+        vanilla_blocks.WATER
+    } else if id == fluids.LAVA {
+        vanilla_blocks.LAVA
+    } else if id == fluids.HONEY {
+        blocks.HONEY
+    } else {
+        blocks.CHOCOLATE
+    }
+    return with(default_state(block), props.LEVEL, level)
+}
+
+/// Whether a block is a `LiquidBlock`.
+pub fn is_liquid(block: u32) -> bool {
+    return block == vanilla_blocks.WATER or block == vanilla_blocks.LAVA or block == blocks.HONEY or block == blocks.CHOCOLATE
+}
+
+/// Whether water dries up in a level, `EnvironmentAttributes.WATER_EVAPORATES`.
+pub fn evaporates(w: mut World, l: usize, id: u32) -> bool { return conditions(w, l).flags & 16 != 0 and fluid_in_tag(mut w, id, "minecraft:water") }
+
+/// The hiss of water that dries up.
+pub fn hiss(w: mut World, l: usize, p: Pos) {
+    let pitch = 2.6 + (w.random_f32() - w.random_f32()) * 0.8
+    sound_named(w, l, p.corner(), "minecraft:block.fire.extinguish", SOUND_SOURCE_BLOCKS, 0.5, pitch)
+}
+
+/// `Block.isFaceFull` of a state's collision shape.
+pub fn full_face(s: u32, d: i32) -> bool {
+    let axis = axis_of(d)
+    let (one, two) = if axis == 0 { (1, 2) } else if axis == 1 { (0, 2) } else { (0, 1) }
+    let at = if is_positive(d) { 1.0 } else { 0.0 }
+    let faces = collision(s).filter(|b| if is_positive(d) { b.max.along(axis) >= at } else { b.min.along(axis) <= at })
+    if faces.is_empty() { return false }
+    var ones: List<f64> = [0.0, 1.0]
+    var twos: List<f64> = [0.0, 1.0]
+    for b in faces {
+        ones.push(b.min.along(one))
+        ones.push(b.max.along(one))
+        twos.push(b.min.along(two))
+        twos.push(b.max.along(two))
+    }
+    ones.sort_by(|a, b| a.total_cmp(b))
+    twos.sort_by(|a, b| a.total_cmp(b))
+    for i in 1..ones.len() {
+        let x = (ones[i - 1] + ones[i]) / 2.0
+        if ones[i] - ones[i - 1] < 0.0000001 or x < 0.0 or x > 1.0 { continue }
+        for j in 1..twos.len() {
+            let y = (twos[j - 1] + twos[j]) / 2.0
+            if twos[j] - twos[j - 1] < 0.0000001 or y < 0.0 or y > 1.0 { continue }
+            if not faces.any(|b| covers(b, one, x) and covers(b, two, y)) { return false }
+        }
+    }
+    return true
+}
+
+fn covers(b: Aabb, axis: i32, v: f64) -> bool { return b.min.along(axis) <= v and b.max.along(axis) >= v }
+
+/// `BlockHelper.hasBlockSolidSide`.
+pub fn solid_side(w: mut World, s: u32, d: i32) -> bool { return not block_in_tag(mut w, block_of(s), "minecraft:leaves") and full_face(s, d) }
+
+/// `VanillaFluidTargets.canProvideFluidWithoutCapability`: cauldrons and hives.
+pub fn gives_by_hand(s: u32) -> bool {
+    let b = block_of(s)
+    return has(s, props.HONEY_LEVEL) or b == vanilla_blocks.CAULDRON or b == vanilla_blocks.LAVA_CAULDRON or b == vanilla_blocks.WATER_CAULDRON
+}
+
+/// `VanillaFluidTargets.drainBlock`: takes what's in a full cauldron or hive, or only says what.
+pub fn drain_block(w: mut World, l: usize, p: Pos, s: u32, really: bool) -> Fluid {
+    if get(s, props.HONEY_LEVEL) >= 5 {
+        if really { _ = set_block(mut w, l, p, with(s, props.HONEY_LEVEL, 0), UPDATE_ALL) }
+        return Fluid.new(fluids.HONEY, BOTTLE)
+    }
+    let b = block_of(s)
+    if b == vanilla_blocks.LAVA_CAULDRON or (b == vanilla_blocks.WATER_CAULDRON and get(s, props.LEVEL) == 3) {
+        if really { _ = set_block(mut w, l, p, default_state(vanilla_blocks.CAULDRON), UPDATE_ALL) }
+        return Fluid.new(if b == vanilla_blocks.LAVA_CAULDRON { fluids.LAVA } else { fluids.WATER }, BUCKET)
+    }
+    return NO_FLUID
+}
+
+/// Whether a source that's taken away comes right back from those beside it: `getNewLiquid` with
+/// the usual game rules.
+pub fn refills(w: World, l: usize, p: Pos, id: u32) -> bool {
+    if id != fluids.WATER { return false }
+    var sources = 0
+    for d in HORIZONTALS {
+        let there = state(w, l, p.to(d))
+        if fluid(there) != id or not is_full_source(there) { continue }
+        if not no_collision(there) and full_face(there, opposite(d)) { continue }
+        sources += 1
+    }
+    if sources < 2 { return false }
+    let below = state(w, l, p.below())
+    return is_solid(below) or (fluid(below) == id and is_full_source(below))
+}

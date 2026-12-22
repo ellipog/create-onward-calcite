@@ -1,0 +1,203 @@
+/// Fluids in items: `GenericItemEmptying`, `GenericItemFilling`, `PotionFluidHandler` and
+/// `FluidHelper`'s part for blocks a player clicks with them.
+module fluids.items
+
+import core.level.{be_at, notify, place_of}
+import core.player.{creative, give, hold}
+import core.recipes.{RECIPE_EMPTYING, recipe_for}
+import core.stack.{component, in_tag, with_component}
+import core.tanks.{drain, fill_whole, fluid_in, tank_count, tanks_at}
+import core.types.{BUCKET, Be, EMPTY, Fluid, NO_FLUID, Stack}
+import core.world.{PickFluid, World}
+import fluids.liquids.{BOTTLE}
+import gen.fluids
+import gen.ids
+import gen.items
+import gen.vanilla_items
+import std.nbt.{Tag}
+
+const CONTENTS: str = "minecraft:potion_contents"
+const BOTTLE_TYPE: str = "create:potion_fluid_bottle_type"
+
+pub fn register(w: mut World) {
+    w.links.holds_fluid = some(holds_fluid)
+    w.links.empty_item = some(emptied)
+}
+
+/// `FluidHelper.hasFluidInventory` of a stack: the buckets.
+pub fn holds_fluid(w: mut World, s: Stack) -> bool {
+    w.same()
+    return s.is(vanilla_items.BUCKET) or bucket_fluid(s) != 0
+}
+
+// What a full bucket holds, 0 for anything else.
+fn bucket_fluid(s: Stack) -> u32 {
+    if s.is_empty() { return 0 }
+    return if s.item == vanilla_items.WATER_BUCKET {
+        fluids.WATER
+    } else if s.item == vanilla_items.LAVA_BUCKET {
+        fluids.LAVA
+    } else if s.item == vanilla_items.MILK_BUCKET {
+        fluids.MILK
+    } else if s.item == items.HONEY_BUCKET {
+        fluids.HONEY
+    } else if s.item == items.CHOCOLATE_BUCKET {
+        fluids.CHOCOLATE
+    } else {
+        0
+    }
+}
+
+// `BucketFluidInventory.toFillBucket`: the bucket a fluid goes in, 0 for one without.
+fn bucket_of(fluid: u32) -> u32 {
+    return if fluid == fluids.WATER {
+        vanilla_items.WATER_BUCKET
+    } else if fluid == fluids.LAVA {
+        vanilla_items.LAVA_BUCKET
+    } else if fluid == fluids.MILK {
+        vanilla_items.MILK_BUCKET
+    } else if fluid == fluids.HONEY {
+        items.HONEY_BUCKET
+    } else if fluid == fluids.CHOCOLATE {
+        items.CHOCOLATE_BUCKET
+    } else {
+        0
+    }
+}
+
+/// `PotionFluidHandler.isPotionItem`.
+pub fn is_potion(w: mut World, s: Stack) -> bool {
+    let bottled = s.is(vanilla_items.POTION) or s.is(vanilla_items.SPLASH_POTION) or s.is(vanilla_items.LINGERING_POTION)
+    return bottled and not in_tag(mut w, s.item, "create:not_potion")
+}
+
+fn water_bottle(t: Tag) -> bool {
+    if let Tag.String(id) = t { return id == "minecraft:water" }
+    let Tag.Compound(m) = t else return false
+    if let Tag.List(effects) = m.find("custom_effects") { if not effects.is_empty() { return false } }
+    let Tag.String(id) = m.find("potion") else return false
+    return id == "minecraft:water"
+}
+
+/// A fluid's components as a stack's, to read and to set them.
+pub fn as_stack(f: Fluid) -> Stack { return Stack { item: vanilla_items.GLASS_BOTTLE, count: 1, patch: f.patch } }
+
+/// `PotionFluidHandler.getFluidFromPotionItem`.
+pub fn potion_fluid(w: mut World, s: Stack) -> Fluid {
+    let contents = component(w, s, CONTENTS)
+    let kind = if s.item == vanilla_items.LINGERING_POTION {
+        "lingering"
+    } else if s.item == vanilla_items.SPLASH_POTION {
+        "splash"
+    } else {
+        "regular"
+    }
+    if let t = contents { if kind == "regular" and water_bottle(t) { return Fluid.new(fluids.WATER, BOTTLE) } }
+    var carrier = Stack.new(vanilla_items.GLASS_BOTTLE)
+    if let t = contents { carrier = with_component(mut w, carrier, CONTENTS, t.copy()) }
+    carrier = with_component(mut w, carrier, BOTTLE_TYPE, Tag.String(String(kind)))
+    return Fluid { id: fluids.POTION, amount: BOTTLE, patch: carrier.patch }
+}
+
+/// `PotionFluidHandler.fillBottle`.
+pub fn potion_bottle(w: mut World, f: Fluid) -> Stack {
+    let from = as_stack(f)
+    var item = vanilla_items.POTION
+    if let Tag.String(kind) = component(w, from, BOTTLE_TYPE) {
+        if kind == "lingering" { item = vanilla_items.LINGERING_POTION }
+        if kind == "splash" { item = vanilla_items.SPLASH_POTION }
+    }
+    if let t = component(w, from, CONTENTS) { return with_component(mut w, Stack.new(item), CONTENTS, t) }
+    return with_component(mut w, Stack.new(item), "!minecraft:potion_contents", Tag.Compound(LinkedMap<String, Tag>()))
+}
+
+/// `canItemBeEmptied`.
+pub fn can_empty(w: mut World, s: Stack) -> bool {
+    if s.is_empty() { return false }
+    return is_potion(mut w, s) or recipe_for(w, RECIPE_EMPTYING, s) != none or bucket_fluid(s) != 0
+}
+
+/// `GenericItemEmptying.emptyItem`: the fluid one of a stack holds and what's left of its item.
+/// Taking one off the stack is up to who calls it.
+pub fn emptied(w: mut World, s: Stack) -> (Fluid, Stack) {
+    if s.is_empty() { return (NO_FLUID, EMPTY) }
+    if is_potion(mut w, s) { return (potion_fluid(mut w, s), Stack.new(vanilla_items.GLASS_BOTTLE)) }
+    if let i = recipe_for(w, RECIPE_EMPTYING, s) {
+        let fluid = if w.recipes.all[i].fluid_results.is_empty() { NO_FLUID } else { w.recipes.all[i].fluid_results[0] }
+        return (fluid, if w.recipes.all[i].results.is_empty() { EMPTY } else { w.recipes.all[i].results[0].stack })
+    }
+    let fluid = bucket_fluid(s)
+    if fluid == 0 { return (NO_FLUID, EMPTY) }
+    return (Fluid.new(fluid, BUCKET), Stack.new(vanilla_items.BUCKET))
+}
+
+/// `canItemBeFilled`.
+pub fn can_fill(s: Stack) -> bool { return s.is(vanilla_items.GLASS_BOTTLE) or s.is(vanilla_items.BUCKET) }
+
+fn bottles(fluid: u32) -> bool { return fluid == fluids.WATER or fluid == fluids.POTION or fluid == fluids.TEA }
+
+/// `getRequiredAmountForItem`: how much of a fluid one of a stack takes, 0 where it's not for it and
+/// -1 where it holds none.
+pub fn needed_for(s: Stack, f: Fluid) -> i32 {
+    if s.is(vanilla_items.GLASS_BOTTLE) and bottles(f.id) { return BOTTLE }
+    if s.is(vanilla_items.BUCKET) { return if bucket_of(f.id) != 0 { BUCKET } else { 0 } }
+    return if bucket_fluid(s) != 0 { 0 } else { -1 }
+}
+
+/// `GenericItemFilling.fillItem`: one of a stack with so much of a fluid in it, `EMPTY` where that
+/// comes to nothing. Taking it off the stack and out of the tank is up to who calls it.
+pub fn filled(w: mut World, amount: i32, s: Stack, f: Fluid) -> Stack {
+    if s.is(vanilla_items.GLASS_BOTTLE) and bottles(f.id) {
+        if f.id == fluids.WATER {
+            var m = LinkedMap<String, Tag>()
+            m.insert("potion", Tag.String("minecraft:water"))
+            return with_component(mut w, Stack.new(vanilla_items.POTION), CONTENTS, Tag.Compound(m))
+        }
+        return if f.id == fluids.TEA { Stack.new(items.BUILDERS_TEA) } else { potion_bottle(mut w, f) }
+    }
+    if not s.is(vanilla_items.BUCKET) or amount < BUCKET { return EMPTY }
+    return Stack.new(bucket_of(f.id))
+}
+
+/// `FluidHelper.tryEmptyItemIntoBE`: pours what a player holds into a block's tanks.
+pub fn pour_in(w: mut World, player: u64, hand: i32, s: Stack, be: Be) -> bool {
+    if not can_empty(mut w, s) { return false }
+    let (l, p) = place_of(w, be)
+    let tanks = tanks_at(mut w, l, p)
+    if tank_count(mut w, tanks) == 0 { return false }
+    let (fluid, left) = emptied(mut w, s)
+    if not fill_whole(mut w, tanks, fluid) { return false }
+    if creative(w, player) or endless(w, be) { return true }
+    let rest = s.less(1)
+    if rest.is_empty() {
+        hold(mut w, player, hand, left)
+    } else {
+        hold(mut w, player, hand, rest)
+        give(mut w, player, left)
+    }
+    return true
+}
+
+/// `FluidHelper.tryFillItemFromBE`: fills what a player holds from a block's tanks.
+pub fn scoop_out(w: mut World, player: u64, hand: i32, s: Stack, be: Be) -> bool {
+    if not can_fill(s) { return false }
+    let (l, p) = place_of(w, be)
+    let tanks = tanks_at(mut w, l, p)
+    for tank in 0..tank_count(mut w, tanks) {
+        let fluid = fluid_in(mut w, tanks, tank)
+        if fluid.is_empty() { continue }
+        let amount = needed_for(s, fluid)
+        if amount == -1 or amount > fluid.amount { continue }
+        let out = filled(mut w, amount, s, fluid)
+        if amount > 0 { _ = drain(mut w, tanks, amount, PickFluid.Like(fluid)) }
+        if not creative(w, player) {
+            if not out.is_empty() and not endless(w, be) { hold(mut w, player, hand, s.less(1)) }
+            give(mut w, player, out)
+        }
+        if be_at(w, l, p) == some(be) { notify(mut w, be) }
+        return true
+    }
+    return false
+}
+
+fn endless(w: World, be: Be) -> bool { return w.bes[be].kind == ids.BLOCK_ENTITY_CREATIVE_FLUID_TANK }

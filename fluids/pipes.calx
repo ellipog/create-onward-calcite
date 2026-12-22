@@ -1,0 +1,726 @@
+/// What flows in pipes: `FluidTransportBehaviour` with its `PipeConnection`s, `FluidNetwork`,
+/// `FlowSource` and `FluidPropagator`. A pump gives pressure to the pipes around it, fluid flows on
+/// from pipe to pipe along that, and once it reaches something that takes it a network carries it.
+module fluids.pipes
+
+import core.awards.{award}
+import core.level.{UPDATE_ALL, add_behaviour, be_at, behaviour, behaviour_at, break_block, loaded, notify, place_of, send, set_block, state}
+import core.nbt.{Nbt}
+import core.pos.{DIRECTION_NAMES, Pos, X, Y, Z, axis_of, direction_on, opposite}
+import core.stack.{block_in_tag}
+import core.state.{block_of, get, hardness, has, on, replaceable}
+import core.tanks.{capacity, fill, fluid_in, load_fluid, mark_tanks, may_drain, may_fill, no_tanks, save_fluid, set_fluid, tank_count, tanks_at}
+import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_PIPE, Be, Fluid, NO_FLUID}
+import core.values.{passes_fluid}
+import core.world.{BehaviourClass, Tanks, World}
+import data.fluids.{Face, FaceSource, Flow, FluidNetwork, OpenEnd, PHASE_FLIP, PHASE_IDLE, PHASE_WAIT, Pipe, PipeSide, SOURCE_BLOCKED, SOURCE_NONE, SOURCE_OPEN, SOURCE_PIPE, SOURCE_TANKS}
+import core.lerp.{CHASE_LINEAR, Lerped}
+import fluids.liquids.{gives_by_hand, is_liquid, solid_side}
+import fluids.open_ends.{end_count, end_fluid, end_give, end_take, mixed}
+import gen.blocks
+import gen.ids
+import gen.props
+import std.nbt.{Tag}
+
+const CYCLES: i32 = 16
+pub const SIDE_PROPS: [u32; 6] = [props.DOWN, props.UP, props.NORTH, props.SOUTH, props.WEST, props.EAST]
+
+pub fn register(w: mut World) {
+    w.behaviours[usize(BEHAVIOUR_PIPE)] = BehaviourClass { tick: some(tick), free: some(free), write: some(write), read: some(read) }
+    w.links.pipe_axis = some(straight_axis)
+}
+
+// Which way pipes go
+
+/// `FluidValveBlock.getPipeAxis`.
+pub fn valve_axis(s: u32) -> i32 {
+    let facing = axis_of(get(s, props.FACING))
+    let first = not on(s, props.AXIS_ALONG_FIRST)
+    var axis = -1
+    for one in [X, Y, Z] {
+        if one == facing { continue }
+        if first or axis >= 0 { return one }
+        axis = one
+    }
+    return axis
+}
+
+/// `SmartFluidPipeBlock.getPipeAxis`.
+pub fn smart_axis(s: u32) -> i32 { return if get(s, props.FACE) == props.FACE_WALL { Y } else { axis_of(get(s, props.FACING)) } }
+
+/// `canHaveFlowToward` of whatever pipe a state is.
+pub fn flows(s: u32, d: i32) -> bool {
+    let b = block_of(s)
+    if b == blocks.FLUID_PIPE or b == blocks.ENCASED_FLUID_PIPE { return on(s, SIDE_PROPS[usize.wrap(d)]) }
+    if b == blocks.GLASS_FLUID_PIPE { return get(s, props.AXIS) == axis_of(d) }
+    if b == blocks.MECHANICAL_PUMP { return axis_of(get(s, props.FACING)) == axis_of(d) }
+    if b == blocks.FLUID_VALVE { return valve_axis(s) == axis_of(d) }
+    return b == blocks.SMART_FLUID_PIPE and smart_axis(s) == axis_of(d)
+}
+
+/// `FluidPropagator.getStraightPipeAxis`, -1 where it isn't straight.
+pub fn straight_axis(s: u32) -> i32 {
+    let b = block_of(s)
+    if b == blocks.MECHANICAL_PUMP { return axis_of(get(s, props.FACING)) }
+    if b == blocks.GLASS_FLUID_PIPE { return get(s, props.AXIS) }
+    if b != blocks.FLUID_PIPE { return -1 }
+    var (axis, open) = (-1, 0)
+    for one in [X, Y, Z] {
+        let (back, front) = (flows(s, direction_on(one, false)), flows(s, direction_on(one, true)))
+        if back { open += 1 }
+        if front { open += 1 }
+        if back and front {
+            if axis >= 0 { return -1 }
+            axis = one
+        }
+    }
+    return if open == 2 { axis } else { -1 }
+}
+
+// The pipes themselves
+
+/// Makes a block entity a pipe, in its `create`.
+pub fn add_pipe(w: mut World, be: Be) {
+    var sides = [PipeSide {}; 6]
+    for d in 0usize..6 { sides[d].has = flows(w.bes[be].state, i32.wrap(d)) }
+    let at = w.fluids.pipes.add(Pipe { sides: sides })
+    add_behaviour(mut w, be, BEHAVIOUR_PIPE, at)
+}
+
+/// `FluidPropagator.getPipe`: the place in `w.fluids.pipes` of the pipe at a position.
+pub fn pipe_at(w: World, l: usize, p: Pos) -> usize? { return behaviour_at(w, l, p, BEHAVIOUR_PIPE) }
+
+/// Whether anything flows in the pipe at a position.
+pub fn has_flow(w: World, l: usize, p: Pos) -> bool {
+    let at = pipe_at(w, l, p) else return false
+    return w.fluids.pipes.at[at].sides.any(|s| s.has and s.flow != none)
+}
+
+/// `cacheFlows`, `setBlock` and `loadFlows`: turns a pipe into another without losing what's in it.
+pub fn swap_pipe(w: mut World, l: usize, p: Pos, s: u32) {
+    var kept: [PipeSide; 6]? = none
+    if let at = pipe_at(w, l, p) {
+        kept = some(w.fluids.pipes.at[at].sides)
+        for d in 0usize..6 { w.fluids.pipes.at[at].sides[d].network = none }
+    }
+    _ = set_block(mut w, l, p, s, UPDATE_ALL)
+    let sides = kept else return
+    if let at = pipe_at(w, l, p) {
+        for d in 0usize..6 { drop_network(mut w, at, d) }
+        w.fluids.pipes.at[at].sides = sides
+        return
+    }
+    for one in sides { if let n = one.network { w.fluids.networks.give_back(n) } }
+}
+
+fn drop_network(w: mut World, at: usize, d: usize) {
+    if let n = w.fluids.pipes.at[at].sides[d].network { w.fluids.networks.give_back(n) }
+    w.fluids.pipes.at[at].sides[d].network = none
+}
+
+fn free(w: mut World, at: usize) {
+    for d in 0usize..6 { drop_network(mut w, at, d) }
+    w.fluids.pipes.give_back(at)
+}
+
+/// `addPressure`.
+pub fn add_pressure(w: mut World, l: usize, f: Face, inbound: bool, by: f32) {
+    let be = be_at(w, l, f.pos) else return
+    let at = behaviour(w, be, BEHAVIOUR_PIPE) else return
+    let d = usize.wrap(f.side)
+    if not w.fluids.pipes.at[at].sides[d].has { return }
+    if inbound { w.fluids.pipes.at[at].sides[d].inward += by } else { w.fluids.pipes.at[at].sides[d].outward += by }
+    send(mut w, be)
+}
+
+/// `wipePressure`.
+pub fn wipe_pressure(w: mut World, be: Be) {
+    let at = behaviour(w, be, BEHAVIOUR_PIPE) else return
+    let s = w.bes[be].state
+    w.fluids.pipes.at[at].phase = PHASE_WAIT
+    for d in 0usize..6 {
+        if not flows(s, i32.wrap(d)) {
+            drop_network(mut w, at, d)
+            w.fluids.pipes.at[at].sides[d] = PipeSide {}
+            continue
+        }
+        w.fluids.pipes.at[at].sides[d].has = true
+        w.fluids.pipes.at[at].sides[d].inward = 0.0
+        w.fluids.pipes.at[at].sides[d].outward = 0.0
+        if w.fluids.pipes.at[at].sides[d].source != SOURCE_NONE { w.fluids.pipes.at[at].sides[d].was_source = w.fluids.pipes.at[at].sides[d].source }
+        w.fluids.pipes.at[at].sides[d].source = SOURCE_NONE
+        w.fluids.pipes.at[at].sides[d].found = false
+        if let n = w.fluids.pipes.at[at].sides[d].network { reset(mut w, n) }
+    }
+    send(mut w, be)
+}
+
+fn pressed(s: PipeSide) -> bool { return s.inward != 0.0 or s.outward != 0.0 }
+
+// `comparePressure`.
+fn balance(s: PipeSide) -> f32 { return s.outward - s.inward }
+
+fn tick(w: mut World, be: Be, at: usize) {
+    if w.fluids.pipes.at[at].phase == PHASE_WAIT {
+        w.fluids.pipes.at[at].phase = PHASE_FLIP
+        return
+    }
+    let (l, p) = place_of(w, be)
+    var tell = false
+    for d in 0usize..6 {
+        if not w.fluids.pipes.at[at].sides[d].has { continue }
+        if flip(mut w, at, d) { tell = true }
+        find(mut w, at, l, p, d)
+    }
+    if tell { notify(mut w, be) }
+    if w.fluids.pipes.at[at].phase == PHASE_FLIP {
+        w.fluids.pipes.at[at].phase = PHASE_IDLE
+        return
+    }
+    // A pipe with one side that brings something in doesn't give that side its own fluid.
+    var single: usize? = none
+    var inside = NO_FLUID
+    for d in 0usize..6 {
+        let comes = provided(w, at, d)
+        if comes.is_empty() { continue }
+        if inside.is_empty() {
+            single = some(d)
+        } else if inside.mixes_with(comes) {
+            single = none
+        } else {
+            collide(mut w, l, p, inside, comes)
+            return
+        }
+        inside = comes
+    }
+    tell = false
+    for d in 0usize..6 {
+        if not w.fluids.pipes.at[at].sides[d].has { continue }
+        if manage(mut w, at, l, p, d, if single == some(d) { NO_FLUID } else { inside }) { tell = true }
+        if be_at(w, l, p) != some(be) { return }
+    }
+    if tell { notify(mut w, be) }
+    for d in 0usize..6 { advance(mut w, at, d) }
+}
+
+// `getProvidedFluid`: what a side brings into the pipe.
+fn provided(w: World, at: usize, d: usize) -> Fluid {
+    let flow = w.fluids.pipes.at[at].sides[d].flow else return NO_FLUID
+    return if flow.inbound and flow.complete { flow.fluid } else { NO_FLUID }
+}
+
+// `FluidReactions.handlePipeFlowCollision`.
+fn collide(w: mut World, l: usize, p: Pos, a: Fluid, b: Fluid) {
+    if let be = be_at(w, l, p) { award(mut w, be, "cross_streams") }
+    _ = break_block(mut w, l, p)
+    if let made = mixed(a.id, b.id) { _ = set_block(mut w, l, p, made, UPDATE_ALL) }
+}
+
+// `flipFlowsIfPressureReversed`.
+fn flip(w: mut World, at: usize, d: usize) -> bool {
+    let side = w.fluids.pipes.at[at].sides[d]
+    let flow = side.flow else return false
+    let single = balance(side) != 0.0 and (side.inward == 0.0 or side.outward == 0.0)
+    if not single or (balance(side) < 0.0) == flow.inbound { return false }
+    if flow.complete {
+        if let now = mut w.fluids.pipes.at[at].sides[d].flow { now.inbound = not now.inbound }
+    } else { w.fluids.pipes.at[at].sides[d].flow = none }
+    return true
+}
+
+// `manageSource`.
+fn find(w: mut World, at: usize, l: usize, p: Pos, d: usize) {
+    if w.fluids.pipes.at[at].sides[d].source == SOURCE_NONE and not look(mut w, at, l, p, d) { return }
+    if w.fluids.pipes.at[at].sides[d].source == SOURCE_OPEN {
+        w.fluids.pipes.at[at].sides[d].end.placed = true
+    } else if not w.fluids.pipes.at[at].sides[d].found { w.fluids.pipes.at[at].sides[d].found = be_at(w, l, p.to(i32.wrap(d))) != none }
+}
+
+// `determineSource`: false where that isn't loaded.
+fn look(w: mut World, at: usize, l: usize, p: Pos, d: usize) -> bool {
+    let side = i32.wrap(d)
+    let there = p.to(side)
+    if not loaded(w, l, there) { return false }
+    let source = if is_open(mut w, l, p, side) {
+        SOURCE_OPEN
+    } else if has_tanks(mut w, l, there, opposite(side)) {
+        SOURCE_TANKS
+    } else if pipe_at(w, l, there) != none {
+        SOURCE_PIPE
+    } else {
+        SOURCE_BLOCKED
+    }
+    if source == SOURCE_OPEN and w.fluids.pipes.at[at].sides[d].was_source != SOURCE_OPEN { w.fluids.pipes.at[at].sides[d].end = OpenEnd {} }
+    w.fluids.pipes.at[at].sides[d].source = source
+    w.fluids.pipes.at[at].sides[d].found = false
+    return true
+}
+
+/// `FluidPropagator.hasFluidCapability`.
+pub fn has_tanks(w: mut World, l: usize, p: Pos, side: i32) -> bool { return not no_tanks(tanks_at(mut w, l, p, side)) }
+
+/// `FluidPropagator.isOpenEnd`.
+pub fn is_open(w: mut World, l: usize, p: Pos, d: i32) -> bool {
+    let there = p.to(d)
+    let s = state(w, l, there)
+    if flows(s, opposite(d)) and (pipe_at(w, l, there) != none or block_of(s) == blocks.MECHANICAL_PUMP) { return false }
+    if gives_by_hand(s) { return true }
+    if solid_side(mut w, s, opposite(d)) and not block_in_tag(mut w, block_of(s), "create:fan_transparent") { return false }
+    if has_tanks(mut w, l, there, opposite(d)) { return false }
+    return (replaceable(s) and hardness(s) != -1.0) or has(s, props.WATERLOGGED)
+}
+
+// `canPullFluidFrom`.
+fn may_pull(w: mut World, l: usize, p: Pos, f: Fluid) -> bool {
+    let be = be_at(w, l, p) else return false
+    if w.bes[be].kind == ids.BLOCK_ENTITY_FLUID_VALVE { return on(w.bes[be].state, props.ENABLED) }
+    if w.bes[be].kind == ids.BLOCK_ENTITY_SMART_FLUID_PIPE and behaviour(w, be, BEHAVIOUR_FILTER) != none { return f.is_empty() or passes_fluid(mut w, be, f) }
+    return true
+}
+
+// `FlowSource.provideFluid`: what a side's source gives, one droplet of it.
+fn given(w: mut World, at: usize, l: usize, p: Pos, d: usize) -> Fluid {
+    let side = i32.wrap(d)
+    let there = p.to(side)
+    let source = w.fluids.pipes.at[at].sides[d].source
+    if source == SOURCE_OPEN {
+        let f = end_fluid(mut w, at, l, Face { pos: p, side: side })
+        return if not f.is_empty() and may_pull(mut w, l, p, f) { f.of_amount(1) } else { NO_FLUID }
+    }
+    if not w.fluids.pipes.at[at].sides[d].found { return NO_FLUID }
+    if source == SOURCE_PIPE {
+        let other = pipe_at(w, l, there) else return NO_FLUID
+        let flow = w.fluids.pipes.at[other].sides[usize.wrap(opposite(side))].flow else return NO_FLUID
+        return if flow.complete and not flow.inbound and may_pull(mut w, l, p, flow.fluid) { flow.fluid } else { NO_FLUID }
+    }
+    if source != SOURCE_TANKS { return NO_FLUID }
+    let tanks = tanks_at(mut w, l, there, opposite(side))
+    for i in 0..tank_count(mut w, tanks) {
+        // It's looked at twice, which for a tank that fills itself from the world makes a difference.
+        let f = fluid_in(mut w, tanks, i)
+        if not may_drain(mut w, tanks, i, f) { continue }
+        let now = fluid_in(mut w, tanks, i)
+        if not now.is_empty() and may_pull(mut w, l, p, now) { return now.of_amount(1) }
+    }
+    return NO_FLUID
+}
+
+// `manageFlows`: starts, ends and carries on what flows through a side. True to tell clients.
+fn manage(w: mut World, at: usize, l: usize, p: Pos, d: usize, inside: Fluid) -> bool {
+    let network = w.fluids.pipes.at[at].sides[d].network
+    let (tell, keep) = managed(mut w, at, l, p, d, inside)
+    if not keep {
+        if w.fluids.pipes.at[at].sides[d].network == network { drop_network(mut w, at, d) }
+        return tell
+    }
+    let n = network ?? w.fluids.networks.add(FluidNetwork { level: l, start: Face { pos: p, side: i32.wrap(d) }, queued: [Face { pos: p, side: i32.wrap(d) }], frontier: [], visited: Set<Pos>(), targets: [] })
+    w.fluids.pipes.at[at].sides[d].network = some(n)
+    run(mut w, n)
+    return tell
+}
+
+fn managed(w: mut World, at: usize, l: usize, p: Pos, d: usize, inside: Fluid) -> (bool, bool) {
+    if w.fluids.pipes.at[at].sides[d].source == SOURCE_NONE and not look(mut w, at, l, p, d) { return (false, false) }
+    let side = w.fluids.pipes.at[at].sides[d]
+    let flow = side.flow else {
+        if not pressed(side) { return (false, false) }
+        let first = balance(side) < 0.0
+        for inbound in [first, not first] {
+            if (if inbound { side.inward } else { side.outward }) == 0.0 { continue }
+            let f = if inbound { given(mut w, at, l, p, d) } else { inside }
+            if start_flow(mut w, at, d, inbound, f) { return (true, false) }
+        }
+        return (false, false)
+    }
+    let comes = if flow.inbound { given(mut w, at, l, p, d) } else { inside }
+    if not pressed(side) or comes.is_empty() or not comes.mixes_with(flow.fluid) {
+        w.fluids.pipes.at[at].sides[d].flow = none
+        return (true, false)
+    }
+    if flow.inbound != (balance(side) < 0.0) {
+        let inbound = not flow.inbound
+        if inbound or not inside.is_empty() {
+            reset_affected(mut w, l, p, i32.wrap(d))
+            let f = if inbound { given(mut w, at, l, p, d) } else { inside }
+            _ = start_flow(mut w, at, d, inbound, f)
+            return (true, false)
+        }
+    }
+    return (false, flow.inbound and is_end(side.source))
+}
+
+fn is_end(source: u8) -> bool { return source == SOURCE_OPEN or source == SOURCE_TANKS }
+
+fn start_flow(w: mut World, at: usize, d: usize, inbound: bool, f: Fluid) -> bool {
+    if f.is_empty() { return false }
+    w.fluids.pipes.at[at].sides[d].flow = some(Flow { inbound: inbound, fluid: f, progress: Lerped { chaser: CHASE_LINEAR } })
+    return true
+}
+
+// `tickFlowProgress`.
+fn advance(w: mut World, at: usize, d: usize) {
+    let (inward, outward) = (w.fluids.pipes.at[at].sides[d].inward, w.fluids.pipes.at[at].sides[d].outward)
+    if let flow = mut w.fluids.pipes.at[at].sides[d].flow {
+        if flow.fluid.is_empty() { return }
+        let speed = 1.0f32 / 32.0 + ((if flow.inbound { inward } else { outward }) / 128.0).max(0.0).min(1.0) * 31.0 / 32.0
+        let now = (flow.progress.value + speed).min(1.0)
+        flow.progress.set(now)
+        if flow.progress.forced > 0 { flow.progress.forced -= 1 }
+        if flow.progress.value >= 1.0 { flow.complete = true }
+    }
+}
+
+// Networks
+
+fn reset(w: mut World, n: usize) {
+    let start = w.fluids.networks.at[n].start
+    w.fluids.networks.at[n].frontier.clear()
+    w.fluids.networks.at[n].visited.clear()
+    w.fluids.networks.at[n].targets.clear()
+    w.fluids.networks.at[n].queued = [start]
+    w.fluids.networks.at[n].fluid = NO_FLUID
+    w.fluids.networks.at[n].pause = 2
+}
+
+fn same_face(a: Face, b: Face) -> bool { return a.side == b.side and a.pos == b.pos }
+
+// The place of the pipe a face is a side of, where something can flow through that side.
+fn side_at(w: World, l: usize, f: Face) -> usize? {
+    let at = pipe_at(w, l, f.pos) else return none
+    return if w.fluids.pipes.at[at].sides[usize.wrap(f.side)].has { some(at) } else { none }
+}
+
+fn run(w: mut World, n: usize) {
+    if w.fluids.networks.at[n].pause > 0 {
+        w.fluids.networks.at[n].pause -= 1
+        return
+    }
+    let l = w.fluids.networks.at[n].level
+    let start = w.fluids.networks.at[n].start
+    for _ in 0..CYCLES { if not spread(mut w, n, l, start) { break } }
+    let Face { pos, side } = start
+    let at = side_at(w, l, start) else return
+    let from = w.fluids.pipes.at[at].sides[usize.wrap(side)].source
+    var tanks = Tanks.Nothing
+    if from == SOURCE_TANKS {
+        tanks = tanks_at(mut w, l, pos.to(side), opposite(side))
+        if no_tanks(tanks) or not w.fluids.pipes.at[at].sides[usize.wrap(side)].found { return }
+        if is_interface(w, tanks) and not w.fluids.networks.at[n].frontier.is_empty() { mark_tanks(mut w, tanks) }
+    }
+    if w.fluids.networks.at[n].targets.is_empty() { return }
+    if w.levels[l].time % 40 == 0 {
+        for i in 0..w.fluids.networks.at[n].targets.len() {
+            let f = w.fluids.networks.at[n].targets[i].face
+            let there = side_at(w, l, f) else continue
+            let source = w.fluids.pipes.at[there].sides[usize.wrap(f.side)].source
+            if is_end(source) { w.fluids.networks.at[n].targets[i].source = source }
+        }
+    }
+    let fluid = w.fluids.networks.at[n].fluid
+    let speed = w.fluids.networks.at[n].speed
+    let most = if from == SOURCE_OPEN { end_count(mut w, at, l, start, fluid, speed) } else { count(mut w, tanks, fluid, speed) }
+    if most == 0 { return }
+    let ends = w.fluids.networks.at[n].targets.copy()
+    let moved = most - hand_out(mut w, l, fluid, most, ends)
+    if moved == 0 { return }
+    _ = if from == SOURCE_OPEN { end_take(mut w, at, l, start, fluid, moved) } else { take(mut w, tanks, fluid, moved) }
+}
+
+fn is_interface(w: World, t: Tanks) -> bool {
+    return match t {
+        Tanks.Own(i) => w.tank_kinds[usize(w.tanks.at[i].kind)].engages,
+        Tanks.Made(kind, _, _) => w.tank_kinds[usize(kind)].engages,
+        _ => false,
+    }
+}
+
+// Goes on from the sides of pipes the fluid has got to. True where there's more to go on from.
+fn spread(w: mut World, n: usize, l: usize, start: Face) -> bool {
+    var more = false
+    var waiting = List<Face>()
+    for f in w.fluids.networks.at[n].queued.copy() {
+        if not loaded(w, l, f.pos) {
+            waiting.push(f)
+            continue
+        }
+        let at = side_at(w, l, f) else continue
+        if same_face(f, start) { w.fluids.networks.at[n].speed = i32.saturate((w.fluids.pipes.at[at].sides[usize.wrap(f.side)].inward / 2.0).max(1.0)) * 81 }
+        if not w.fluids.networks.at[n].frontier.any(|g| same_face(g, f)) { w.fluids.networks.at[n].frontier.push(f) }
+    }
+    w.fluids.networks.at[n].queued = waiting
+    var left = List<Face>()
+    for f in w.fluids.networks.at[n].frontier.copy() {
+        let at = side_at(w, l, f) else continue
+        let side = w.fluids.pipes.at[at].sides[usize.wrap(f.side)]
+        let flow = side.flow else {
+            left.push(f)
+            continue
+        }
+        let fluid = w.fluids.networks.at[n].fluid
+        if not fluid.is_empty() and not flow.fluid.mixes_with(fluid) { continue }
+        if not flow.inbound {
+            if balance(side) < 0.0 { left.push(f) }
+            continue
+        }
+        if not flow.complete {
+            left.push(f)
+            continue
+        }
+        if fluid.is_empty() { w.fluids.networks.at[n].fluid = flow.fluid }
+        var done = true
+        for d in 0usize..6 {
+            if i32.wrap(d) == f.side or not w.fluids.pipes.at[at].sides[d].has { continue }
+            let beside = w.fluids.pipes.at[at].sides[d]
+            let out = beside.flow else {
+                // The branch may still come to something.
+                if beside.outward > 0.0 { done = false }
+                continue
+            }
+            if out.inbound {
+                if balance(beside) > 0.0 { done = false }
+                continue
+            }
+            if not out.complete or (beside.source == SOURCE_NONE and not look(mut w, at, l, f.pos, d)) {
+                done = false
+                continue
+            }
+            let next = Face { pos: f.pos, side: i32.wrap(d) }
+            let source = w.fluids.pipes.at[at].sides[d].source
+            if is_end(source) {
+                w.fluids.networks.at[n].targets.push(FaceSource { face: next, source: source })
+                continue
+            }
+            let there = f.pos.to(next.side)
+            if not w.fluids.networks.at[n].visited.contains(there) {
+                w.fluids.networks.at[n].visited.insert(there)
+                w.fluids.networks.at[n].queued.push(Face { pos: there, side: opposite(next.side) })
+                more = true
+            }
+        }
+        if not done { left.push(f) }
+    }
+    w.fluids.networks.at[n].frontier = left
+    return more
+}
+
+// Shares an amount out among the ends, and gives back what none of them took.
+fn hand_out(w: mut World, l: usize, fluid: Fluid, amount: i32, ends: own List<FaceSource>) -> i32 {
+    var left = amount
+    var open = ends
+    while not open.is_empty() and left > 0 {
+        let each = left / i32.wrap(open.len())
+        var over = left % i32.wrap(open.len())
+        var still = List<FaceSource>()
+        for i in 0..open.len() {
+            let end = open[i]
+            if left <= 0 {
+                still.push(end)
+                continue
+            }
+            var n = each
+            if over > 0 {
+                n += 1
+                over -= 1
+            }
+            let took = give_end(mut w, l, end, fluid, n)
+            left -= took
+            if took == n { still.push(end) }
+        }
+        open = still
+    }
+    return left
+}
+
+fn give_end(w: mut World, l: usize, end: FaceSource, fluid: Fluid, n: i32) -> i32 {
+    let at = side_at(w, l, end.face) else return 0
+    if end.source == SOURCE_OPEN { return end_give(mut w, at, l, end.face, fluid, n) }
+    let tanks = tanks_at(mut w, l, end.face.pos.to(end.face.side), opposite(end.face.side))
+    return give(mut w, tanks, fluid, n)
+}
+
+// `count`, `insert` and `extract` of a `FluidInventory`, which look at a tank only once it's its turn.
+
+fn count(w: mut World, t: Tanks, what: Fluid, most: i32) -> i32 {
+    var n = 0
+    for i in 0..tank_count(mut w, t) {
+        if not may_drain(mut w, t, i, what) { continue }
+        let f = fluid_in(mut w, t, i)
+        if f.is_empty() or not f.mixes_with(what) { continue }
+        n += f.amount
+        if n >= most { return most }
+    }
+    return n
+}
+
+fn give(w: mut World, t: Tanks, what: Fluid, most: i32) -> i32 {
+    if let Tanks.Own(i) = t { if w.tank_kinds[usize(w.tanks.at[i].kind)].endless { return fill(mut w, t, what.of_amount(most)) } }
+    var left = most
+    for i in 0..tank_count(mut w, t) {
+        if not may_fill(mut w, t, i, what) { continue }
+        let f = fluid_in(mut w, t, i)
+        if not f.is_empty() and not f.mixes_with(what) { continue }
+        let n = left.min(capacity(mut w, t, i) - f.amount)
+        if n <= 0 { continue }
+        set_fluid(mut w, t, i, what.of_amount(f.amount + n))
+        left -= n
+        if left == 0 { break }
+    }
+    if left != most { mark_tanks(mut w, t) }
+    return most - left
+}
+
+fn take(w: mut World, t: Tanks, what: Fluid, most: i32) -> i32 {
+    if let Tanks.Own(i) = t { if w.tank_kinds[usize(w.tanks.at[i].kind)].endless { return most } }
+    var left = most
+    for i in 0..tank_count(mut w, t) {
+        if not may_drain(mut w, t, i, what) { continue }
+        let f = fluid_in(mut w, t, i)
+        if f.is_empty() or not f.mixes_with(what) { continue }
+        let n = left.min(f.amount)
+        set_fluid(mut w, t, i, f.of_amount(f.amount - n))
+        left -= n
+        if left == 0 { break }
+    }
+    if left != most { mark_tanks(mut w, t) }
+    return most - left
+}
+
+// As pipes change
+
+/// `getPumpRange`.
+pub fn pump_range(w: World) -> i32 { return w.config.mechanical_pump_range }
+
+struct Step {
+    distance: i32
+    pos: Pos
+}
+
+/// `propagateChangedPipe`: takes the pressure off every pipe joined to one that changed, and has the
+/// pumps they lead to give it anew.
+pub fn propagate(w: mut World, l: usize, from: Pos, s: u32) {
+    var frontier = Deque<Step>()
+    var visited = Set<Pos>()
+    var pumps = List<(Be, i32)>()
+    frontier.push_last(Step { distance: 0, pos: from })
+    while let step = frontier.pop_first() {
+        let p = step.pos
+        if visited.contains(p) { continue }
+        visited.insert(p)
+        let now = if p == from { s } else { state(w, l, p) }
+        let be = be_at(w, l, p) else continue
+        if behaviour(w, be, BEHAVIOUR_PIPE) == none { continue }
+        wipe_pressure(mut w, be)
+        for d in 0..6 {
+            if not flows(now, d) { continue }
+            let there = p.to(d)
+            if not loaded(w, l, there) { continue }
+            let other = be_at(w, l, there) else continue
+            let beside = state(w, l, there)
+            if w.bes[other].kind == ids.BLOCK_ENTITY_MECHANICAL_PUMP {
+                if flows(beside, opposite(d)) and not pumps.any(|q| q.0 == other and q.1 == opposite(d)) { pumps.push((other, opposite(d))) }
+                continue
+            }
+            if visited.contains(there) { continue }
+            let at = behaviour(w, other, BEHAVIOUR_PIPE) else continue
+            if step.distance >= pump_range(w) and not w.fluids.pipes.at[at].sides.any(|one| one.has and pressed(one)) { continue }
+            if flows(beside, opposite(d)) { frontier.push_last(Step { distance: step.distance + 1, pos: there }) }
+        }
+    }
+    for (be, d) in pumps {
+        // `updatePipesOnSide`.
+        if not flows(w.bes[be].state, d) { continue }
+        let at = w.bes[be].data
+        if d == get(w.bes[be].state, props.FACING) { w.fluids.pumps.at[at].front = true } else { w.fluids.pumps.at[at].back = true }
+        wipe_pressure(mut w, be)
+    }
+}
+
+/// `resetAffectedFluidNetworks`: has every network whose fluid comes in through a side start over.
+pub fn reset_affected(w: mut World, l: usize, start: Pos, side: i32) {
+    var frontier = Deque<Pos>()
+    var visited = Set<Pos>()
+    frontier.push_last(start)
+    while let p = frontier.pop_first() {
+        if visited.contains(p) { continue }
+        visited.insert(p)
+        let at = pipe_at(w, l, p) else continue
+        for d in 0usize..6 {
+            if p == start and i32.wrap(d) != side { continue }
+            let there = p.to(i32.wrap(d))
+            if visited.contains(there) { continue }
+            let flow = w.fluids.pipes.at[at].sides[d].flow else continue
+            if not flow.inbound { continue }
+            if let n = w.fluids.pipes.at[at].sides[d].network { reset(mut w, n) }
+            frontier.push_last(there)
+        }
+    }
+}
+
+/// `validateNeighbourChange`: the side something that isn't a pipe or a fluid changed on, or -1.
+pub fn changed_side(w: World, l: usize, p: Pos, s: u32, from: Pos) -> i32 {
+    let b = block_of(state(w, l, from))
+    if b == blocks.FLUID_PIPE or b == blocks.GLASS_FLUID_PIPE or b == blocks.MECHANICAL_PUMP or is_liquid(b) { return -1 }
+    if straight_axis(s) < 0 and block_of(s) != blocks.ENCASED_FLUID_PIPE { return -1 }
+    for d in 0..6 { if p.to(d) == from { return d } }
+    return -1
+}
+
+// What's saved
+
+fn write(w: World, _: Be, at: usize, n: mut Nbt, _client: bool) {
+    for d in 0usize..6 {
+        let side = w.fluids.pipes.at[at].sides[d]
+        if not side.has { continue }
+        var one = Nbt.new()
+        if pressed(side) { one.put_list("Pressure", [Tag.Float(side.inward), Tag.Float(side.outward)]) }
+        if side.source == SOURCE_OPEN {
+            var end = Nbt.new()
+            end.put("Fluid", save_fluid(w, side.end.fluid))
+            end.put_bool("Pulling", side.end.pulling)
+            end.put_direction("Direction", i32.wrap(d))
+            one.put_compound("OpenEnd", end)
+        }
+        if let flow = side.flow {
+            var f = Nbt.new()
+            if not flow.fluid.is_empty() { f.put("Fluid", save_fluid(w, flow.fluid)) }
+            f.put_bool("In", flow.inbound)
+            if not flow.complete { f.put_compound("Progress", flow.progress.nbt()) }
+            one.put_compound("Flow", f)
+        }
+        n.put_compound(DIRECTION_NAMES[d], one)
+    }
+}
+
+fn read(w: mut World, _be: Be, at: usize, n: Nbt, _client: bool) {
+    for d in 0usize..6 {
+        let one = n.find_compound(DIRECTION_NAMES[d]) else continue
+        w.fluids.pipes.at[at].sides[d].has = true
+        let pressure = one.list("Pressure")
+        w.fluids.pipes.at[at].sides[d].inward = if pressure.is_empty() { 0.0 } else { f32.nearest(pressure[0].as_float() ?? 0.0) }
+        w.fluids.pipes.at[at].sides[d].outward = if pressure.is_empty() { 0.0 } else { f32.nearest(pressure[pressure.len() - 1].as_float() ?? 0.0) }
+        w.fluids.pipes.at[at].sides[d].source = SOURCE_NONE
+        w.fluids.pipes.at[at].sides[d].found = false
+        if let end = one.find_compound("OpenEnd") {
+            let fluid = load_fluid(mut w, end.get("Fluid"))
+            w.fluids.pipes.at[at].sides[d].source = SOURCE_OPEN
+            w.fluids.pipes.at[at].sides[d].end = OpenEnd { fluid: fluid, pulling: end.bool("Pulling") }
+        }
+        let f = one.find_compound("Flow") else {
+            w.fluids.pipes.at[at].sides[d].flow = none
+            continue
+        }
+        let fluid = load_fluid(mut w, f.get("Fluid"))
+        var flow = w.fluids.pipes.at[at].sides[d].flow ?? Flow { inbound: false, fluid: NO_FLUID, progress: Lerped { chaser: CHASE_LINEAR } }
+        flow.fluid = fluid
+        flow.inbound = f.bool("In")
+        if let progress = f.find_compound("Progress") {
+            flow.complete = false
+            flow.progress.read(progress)
+        } else {
+            flow.complete = true
+            if flow.progress.value == 0.0 { flow.progress.start(1.0) }
+            flow.progress.set(1.0)
+        }
+        w.fluids.pipes.at[at].sides[d].flow = some(flow)
+    }
+}
