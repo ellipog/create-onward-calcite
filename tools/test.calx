@@ -1,0 +1,215 @@
+/// Builds the plugin and runs test scripts with it, each on a new server of its own:
+///
+///     calx run --release tools/test.calx -- [--jobs N] [SCRIPT...]
+///
+/// Without a SCRIPT it runs all of `tests/`. A script's world is in `run/tests/`, and what its server said in
+/// `run/logs/`. `tools/host/host.calx` has to have run before.
+module test
+
+import std.cli.{cli}
+import std.fs
+import std.io.{flush}
+import std.path
+import std.process.{Child, Command, Stdio, exit}
+
+@cli(name: "test")
+struct Args {
+    /// The scripts, all of them if none is given.
+    @positional
+    scripts: List<String>
+    /// How many run at once.
+    @short("j")
+    jobs: usize = 4
+    /// Has something loaded far away, so that the server ticks two regions side by side.
+    far: bool
+    /// Players don't have the mod.
+    plain: bool
+    /// Keeps what players are sent in this folder, a file for each script.
+    packets: String?
+    /// Runs the plugin as it was built last.
+    no_build: bool
+    /// How many seconds a script may take.
+    timeout: u64 = 1800
+}
+
+struct Script {
+    path: String
+    /// The names of its area and its own, `trains-saved`.
+    name: String
+    /// The script whose world it goes on in, which runs first.
+    before: String?
+    claims: bool
+}
+
+struct Running {
+    script: Script
+    log: String
+    child: Child
+    /// Whether it's only there for the world it leaves.
+    first: bool
+}
+
+struct Tests {
+    top: String
+    calcite: String
+    channels: String
+    args: Args
+}
+
+fn script_of(file: String) -> Script {
+    let at = fs.real_path(file)!
+    let text = fs.read_text(at)! ?? panic("{file} isn't text")
+    let lines = text.lines()
+    var before: String? = none
+    // `# The world of NAME.txt, loaded again` is the first line of one that goes on in another's world.
+    let said = "# The world of "
+    if lines.len() > 0 and lines[0].starts_with(said) and lines[0].contains(".txt, loaded again") {
+        before = some(path.with_file_name(at, "{lines[0][said.len()..lines[0].find(".txt")!]}.txt"))
+    }
+    let area = path.file_name(path.parent_dir(at) ?? String()) ?? String()
+    return Script { path: at.copy(), name: "{area}-{path.file_stem(at) ?? String()}", before: before, claims: lines.any(|line| line.starts_with("claim ")) }
+}
+
+fn build(top: String, dir: String, source: String, out: String) {
+    match Command.new("calx").args(["build", "--plugin", source.copy(), "-o", "{top}/run/{out}"]).dir(dir).status() {
+        ok(status) => { if status.code != some(0) { exit(1) } },
+        err(e) => panic("{e}"),
+    }
+}
+
+// Puts a file where a server looks for it: a link, or a copy where the system lets nobody make one.
+fn place(from: String, to: String) {
+    if fs.kind(to)! != none { fs.remove_file(to)! }
+    match fs.make_link(from, to) {
+        ok => {},
+        err(_) => fs.copy(from, to)!,
+    }
+}
+
+impl Tests {
+    // Makes the folder a script's server starts in.
+    fn prepare(self, s: Script) -> String {
+        let top = self.top.copy()
+        let dir = "{top}/run/tests/{s.name}"
+        if fs.is_dir(dir) { fs.remove_dir_all(dir)! }
+        fs.make_dir_all("{dir}/plugins/create")!
+        place("{top}/run/plugins/create.so", "{dir}/plugins/create.so")
+        fs.copy("{top}/create.toml", "{dir}/plugins/create.toml")!
+        // Has the plugin's data pack lie below those of the world.
+        fs.copy("{top}/pack.mcmeta", "{dir}/plugins/create/pack.mcmeta")!
+        fs.copy_dir_all("{top}/pack", "{dir}/plugins/create/data")!
+        if s.claims {
+            place("{top}/run/plugins/claims.so", "{dir}/plugins/claims.so")
+            fs.copy("{top}/tests/plugins/claims/claims.toml", "{dir}/plugins/claims.toml")!
+        }
+        // A data pack of the script's own, in a folder with its name.
+        let beside = s.path[0..s.path.len() - ".txt".len()].copy()
+        if fs.is_dir(beside) { fs.copy_dir_all(beside, "{dir}/datapacks/test")! }
+        return dir
+    }
+
+    fn start(self, s: Script, file: String, first: bool, keep: bool) -> Running {
+        let dir = if keep { "{self.top}/run/tests/{s.name}" } else { self.prepare(s) }
+        let log = "{self.top}/run/logs/{s.name}{if first { "-before" } else { "" }}.log"
+        var c = Command.new("{self.top}/run/host/gw_host").args([dir, file.copy(), String("create")])
+        if s.claims { c = c.arg("claims") }
+        if keep { c = c.arg("--keep") }
+        if not self.args.plain { c = c.env("GW_CHANNELS", self.channels.copy()) }
+        if self.args.far { c = c.env("GW_FAR", "1") }
+        if let folder = self.args.packets {
+            let kept = "{fs.absolute(folder)!}/{s.name}.bin"
+            if fs.is_file(kept) and not keep { fs.remove_file(kept)! }
+            c = c.env("GW_PACKETS", kept)
+        }
+        // It reads vanilla's data from the checkout it's run in.
+        let child = c.dir(self.calcite.copy()).stdin(Stdio.Null).stdout(Stdio.File(log.copy())).stderr(Stdio.Stdout).timeout(self.args.timeout * 1000).ends_with_this().spawn()!
+        return Running { script: s.copy(), log: log, child: child, first: first }
+    }
+
+    // Starts a script, or the one whose world it goes on in.
+    fn begin(self, s: Script) -> Running {
+        if let before = s.before { return self.start(s, before, true, false) }
+        return self.start(s, s.path.copy(), false, false)
+    }
+}
+
+// The start of a line that may be long.
+fn start_of(line: String) -> String {
+    var out = String()
+    for c in line.runes() {
+        if out.len() >= 400 { break }
+        out.push(c)
+    }
+    return out
+}
+
+// Prints how a script ended, and what went wrong.
+fn report(r: Running, passed: bool) {
+    if passed {
+        println("ok      {r.script.name}")
+        return
+    }
+    println("FAILED  {r.script.name}: {r.log}")
+    var shown = 0
+    for line in (fs.read_text(r.log)! ?? String()).lines() {
+        if shown == 8 { break }
+        if line.starts_with("FAILED") or line.starts_with("FAULT") or line.starts_with("REFUSED") or line.contains("panic") {
+            println("    {start_of(line)}")
+            shown += 1
+        }
+    }
+}
+
+fn main() {
+    let args = Args.parse()
+    let top = fs.current_dir()!
+    let calcite = match fs.read_text("{top}/run/host/calcite.txt") {
+        ok(text) => text ?? String(),
+        err(_) => {
+            eprintln("run tools/host/host.calx first, in the plugin's folder")
+            exit(1)
+        },
+    }
+    fs.make_dir_all("{top}/run/plugins")!
+    fs.make_dir_all("{top}/run/logs")!
+    let files = if args.scripts.is_empty() { fs.glob("{top}/tests/*/*.txt")! } else { args.scripts.copy() }
+    var left = files.map(|file| script_of(file))
+    if not args.no_build {
+        build(top, top, "create.calx", "plugins/create.so")
+        if left.any(|s| s.claims) { build(top, "{top}/tests/plugins/claims", "claims.calx", "plugins/claims.so") }
+    }
+    // What a client with the mod says it knows as it joins.
+    let source = fs.read_text("{top}/core/channels.calx")! ?? String()
+    let list = source[source.find("TO_CLIENTS")!..]
+    let names = list[..list.find("\n]")!].split("\"")
+    var channels = List<String>()
+    for i in 0..names.len() { if i % 2 == 1 { channels.push("create:{names[i]}") } }
+    let tests = Tests { top: top.copy(), calcite: calcite, channels: channels.join(" "), args: args.copy() }
+    let all = left.len()
+    var failed = 0usize
+    var running = List<Running>()
+    left.reverse()
+    while not left.is_empty() or not running.is_empty() {
+        while running.len() < args.jobs.max(1) and not left.is_empty() { running.push(tests.begin(left.pop()!)) }
+        // Waits a moment for the oldest, then looks at all of them.
+        _ = running[0].child.wait_timeout(50)
+        var i = 0usize
+        while i < running.len() {
+            let status = running[i].child.try_wait() else {
+                i += 1
+                continue
+            }
+            let passed = status.code == some(0)
+            let r = running.remove(i)
+            if r.first and passed {
+                running.push(tests.start(r.script, r.script.path.copy(), false, true))
+                continue
+            }
+            report(r, passed)
+            flush()
+            if not passed { failed += 1 }
+        }
+    }
+    println("{all - failed} of {all} passed")
+    if failed > 0 { exit(1) }
+}

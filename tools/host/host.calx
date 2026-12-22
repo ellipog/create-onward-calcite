@@ -1,0 +1,54 @@
+/// Gets the plugin SDK and the server of the test scripts from a checkout of Calcite, both of the same commit:
+///
+///     calx run --release tools/host/host.calx -- ../calcite
+///
+/// The SDK goes to `sdk/`, where `calx.toml` has it, and the server to `run/host/`. Run it again when the checkout
+/// changed. The server reads vanilla's data from Mojang's jar, which is downloaded to `oracle/jars/` in the checkout
+/// if it isn't there.
+module host
+
+import std.cli.{cli}
+import std.fs
+import std.process.{Command, exit}
+
+@cli(name: "host")
+struct Args {
+    /// The checkout of Calcite.
+    @positional
+    calcite: String
+}
+
+fn calx(dir: String, args: List<String>) -> bool {
+    return match Command.new("calx").args(args).dir(dir).status() {
+        ok(status) => status.code == some(0),
+        err(e) => {
+            eprintln("{e}")
+            false
+        },
+    }
+}
+
+fn main() {
+    let calcite = fs.absolute(Args.parse().calcite)!
+    if not fs.is_file("{calcite}/plugins/sdk/calcite.calx") {
+        eprintln("no plugin SDK in {calcite}/plugins/sdk")
+        exit(1)
+    }
+    let top = fs.current_dir()!
+    if not fs.is_file("{top}/create.calx") {
+        eprintln("run it in the plugin's folder")
+        exit(1)
+    }
+    // The server is built among Calcite's own modules, so its source is there meanwhile.
+    let source = "{calcite}/src/gw_host.calx"
+    fs.make_dir_all("{top}/run/host")!
+    fs.copy("{top}/tools/host/server.calx", source)!
+    let built = calx(calcite, ["oracle/fetch.calx"]) and calx(calcite, ["build", "src/gw_host.calx", "-o", "{top}/run/host/gw_host.new"])
+    fs.remove_file(source)!
+    if not built { exit(1) }
+    if fs.is_dir("{top}/sdk") { fs.remove_dir_all("{top}/sdk")! }
+    fs.copy_dir_all("{calcite}/plugins/sdk", "{top}/sdk")!
+    fs.rename("{top}/run/host/gw_host.new", "{top}/run/host/gw_host")!
+    fs.write_text("{top}/run/host/calcite.txt", calcite)!
+    println("Calcite {Command.new("git").args(["log", "-1", "--format=%h %s"]).dir(calcite).read()!}")
+}

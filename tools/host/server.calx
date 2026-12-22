@@ -1,0 +1,395 @@
+/// The server of the test scripts: runs plugins on an in-process server with a flat world. `host.calx` builds it in
+/// a checkout of Calcite, whose modules it uses.
+///
+///     gw_host DIR SCRIPT PLUGIN...
+///
+/// DIR holds `plugins/`. `PORTING.md` lists what a line of SCRIPT can be. Exits with 1 if a plugin fails or an `expect`
+/// or `until` isn't met.
+module gw_host
+
+import chat.chat_type.{load_chat_types}
+import pack.repository.{Setup, discover}
+import pack.resources.{KnownPack}
+import pack.vanilla.{data_path, vanilla_data}
+import plugin.datapacks.{find_packs}
+import plugin.loader.{Notice, PluginHost, Settings}
+import plugin.notices.{why}
+import protocol.common.{ClientInformation, ServerboundClientInformation, ServerboundCustomPayload}
+import protocol.configuration.{ServerboundSelectKnownPacks}
+import protocol.ids.{packet_names}
+import protocol.play.{ServerboundAttack, ServerboundContainerClick, ServerboundContainerClose, ServerboundInteract, ServerboundMovePlayerRot, ServerboundPlayerAction, ServerboundPlayerInput, ServerboundSetCarriedItem, ServerboundUseItem, ServerboundUseItemOn}
+import protocol.state.{Bound, State}
+import protocol.wire.{Reader}
+import registry.load.{load_with_plugins}
+import registry.streams.{Streams}
+import resources.identifier.{Identifier}
+import server.configuration.{Configuration}
+import server.i18n.{Locale}
+import server.link.{Link}
+import server.log.{Entry}
+import server.rpc.{Setting, Value}
+import storage.players.{PlayerFiles}
+import std.bytes.{put_u32_le}
+import std.env
+import std.fs
+import std.net.{Net}
+import std.path.{join}
+import std.process.{exit}
+import std.time.{Instant}
+import storage.level.{DataPacks, LevelData, VANILLA_FEATURES, feature_ids}
+import storage.symlinks.{AllowList}
+import test.support.hostile.{Rig, Vanilla, answer, hex, load_vanilla_data, open_server_after, packet, stopped, with_plugin_blocks_from}
+import world.advancements.{Advancements}
+import world.modes.{Difficulty, GameType}
+import world.pos.{BlockPos}
+import world.recipes.{Recipes}
+
+struct Heard {
+    failed: bool = false
+    lines: List<String> = List<String>()
+    /// What the last line gave.
+    last: String = String()
+    /// The players by name, and the one the lines are about.
+    names: List<String> = List<String>()
+    who: usize = 0
+    sequence: i32 = 1
+    window: i32 = 0
+}
+
+fn hear(rig: mut Rig, heard: mut Heard) {
+    let d = mut rig.server.driver.value else panic("no plugins")
+    for n in d.host.take_notices() {
+        match n {
+            Notice.Log(id, _, text) => {
+                println("[{id}] {text}")
+                heard.lines.push(text.copy())
+            },
+            Notice.Faulted(f) => {
+                println("FAULT {f.plugin} {f.handler} {f.kind.name()}: {f.message}")
+                heard.failed = true
+            },
+            Notice.Refused(id, problem) => {
+                println("REFUSED {id}: {why(problem, Locale.En)}")
+                heard.failed = true
+            },
+            _ => {},
+        }
+    }
+}
+
+fn fail_line(heard: mut Heard, line: String, why_not: String) {
+    println("FAILED: {line}: {why_not}")
+    heard.failed = true
+}
+
+fn number(words: List<String>, i: usize, otherwise: f64) -> f64 {
+    if i >= words.len() { return otherwise }
+    return f64.parse(words[i])!
+}
+
+fn whole(words: List<String>, i: usize, otherwise: i32 = 0) -> i32 {
+    if i >= words.len() { return otherwise }
+    return i32.parse(words[i])!
+}
+
+fn side(word: String) -> i32 {
+    let names: List<str> = ["down", "up", "north", "south", "west", "east"]
+    for i in 0..names.len() {
+        if word == names[i] { return i32.wrap(i) }
+    }
+    return i32.parse(word)!
+}
+
+// Where on a block's side a click lands: its middle.
+fn middle(d: i32) -> (f32, f32, f32) {
+    return match d {
+        0 => (0.5f32, 0.0f32, 0.5f32),
+        1 => (0.5f32, 1.0f32, 0.5f32),
+        2 => (0.5f32, 0.5f32, 0.0f32),
+        3 => (0.5f32, 0.5f32, 1.0f32),
+        4 => (0.0f32, 0.5f32, 0.5f32),
+        _ => (1.0f32, 0.5f32, 0.5f32),
+    }
+}
+
+// What a player was sent since they were last asked, by the packet's name or a payload's channel.
+fn got(rig: mut Rig, heard: Heard, what: String) -> List<List<u8>> {
+    let names = packet_names(State.Play, Bound.Clientbound)
+    var out = List<List<u8>>()
+    var rest = List<(i32, List<u8>)>()
+    let all = rig.clients[heard.who].play_bytes.copy() ?? List<(i32, List<u8>)>()
+    for (id, bytes) in all {
+        let name = names[usize.wrap(id)].copy()
+        if name == what {
+            keep_packet(name, bytes)
+            out.push(bytes.copy())
+            continue
+        }
+        if name == "custom_payload" {
+            var r = Reader.new(bytes.copy())
+            if let ok(channel) = Identifier.read(mut r) {
+                if "{channel.namespace}:{channel.path}" == what {
+                    keep_packet(name, bytes)
+                    out.push(r.rest())
+                    continue
+                }
+            }
+        }
+        rest.push((id, bytes.copy()))
+    }
+    rig.clients[heard.who].play_bytes = some(rest)
+    return out
+}
+
+// Joins as a client with the mod does: it says what channels it knows before the plugin's
+// configuration task runs. `names` are those, with a space between them.
+fn join_modded(rig: mut Rig, name: String, names: String) -> usize {
+    let at = rig.begin_configuration(name)
+    rig.clients[at].registry_packets = some([])
+    rig.send(at, packet(ServerboundClientInformation { information: ClientInformation.default() }, State.Configuration))
+    rig.send(at, packet(ServerboundCustomPayload { channel: Identifier.parse("minecraft:register")!, payload: names.replace(" ", "\u{0}").to_bytes() }, State.Configuration))
+    rig.send(at, packet(ServerboundSelectKnownPacks { packs: [KnownPack { namespace: "minecraft", id: "core", version: "26.4.1" }] }, State.Configuration))
+    rig.until_finished(at)
+    rig.clients[at].play_bytes = some([])
+    rig.finish_join(at)
+    return at
+}
+
+// Adds a packet a player was sent to the file `GW_PACKETS` names, for the client's own code to read:
+// its length as a little-endian `u32`, that of its name as a byte, its name and what's in it.
+fn keep_packet(name: String, bytes: List<u8>) {
+    let file = env.variable("GW_PACKETS") else return
+    if name == "level_chunk_with_light" or name == "light_update" { return }
+    var out = List<u8>()
+    put_u32_le(mut out, u32.wrap(1 + name.len() + bytes.len()))
+    out.push(u8.wrap(name.len()))
+    out.extend(name.to_bytes())
+    out.extend(bytes)
+    fs.append(file, out)!
+}
+
+fn unhexed(text: String) -> List<u8> {
+    var out = List<u8>()
+    let all = text.to_bytes()
+    var i = 0usize
+    while i + 1 < all.len() {
+        out.push(digit(all[i]) * 16 + digit(all[i + 1]))
+        i += 2
+    }
+    return out
+}
+
+fn digit(b: u8) -> u8 { return if b >= 97 { b - 87 } else { b - 48 } }
+
+// The number of the plugin's menu that's open, by what the server last said of it.
+fn window_of(rig: mut Rig, heard: mut Heard) -> i32 {
+    for bytes in got(mut rig, heard, String("container_set_content")) {
+        var r = Reader.new(bytes.copy())
+        if let ok(n) = r.varint() {
+            if n != 0 { heard.window = n }
+        }
+    }
+    return heard.window
+}
+
+fn play(rig: mut Rig, heard: mut Heard, words: List<String>) -> bool {
+    let who = heard.who
+    let next = heard.sequence
+    let p = match words[0][..] {
+        "look" => packet(ServerboundMovePlayerRot { y_rot: f32.nearest(number(words, 1, 0.0)), x_rot: f32.nearest(number(words, 2, 0.0)), flags: 1 }, State.Play),
+        "slot" => packet(ServerboundSetCarriedItem { slot: i16.wrap(whole(words, 1)) }, State.Play),
+        "sneak" => packet(ServerboundPlayerInput { flags: if words[1] == "on" { 32 } else { 0 } }, State.Play),
+        "use" => {
+            let d = side(words[4])
+            let off = words.contains(String("off"))
+            let at = words.filter(|word| word != "off")
+            let (x, y, z) = middle(d)
+            packet(ServerboundUseItemOn { hand: if off { 1 } else { 0 }, pos: BlockPos { x: whole(at, 1), y: whole(at, 2), z: whole(at, 3) }, direction: d, cursor_x: f32.nearest(number(at, 5, f64(x))), cursor_y: f32.nearest(number(at, 6, f64(y))), cursor_z: f32.nearest(number(at, 7, f64(z))), inside: false, border: false, sequence: next }, State.Play)
+        },
+        "use-item" => packet(ServerboundUseItem { hand: if words.contains(String("off")) { 1 } else { 0 }, sequence: next, y_rot: f32.nearest(number(words, 1, 0.0)), x_rot: f32.nearest(number(words, 2, 0.0)) }, State.Play),
+        "hit" => packet(ServerboundPlayerAction { action: 0, pos: BlockPos { x: whole(words, 1), y: whole(words, 2), z: whole(words, 3) }, direction: u8.wrap(side(words[4])), sequence: next }, State.Play),
+        "mined" => packet(ServerboundPlayerAction { action: 3, pos: BlockPos { x: whole(words, 1), y: whole(words, 2), z: whole(words, 3) }, direction: u8.wrap(side(words[4])), sequence: next }, State.Play),
+        "release" => packet(ServerboundPlayerAction { action: 6, pos: BlockPos { x: 0, y: 0, z: 0 }, direction: 0, sequence: next }, State.Play),
+        "attack" => packet(ServerboundAttack { entity_id: whole(words, 1) }, State.Play),
+        "interact" => packet(ServerboundInteract { entity_id: whole(words, 1), hand: 0, rest: [0, 0] }, State.Play),
+        "click" => {
+            let window = window_of(mut rig, mut heard)
+            packet(ServerboundContainerClick { container_id: window, state_id: 0, slot: i16.wrap(whole(words, 1)), button: i8.wrap(whole(words, 2)), input: whole(words, 3), rest: [0, 0] }, State.Play)
+        },
+        "close" => packet(ServerboundContainerClose { container_id: window_of(mut rig, mut heard) }, State.Play),
+        "payload" => packet(ServerboundCustomPayload { channel: Identifier.parse(words[1])!, payload: if words.len() > 2 { unhexed(words[2]) } else { [] } }, State.Play),
+        _ => return false,
+    }
+    heard.sequence += 1
+    rig.send(who, p)
+    rig.tick_n(1)
+    return true
+}
+
+fn main() {
+    let args = env.args()
+    if args.len() < 3 { panic("gw_host DIR SCRIPT PLUGIN...") }
+    let dir = args[0].copy()
+    let script = fs.read_text(args[1])! ?? panic("{args[1]} isn't there")
+    let start = unsafe { Instant.now() }
+    var settings = Settings { dir: join(dir.copy(), "plugins"), cache: join(dir.copy(), "cache"), reports: join(dir.copy(), "reports"), universe: dir.copy(), trusted: args[2..].copy(), fault_limit: 1000 }
+    settings.budgets.tick_ms = 60000
+    settings.budgets.heap_mb = 1024
+    settings.live_terrain = true
+    // What plugins kept is read as they load, so a new world starts without it before that.
+    let kept = join(dir.copy(), "plugins-data")
+    if not env.args().contains(String("--keep")) and fs.is_dir(kept.copy()) { fs.remove_dir_all(kept)! }
+    var loaded = PluginHost.start(settings, [])
+    for n in loaded.take_notices() {
+        match n {
+            Notice.Refused(id, problem) => panic("{id}: {why(problem, Locale.En)}"),
+            Notice.Log(id, _, text) => println("[{id}] {text}"),
+            Notice.Faulted(f) => panic("{f.plugin} {f.handler} {f.kind.name()}: {f.message}"),
+            _ => {},
+        }
+    }
+    println("plugins loaded in {unsafe { Instant.now() }.secs_since(start)} s")
+    var rig = started(loaded, dir.copy(), not env.args().contains(String("--keep")))
+    rig.server.server_started()
+    // The advancements and functions of the packs come with a reload.
+    rig.console("reload")
+    rig.tick_n(40)
+    println("server started in {unsafe { Instant.now() }.secs_since(start)} s")
+    var heard = Heard()
+    hear(mut rig, mut heard)
+    // With `GW_FAR` something is loaded far away, so the server ticks two regions side by side. A player there would do
+    // too, but takes an entity number the scripts count on.
+    if env.variable("GW_FAR") != none {
+        rig.console("forceload add 20000 20000 20040 20040")
+        rig.tick_n(5)
+        hear(mut rig, mut heard)
+    }
+    for line in script.lines() {
+        let command = line.trim()
+        if command.is_empty() or command.starts_with("#") { continue }
+        let words = command.split(" ")
+        if words[0] == "tick" {
+            for _ in 0..i32.parse(words[1])! {
+                rig.tick_n(1)
+                hear(mut rig, mut heard)
+            }
+        } else if words[0] == "until" {
+            let most = i32.parse(words[words.len() - 1])!
+            let text = command["until ".len()..command.len() - words[words.len() - 1].len() - 1].copy()
+            var found = false
+            let from = heard.lines.len()
+            var ticks = 0
+            while ticks < most and not found {
+                rig.tick_n(1)
+                ticks += 1
+                hear(mut rig, mut heard)
+                for i in from..heard.lines.len() { found = found or heard.lines[i].contains(text) }
+            }
+            if not found { fail_line(mut heard, command, "not in {most} ticks") }
+        } else if words[0] == "expect" or words[0] == "expect-not" {
+            let text = command[words[0].len() + 1..].copy()
+            let last = heard.last.copy()
+            if last.contains(text) != (words[0] == "expect") { fail_line(mut heard, command, "got {last}") }
+        } else if words[0] == "join" {
+            let at = if let names = env.variable("GW_CHANNELS") { join_modded(mut rig, words[1].copy(), names) } else { rig.join(words[1].copy()) }
+            rig.console("op {words[1]}")
+            rig.console("gamemode creative {words[1]}")
+            if rig.clients[at].play_bytes == none { rig.clients[at].play_bytes = some([]) }
+            rig.tick_n(3)
+            while heard.names.len() <= at { heard.names.push(String()) }
+            heard.names[at] = words[1].copy()
+            heard.who = at
+            if env.variable("GW_FAR") != none { println("regions: {rig.server.lockstep_region_counts().0}") }
+        } else if words[0] == "as" {
+            heard.who = heard.names.position(|n| n == words[1]) ?? panic("{words[1]} hasn't joined")
+        } else if words[0] == "forget" {
+            // What players were sent so far, which a long run would fill the memory with.
+            for i in 0..rig.clients.len() { rig.clients[i].play_bytes = some([]) }
+        } else if command == "registries" {
+            // The mod's own registries the player was sent as it joined.
+            let mine = (rig.clients[heard.who].registry_packets.copy() ?? List<List<u8>>()).filter(|bytes| bytes.len() > 9 and String.from_utf8(bytes[2..9].copy()) == some(String("create:")))
+            heard.last = mine.map(|bytes| hex(bytes)).join("\n")
+            println("> {command}\n{heard.last}")
+        } else if words[0] == "got" {
+            heard.last = got(mut rig, heard, words[1]).map(|bytes| hex(bytes)).join("\n")
+            println("> {command}\n{heard.last}")
+        } else if words[0] == "protection" {
+            // Spawn protection, off at first. It holds once someone is an operator, for who isn't:
+            // `join` makes operators, `deop NAME` takes that away.
+            _ = rig.server.rpc_set(Setting.SpawnProtection, Value.Int(i32.parse(words[1])!))
+        } else if command == "memory" {
+            // What the plugins' own heaps hold.
+            for p in rig.server.driver.value!.host.plugins { println("memory of {p.manifest.id}: {p.guard.heap_used() / 1024} KiB") }
+        } else if command == "regions" {
+            // How many regions tick side by side.
+            heard.last = "regions: {rig.server.lockstep_region_counts().0}"
+            println("> {command}\n{heard.last}")
+        } else if command == "time" {
+            println("{unsafe { Instant.now() }.secs_since(start)} s")
+        } else if not play(mut rig, mut heard, words) {
+            heard.last = answer(mut rig, command)
+            println("> {command}\n{heard.last}")
+        }
+        // A client answers a teleport at once. Until it does, the server drops what it sends.
+        for i in 0..rig.clients.len() { rig.accept_pending(i) }
+        hear(mut rig, mut heard)
+    }
+    if env.variable("GW_PACKETS") != none {
+        let names = packet_names(State.Play, Bound.Clientbound)
+        for c in rig.clients {
+            for (id, bytes) in c.play_bytes.copy() ?? List<(i32, List<u8>)>() { keep_packet(names[usize.wrap(id)], bytes) }
+        }
+    }
+    stopped(mut rig)
+    hear(mut rig, mut heard)
+    if heard.failed { exit(1) }
+    println("ok")
+}
+
+// `plugin_server` of the tests, with what loading logged printed.
+fn started(host: own PluginHost, dir: String, fresh: bool) -> Rig {
+    let packs = find_packs(host)
+    let config = DataPacks { enabled: ["vanilla"], disabled: [] }
+    let setup = Setup { datapacks: join(dir.copy(), "datapacks"), make: true, safe: false, init: true, features: VANILLA_FEATURES, config: config.copy(), plugins: packs.packs }
+    var logs = List<Entry>()
+    var allow = AllowList.nothing()
+    let zip = vanilla_data(data_path(), mut logs)!
+    let repository = discover(zip, setup, mut allow, mut logs)
+    let selection = repository.select(setup, mut logs)
+    let selected = selection.packs.copy()
+    var resources = repository.open(selection, mut logs)
+    let base = load_vanilla_data()
+    let loaded = load_with_plugins(mut resources, some(base.lang.value.copy()), mut logs, some(host.bindings.custom.copy()))
+    for e in logs { println("LOADING {e.message}") }
+    let registries = Shared(loaded ?? panic("the registries didn't load"))
+    // What worldgen and block transformers are read from, as `calcite.calx` gathers it.
+    let dirs: List<(String, String)> = [("worldgen", ".json"), ("tags/worldgen", ".json"), ("structure", ".nbt"), ("dimension", ".json"), ("block_transformer", ".json")]
+    let data = Shared(resources.data(dirs))
+    let chat_types = load_chat_types(resources, registries.value)!
+    let advancements = Shared(Advancements.of(registries.value, mut logs))
+    let recipes = Shared(Recipes.of(registries.value, Streams.new(), mut logs))
+    var ready = host
+    ready.bind_registries(registries.copy())
+    let bare = Vanilla {
+        registries: registries.copy(),
+        lang: base.lang.copy(),
+        resources: resources.copy(),
+        chat_types: chat_types,
+        advancements: advancements,
+        recipes: recipes,
+        configuration: Configuration.new("calcite", [], feature_ids(VANILLA_FEATURES), registries.value, resources.pack_info()),
+        world: base.world.copy(),
+    }
+    var v = with_plugin_blocks_from(bare, ready.bindings.custom.copy(), data)
+    v.world.packs_setup = some(setup)
+    v.world.allow = some(allow)
+    let net = Net.new()!
+    let world = join(dir.copy(), "world")
+    // The plugins go in before the world opens, so that its levels place their feature types.
+    var server = open_server_after(v, Link.live(net), world.copy(), fresh, true, none, none, -1, false, some(ready))
+    // Players and what plugins keep are saved too, for `--keep`.
+    server.open_saving(PlayerFiles { folder: join(world.copy(), "players/data") }, world)
+    server.set_level(some(LevelData.new_world(String("world"), GameType.Survival, Difficulty.Normal, false, selected, VANILLA_FEATURES)), String("world"), String("calcite"))
+    let port = server.listen("127.0.0.1", 0)!
+    return Rig { net: net, server: server, port: port, clients: [], now: 0, loud: false }
+}

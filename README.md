@@ -7,15 +7,19 @@ doesn't make or support it, so don't report problems with it to them.
 There are no textures, models, sounds or translations here: clients have them from the mod.
 
 It needs a Calcite server with plugin API 1.19 and its `live` functions, which is on a branch for now (see
-[PLAN.md](PLAN.md)). `calx.toml` names the folder with that version's plugin SDK.
+[PLAN.md](PLAN.md)).
 
 ## Build
 
+With a checkout of that Calcite in `../calcite`:
+
 ```sh
+calx run --release tools/host/host.calx -- ../calcite
 calx build --plugin --release create.calx -o create.so
 ```
 
-Without `--release` it's about five times as slow.
+The first gets the plugin SDK, and the server for the tests. Run it again when the checkout changes. Without `--release`
+the plugin is about five times as slow.
 
 ## Install
 
@@ -39,9 +43,25 @@ Players without the mod can join too. They see vanilla's blocks and items in pla
 
 ## Test
 
+```sh
+# All of them
+calx run --release tools/test.calx
+# Only some
+calx run --release tools/test.calx -- tests/trains/*.txt
+```
+
 Each file in `tests/` is a script of commands, clicks and what's expected of them, which runs on a server of its own.
-[PORTING.md](PORTING.md) says how to run them, how the code is written, and how `gen/` and `pack/` are made from the
+[PORTING.md](PORTING.md) says what's in them, how the code is written, and how `gen/` and `pack/` are made from the
 Fabric mod.
+
+## Differences from the mod
+
+- Machines and contraptions neither take from nor change a place that another plugin guards against plugins, such as a
+  land claim. Contraptions stop before it, and what one would put down inside it drops instead.
+- Maps from a world of the Fabric mod lose their station marks. Use the map on the station again to get them back.
+- The striated ores generate even with `disableWorldGen` on.
+- A banner or decorated pot that a contraption has no room to put down drops without its patterns or sherds.
+- Contraptions don't push leash knots.
 
 ## Licenses
 

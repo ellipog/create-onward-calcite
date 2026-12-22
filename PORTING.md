@@ -2,9 +2,8 @@
 
 How the server side of Create is written here. Read all of it before you port anything.
 
-The Java that's ported is `/home/elliot/Documents/Github/gearwright/src/main/java/com/zurrtum/create` (called "the port" below), not
-upstream Create: it has the same behaviour on Minecraft 26.4.1, and its client is what joins the server. Vanilla's own source is in
-`/home/elliot/.cache/gearwright-src/264/common/net/minecraft`, its data in `.../264/common/data/minecraft`.
+The Java that's ported is `../gearwright/src/main/java/com/zurrtum/create` (called "the port" below), not upstream Create: it has the
+same behaviour on Minecraft 26.4.1, and its client is what joins the server. For vanilla's own source, run `./gradlew genSources` there.
 
 ## Goal
 
@@ -14,8 +13,7 @@ also where it looks wrong. Leave out only what runs on the client: rendering, `c
 tooltips, instanced flywheel code.
 
 Port whole classes. Don't leave stubs, TODO comments or simplified versions. If something can't be done because the server doesn't offer
-it, add it to `/home/elliot/.cache/gearwright-calcite/api2-wishlist.md`, write the code as it'll be once it's there (or leave the one
-call out), and say so in your report.
+it, add it to Calcite first.
 
 ## Folders
 
@@ -150,7 +148,7 @@ new block's `placed`, then the new block entity is made. What needs the block en
 
 ## Calx
 
-Docs are in `/home/elliot/Documents/Github/calx/docs`; start with `guide/from-python.md`. Load the `calx` skill. What trips people up here:
+Docs are at https://calxlang.com; start with https://calxlang.com/guide/from-python/. What trips people up here:
 
 - `and`, `or`, `not`; mixing `and` with `or` needs parentheses. No implicit conversion: `usize(x)` widens, `i32.wrap(x)` narrows,
   `i32.saturate(f)` from a float, `f32.nearest(x)` to one.
@@ -177,21 +175,15 @@ Docs are in `/home/elliot/Documents/Github/calx/docs`; start with `guide/from-py
 
 ## Working
 
-- One worktree and branch an area: `git -C /home/elliot/Documents/Github/gearwright-calcite worktree add /home/elliot/.t3/worktrees/gearwright-calcite/AREA -b AREA main`.
-- `bash /home/elliot/.cache/gearwright-sw/j.sh NAME...` prints classes of the port without imports.
-- `bash /home/elliot/.cache/gearwright-sw/build.sh` in your worktree builds the plugin to `run/plugins/create.so`, a debug build. What
-  a server runs and what's timed is built with `calx build --plugin --release create.calx -o create.so`: it's five times as fast.
-- `bash /home/elliot/.cache/gearwright-sw/try.sh tests/AREA/*.txt` runs test scripts on a real Calcite server in one process, with the
-  log of each in `run/logs/`.
+- `calx run --release tools/host/host.calx -- CALCITE` gets the plugin SDK and the test server from a checkout of Calcite. Run it once,
+  and again when that checkout changes: the SDK and the server have to be of the same commit.
+- `calx run --release tools/test.calx -- tests/AREA/*.txt` builds the plugin and runs test scripts on a real Calcite server, each on
+  one of its own, with the log of each in `run/logs/`. Without a file it runs all of them. `--help` lists the rest.
+- What a server runs and what's timed is built with `calx build --plugin --release create.calx -o create.so`: it's five times as fast
+  as the debug build of the tests.
 - Everything the `World` keeps has `@marks` (`core/marks.calx`), which finds the components of stacks that are still used. A new struct
   or enum in `data/` needs it. A patch's number goes in a field named `patch`, never in one of another name or in a key.
-- Commit small, on your branch, with a plain message ("Add the mechanical press"). To land: rebase on `main`, build, run your tests and
-  those in `tests/core`, then `git -C /home/elliot/Documents/Github/gearwright-calcite merge --ff-only AREA`. If `main` moved, rebase
-  again. Land whenever a piece works; don't hold everything back to the end. Never leave `main` not building. Nothing is pushed.
-- Heavy jobs (a build of Calcite itself) go through `bash /home/elliot/.cache/gearwright-sw/heavy.sh LOG COMMAND...`. Checking and
-  building the plugin and running scripts don't.
-- Don't change anything in `/home/elliot/.t3/worktrees/calcite/cal-2676-create-plugin-api`, `/home/elliot/Documents/Github/calcite` or
-  `/home/elliot/Documents/Github/gearwright`.
+- Commit small, with a plain message ("Add the mechanical press"), once your tests and those in `tests/core` pass.
 
 ## Test scripts
 
@@ -218,8 +210,9 @@ Put players near what they use first (`tp NAME 0 81 2`). Force the chunks loaded
 `tick 20`. `data get block` shows what's saved, with what clients are sent under `"calcite:client"`. A forced chunk
 keeps the two around it loaded too, so for one that is to be unloaded, force none within three and have nobody near (`tests/belts/border.txt`).
 
-The port's own game tests, `/home/elliot/Documents/Github/gearwright/src/gametest/java`, say what's expected of many machines: use them
-as a source for your scripts. `tools/gametests.calx` turns them into scripts.
+The port's own game tests, `../gearwright/src/gametest/java`, say what's expected of many machines: use them as a source for your
+scripts. `tools/gametests.calx` turns them into scripts.
 
-With `GW_PACKETS=FILE` the test server adds every packet its players are sent to FILE. `packets.sh FOLDER` beside `try.sh` reads all
-`FOLDER/*.bin` with the port's own codecs and says which a real client couldn't read.
+With `--packets FOLDER` the test tool keeps every packet players are sent, a file for each script. `./gradlew runCheckPackets
+-Ppackets=FOLDER` in `../gearwright` reads them with the port's own codecs, and writes to `FOLDER/report.txt` which a real client
+couldn't read.

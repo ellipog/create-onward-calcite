@@ -1,11 +1,10 @@
 # What the port changes in vanilla
 
-The port's server mixins (`/home/elliot/Documents/Github/gearwright/src/main/java/com/zurrtum/create/mixin`) and how each comes to the
+The port's server mixins (`../gearwright/src/main/java/com/zurrtum/create/mixin`) and how each comes to the
 plugin. Whoever ports an area does the rows with its name and strikes nothing out: change the last column instead.
 
 "Definition" means a key of the block's, item's or entity type's definition in `gen/definitions.bin`. "Hook" means a live call the server
-makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What isn't there yet is in
-`/home/elliot/.cache/gearwright-calcite/api2-wishlist.md`.
+makes at that moment, "field" one of `live_entity_set` and `LiveEntity`.
 
 ## Players and clicks
 
@@ -27,13 +26,13 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `Player` save and load | `CreateToolboxData` | equipment | kept data of players |
 | `LivingEntity.swing` | Potato cannons and worldshapers don't swing | equipment | the definition's `swings` |
 | `LivingEntity.collectEquipmentChanges` | Cardboard armor and netherite diving gear put on or taken off | equipment | `equipment/worn` looks at the end of each tick |
-| `LivingEntity.baseTick` air | Diving helmets breathe under water and in lava; chocolate and honey take air as water does | equipment, fluids | field `air` for the helmets; honey and chocolate wait for the server: `physics` of a fluid (wishlist, Hooks) |
+| `LivingEntity.baseTick` air | Diving helmets breathe under water and in lava; chocolate and honey take air as water does | equipment, fluids | field `air` for the helmets; honey and chocolate the definition's `physics: "water"` |
 | `LivingEntity.travelInLava`, `Entity.isUnderWater` | Diving boots walk in lava and sink | equipment | players move on their own client, which `equipment/worn` tells of the boots; the server goes by the field `heavy` |
 | `Entity.fireImmune` | A player in netherite diving gear | equipment | `equipment/worn`, field `fire_immune` |
 | `Entity.refreshDimensions` | A player who hides in cardboard armor is a box | equipment | `equipment/worn`, fields `box_width` and `box_height` |
 | `LivingEntity.getVisibilityPercent`, `ServerLevel.tickNonPassenger` | Mobs don't see who hides in cardboard armor | equipment | `equipment/worn`, field `unseen` |
 | `ServerGamePacketListenerImpl.handleInteract` | Entities on contraptions are in reach | contraptions | live call `use_entity` before the reach check |
-| `ServerGamePacketListenerImpl.handleMoveVehicle` | A player on a contraption who sends a vehicle's move isn't told off | contraptions | field on the entity type: the client doesn't steer it |
+| `ServerGamePacketListenerImpl.handleMoveVehicle` | A rider's client sends where its carriage is, and isn't told off | trains | the definition's `ignore_rider_moves` |
 | `PlayerList.placeNewPlayer`, `ServerPlayer.tick` | `RAILWAYS.playerLogin`, tick of players | trains | live calls `player_join` and `tick_end`, there |
 | `SmithingMenu.onTake` | Advancement for a trim on cardboard armor | equipment | the data pack: vanilla's trigger `recipe_crafted` with every trim recipe, `trims` in `tools/pack.calx` |
 
@@ -47,7 +46,7 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `Old-` and `NewMinecartBehavior.moveAlongTrack` | `onMinecartPass`: cart assembler, controller rail | contraptions, redstone | block callback `minecart` |
 | `PersistentEntitySectionManager.addEntity` | A package or a blaze that's dropped as an item becomes its own entity; contraptions and carts are listed | packages, contraptions | live call `entity_load` with items, before clients see it |
 | `PersistentEntitySectionManager.Callback.onMove` | A carriage enters a chunk that doesn't tick | trains | the plugin asks each tick |
-| `ProjectileUtil.getEntityHitResult` | Whoever rides a contraption can hit what's on it | contraptions | nothing, or a field |
+| `ProjectileUtil.getEntityHitResult` | Whoever rides a contraption can hit what's on it | contraptions | nothing: clients work out what's hit, and the server takes it |
 | `Projectile.hitTargetOrDeflectSelf` | Eggs and potions at a blaze burner | processing | hook `projectile_hit` |
 | `LivingEntity.dropAllDeathLoot`, `.drop`, `.dropExperience`, `Entity.spawnAtLocation` | What a crushing wheel kills drops without a push; what a deployer kills goes to it, with no experience | processing, crafting | live call `living_drops`, there |
 | `EnchantedCountIncreaseFunction` | Two levels of looting for what a crushing wheel kills | processing | hook on loot, or the damage type |
@@ -72,18 +71,18 @@ makes at that moment, "field" one of `live_entity_set` and `LiveEntity`. What is
 | `BeehiveBlock` | Bees aren't angry at deployers | crafting | the plugin takes the honey itself |
 | `Lectern` and `SignBlockEntity` | Keep a display link's target data | redstone | kept data of block entities that aren't the plugin's |
 | `FlowingFluid.canMaybePassThrough` | Water on a water wheel only flows along its turning | kinetics | hook |
-| `LiquidBlock.shouldSpreadLiquid` | Honey and chocolate make stone with lava | fluids | waits for the server: `turns_lava` in the fluid's definition (wishlist, Hooks) |
-| `WalkNodeEvaluator`, `LivingEntity.travelInFluid`, `ItemEntity.tick` | Things swim and mobs walk in honey and chocolate as in water (`#create:water_physics`) | fluids | waits for the server: `physics` in the fluid's definition (wishlist, Hooks) |
+| `LiquidBlock.shouldSpreadLiquid` | Honey and chocolate make stone with lava | fluids | the definition's `turns_lava` |
+| `WalkNodeEvaluator`, `LivingEntity.travelInFluid`, `ItemEntity.tick` | Things swim and mobs walk in honey and chocolate as in water (`#create:water_physics`) | fluids | the definition's `physics: "water"` |
 | `LevelChunk` | Block entities load and go | core | live calls, there |
 | `ChunkMap.lambda$scheduleUnload` | The same as a chunk goes | core | live call `chunk_unload`, there |
 | `StructureTemplate` | Blocks from a structure start without their old network; entities on contraptions are turned | kinetics, schematics | schematics do both themselves (`schematics/placing.calx`, `schematics/template.calx`); in vanilla's own structures `core/level` `read` sees `calcite:placed` |
-| `MapItemSavedData` | Stations on maps | trains | waits for the server: marks of plugins on maps |
+| `MapItemSavedData` | Stations on maps | trains | `live_map_mark` |
 
 ## Data, nothing to do for an area
 
 `BuiltInPackSource`, `ComponentSerialization`, `ConfigurationProtocols`, `Blocks`, `BuiltinRegistryBuilder`, `CreativeModeTab(s)`,
 `DamageSources`, `DataFixers`, `DefaultAttributes`, `DimensionStorageFileFix`, `EntityDataSerializers`, `Fluids`, `GameProtocols`,
-`HoneycombItem` (waxed copper: `api2-wishlist.md`), `Ingredient` (difference, extended and all-of ingredients: `core/recipes.calx`), `MappedRegistry`, `MenuProvider`,
+`HoneycombItem` (waxed copper: `tools/pack.calx`), `Ingredient` (difference, extended and all-of ingredients: `core/recipes.calx`), `MappedRegistry`, `MenuProvider`,
 `MinecraftServer`, `NetworkRegistryLoadTask`, `Registries`, `RegistryDataLoader`, `RecipeManager`, `ReloadableServerResources`,
 `ReloadListener`, `ResourceManagerRegistryLoadTask`, `SavedDataStorage`, `SavedDataType`, `ServerConfigurationPacketListenerImpl` (the config
 for clients), `SynchedEntityData`, `TagFile` and `TagLoader` (tags that take entries out: `tools/pack.calx` has to write them out),
