@@ -78,17 +78,20 @@ impl Reader {
         return Uuid { most: most, least: self.big(8) }
     }
 
-    /// A nameless tag, and an empty compound for anything else.
+    /// `ByteBufCodecs.COMPOUND_TAG`: a nameless compound. Anything else sets `short` too.
     pub fn nbt(mut self) -> Nbt {
-        if self.at >= self.bytes.len() {
-            self.short = true
-            return Nbt.new()
-        }
-        return Nbt.read_at(self.bytes, mut self.at)
+        if let Tag.Compound(tags) = self.tag() { return Nbt { tags: tags } }
+        self.short = true
+        return Nbt.new()
     }
 
+    /// A nameless tag. One that only ends can't be put into another, so it's none.
     pub fn tag(mut self) -> Tag? {
         return match decode_any(self.bytes, mut self.at) {
+            ok(End) => {
+                self.short = true
+                none
+            },
             ok(t) => some(t),
             err(_) => {
                 self.short = true

@@ -5,10 +5,12 @@ module core.menu
 
 import calcite.{LIVE_MENU_INPUT_CLONE, LIVE_MENU_INPUT_PICKUP, LIVE_MENU_INPUT_PICKUP_ALL, LIVE_MENU_INPUT_QUICK_CRAFT, LIVE_MENU_INPUT_QUICK_MOVE, LIVE_MENU_INPUT_SWAP, LIVE_MENU_INPUT_THROW, Player, REGISTRY_MENU, RegistryEntry}
 import core.bytes.{Reader, Writer}
+import core.entity.{spawn_item}
 import core.inventory.{get, limit, may_put, new_inv, set}
-import core.level.{add_behaviour, alive, behaviour, send, write}
+import core.level.{add_behaviour, alive, behaviour, level_of, send, write}
 import core.nbt.{Nbt}
-import core.player.{add, creative, give, player, send_payload, set_stack_in, spectator, stack_in, stacks_of, throw_out}
+import core.player.{DEAD, add, creative, give, player, send_payload, set_stack_in, spectator, stack_in, stacks_of, throw_out}
+import core.pos.{Vec3}
 import core.stack.{max_count, pack, pack_all, unstream}
 import core.text.{translate}
 import core.types.{BEHAVIOUR_ANIMATED_CONTAINER, Be, EMPTY, Stack}
@@ -149,6 +151,7 @@ pub fn open_plain_menu(w: mut World, m: own OpenMenu, menu_type: str, title: Nbt
         ok(n) => n,
         err(e) => {
             w.failed("live_menu_open", e)
+            if let i = m.ghosts { w.invs.give_back(i) }
             return false
         },
     }
@@ -180,7 +183,9 @@ fn finish(w: mut World, m: usize) {
     let now = w.menus.position(|other| other.player == p) else return
     let carried = w.menus[now].carried
     w.menus[now].carried = EMPTY
-    give(mut w, p, carried)
+    // `dropOrPlaceInInventory`: nobody has what a player is given who has left or died.
+    let there = if let one = player(w, p) { one.flags & DEAD == 0 } else { false }
+    if there { give(mut w, p, carried) } else if let (l, at) = w.menus[now].from { _ = spawn_item(w, l, at, carried, Vec3.zero(), 40) }
     let i = w.menus.position(|other| other.player == p) else return
     let gone = w.menus.remove(i)
     if let be = gone.be { container_closed(mut w, be, p) }
@@ -593,7 +598,18 @@ fn on_click(w: mut World, p: u64, slot: i32, button: i32, input: u32) {
     if not valid(mut w, m) or (slot != OUTSIDE and slot != -1 and (slot < 0 or usize.wrap(slot) >= w.menus[m].slots.len())) { return }
     click(mut w, m, slot, button, input)
     // The client has guessed what the click did, so it's told all of it.
-    if let i = menu_of(w, p) { send_menu(mut w, i) }
+    if let i = menu_of(w, p) {
+        remember_place(mut w, i)
+        send_menu(mut w, i)
+    }
+}
+
+// Once they've left it's too late to ask where they were, so it's kept while something is on the cursor.
+fn remember_place(w: mut World, m: usize) {
+    if w.menus[m].carried.is_empty() { return }
+    let now = player(w, w.menus[m].player) else return
+    let l = level_of(mut w, now.world)
+    w.menus[m].from = some((l, Vec3 { x: now.x, y: now.eye_y - 0.3, z: now.z }))
 }
 
 fn on_button(w: mut World, p: u64, button: i32) {
@@ -621,6 +637,7 @@ fn clear_packet(w: mut World, p: u64, _data: List<u8>) {
 fn tick(w: mut World) {
     for p in w.menus.map(|m| m.player) {
         let m = menu_of(w, p) else continue
+        remember_place(mut w, m)
         if valid(mut w, m) { send_changes(mut w, m) } else { close_menu(mut w, p) }
     }
 }

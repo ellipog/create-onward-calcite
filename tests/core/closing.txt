@@ -1,0 +1,65 @@
+# What's on the cursor in one of the mod's menus isn't lost, whatever closes it.
+forceload add -16 -16 16 16
+tick 20
+fill -2 79 -2 4 79 4 minecraft:stone
+setblock 2 80 2 create:red_toolbox
+join Ada
+gamemode survival Ada
+tp Ada 1 80 1
+item replace entity Ada container.9 with minecraft:dirt 40
+tick 2
+# The block goes away.
+use 2 80 2 up
+tick 2
+click 32 0 0
+tick 1
+data get entity Ada Inventory
+expect-not minecraft:dirt
+setblock 2 80 2 minecraft:air
+tick 3
+clear Ada minecraft:dirt 0
+expect 40 matching
+# Far from it.
+setblock 2 80 2 create:red_toolbox
+clear Ada
+item replace entity Ada container.9 with minecraft:dirt 40
+tick 1
+use 2 80 2 up
+tick 2
+click 32 0 0
+tick 1
+tp Ada 1 80 60
+tick 5
+clear Ada minecraft:dirt 0
+expect 40 matching
+# The data packs are read again, and the menu goes on.
+tp Ada 1 80 1
+clear Ada
+item replace entity Ada container.9 with minecraft:dirt 40
+tick 2
+use 2 80 2 up
+tick 2
+click 32 0 0
+tick 1
+reload
+tick 5
+click 0 0 0
+tick 1
+close
+tick 2
+data get block 2 80 2
+expect count: 40, id: "minecraft:dirt"
+# They die: it's dropped with the rest, and not put into what they had.
+clear Ada
+item replace entity Ada container.9 with minecraft:dirt 33
+tick 2
+use 2 80 2 up
+tick 2
+click 32 0 0
+tick 1
+kill Ada
+tick 2
+data get entity @e[type=item,limit=1] Item
+expect count: 33, id: "minecraft:dirt"
+data get entity Ada Inventory
+expect-not minecraft:dirt
