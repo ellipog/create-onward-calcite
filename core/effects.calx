@@ -13,6 +13,7 @@ import core.state.{block_of, collision, state_tag}
 import core.types.{EMPTY, Stack}
 import core.world.{Broken, VIRTUAL, World}
 
+import std.bytes.{u32_le}
 import std.json.{parse}
 
 /// Plays one of the mod's sounds, `SoundEntry.play`. `except` is a player who has heard it already.
@@ -127,9 +128,22 @@ pub fn loot(w: mut World, l: usize, table: String, at: Vec3, tool: Stack = EMPTY
 
 /// What bone meal would make of the sapling at a position that's about to grow, with those of its
 /// kind around it and the block under it: `TreesDreamWorld`. The blocks of the tree where nothing's
-/// in its way, by their places from the sapling, or none where the server can't tell, which has no
-/// call for it yet.
-pub fn grown_tree(_w: World, _l: usize, _p: Pos) -> List<(Pos, u32)>? { return none }
+/// in its way, by their places from the sapling, or none where none grows.
+pub fn grown_tree(w: World, l: usize, p: Pos) -> List<(Pos, u32)>? {
+    if l >= VIRTUAL { return none }
+    let bytes = match w.ctx.live_tree(host(w, l), p.x, p.y, p.z, state(w, l, p)) {
+        ok(b) => b,
+        err(_) => return none,
+    }
+    if bytes.is_empty() { return none }
+    var out = List<(Pos, u32)>()
+    var at = 0usize
+    while at + 16 <= bytes.len() {
+        out.push((Pos { x: i32.wrap(u32_le(bytes, at)), y: i32.wrap(u32_le(bytes, at + 4)), z: i32.wrap(u32_le(bytes, at + 8)) }, u32_le(bytes, at + 12)))
+        at += 16
+    }
+    return some(out)
+}
 
 /// `Level.noCollision` of the blocks around a box.
 pub fn has_room(w: World, l: usize, b: Aabb) -> bool {

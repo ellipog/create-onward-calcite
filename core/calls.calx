@@ -1,10 +1,10 @@
 /// What the server calls the mod for, each brought to the blocks, items and entities it's about.
 module core.calls
 
-import calcite.{BlockUseCall, CALL_KIND_ASYNC, CALL_KIND_CALLBACK, CALL_KIND_LIVE, ENTITY_CALLBACK_HURT, ENTITY_CALLBACK_INTERACT, ENTITY_CALLBACK_TICK, EntityHurtCall, EntityInteractCall, EntityTickCall, LIVE_CALL_ATTACK_BLOCK, LIVE_CALL_ATTACK_ENTITY, LIVE_CALL_BLOCK_MINED, LIVE_CALL_CHUNK_LOAD, LIVE_CALL_CHUNK_UNLOAD, LIVE_CALL_ENTITY_HIT, LIVE_CALL_ENTITY_LOAD, LIVE_CALL_ENTITY_UNLOAD, LIVE_CALL_ITEM_USE, LIVE_CALL_ITEM_USE_ON, LIVE_CALL_LEVEL_TICK, LIVE_CALL_LIVING_DROPS, LIVE_CALL_MENU_BUTTON, LIVE_CALL_MENU_CLICK, LIVE_CALL_MENU_CLOSE, LIVE_CALL_PLAYER_JOIN, LIVE_CALL_PLAYER_LEAVE, LIVE_CALL_RELOAD, LIVE_CALL_SAVE, LIVE_CALL_START, LIVE_CALL_STOP, LIVE_CALL_TICK_END, LIVE_CALL_USE_BLOCK, LIVE_CALL_USE_ENTITY, LiveEntityCall, LiveMenuCall, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_MENU, REGISTRY_PARTICLE_TYPE, REGISTRY_SOUND_EVENT, RegistryEntry}
+import calcite.{BlockUseCall, CALL_KIND_ASYNC, CALL_KIND_CALLBACK, CALL_KIND_LIVE, ENTITY_CALLBACK_HURT, ENTITY_CALLBACK_INTERACT, ENTITY_CALLBACK_TICK, EntityHurtCall, EntityInteractCall, EntityTickCall, LIVE_CALL_ATTACK_BLOCK, LIVE_CALL_ATTACK_ENTITY, LIVE_CALL_BLOCK_MINED, LIVE_CALL_CHUNK_LOAD, LIVE_CALL_CHUNK_UNLOAD, LIVE_CALL_ENTITY_DISMOUNT, LIVE_CALL_ENTITY_HIT, LIVE_CALL_ENTITY_LOAD, LIVE_CALL_ENTITY_SAVE, LIVE_CALL_ENTITY_SEEN, LIVE_CALL_ENTITY_TICK, LIVE_CALL_ENTITY_UNLOAD, LIVE_CALL_ITEM_COME, LIVE_CALL_ITEM_USE, LIVE_CALL_ITEM_USE_ON, LIVE_CALL_LEVEL_TICK, LIVE_CALL_LIVING_DROPS, LIVE_CALL_MENU_BUTTON, LIVE_CALL_MENU_CLICK, LIVE_CALL_MENU_CLOSE, LIVE_CALL_PLAYER_JOIN, LIVE_CALL_PLAYER_LEAVE, LIVE_CALL_RELOAD, LIVE_CALL_SAVE, LIVE_CALL_START, LIVE_CALL_STOP, LIVE_CALL_TICK_END, LIVE_CALL_USE_BLOCK, LIVE_CALL_USE_ENTITY, LiveEntityCall, LiveMenuCall, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_MENU, REGISTRY_PARTICLE_TYPE, REGISTRY_SOUND_EVENT, RegistryEntry}
 import core.acts.{item_act}
 import core.check.{numbers_agree}
-import core.entity.{handles}
+import core.entity.{announce, handles, host_vec, start_watching}
 import core.files.{arrived}
 import core.level.{callback, flush, hear, level_of, load, save_all, tick, unload}
 import core.placing.{is_block_item, place_item, see_placed, watch}
@@ -16,7 +16,7 @@ import core.stack.{block_of_item, pack_all, unpack, unpack_all}
 import core.state.{block_of, placed_here}
 import core.types.{Stack}
 import core.world.{MAIN_HAND, OFF_HAND, PASS, TRY_EMPTY, Use, World, consumes}
-import std.bytes.{u32_le, u64_le}
+import std.bytes.{f64_le, u32_le, u64_le}
 
 /// Handles a call. True where the server is to leave it at that.
 pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
@@ -102,9 +102,33 @@ pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
         let row = usize(u32.wrap(c.kind))
         if what == LIVE_CALL_ENTITY_LOAD {
             if let f = w.entities[row].loaded { f(mut w, l, c.entity) }
+            announce(mut w, l, c.entity)
         } else if let f = w.entities[row].unloaded {
             f(mut w, l, c.entity, u32_le(input, 32) != 0)
         }
+    } else if what == LIVE_CALL_ENTITY_SEEN {
+        let c = LiveEntityCall.read(input, 0)
+        let l = level_of(mut w, c.world)
+        if let f = w.entities[usize(u32.wrap(c.kind))].shown { w.answer = f(mut w, l, c.entity) }
+    } else if what == LIVE_CALL_ENTITY_DISMOUNT {
+        let c = LiveEntityCall.read(input, 0)
+        let l = level_of(mut w, c.world)
+        let to = Vec3 { x: f64_le(input, 40), y: f64_le(input, 48), z: f64_le(input, 56) }
+        let f = w.entities[usize(u32.wrap(c.kind))].left else return false
+        if let there = f(mut w, l, c.entity, u64_le(input, 32), to) { w.answer = host_vec(there).encode() }
+    } else if what == LIVE_CALL_ENTITY_SAVE {
+        let c = LiveEntityCall.read(input, 0)
+        let l = level_of(mut w, c.world)
+        let f = w.entities[usize(u32.wrap(c.kind))].save else return false
+        if let n = f(mut w, l, c.entity) { w.answer = n.bytes() }
+    } else if what == LIVE_CALL_ENTITY_TICK {
+        let c = LiveEntityCall.read(input, 0)
+        let l = level_of(mut w, c.world)
+        if let f = w.entities[usize(u32.wrap(c.kind))].tick { f(mut w, l, c.entity) }
+    } else if what == LIVE_CALL_ITEM_COME {
+        let c = LiveEntityCall.read(input, 0)
+        let l = level_of(mut w, c.world)
+        for f in w.hooks.item_come.copy() { f(mut w, l, c.entity) }
     } else if what == LIVE_CALL_LIVING_DROPS {
         living_drops(mut w, input)
     } else if what == LIVE_CALL_MENU_CLICK {
@@ -170,6 +194,7 @@ fn start(w: mut World) {
         for h in handles(bytes) { _ = level_of(mut w, h) }
     }
     reload(mut w)
+    start_watching(w)
     for f in w.hooks.started.copy() { f(mut w) }
 }
 

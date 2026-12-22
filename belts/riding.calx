@@ -80,7 +80,7 @@ fn transport(w: World, first: Be, e: LiveEntity, on: Passenger) -> bool {
     if up { by.y += by.along(axis).abs() }
     if down { by.y -= by.along(axis).abs() }
     // Toward the middle, unless they walk themselves.
-    if e.forward == 0.0 and e.sideways == 0.0 { by = by + Vec3.unit(direction_on(axis_of(clockwise(d)), true)) * (off * f64(fast.abs().min(0.1)) * 4.0) }
+    if e.zza == 0.0 and e.xxa == 0.0 { by = by + Vec3.unit(direction_on(axis_of(clockwise(d)), true)) * (off * f64(fast.abs().min(0.1)) * 4.0) }
     // It stays that high where something's in the way, as in Java.
     if mob { set_field(w, who, LIVE_FIELD_STEP_HEIGHT, 1.0) }
 

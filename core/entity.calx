@@ -1,7 +1,7 @@
 /// Entities, by the server's handles for them: finding, moving, hurting and changing them.
 module core.entity
 
-import calcite.{Aabb as HostBox, Entity, LIVE_ENTITIES_ITEMS, LIVE_ENTITIES_LIVING, LIVE_ENTITIES_OTHERS, LIVE_ENTITIES_OWN, LIVE_ENTITIES_PLAYERS, LIVE_FIELD_FLOAT_TICKS, LIVE_FIELD_GLIDING, LIVE_FIELD_NO_ACTION_TICKS, LIVE_MOVER_SELF, LIVE_PLACE_SET, LIVE_PLACE_TELEPORT, LIVE_REMOVE_DISCARD, LIVE_REMOVE_KILL, LIVE_SLOT_ITEM, LiveEntity, Location, Player, REGISTRY_ENTITY_TYPE, RegistryEntry, STATUS_NOT_FOUND, Uuid as HostUuid, Vec3 as HostVec}
+import calcite.{Aabb as HostBox, Entity, LIVE_ENTITIES_ITEMS, LIVE_ENTITIES_LIVING, LIVE_ENTITIES_OTHERS, LIVE_ENTITIES_OWN, LIVE_ENTITIES_PLAYERS, LIVE_FIELD_BOX_HEIGHT, LIVE_FIELD_BOX_WIDTH, LIVE_FIELD_CLOSED, LIVE_FIELD_DAMAGE_COOLDOWN, LIVE_FIELD_FLOAT_TICKS, LIVE_FIELD_GLIDING, LIVE_FIELD_NO_ACTION_TIME, LIVE_FIELD_SHAKEN, LIVE_FIELD_SITTING, LIVE_FIELD_UNSEEN, LIVE_MOVER_SELF, LIVE_PLACE_SET, LIVE_PLACE_TELEPORT, LIVE_REMOVE_DISCARD, LIVE_REMOVE_KILL, LIVE_SLOT_ITEM, LIVE_WATCH_COME, LIVE_WATCH_ITEMS, LiveEntity, Location, Player, REGISTRY_ENTITY_TYPE, RegistryEntry, STATUS_NOT_FOUND, Uuid as HostUuid, Vec3 as HostVec}
 import core.level.{host, level_of}
 import core.nbt.{Nbt, Uuid}
 import core.pos.{Aabb, Pos, Vec3}
@@ -149,8 +149,6 @@ pub fn set_motion(w: World, e: u64, v: Vec3, sync: bool = false) {
 
 /// Sets one number of it, a `LIVE_FIELD_...`.
 pub fn set_field(w: World, e: u64, field: u32, value: f64) {
-    // The server has no such field yet.
-    if field >= UNSEEN { return }
     if let err(x) = w.ctx.live_entity_set(Entity { raw: e }, field, value) {
         w.failed("live_entity_set", x)
         w.say("live_entity_set: field {field}, {value}, {if let now = entity(w, e) { kind(now) } else { 0 }}")
@@ -311,15 +309,14 @@ pub fn add_effect(w: World, e: u64, effect: String, ticks: i32, level: i32 = 0, 
     if let err(x) = w.ctx.live_entity_effect(Entity { raw: e }, effect, ticks, level, if shown { 6 } else { 0 }) { w.failed("live_entity_effect", x) }
 }
 
-/// Fields of a player's for `set_field` that the server has no numbers for yet:
-/// `getVisibilityPercent` of 0, so mobs don't see them and forget them; and
-/// the size of their box, 0 for that of their pose.
-pub const UNSEEN: u32 = 1001
-pub const BOX_WIDTH: u32 = 1002
-pub const BOX_HEIGHT: u32 = 1003
+/// Fields of a player's for `set_field`: `getVisibilityPercent` of 0, so mobs don't see them and
+/// forget them; and the size of their box, 0 for that of their pose.
+pub const UNSEEN: u32 = LIVE_FIELD_UNSEEN
+pub const BOX_WIDTH: u32 = LIVE_FIELD_BOX_WIDTH
+pub const BOX_HEIGHT: u32 = LIVE_FIELD_BOX_HEIGHT
 
 /// `damageCooldownTime` of a living entity, for `set_field`.
-pub const DAMAGE_COOLDOWN: u32 = 1004
+pub const DAMAGE_COOLDOWN: u32 = LIVE_FIELD_DAMAGE_COOLDOWN
 
 /// The network IDs of `EntityDataSerializers`: one of vanilla's, and `NBT_COMPOUND_HANDLER` after those.
 pub const SYNCED_BOOL: u32 = 8
@@ -332,35 +329,57 @@ pub const PLAYER_HEAVY_BOOTS: u32 = 2
 pub const PLAYER_TOOLBOX: u32 = 5
 
 /// Sets a synched value the mod adds to one of vanilla's entities: its place, its serializer, and the
-/// value as that writes it. The server has no call for it yet, so clients keep what they have.
-pub fn set_extra(_w: World, _e: u64, _place: u32, _serializer: u32, _value: List<u8>) {}
+/// value as that writes it.
+pub fn set_extra(w: World, e: u64, place_in: u32, serializer: u32, value: List<u8>) {
+    if let err(x) = w.ctx.live_entity_extra(Entity { raw: e }, place_in, serializer, value) { w.failed("live_entity_extra", x) }
+}
 
 /// `MINECART_CONTROLLER` of a minecart, by its place after vanilla's own.
 pub const CART_CONTROLLER: u32 = 3
 
-/// Has the server tell of a vanilla type of entity as it comes and goes, `EntityClass.loaded` and
-/// `unloaded`. It has no call for it yet, so they aren't called.
-pub fn watch(_w: World, _type_number: u32) {}
+/// Has the server tell of a vanilla type of entity, `LIVE_WATCH_COME` as it comes and goes with
+/// `EntityClass.loaded` and `unloaded`, `LIVE_WATCH_TICK` before each of its ticks with `tick`. To
+/// be asked for as the areas register.
+pub fn watch(w: mut World, type_number: u32, what: u32 = LIVE_WATCH_COME) { w.watched.push((type_number, what)) }
 
-/// Whether nothing may start to ride it but what the plugin has ride it. The server has no call for
-/// it yet.
-pub fn close(_w: World, _e: u64, _on: bool) {}
-
-/// `setHurtDir`, `setHurtTime(10)` and `setDamage(50)` of a minecart, which clients see it shake
-/// from. The server has no call for it yet.
-pub fn shake(_w: World, _e: u64) {}
-
-/// `setBoundingBox` of an entity of the mod's, which then moves along with it. The server has no
-/// call for it yet, so it stays the size of its type there.
-pub fn set_box(_w: World, _e: u64, _box: Aabb) {}
-
-/// `Level.getEntity` by the number packets name it with, 0 where there's none. The server has no call
-/// for it yet, so it only looks 80 blocks around `near`, where who sent the packet is.
-pub fn numbered(w: World, l: usize, id: i32, near: Vec3) -> u64 {
-    for e in entities_in(w, l, Aabb { min: near, max: near }.grown(80.0)) {
-        if e.id == id { return e.entity }
+/// Asks the server for what `watch` was given, once it can be asked.
+pub fn start_watching(w: World) {
+    var all = w.watched.copy()
+    if not w.hooks.item_come.is_empty() { all.push((entity_types.ITEM, LIVE_WATCH_ITEMS)) }
+    for (type_number, what) in all {
+        if let err(x) = w.ctx.live_entity_watch(entry(w, REGISTRY_ENTITY_TYPE, type_number), what) { w.failed("live_entity_watch", x) }
     }
-    return 0
+}
+
+/// Whether nothing may start to ride it but what the plugin has ride it.
+pub fn close(w: World, e: u64, on: bool) { set_field(w, e, LIVE_FIELD_CLOSED, if on { 1.0 } else { 0.0 }) }
+
+/// `setHurtDir`, `setHurtTime(10)` and `setDamage(50)` of a minecart, which clients see it shake from.
+pub fn shake(w: World, e: u64) { set_field(w, e, LIVE_FIELD_SHAKEN, 1.0) }
+
+/// `setBoundingBox` of an entity of the mod's, which then moves along with it.
+pub fn set_box(w: World, e: u64, box: Aabb) {
+    if let err(x) = w.ctx.live_entity_box(Entity { raw: e }, host_box(box)) { w.failed("live_entity_box", x) }
+}
+
+/// `getAddEntityPacket` of an entity of the mod's with `EntityClass.shown`: what clients that know
+/// the mod get as they start to see it. It's done for one that comes with its chunk. For a new one
+/// call it right after `spawn`, once what `shown` gives is there.
+pub fn announce(w: mut World, l: usize, e: u64) {
+    let now = entity(w, e) else return
+    let class = w.entities[usize(kind(now))]
+    let f = class.shown else return
+    let payload = f(mut w, l, e)
+    if let err(x) = w.ctx.live_entity_spawn_data(Entity { raw: e }, class.channel, payload, true) { w.failed("live_entity_spawn_data", x) }
+}
+
+/// `Level.getEntity` by the number packets name it with, 0 where there's none.
+pub fn numbered(w: World, l: usize, id: i32) -> u64 {
+    if l >= VIRTUAL { return 0 }
+    return match w.ctx.live_entity_numbered(host(w, l), id) {
+        ok(e) => e.raw,
+        err(_) => 0,
+    }
 }
 
 /// What it rides on in the end, or itself: `getRootVehicle`.
@@ -389,8 +408,28 @@ pub fn knock_back(w: mut World, e: u64, strength: f64, x: f64, z: f64) {
     set_motion(w, e, Vec3 { x: old.x / 2.0 - away.x, y: up, z: old.z / 2.0 - away.z }, is(it, IS_PLAYER))
 }
 
-/// `broadcastEntityEvent`: what clients show for it. The server has no call for it yet.
-pub fn entity_event(_w: World, _e: u64, _event: u32) {}
+/// `broadcastEntityEvent`: what clients show for it.
+pub fn entity_event(w: World, e: u64, event: u32) {
+    if let err(x) = w.ctx.live_entity_event(Entity { raw: e }, event) { w.failed("live_entity_event", x) }
+}
+
+/// What comes after a living entity hurt another besides the damage, where `hurt` gave true:
+/// `setLastHurtMob` and `EnchantmentHelper.doPostAttackEffects`. `source` and `direct` as for `hurt`.
+pub fn attacked(w: World, victim: u64, damage: String, source: u64, direct: u64 = 0) {
+    if let err(x) = w.ctx.live_entity_attacked(Entity { raw: victim }, entity_or(source), entity_or(direct), damage) { w.failed("live_entity_attacked", x) }
+}
+
+/// `BlockState.onProjectileHit` of a block of vanilla's: bells, targets, chorus flowers, pots, dripstone,
+/// amethyst. `owner` is whose the projectile is, or 0.
+pub fn struck(w: World, l: usize, p: Pos, e: u64, at: Vec3, side: i32, owner: u64) {
+    if l >= VIRTUAL { return }
+    if let err(x) = w.ctx.live_block_projectile(host(w, l), p.x, p.y, p.z, u32.wrap(side), host_vec(at), Entity { raw: e }, entity_or(owner)) { w.failed("live_block_projectile", x) }
+}
+
+/// Lets an entity through one block, which it then doesn't collide with, or no longer.
+pub fn let_through(w: World, e: u64, p: Pos, on: bool) {
+    if let err(x) = w.ctx.live_entity_through(Entity { raw: e }, p.x, p.y, p.z, on) { w.failed("live_entity_through", x) }
+}
 
 /// Sets a synched value of an entity of the mod's: its place among those the mod defines for the
 /// type, and the value as its codec writes it to clients.
@@ -402,7 +441,7 @@ pub fn set_synced(w: World, e: u64, place_in: u32, value: List<u8>) {
 pub fn not_floating(w: World, e: u64) { set_field(w, e, LIVE_FIELD_FLOAT_TICKS, 0.0) }
 
 /// `setNoActionTime`.
-pub fn set_no_action(w: World, e: u64, ticks: i32) { set_field(w, e, LIVE_FIELD_NO_ACTION_TICKS, f64(ticks)) }
+pub fn set_no_action(w: World, e: u64, ticks: i32) { set_field(w, e, LIVE_FIELD_NO_ACTION_TIME, f64(ticks)) }
 
 /// What came of taking an entity to another level.
 pub enum Crossed {
@@ -428,17 +467,19 @@ pub fn to_level(w: World, e: u64, l: usize, at: Vec3) -> Crossed {
 pub fn sit_pose(w: World, e: LiveEntity, on: bool) {
     let what = kind(e)
     if what != entity_types.WOLF and what != entity_types.CAT and what != entity_types.PARROT { return }
-    var n = Nbt.new()
-    n.put_bool("Sitting", on)
-    write(w, e.entity, n)
+    set_field(w, e.entity, LIVE_FIELD_SITTING, if on { 1.0 } else { 0.0 })
 }
 
 /// `getVehicleAttachmentPoint`: how high above its feet it's held by what it rides.
-pub fn held_by(e: LiveEntity) -> f64 { return if is(e, IS_PLAYER) { 0.6 } else { 0.0 } }
+pub fn held_by(w: World, e: LiveEntity, vehicle: u64) -> f64 {
+    return match w.ctx.live_entity_held(Entity { raw: e.entity }, Entity { raw: vehicle }) {
+        ok(v) => v.y,
+        err(_) => 0.0,
+    }
+}
 
-/// Puts a rider of one of the mod's entities where that is to have it: `positionRider`. `offset` is
-/// from what it rides.
+/// Has a rider of one of the mod's entities, or one that's about to be, where that is to have it:
+/// `positionRider`. `offset` is from what it rides to its feet, and holds till it's set again.
 pub fn seat(w: World, vehicle: u64, rider: u64, offset: Vec3) {
-    let on = entity(w, vehicle) else return
-    put_at(w, rider, feet(on) + offset)
+    if let err(x) = w.ctx.live_entity_seat(Entity { raw: vehicle }, Entity { raw: rider }, host_vec(offset)) { w.failed("live_entity_seat", x) }
 }

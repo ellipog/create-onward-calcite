@@ -142,7 +142,7 @@ pub fn sit_down(w: World, l: usize, p: Pos, e: u64) {
 // `positionRider`, and the seat's own height.
 fn put_on(w: World, vehicle: u64, rider: u64) {
     let now = entity(w, rider) else return
-    seat(w, vehicle, rider, Vec3 { x: 0.0, y: 1.0 / 16.0 + f64(0.35f32) + seat_height(kind(now)) - held_by(now), z: 0.0 })
+    seat(w, vehicle, rider, Vec3 { x: 0.0, y: 1.0 / 16.0 + f64(0.35f32) + seat_height(kind(now)) - held_by(w, now, vehicle), z: 0.0 })
 }
 
 fn tick_seat(w: mut World, l: usize, e: u64) {
