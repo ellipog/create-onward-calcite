@@ -1,8 +1,17 @@
 /// Belts: `content/kinetics/belt` and what lies on them.
 module belts.area
 
+import belts.block
+import belts.connector
+import belts.entity
+import belts.handler
+import belts.lying.{settle_sent}
 import core.world.{World}
 
 pub fn register(w: mut World) {
-    w.same()
+    block.register(mut w)
+    connector.register(mut w)
+    entity.register(mut w)
+    handler.register(mut w)
+    w.hooks.server_tick.push(settle_sent)
 }

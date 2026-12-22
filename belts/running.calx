@@ -1,0 +1,379 @@
+/// `BeltInventory.tick`: moves what lies on a belt along, through what stands on the belt and off its
+/// end. With `BeltFunnelInteractionHandler`, `BeltTunnelInteractionHandler` and
+/// `BeltCrusherInteractionHandler`.
+module belts.running
+
+import core.assist.{solid_side}
+import core.inventory.{container_at, insert}
+import core.level.{alive, be_at, be_of, behaviour, loaded, notify, state}
+import core.pos.{HORIZONTALS, Pos, axis_of, opposite}
+import core.state.{block_of, get, on}
+import core.targets.{await_version, still_waiting, target_insert, target_inv}
+import core.transported.{WORK_HOLD, WORK_REMOVE, belt_insert, belt_insert_stack, holds_transported, resting, takes_belts, takes_from, work_asks, work_blocked, worker_above}
+import core.types.{BEHAVIOUR_OBSERVE, Be, EMPTY, Transported}
+import core.values.{passes}
+import core.world.{World}
+import data.belts.{BeltInv}
+import belts.lying.{eject, settle}
+import belts.segments.{flap_tunnel, forward_speed, length, moving_to, position, runs, tunnel_over}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.network.{speed}
+
+// `Ending`: what's at the end of the belt, and how far before it things stop.
+const EJECT: i32 = 1
+const INSERT: i32 = 2
+const BLOCKED: i32 = 3
+
+fn margin(ending: i32) -> f32 { return if ending == INSERT { 0.25 } else if ending == BLOCKED { 0.45 } else { 0.0 } }
+
+// `resolveEnding`.
+fn ending_of(w: mut World, first: Be, positive: bool) -> i32 {
+    let l = w.bes[first].level
+    let next = position(w, first, if positive { length(w, first) } else { -1 })
+    if let be = be_at(w, l, next) {
+        if takes_belts(w, be) { return INSERT }
+    }
+    let (s, side) = (state(w, l, next), opposite(moving_to(w, first)))
+    return if solid_side(mut w, s, side) { BLOCKED } else { EJECT }
+}
+
+// Puts what's become of the item in place `at` back on the belt.
+fn store(w: mut World, i: Handle<BeltInv>, at: usize, t: Transported) {
+    if at < w.belts.invs[i].items.len() and w.belts.invs[i].items[at].id == t.id { w.belts.invs[i].items[at] = t }
+}
+
+// Takes the item in place `at` off the belt.
+fn take_off(w: mut World, i: Handle<BeltInv>, at: usize, t: Transported) {
+    if at < w.belts.invs[i].items.len() and w.belts.invs[i].items[at].id == t.id { _ = w.belts.invs[i].items.remove(at) }
+}
+
+/// A tick of the inventory of a belt.
+pub fn run(w: mut World, i: Handle<BeltInv>) {
+    let first = w.belts.invs[i].belt
+    // The last that left goes on showing for a tick.
+    if let last = w.belts.invs[i].last {
+        var t = last
+        t.locked = true
+        w.belts.invs[i].last = if last.locked { none } else { some(t) }
+    }
+    if settle(mut w, i) { notify(mut w, first) }
+    if speed(w, first) == 0.0 { return }
+    let fast = forward_speed(w, first)
+    if w.belts.invs[i].positive != (fast > 0.0) {
+        w.belts.invs[i].positive = not w.belts.invs[i].positive
+        w.belts.invs[i].items.reverse()
+        notify(mut w, first)
+    }
+
+    let positive = w.belts.invs[i].positive
+    let level = get(w.bes[first].state, props.SLOPE) == props.SLOPE_HORIZONTAL
+    var ending = 0
+    var current: Transported? = none
+    var at = 0usize
+    while runs(w, i) and at < w.belts.invs[i].items.len() {
+        let front = current
+        var t = w.belts.invs[i].items[at]
+        t.was_at = t.at
+        t.was_side = t.side
+        if t.stack.is_empty() {
+            _ = w.belts.invs[i].items.remove(at)
+            current = none
+            continue
+        }
+        let stays = step(mut w, i, first, at, mut t, front, fast, positive, level, mut ending)
+        current = some(t)
+        if not w.belts.invs.contains(i) { return }
+        if stays {
+            store(mut w, i, at, t)
+            at += 1
+        } else {
+            take_off(mut w, i, at, t)
+        }
+    }
+}
+
+// One item's part of the tick. False where it left the belt.
+fn step(w: mut World, i: Handle<BeltInv>, first: Be, at: usize, t: mut Transported, front: Transported?, fast: f32, positive: bool, level: bool, ending: mut i32) -> bool {
+    if t.locked_outside {
+        t.locked_outside = false
+        return true
+    }
+    // Not into the one in front of it.
+    var going = fast
+    var waits = false
+    if let f = front {
+        let gap = f.at - t.at
+        waits = gap.abs() <= 1.0
+        going = if positive { going.min(gap - 1.0) } else { going.max(gap + 1.0) }
+    }
+    // Nor past the end.
+    let many = length(w, first)
+    var to_end = if positive { f32.nearest(many) - t.at } else { -t.at }
+    if to_end.abs() < going.abs() + 1.0 {
+        if ending == 0 { ending = ending_of(mut w, first, positive) }
+        to_end += if positive { -margin(ending) } else { margin(ending) }
+    }
+    let by = if positive { going.min(to_end) } else { going.max(to_end) }
+    let next = t.at + by
+
+    if level {
+        let before = t.stack
+        let gone = worked_on(mut w, i, first, at, mut t, next, waits, positive)
+        if not runs(w, i) { return not gone }
+        if gone {
+            notify(mut w, first)
+            return false
+        }
+        if t.stack != before { notify(mut w, first) }
+        if t.locked { return true }
+    }
+    if into_funnels(mut w, i, first, at, mut t, next, positive) or not runs(w, i) { return true }
+    if waits { return true }
+    if through_tunnels(mut w, i, first, at, mut t, next, positive) or not runs(w, i) { return true }
+    if into_crushers(mut w, i, first, at, mut t, next, positive) or not runs(w, i) { return true }
+
+    t.at += by
+    let aside = resting(t) - t.side
+    t.side += (aside * by.abs() * 6.0).min(aside.abs()).max(-aside.abs())
+    if by == going { return true }
+
+    // It's at the end.
+    let to = moving_to(w, first)
+    let last = if positive { many - 1 } else { 0 }
+    if ending == INSERT {
+        let l = w.bes[first].level
+        let there = be_at(w, l, position(w, first, if positive { many } else { -1 })) else return true
+        if not takes_belts(w, there) or not takes_from(w, there, to) { return true }
+        store(mut w, i, at, t)
+        let left = belt_insert(mut w, there, t, to, false)
+        if left == t.stack or (left.is_empty() and t.stack.is_empty()) { return true }
+        t.stack = if left.is_empty() { EMPTY } else { left }
+        if not runs(w, i) { return not left.is_empty() }
+        if left.is_empty() {
+            t.locked = false
+            w.belts.invs[i].last = some(t)
+        }
+        flap_tunnel(mut w, first, last, to, false)
+        if alive(w, first) { notify(mut w, first) }
+        return not left.is_empty()
+    }
+    if ending == EJECT {
+        eject(w, i, t)
+        flap_tunnel(mut w, first, last, to, false)
+        if alive(w, first) { notify(mut w, first) }
+        return false
+    }
+    return true
+}
+
+// Processing
+
+// The belt at a block of it, where that's one that items on it can be worked on at.
+fn handler_at(w: World, first: Be, segment: i32) -> Be? {
+    let be = be_at(w, w.bes[first].level, position(w, first, segment)) else return none
+    return if holds_transported(w, be) { some(be) } else { none }
+}
+
+// `handleBeltProcessingAndCheckIfRemoved`.
+fn worked_on(w: mut World, i: Handle<BeltInv>, first: Be, at: usize, t: mut Transported, next: f32, waits: bool, positive: bool) -> bool {
+    let l = w.bes[first].level
+    if t.locked {
+        let segment = i32.saturate(t.at)
+        let on_belt = handler_at(w, first, segment) else return false
+        if let by = worker_above(w, l, position(w, first, segment)) {
+            store(mut w, i, at, t)
+            let result = work_asks(mut w, by, mut t, on_belt, true)
+            if result == WORK_REMOVE { return true }
+            if result == WORK_HOLD { return false }
+        }
+        t.locked = false
+        if alive(w, first) { notify(mut w, first) }
+        return false
+    }
+    if waits or (t.at <= 0.5 and not positive) { return false }
+
+    // Whatever's between where it is and where it'll be may catch it.
+    var segment = i32.saturate(t.at + (if positive { 0.5f32 } else { -0.5 }))
+    loop {
+        let middle = f32.nearest(segment) + 0.5
+        if (if positive { middle > next } else { middle < next }) { return false }
+        let here = segment
+        segment += if positive { 1 } else { -1 }
+        let p = position(w, first, here)
+        let by = worker_above(w, l, p) else continue
+        let on_belt = handler_at(w, first, here) else continue
+        if work_blocked(w, l, p) { continue }
+        store(mut w, i, at, t)
+        let result = work_asks(mut w, by, mut t, on_belt, false)
+        if result == WORK_REMOVE { return true }
+        if not runs(w, i) { return false }
+        if result == WORK_HOLD {
+            t.at = middle + (if positive { 1.0f32 } else { -1.0 }) / 512.0
+            t.locked = true
+            notify(mut w, first)
+            return false
+        }
+    }
+}
+
+// Funnels
+
+// `checkForFunnels`: whether a belt funnel keeps it from going on.
+fn into_funnels(w: mut World, i: Handle<BeltInv>, first: Be, at: usize, t: mut Transported, next: f32, positive: bool) -> bool {
+    let l = w.bes[first].level
+    let to = moving_to(w, first)
+    var segment = i32.saturate(t.at.floor()).min(length(w, first) - 1).max(0)
+    loop {
+        if (if positive { f32.nearest(segment) > next } else { f32.nearest(segment + 1) < next }) { return false }
+        let here = segment
+        segment += if positive { 1 } else { -1 }
+        let p = position(w, first, here).above()
+        let s = state(w, l, p)
+        if block_of(s) != blocks.ANDESITE_BELT_FUNNEL and block_of(s) != blocks.BRASS_BELT_FUNNEL { continue }
+        let toward = get(s, props.FACING)
+        let blocking = toward == opposite(to)
+        let shape = get(s, props.SHAPE)
+        if toward == to or shape == props.SHAPE_PUSHING { continue }
+        var entry = f32.nearest(here) + 0.5
+        if shape == props.SHAPE_EXTENDED { entry += 0.499 * (if positive { -1.0f32 } else { 1.0 }) }
+        if (if positive { next <= entry } else { next >= entry }) { return false }
+        if blocking { t.at = entry }
+        if on(s, props.POWERED) {
+            if blocking { return true }
+            continue
+        }
+        let be = be_of(w, l, p, ids.BLOCK_ENTITY_FUNNEL) else return true
+        store(mut w, i, at, t)
+        into_funnel(mut w, first, be, mut t)
+        if not runs(w, i) or blocking { return true }
+    }
+}
+
+// What a funnel that's reached does with it.
+fn into_funnel(w: mut World, first: Be, be: Be, t: mut Transported) {
+    let c = w.links.funnel else return
+    if behaviour(w, be, BEHAVIOUR_OBSERVE) == none or not passes(mut w, be, t.stack) { return }
+    let inv = target_inv(mut w, be, BEHAVIOUR_OBSERVE)
+    if still_waiting(mut w, first, inv) { return }
+    let (most, exact) = (c.asks)(w, be)
+    var some_of = t.stack
+    if most > some_of.count and exact { return }
+    if most != -1 and exact {
+        some_of = some_of.of_count(most.min(some_of.count))
+        if not target_insert(mut w, be, BEHAVIOUR_OBSERVE, some_of, true).is_empty() { return }
+        await_version(mut w, first, inv)
+    }
+    let left = target_insert(mut w, be, BEHAVIOUR_OBSERVE, some_of)
+    if left == some_of {
+        await_version(mut w, first, inv)
+        return
+    }
+    t.stack = t.stack.of_count(t.stack.count - some_of.count + left.count)
+    if alive(w, be) { (c.flap)(mut w, be, true) }
+    if alive(w, be) { (c.moved)(mut w, be, some_of) }
+    if alive(w, first) { notify(mut w, first) }
+}
+
+// Tunnels
+
+// `flapTunnelsAndCheckIfStuck`: whether a tunnel keeps it from going on.
+fn through_tunnels(w: mut World, i: Handle<BeltInv>, first: Be, at: usize, t: mut Transported, next: f32, positive: bool) -> bool {
+    let here = i32.saturate(t.at)
+    var ahead = i32.saturate(next)
+    if not positive and next == 0.0 { ahead = -1 }
+    if here == ahead { return false }
+    let l = w.bes[first].level
+    let to = moving_to(w, first)
+    let c = w.links.tunnel else return false
+    let over = position(w, first, ahead).above()
+    if let be = be_of(w, l, over, ids.BLOCK_ENTITY_BRASS_TUNNEL) {
+        // `stuckAtTunnel`.
+        if not (c.can_insert)(mut w, be, opposite(to), t.stack) {
+            t.at = f32.nearest(here) + (if positive { 0.99f32 } else { 0.01 })
+            return true
+        }
+    }
+    let many = t.stack.count
+    let tunnel = tunnel_over(w, first, ahead)
+    var gone = false
+    if let be = tunnel {
+        if w.bes[be].kind == ids.BLOCK_ENTITY_BRASS_TUNNEL {
+            if (c.distributes)(w, be) {
+                if not (c.can_take)(w, be) { return true }
+                (c.give)(mut w, be, t.stack, opposite(to))
+                t.stack = EMPTY
+                if alive(w, first) { notify(mut w, first) }
+                gone = true
+            }
+        } else if t.stack.count > 1 and junction(w.bes[be].state) and axis_of(to) == get(w.bes[be].state, props.AXIS) {
+            store(mut w, i, at, t)
+            if split(mut w, first, be, ahead, mut t) { return true }
+        }
+    }
+    if not runs(w, i) { return true }
+    flap_tunnel(mut w, first, here, to, false)
+    flap_tunnel(mut w, first, ahead, opposite(to), true)
+    if tunnel != none {
+        if let f = w.links.items_counted { f(mut w, l, over, many) }
+    }
+    return gone
+}
+
+// `BeltTunnelBlock.isJunction`.
+fn junction(s: u32) -> bool {
+    let shape = get(s, props.SHAPE)
+    return shape == props.SHAPE_CROSS or shape == props.SHAPE_T_LEFT or shape == props.SHAPE_T_RIGHT
+}
+
+// An andesite tunnel where belts cross sends one item out at each side. True where it's to wait.
+fn split(w: mut World, first: Be, tunnel: Be, ahead: i32, t: mut Transported) -> bool {
+    let c = w.links.tunnel else return false
+    let (l, p) = (w.bes[tunnel].level, w.bes[tunnel].pos.below())
+    let across = get(w.bes[tunnel].state, props.AXIS)
+    for d in HORIZONTALS {
+        if axis_of(d) == across or not alive(w, tunnel) or not (c.has_flap)(w, tunnel, d) { continue }
+        let out: Pos = p.to(d)
+        if not loaded(w, l, out) { return true }
+        let there = be_at(w, l, out) else continue
+        if not takes_belts(w, there) or not takes_from(w, there, d) { continue }
+        if not belt_insert_stack(mut w, there, t.stack.of_count(1), d, false).is_empty() { return true }
+        if not alive(w, first) { return true }
+        flap_tunnel(mut w, first, ahead, d, false)
+        t.stack = t.stack.less(1)
+        notify(mut w, first)
+        if t.stack.count <= 1 { break }
+    }
+    return false
+}
+
+// Crushing wheels
+
+// `checkForCrushers`: whether crushing wheels that lie on their side over the belt take it in.
+fn into_crushers(w: mut World, i: Handle<BeltInv>, first: Be, at: usize, t: mut Transported, next: f32, positive: bool) -> bool {
+    let l = w.bes[first].level
+    let to = moving_to(w, first)
+    let n = if positive { 1.0f32 } else { -1.0 }
+    var segment = i32.saturate(t.at.floor()).min(length(w, first) - 1).max(0)
+    loop {
+        if (if positive { f32.nearest(segment) > next } else { f32.nearest(segment + 1) < next }) { return false }
+        let here = segment
+        segment += if positive { 1 } else { -1 }
+        let p = position(w, first, here).above()
+        let s = state(w, l, p)
+        if block_of(s) != blocks.CRUSHING_WHEEL_CONTROLLER or get(s, props.FACING) != to { continue }
+        let entry = f32.nearest(here) + 0.5 - 0.399 * n
+        let past = entry + 0.799 * n
+        if not (if positive { next > entry and next < past } else { next < entry and next > past }) { return false }
+        t.at = entry
+        if be_of(w, l, p, ids.BLOCK_ENTITY_CRUSHING_WHEEL_CONTROLLER) == none { return true }
+        store(mut w, i, at, t)
+        let inv = container_at(mut w, l, p)
+        let n_in = insert(mut w, inv, t.stack)
+        if n_in == 0 { return true }
+        t.stack = t.stack.less(n_in)
+        if alive(w, first) { notify(mut w, first) }
+        return true
+    }
+}

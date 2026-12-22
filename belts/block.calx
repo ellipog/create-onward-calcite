@@ -1,0 +1,222 @@
+/// `BeltBlock`.
+module belts.block
+
+import calcite.{SOUND_SOURCE_PLAYERS}
+import core.effects.{break_effects, sound_named}
+import core.inventory.{container_at, insert, is_nothing}
+import core.level.{UPDATE_ALL, remove_entity, set_block, state}
+import core.placing.{place_sound}
+import core.player.{creative, give, hold, may_build, use_up}
+import core.pos.{Pos, UP, X, Y, Z, axis_of, axis_step, counter_clockwise, is_horizontal, opposite}
+import core.stack.{block_of_item, dye_color, in_tag}
+import core.state.{AIR, block_of, default_state, get, on, with}
+import core.transported.{becomes, is_package}
+import core.types.{Be, Stack}
+import core.world.{BlockClass, MAIN_HAND, Need, PASS, SUCCESS, TRY_EMPTY, Use, World}
+import data.belts.{NO_CASING}
+import belts.entity.{casing_of, cover, dye, set_casing}
+import belts.lying.{apply, eject_all, near}
+import belts.riding.{landed, touched}
+import belts.segments.{belt_at, controller_of, index, inventory, is_controller}
+import belts.shape.{belt_axis, has_pulley, in_water, is_belt, next_segment, turned}
+import belts.slicer.{cut, extend}
+import gen.blocks
+import gen.fluids.{WATER}
+import gen.items
+import gen.props
+import kinetics.blocks.{mirror, turn}
+import kinetics.network.{switch_state}
+
+// `UPDATE_MOVE_BY_PISTON`.
+const MOVED: u32 = 64
+
+pub fn register(w: mut World) {
+    w.blocks[usize(blocks.BELT)] = BlockClass {
+        removed: some(removed),
+        shape: some(shape),
+        use_item: some(use_item),
+        wrenchable: true,
+        wrench: some(wrench),
+        turned: some(rotated),
+        mirrored: some(mirrored),
+        transform: some(transform),
+        shaft: some(shaft),
+        axis: some(belt_axis),
+        same_kinetics: some(same_part),
+        inside: some(touched),
+        land: some(landed),
+        needs: some(needs),
+    }
+}
+
+// `hasShaftTowards`.
+fn shaft(w: World, l: usize, p: Pos, s: u32, d: i32) -> bool {
+    if axis_of(d) != belt_axis(s) { return false }
+    return if let be = belt_at(w, l, p) { has_pulley(w.bes[be].state) } else { false }
+}
+
+fn same_part(a: u32, b: u32) -> bool { return get(a, props.PART) == get(b, props.PART) }
+
+// `getRequiredItems`.
+fn needs(w: mut World, s: u32, _: Be?) -> List<Need>? {
+    w.same()
+    var out = List<Need>()
+    let part = get(s, props.PART)
+    if part != props.PART_MIDDLE { out.push(Need { stack: Stack.new(items.SHAFT) }) }
+    if part == props.PART_START { out.push(Need { stack: Stack.new(items.BELT_CONNECTOR) }) }
+    return some(out)
+}
+
+// `affectNeighborsAfterRemoval`: one that breaks takes the whole belt with it, and leaves its shafts.
+fn removed(w: mut World, l: usize, p: Pos, s: u32, now: u32) {
+    if w.flags & MOVED != 0 or is_belt(now) { return }
+    for forward in [true, false] {
+        let next = next_segment(s, p, forward) else continue
+        let there = state(w, l, next)
+        if not is_belt(there) { continue }
+        var pulley = false
+        if let be = belt_at(w, l, next) {
+            if is_controller(w, be) {
+                if let i = inventory(mut w, be) { eject_all(mut w, i) }
+            }
+            pulley = has_pulley(w.bes[be].state)
+        }
+        remove_entity(mut w, l, next)
+        let left = if pulley { with(default_state(blocks.SHAFT), props.AXIS, belt_axis(there)) } else { AIR }
+        let wet = in_water(w, l, next, left)
+        _ = set_block(mut w, l, next, wet, UPDATE_ALL)
+        break_effects(w, l, next, there)
+    }
+}
+
+// `updateShape`.
+fn shape(w: mut World, l: usize, p: Pos, s: u32, side: i32, _: u32) -> u32 {
+    if is_horizontal(side) {
+        let b = block_of(state(w, l, p.above()))
+        if b == blocks.ANDESITE_TUNNEL or b == blocks.BRASS_TUNNEL {
+            if let c = w.links.tunnel { (c.update)(mut w, l, p.above()) }
+        }
+    }
+    if side == UP { cover(mut w, l, p, s) }
+    return s
+}
+
+// `useItemOn`.
+fn use_item(w: mut World, u: Use) -> i32 {
+    let (l, p) = (u.level, u.pos)
+    if u.sneaking or not may_build(w, u.player) { return TRY_EMPTY }
+    var washes = false
+    if not u.stack.is_empty() {
+        if let f = w.links.empty_item {
+            let (fluid, _) = f(mut w, u.stack)
+            washes = fluid.id == WATER
+        }
+    }
+    if washes or in_tag(mut w, u.stack.item, "c:dyes") {
+        let be = belt_at(w, l, p) else return TRY_EMPTY
+        let color = dye_color(mut w, u.stack)
+        return if dye(mut w, be, color) { SUCCESS } else { TRY_EMPTY }
+    }
+    if u.stack.is(items.BELT_CONNECTOR) { return extend(mut w, u) }
+    if u.stack.is(items.WRENCH) { return cut(mut w, u) }
+    let be = belt_at(w, l, p) else return TRY_EMPTY
+    if not u.stack.is_empty() and is_package(u.stack.item) {
+        let inv = container_at(mut w, l, p)
+        if is_nothing(inv) { return TRY_EMPTY }
+        let n = insert(mut w, inv, u.stack)
+        if n != 0 {
+            hold(mut w, u.player, u.hand, u.stack.less(n))
+            return SUCCESS
+        }
+    }
+    if u.stack.is_empty() {
+        if u.hand == MAIN_HAND { take(mut w, u, be) }
+        return TRY_EMPTY
+    }
+    if u.stack.is(items.SHAFT) {
+        if get(u.state, props.PART) != props.PART_MIDDLE { return TRY_EMPTY }
+        use_up(mut w, u.player, u.hand)
+        switch_state(mut w, l, p, with(u.state, props.PART, props.PART_PULLEY))
+        return SUCCESS
+    }
+    let casing = casing_of(block_of_item(u.stack.item))
+    if casing == NO_CASING { return TRY_EMPTY }
+    set_casing(mut w, be, casing)
+    let now = state(w, l, p)
+    cover(mut w, l, p, now)
+    place_sound(mut w, l, p, block_of_item(u.stack.item))
+    return SUCCESS
+}
+
+// An empty hand takes what lies on the block.
+fn take(w: mut World, u: Use, be: Be) {
+    let first = controller_of(w, be) else return
+    let i = inventory(mut w, first) else return
+    let place = f32.nearest(index(w, be)) + 0.5
+    var any = false
+    for t in near(w, i, place, 0.55) {
+        give(mut w, u.player, t.stack)
+        apply(mut w, i, place, t, becomes([]))
+        any = true
+    }
+    if any {
+        let pitch = 1.0 + w.random_f32()
+        sound_named(w, u.level, u.pos.center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
+    }
+}
+
+// `onWrenched`.
+fn wrench(w: mut World, u: Use) -> i32 {
+    if on(u.state, props.CASING) {
+        if let be = belt_at(w, u.level, u.pos) { set_casing(mut w, be, NO_CASING) }
+        return SUCCESS
+    }
+    if get(u.state, props.PART) != props.PART_PULLEY { return PASS }
+    switch_state(mut w, u.level, u.pos, with(u.state, props.PART, props.PART_MIDDLE))
+    if u.player != 0 and not creative(w, u.player) { give(mut w, u.player, Stack.new(items.SHAFT)) }
+    return SUCCESS
+}
+
+// `rotate` and `mirror`.
+fn rotated(s: u32, quarters: i32) -> u32 { return turned(s, quarters, turn) }
+
+fn mirrored(s: u32, how: i32) -> u32 { return if mirror(s, how) == s { s } else { rotated(s, 2) } }
+
+// `transform`, by quarter turns about an axis.
+fn transform(state_there: u32, quarters: i32, about: i32, how: i32) -> u32 {
+    var s = mirrored(state_there, how)
+    if about == Y { return rotated(s, quarters) }
+    let slope = get(s, props.SLOPE)
+    let sloped = slope == props.SLOPE_UPWARD or slope == props.SLOPE_DOWNWARD
+    if not sloped {
+        for _ in 0..quarters { s = tipped(s, about) }
+    } else if axis_of(get(s, props.FACING)) != about {
+        for _ in 0..quarters {
+            let (d, down) = (get(s, props.FACING), get(s, props.SLOPE) == props.SLOPE_DOWNWARD)
+            if ((axis_step(d) == 1) != down) != (axis_of(d) == Z) {
+                s = with(s, props.SLOPE, if down { props.SLOPE_UPWARD } else { props.SLOPE_DOWNWARD })
+            } else {
+                s = with(s, props.FACING, opposite(d))
+            }
+        }
+    } else if quarters == 2 {
+        s = with(s, props.SLOPE, if slope == props.SLOPE_UPWARD { props.SLOPE_DOWNWARD } else { props.SLOPE_UPWARD })
+    }
+    return s
+}
+
+// A quarter turn of a belt that's level, upright or on its side, about a level axis.
+fn tipped(s: u32, about: i32) -> u32 {
+    let (d, slope) = (get(s, props.FACING), get(s, props.SLOPE))
+    let along = axis_of(d) == about
+    var (to, next) = (d, props.SLOPE_VERTICAL)
+    if slope == props.SLOPE_VERTICAL {
+        next = if along { props.SLOPE_SIDEWAYS } else { props.SLOPE_HORIZONTAL }
+        if along { to = counter_clockwise(d) } else if axis_of(d) == Z { to = opposite(d) }
+    } else if slope == props.SLOPE_SIDEWAYS {
+        if along { next = props.SLOPE_HORIZONTAL } else { to = counter_clockwise(d) }
+    } else {
+        if along { next = props.SLOPE_SIDEWAYS } else if axis_of(d) == X { to = opposite(d) }
+    }
+    return with(with(s, props.FACING, to), props.SLOPE, next)
+}

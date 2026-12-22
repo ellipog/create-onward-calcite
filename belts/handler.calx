@@ -1,0 +1,96 @@
+/// `ItemHandlerBeltSegment`: what lies on one block of a belt, as an inventory of one slot.
+module belts.handler
+
+import core.level.{alive, loaded, notify}
+import core.transported.{transported}
+import core.types.{Be, EMPTY, Stack}
+import core.world.{Inv, InvKind, World}
+import data.belts.{BeltInv}
+import belts.lying.{add, has_room, item_at}
+import belts.segments.{controller_of, inventory}
+import belts.shape.{carries}
+
+const KIND: u32 = 40
+
+pub fn register(w: mut World) {
+    w.inv_kinds[usize(KIND)] = InvKind {
+        size: some(size),
+        get: some(get),
+        set: some(set),
+        may_put: some(may_put),
+        changed: some(changed),
+    }
+}
+
+/// `initializeItemHandler`: finds the inventory of its belt once it knows where that is.
+pub fn find_handler(w: mut World, be: Be) {
+    let row = w.bes[be].data
+    if let (i, _) = w.belts.all.at[row].handler {
+        if w.belts.invs.contains(i) { return }
+    }
+    w.belts.all.at[row].handler = none
+    let p = w.belts.all.at[row].controller else return
+    if w.belts.all.at[row].length == 0 or not loaded(w, w.bes[be].level, p) { return }
+    let first = controller_of(w, be) else return
+    let i = inventory(mut w, first) else return
+    w.belts.all.at[row].handler = some((i, w.belts.all.at[row].index))
+}
+
+/// `getInventory`.
+pub fn belt_items(w: mut World, be: Be, _: i32) -> Inv {
+    if not carries(w.bes[be].state) { return Inv.Nothing }
+    if alive(w, be) { find_handler(mut w, be) }
+    return if w.belts.all.at[w.bes[be].data].handler == none { Inv.Nothing } else { Inv.Made(KIND, be, -1) }
+}
+
+// Which belt's inventory it's of, and which block of that.
+fn part(w: World, inv: Inv) -> (Handle<BeltInv>, i32)? {
+    let Inv.Made(_, be, _) = inv else return none
+    if not w.bes.contains(be) { return none }
+    let (i, at) = w.belts.all.at[w.bes[be].data].handler else return none
+    return if w.belts.invs.contains(i) { some((i, at)) } else { none }
+}
+
+fn size(w: mut World, _: Inv) -> usize {
+    w.same()
+    return 1
+}
+
+fn get(w: mut World, inv: Inv, _: usize) -> Stack {
+    w.same()
+    let (i, at) = part(w, inv) else return EMPTY
+    let t = item_at(w, i, at) else return EMPTY
+    return t.stack
+}
+
+// `canPlaceItem`.
+fn may_put(w: mut World, inv: Inv, _: usize, _s: Stack) -> bool {
+    w.same()
+    let (i, at) = part(w, inv) else return false
+    return has_room(w, i, at)
+}
+
+// `setItem`. A count that changes changes on the item that lies there.
+fn set(w: mut World, inv: Inv, _: usize, s: Stack) {
+    let (i, at) = part(w, inv) else return
+    if let t = item_at(w, i, at) {
+        if s.is_empty() or t.stack.stacks_with(s) {
+            let n = w.belts.invs[i].items.position(|o| o.id == t.id) else return
+            w.belts.invs[i].items[n].stack = s
+            if s.is_empty() { w.belts.invs[i].going.push(t.id) }
+            return
+        }
+    }
+    if s.is_empty() { return }
+    var t = transported(mut w, s)
+    t.segment = at
+    t.at = f32.nearest(at) + 0.5 + (if w.belts.invs[i].positive { -1.0f32 } else { 1.0 }) / 16.0
+    t.was_at = t.at
+    add(mut w, i, t)
+}
+
+fn changed(w: mut World, inv: Inv) {
+    let (i, _) = part(w, inv) else return
+    let be = w.belts.invs[i].belt
+    if alive(w, be) { notify(mut w, be) }
+}

@@ -1,0 +1,140 @@
+/// `BeltBlockEntity` without what it does by itself: which belt it's part of, how fast that runs and
+/// where on it things are.
+module belts.segments
+
+import core.level.{alive, be_at, be_of}
+import core.pos.{Pos, Vec3, axis_of, axis_step, direction_on}
+import core.state.{block_of, get}
+import core.types.{Be}
+import core.world.{World}
+import data.belts.{BeltInv}
+import belts.shape.{rise}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.network.{speed}
+
+/// `BeltHelper.getSegmentBE`.
+pub fn belt_at(w: World, l: usize, p: Pos) -> Be? { return be_of(w, l, p, ids.BLOCK_ENTITY_BELT) }
+
+/// `getController`: where its first block is, which is its own place if it doesn't know.
+pub fn controller_pos(w: World, be: Be) -> Pos { return w.belts.all.at[w.bes[be].data].controller ?? w.bes[be].pos }
+
+/// `isController`.
+pub fn is_controller(w: World, be: Be) -> bool { return w.belts.all.at[w.bes[be].data].controller == some(w.bes[be].pos) }
+
+/// `getControllerBE`: the first block of its belt, which holds what lies on it.
+pub fn controller_of(w: World, be: Be) -> Be? {
+    let p = w.belts.all.at[w.bes[be].data].controller else return none
+    return belt_at(w, w.bes[be].level, p)
+}
+
+/// `BeltHelper.getControllerBE`.
+pub fn controller_at(w: World, l: usize, p: Pos) -> Be? {
+    let be = belt_at(w, l, p) else return none
+    return controller_of(w, be)
+}
+
+/// `setController`.
+pub fn set_controller(w: mut World, be: Be, p: Pos) { w.belts.all.at[w.bes[be].data].controller = some(p) }
+
+pub fn length(w: World, be: Be) -> i32 { return w.belts.all.at[w.bes[be].data].length }
+
+pub fn index(w: World, be: Be) -> i32 { return w.belts.all.at[w.bes[be].data].index }
+
+/// `getInventory`, made for a controller that has none yet.
+pub fn inventory(w: mut World, be: Be) -> Handle<BeltInv>? {
+    var first = be
+    // One that is wrong about its first block asks that one, and so on.
+    for _ in 0..16 {
+        if is_controller(w, first) { break }
+        let next = controller_of(w, first) else return none
+        first = next
+    }
+    if not is_controller(w, first) { return none }
+    let row = w.bes[first].data
+    if let i = w.belts.all.at[row].inv {
+        if w.belts.invs.contains(i) { return some(i) }
+    }
+    let i = w.belts.invs.insert(BeltInv { belt: first, items: [], coming: [], going: [] })
+    w.belts.all.at[row].inv = some(i)
+    return some(i)
+}
+
+/// The field `inventory` as it is.
+pub fn own_inventory(w: World, be: Be) -> Handle<BeltInv>? {
+    let i = w.belts.all.at[w.bes[be].data].inv else return none
+    return if w.belts.invs.contains(i) { some(i) } else { none }
+}
+
+/// `getBeltFacing`.
+pub fn facing(w: World, be: Be) -> i32 { return get(w.bes[be].state, props.FACING) }
+
+/// `getBeltMovementSpeed`: blocks a tick.
+pub fn belt_speed(w: World, be: Be) -> f32 { return speed(w, be) / 480.0 }
+
+/// `getDirectionAwareBeltMovementSpeed`: the same, positive where things go toward its end.
+pub fn forward_speed(w: World, be: Be) -> f32 {
+    let d = facing(w, be)
+    let n = if axis_of(d) == 0 { -axis_step(d) } else { axis_step(d) }
+    return belt_speed(w, be) * f32.nearest(n)
+}
+
+/// `getMovementFacing`: the side things on it go to.
+pub fn moving_to(w: World, be: Be) -> i32 {
+    let a = axis_of(facing(w, be))
+    return direction_on(a, (belt_speed(w, be) < 0.0) == (a == 0))
+}
+
+/// `getMovementDirection(firstHalf, ignoreHalves)`, all zero while it stands still.
+pub fn movement(w: World, be: Be, first_half: bool, whole: bool = false) -> Pos {
+    if speed(w, be) == 0.0 { return Pos.zero() }
+    let s = w.bes[be].state
+    let (d, slope, part) = (get(s, props.FACING), get(s, props.SLOPE), get(s, props.PART))
+    let a = axis_of(d)
+    let to = direction_on(a, (a == 0) == (speed(w, be) < 0.0))
+    let before = (part == props.PART_END) == (axis_step(d) == 1)
+    let sloped = slope != props.SLOPE_HORIZONTAL and (part == props.PART_MIDDLE or before == first_half or whole)
+    let step = Pos.zero().to(to)
+    if not sloped { return step }
+    let up = slope == (if to == d { props.SLOPE_UPWARD } else { props.SLOPE_DOWNWARD })
+    return Pos.new(step.x, if up { 1 } else { -1 }, step.z)
+}
+
+/// `BeltHelper.getPositionForOffset`: where the belt's block number `n` is; before its first and after
+/// its last it goes on level.
+pub fn position(w: World, first: Be, n: i32) -> Pos {
+    let s = w.bes[first].state
+    let up = n.min(length(w, first) - 1).max(0) * rise(s)
+    return w.bes[first].pos.toward(get(s, props.FACING), n).offset(0, up, 0)
+}
+
+/// `BeltHelper.getVectorForOffset`: where in the world a place along the belt is.
+pub fn place_on(w: World, first: Be, at: f32) -> Vec3 {
+    let s = w.bes[first].state
+    let up = if at < 0.5 { 0.0f32 } else { f32.nearest(rise(s)) * (at.min(f32.nearest(length(w, first)) - 0.5) - 0.5) }
+    let level = if get(s, props.SLOPE) == props.SLOPE_VERTICAL { Vec3.zero() } else { Vec3.unit(get(s, props.FACING)) * f64(at - 0.5) }
+    return w.bes[first].pos.center() + level + Vec3 { x: 0.0, y: f64(up), z: 0.0 }
+}
+
+/// `BeltTunnelInteractionHandler.getTunnelOnPosition`: the tunnel on top of the belt at a position.
+pub fn tunnel_on(w: World, l: usize, p: Pos) -> Be? {
+    let be = be_at(w, l, p.above()) else return none
+    let b = block_of(w.bes[be].state)
+    return if b == blocks.ANDESITE_TUNNEL or b == blocks.BRASS_TUNNEL { some(be) } else { none }
+}
+
+/// `getTunnelOnSegment`: the tunnel over the belt's block number `n`, of a level belt.
+pub fn tunnel_over(w: World, first: Be, n: i32) -> Be? {
+    if get(w.bes[first].state, props.SLOPE) != props.SLOPE_HORIZONTAL { return none }
+    return tunnel_on(w, w.bes[first].level, position(w, first, n))
+}
+
+/// `flapTunnel`: moves a flap of the tunnel over block number `n`.
+pub fn flap_tunnel(w: mut World, first: Be, n: i32, side: i32, inward: bool) {
+    let t = tunnel_over(w, first, n) else return
+    if let c = w.links.tunnel { (c.flap)(mut w, t, side, inward) }
+}
+
+/// Whether the inventory is there still, and its belt too.
+pub fn runs(w: World, i: Handle<BeltInv>) -> bool { return if let v = w.belts.invs.find(i) { alive(w, v.belt) } else { false } }

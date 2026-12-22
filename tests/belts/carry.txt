@@ -1,0 +1,36 @@
+# A level belt of five blocks turned by a motor carries what a hopper puts on it to its end and throws it off there.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 2 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 3 80 0 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 4 80 0 create:belt[facing=east,part=end,slope=horizontal]
+tick 2
+data get block 4 80 0
+expect Controller: [I; 0, 80, 0]
+expect IsController: 0b
+expect Length: 5
+expect Index: 4
+expect Casing: "none"
+data get block 0 80 0
+expect IsController: 1b
+expect Inventory: {PositiveOrder: 0b}
+setblock 0 80 1 create:creative_motor[facing=north]
+tick 3
+data get block 4 80 0
+expect Speed: -16.0f
+data get block 0 80 0
+expect PositiveOrder: 1b
+setblock 1 81 0 minecraft:hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:stone",count:2}]}
+tick 12
+data get block 0 80 0
+expect Item: {id: "minecraft:stone", count: 1}
+expect InSegment: 1
+expect InDirection: "up"
+setblock 1 81 0 minecraft:air
+tick 140
+data get block 0 80 0
+expect-not minecraft:stone
+execute positioned 5 80 0 run data get entity @e[type=minecraft:item,limit=1,sort=nearest] Item
+expect minecraft:stone

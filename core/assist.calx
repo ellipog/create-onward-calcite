@@ -7,8 +7,8 @@ import core.level.{set_block, state}
 import core.placing.{place_sound, placed_by}
 import core.player.{count_stat, creative, hold, reach_grown}
 import core.pos.{Pos, Vec3, axis_of}
-import core.stack.{block_of_item, item_name}
-import core.state.{block_of, default_state, fluid, get, has, is_air, replaceable, with, with_flag}
+import core.stack.{block_in_tag, block_of_item, item_name}
+import core.state.{block_of, default_state, fluid, full_face, get, has, is_air, replaceable, with, with_flag}
 import core.world.{SUCCESS, TRY_EMPTY, Use, World}
 import gen.fluids.{WATER}
 import gen.props
@@ -71,3 +71,6 @@ pub fn pole_offer(w: World, u: Use, along: fn(u32) -> i32, prop: u32) -> (Pos, u
 
 /// The state the block in hand has by default.
 pub fn default_of(u: Use) -> u32 { return default_state(block_of_item(u.stack.item)) }
+
+/// `BlockHelper.hasBlockSolidSide`: whether a state's side is whole, which no leaves' is.
+pub fn solid_side(w: mut World, s: u32, d: i32) -> bool { return full_face(s, d) and not block_in_tag(mut w, block_of(s), "minecraft:leaves") }

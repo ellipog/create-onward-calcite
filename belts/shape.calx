@@ -1,0 +1,116 @@
+/// What a belt's state says: which way it runs, and where the belt before and after it are. The
+/// static functions of `BeltBlock`, `BeltHelper` and `BeltSlicer`.
+module belts.shape
+
+import core.level.{state}
+import core.pos.{Pos, Vec3, axis_of, axis_step, is_positive, opposite}
+import core.state.{AIR, block_of, default_state, fluid, get, is_air, with}
+import core.world.{World}
+import core.assist.{with_water}
+import gen.blocks
+import gen.fluids.{WATER}
+import gen.props
+import gen.vanilla_blocks
+
+pub fn is_belt(s: u32) -> bool { return block_of(s) == blocks.BELT }
+
+/// `canTransportObjects`: whether items and entities lie on it.
+pub fn carries(s: u32) -> bool {
+    if not is_belt(s) { return false }
+    let slope = get(s, props.SLOPE)
+    return slope != props.SLOPE_VERTICAL and slope != props.SLOPE_SIDEWAYS
+}
+
+/// `hasPulley`: whether there's a shaft in it.
+pub fn has_pulley(s: u32) -> bool { return is_belt(s) and get(s, props.PART) != props.PART_MIDDLE }
+
+/// `getRotationAxis`.
+pub fn belt_axis(s: u32) -> i32 {
+    if get(s, props.SLOPE) == props.SLOPE_SIDEWAYS { return 1 }
+    return if axis_of(get(s, props.FACING)) == 0 { 2 } else { 0 }
+}
+
+/// `nextSegmentPosition`: the belt after it, or with `forward` false the one before.
+pub fn next_segment(s: u32, p: Pos, forward: bool) -> Pos? {
+    let (d, slope, part) = (get(s, props.FACING), get(s, props.SLOPE), get(s, props.PART))
+    if part == (if forward { props.PART_END } else { props.PART_START }) { return none }
+    let n = if forward { 1 } else { -1 }
+    if slope == props.SLOPE_VERTICAL { return some(p.offset(0, n * axis_step(d), 0)) }
+    let next = p.toward(d, n)
+    if slope == props.SLOPE_HORIZONTAL or slope == props.SLOPE_SIDEWAYS { return some(next) }
+    return some(next.offset(0, if slope == props.SLOPE_UPWARD { n } else { -n }, 0))
+}
+
+/// `getBeltChain`: the positions of a belt from one of its blocks on.
+pub fn chain(w: World, l: usize, start: Pos) -> List<Pos> {
+    var out = List<Pos>()
+    var at = start
+    for _ in 0..1000 {
+        let s = state(w, l, at)
+        if not is_belt(s) { break }
+        out.push(at)
+        let next = next_segment(s, at, true) else break
+        at = next
+    }
+    return out
+}
+
+/// How much higher the next belt is, -1, 0 or 1.
+pub fn rise(s: u32) -> i32 {
+    let slope = get(s, props.SLOPE)
+    return if slope == props.SLOPE_DOWNWARD { -1 } else if slope == props.SLOPE_UPWARD { 1 } else { 0 }
+}
+
+/// `getBeltVector`: from one belt to the next.
+pub fn along(s: u32) -> Pos {
+    let d = get(s, props.FACING)
+    if get(s, props.SLOPE) == props.SLOPE_VERTICAL { return Pos.new(0, axis_step(d), 0) }
+    return Pos.zero().to(d).offset(0, rise(s), 0)
+}
+
+/// `beltStatesCompatible`: whether two belts can be joined to one.
+pub fn compatible(s: u32, other: u32) -> bool {
+    let (d, slope) = (get(s, props.FACING), get(s, props.SLOPE))
+    let (e, there) = (get(other, props.FACING), get(other, props.SLOPE))
+    if slope == props.SLOPE_UPWARD or slope == props.SLOPE_DOWNWARD {
+        let across = if slope == props.SLOPE_UPWARD { props.SLOPE_DOWNWARD } else { props.SLOPE_UPWARD }
+        if there == across { return d == opposite(e) }
+        return there == slope and d == e
+    }
+    return there == slope and axis_of(d) == axis_of(e)
+}
+
+/// `flipBelt`: the same belt seen from its other end.
+pub fn flipped(s: u32) -> u32 {
+    let (slope, part) = (get(s, props.SLOPE), get(s, props.PART))
+    var out = with(s, props.FACING, opposite(get(s, props.FACING)))
+    if slope == props.SLOPE_UPWARD { out = with(out, props.SLOPE, props.SLOPE_DOWNWARD) }
+    if slope == props.SLOPE_DOWNWARD { out = with(out, props.SLOPE, props.SLOPE_UPWARD) }
+    if part == props.PART_END { out = with(out, props.PART, props.PART_START) }
+    if part == props.PART_START { out = with(out, props.PART, props.PART_END) }
+    return out
+}
+
+/// `hoveringEnd`: whether a click at `hit` on the belt at `p` is on the outer half of its end.
+pub fn at_end(s: u32, p: Pos, hit: Vec3) -> bool {
+    let part = get(s, props.PART)
+    if part == props.PART_MIDDLE or part == props.PART_PULLEY { return false }
+    return ((hit - p.center()).dot(along(s).corner()) > 0.0) == (part == props.PART_END)
+}
+
+/// `ProperWaterloggedBlock.withWater`: a state with water in it where there's water now, or water
+/// where the state is air.
+pub fn in_water(w: World, l: usize, p: Pos, s: u32) -> u32 {
+    if not is_air(s) { return with_water(w, l, p, s) }
+    return if fluid(state(w, l, p)) == WATER { default_state(vanilla_blocks.WATER) } else { AIR }
+}
+
+/// Turned by quarters clockwise from above, `rotate`: a vertical one's ends change places where it
+/// comes to face the other way.
+pub fn turned(s: u32, quarters: i32, turn: fn(u32, i32) -> u32) -> u32 {
+    let out = turn(s, quarters)
+    if get(s, props.SLOPE) != props.SLOPE_VERTICAL or is_positive(get(s, props.FACING)) == is_positive(get(out, props.FACING)) { return out }
+    let part = get(s, props.PART)
+    if part == props.PART_START { return with(out, props.PART, props.PART_END) }
+    return if part == props.PART_END { with(out, props.PART, props.PART_START) } else { out }
+}

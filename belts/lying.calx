@@ -1,0 +1,152 @@
+/// `BeltInventory`: what lies on a belt, apart from moving it along, which is `belts.running`.
+module belts.lying
+
+import core.entity.{spawn_item}
+import core.level.{is_virtual, notify}
+import core.nbt.{Nbt}
+import core.pos.{UP, Vec3, opposite}
+import core.transported.{encode_transported, load_transported, unchanged}
+import core.types.{Be, Transported}
+import core.world.{Moved, World}
+import data.belts.{BeltInv}
+import gen.ids
+import belts.segments.{belt_speed, controller_of, index, inventory, is_controller, movement, moving_to, own_inventory, place_on}
+
+/// The items in the order they'd be in with those that are coming and without those that are going.
+pub fn merged(v: BeltInv) -> List<Transported> {
+    var out = v.items.copy()
+    for t in v.coming {
+        // `insert`: behind those further along.
+        let at = out.position(|s| (t.at > s.at) == v.positive) ?? out.len()
+        out.insert(at, t)
+    }
+    if v.going.is_empty() { return out }
+    return out.filter(|t| not v.going.contains(t.id))
+}
+
+/// Puts in those that are coming and takes out those that are going. True where there were any.
+pub fn settle(w: mut World, i: Handle<BeltInv>) -> bool {
+    if w.belts.invs[i].coming.is_empty() and w.belts.invs[i].going.is_empty() { return false }
+    let now = merged(w.belts.invs[i])
+    w.belts.invs[i].items = now
+    w.belts.invs[i].coming.clear()
+    w.belts.invs[i].going.clear()
+    return true
+}
+
+/// `canInsertAtFromSide`: whether there's room for one at a block of the belt, from a side.
+pub fn has_room(w: World, i: Handle<BeltInv>, segment: i32, side: i32 = UP) -> bool {
+    let v = w.belts.invs.find(i) else return false
+    let to = moving_to(w, v.belt)
+    if to == opposite(side) { return false }
+    var at = f32.nearest(segment)
+    if to != side { at += 0.5 } else if not v.positive { at += 1.0 }
+    return not v.items.any(|t| blocks(v, t, segment, side, at)) and not v.coming.any(|t| blocks(v, t, segment, side, at))
+}
+
+fn blocks(v: BeltInv, t: Transported, segment: i32, side: i32, at: f32) -> bool {
+    if t.segment != segment or t.from != side { return false }
+    return if v.positive { t.at <= at + 1.0 } else { t.at >= at - 1.0 }
+}
+
+/// `addItem`: it lies there from the next tick on.
+pub fn add(w: mut World, i: Handle<BeltInv>, t: Transported) { w.belts.invs[i].coming.push(t) }
+
+/// `getStackAtOffset`: the one on a block of the belt.
+pub fn item_at(w: World, i: Handle<BeltInv>, segment: i32) -> Transported? {
+    let v = w.belts.invs.find(i) else return none
+    let from = f32.nearest(segment)
+    return v.items.find(|t| t.at > from and t.at <= from + 1.0 and not v.going.contains(t.id))
+}
+
+/// `eject`: throws one off the end.
+pub fn eject(w: World, i: Handle<BeltInv>, t: Transported) {
+    let first = w.belts.invs[i].belt
+    let l = w.bes[first].level
+    if is_virtual(l) { return }
+    let fast = belt_speed(w, first).abs().max(0.125)
+    let going = movement(w, first, true, true).corner() * f64(fast) + Vec3 { x: 0.0, y: 0.125, z: 0.0 }
+    let at = place_on(w, first, t.at) + going.normalized() * 0.001
+    _ = spawn_item(w, l, Vec3 { x: at.x, y: at.y + 0.375, z: at.z }, t.stack, going)
+}
+
+/// `ejectAll`.
+pub fn eject_all(w: mut World, i: Handle<BeltInv>) {
+    for t in w.belts.invs[i].items.copy() { eject(w, i, t) }
+    w.belts.invs[i].items.clear()
+}
+
+/// `applyToEachWithin`, first half: those nearer than `distance` to a place on the belt.
+pub fn near(w: World, i: Handle<BeltInv>, place: f32, distance: f32) -> List<Transported> {
+    let v = w.belts.invs.find(i) else return []
+    return v.items.filter(|t| not v.going.contains(t.id) and (place - t.at).abs() < distance)
+}
+
+/// Its second half: changes one to what it is `now`, and does with it what `m` says.
+pub fn apply(w: mut World, i: Handle<BeltInv>, place: f32, now: Transported, m: Moved) {
+    if not w.belts.invs.contains(i) or w.belts.invs[i].going.contains(now.id) { return }
+    let at = w.belts.invs[i].items.position(|t| t.id == now.id) else return
+    let before = w.belts.invs[i].items[at].stack
+    w.belts.invs[i].items[at] = now
+    if unchanged(m, before) { return }
+    if let held = m.held {
+        var t = held
+        t.at = f32.nearest(i32.saturate(place)) + 0.5 - (if w.belts.invs[i].positive { 1.0f32 } else { -1.0 }) / 512.0
+        w.belts.invs[i].coming.push(t)
+    }
+    for t in m.outputs { w.belts.invs[i].coming.push(t) }
+    w.belts.invs[i].going.push(now.id)
+    let first = w.belts.invs[i].belt
+    notify(mut w, first)
+}
+
+/// `applyToAllItems` of the belt at one block, as `core.transported` asks for them.
+pub fn near_block(w: mut World, be: Be, distance: f32) -> List<Transported> {
+    let first = controller_of(w, be) else return []
+    let i = inventory(mut w, first) else return []
+    return near(w, i, f32.nearest(index(w, be)) + 0.5, distance)
+}
+
+pub fn apply_at_block(w: mut World, be: Be, now: Transported, m: Moved) {
+    let first = controller_of(w, be) else return
+    let i = inventory(mut w, first) else return
+    let place = f32.nearest(index(w, be)) + 0.5
+    // `handleProcessingOnItem` leaves one that went on since alone.
+    let there = w.belts.invs[i].items.find(|t| t.id == now.id) else return
+    if (place - there.at).abs() < 0.51 { apply(mut w, i, place, now, m) }
+}
+
+/// `write` of the inventory, with those that are coming already on it.
+pub fn save(w: World, be: Be) -> Nbt {
+    var n = Nbt.new()
+    let i = own_inventory(w, be) else {
+        n.put_bool("PositiveOrder", false)
+        return n
+    }
+    let v = w.belts.invs.find(i) else return n
+    let items = merged(v)
+    if not items.is_empty() { n.put_list("Items", items.map(|t| encode_transported(w, t).tag())) }
+    if let t = v.last { n.put_compound("LazyItem", encode_transported(w, t)) }
+    n.put_bool("PositiveOrder", v.positive)
+    return n
+}
+
+/// `read`.
+pub fn load(w: mut World, be: Be, n: Nbt) {
+    let i = inventory(mut w, be) else return
+    var items = List<Transported>()
+    for each in n.compounds("Items") { items.push(load_transported(mut w, each)) }
+    w.belts.invs[i].items = items
+    w.belts.invs[i].last = if let t = n.find_compound("LazyItem") { some(load_transported(mut w, t)) } else { none }
+    w.belts.invs[i].positive = n.bool("PositiveOrder")
+}
+
+/// Writing a belt's inventory to clients puts in those that are coming, before the next tick would.
+/// So the belts that are sent at the end of this tick settle now.
+pub fn settle_sent(w: mut World) {
+    for be in w.stale.copy() {
+        let there = if let b = w.bes.find(be) { b.kind == ids.BLOCK_ENTITY_BELT and not b.gone } else { false }
+        if not there or not is_controller(w, be) { continue }
+        if let i = own_inventory(w, be) { _ = settle(mut w, i) }
+    }
+}

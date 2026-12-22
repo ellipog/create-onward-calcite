@@ -3,7 +3,7 @@
 /// a direction's or an axis's, or a constant of `gen.props`.
 module core.state
 
-import core.pos.{Aabb, Vec3}
+import core.pos.{Aabb, Vec3, axis_of, is_positive}
 import gen.block_names
 import gen.props
 import std.nbt.{Tag}
@@ -203,6 +203,31 @@ pub fn outline(state: u32) -> List<Aabb> { return shape(fact_u16(state, 12)) }
 pub fn no_collision(state: u32) -> bool {
     let i = fact_u16(state, 10)
     return i != 65535 and SHAPE_START[usize(i)] == SHAPE_START[usize(i) + 1]
+}
+
+/// `Block.isFaceFull` of its collision shape: whether that covers a whole side of the block.
+pub fn full_face(state: u32, d: i32) -> bool {
+    let (a, far) = (axis_of(d), is_positive(d))
+    let (u, v) = if a == 0 { (1, 2) } else if a == 1 { (0, 2) } else { (0, 1) }
+    let there = collision(state).filter(|b| if far { b.max.along(a) >= 1.0 } else { b.min.along(a) <= 0.0 })
+    if there.is_empty() { return false }
+    if there.any(|b| b.min.along(u) <= 0.0 and b.min.along(v) <= 0.0 and b.max.along(u) >= 1.0 and b.max.along(v) >= 1.0) { return true }
+    // Several boxes: every piece between their edges has to be in one of them.
+    var (us, vs): (List<f64>, List<f64>) = ([0.0, 1.0], [0.0, 1.0])
+    for b in there {
+        us.extend([b.min.along(u), b.max.along(u)])
+        vs.extend([b.min.along(v), b.max.along(v)])
+    }
+    us.sort_by(|x, y| x.total_cmp(y))
+    vs.sort_by(|x, y| x.total_cmp(y))
+    for i in 1..us.len() {
+        for j in 1..vs.len() {
+            let (x, y) = ((us[i - 1] + us[i]) / 2.0, (vs[j - 1] + vs[j]) / 2.0)
+            if us[i] - us[i - 1] < 1.0e-7 or vs[j] - vs[j - 1] < 1.0e-7 or x < 0.0 or x > 1.0 or y < 0.0 or y > 1.0 { continue }
+            if not there.any(|b| b.min.along(u) <= x and b.max.along(u) >= x and b.min.along(v) <= y and b.max.along(v) >= y) { return false }
+        }
+    }
+    return true
 }
 
 /// `getDestroySpeed`.

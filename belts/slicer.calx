@@ -1,0 +1,268 @@
+/// `BeltSlicer`: making belts shorter, splitting them, and making them longer or one of two.
+module belts.slicer
+
+import calcite.{SOUND_SOURCE_PLAYERS}
+import core.effects.{break_effects, sound_named}
+import core.level.{UPDATE_ALL, remove_entity, set_block, state}
+import core.placing.{sounds_of}
+import core.player.{creative, give, set_stack_in, stack_in}
+import core.pos.{Pos, UP, Y, axis_of}
+import core.state.{AIR, get, on, replaceable, with, with_flag}
+import core.types.{Be, EMPTY, Stack, Transported}
+import core.world.{FAIL, SUCCESS, TRY_EMPTY, Use, World}
+import data.belts.{BeltInv, NO_CASING}
+import belts.lying.{add, eject}
+import belts.segments.{belt_at, controller_at, index, inventory, length, own_inventory, set_controller}
+import belts.shape.{along, at_end, chain, compatible, flipped, has_pulley, in_water, is_belt}
+import gen.items
+import gen.props
+import gen.vanilla_blocks
+import kinetics.network.{detach, switch_state}
+
+// `UPDATE_ALL | UPDATE_MOVE_BY_PISTON`: the rest of the belt stays.
+const UPDATE_KEEP: u32 = UPDATE_ALL | 64
+
+/// The sound of wool that's placed, or with `hits` of wool that's hit.
+pub fn wool_sound(w: mut World, l: usize, p: Pos, hits: bool, source: u32, pitch: f32) {
+    let i = sounds_of(mut w, vanilla_blocks.WHITE_WOOL)
+    let name = if hits { w.sound_sets[i].hits.copy() } else { w.sound_sets[i].places.copy() }
+    if not name.is_empty() { sound_named(w, l, p.center(), name, source, 0.5, pitch) }
+}
+
+// Lets go of all the blocks of a belt; each finds out about its belt again as it ticks.
+fn let_go(w: mut World, l: usize, all: List<Pos>) {
+    for p in all {
+        if let be = belt_at(w, l, p) { let_go_of(mut w, be) }
+    }
+}
+
+fn let_go_of(w: mut World, be: Be) {
+    detach(mut w, be)
+    let row = w.bes[be].data
+    w.belts.all.at[row].handler = none
+    w.belts.all.at[row].length = 0
+}
+
+// `inventory = null`.
+fn forget(w: mut World, be: Be) {
+    let row = w.bes[be].data
+    if let i = w.belts.all.at[row].inv { _ = w.belts.invs.remove(i) }
+    w.belts.all.at[row].inv = none
+}
+
+fn items_on(w: World, i: Handle<BeltInv>?) -> List<Transported> {
+    let there = i else return []
+    return if let v = w.belts.invs.find(there) { v.items.copy() } else { [] }
+}
+
+// Puts items on the belt a block is the first of, so much further along.
+fn move_onto(w: mut World, be: Be, lying: List<Transported>, by: i32) {
+    let i = inventory(mut w, be) else return
+    for t in lying {
+        var next = t
+        next.at += f32.nearest(by)
+        add(mut w, i, next)
+    }
+}
+
+/// `useWrench`: takes a block off the belt's end, or splits it between two blocks.
+pub fn cut(w: mut World, u: Use) -> i32 {
+    let (l, p, s) = (u.level, u.pos, u.state)
+    let first = controller_at(w, l, p) else return TRY_EMPTY
+    let part = get(s, props.PART)
+    if on(s, props.CASING) and u.face != UP { return TRY_EMPTY }
+    if part == props.PART_PULLEY and axis_of(u.face) != Y { return TRY_EMPTY }
+    let many = length(w, first)
+    if many == 2 { return FAIL }
+    let step = along(s)
+    let all = chain(w, l, w.bes[first].pos)
+    if at_end(s, p, u.hit) {
+        shorten(mut w, u, first, all, many)
+        return SUCCESS
+    }
+
+    let be = belt_at(w, l, p) else return TRY_EMPTY
+    let hit = index(w, be)
+    let after = (u.hit - p.center()).dot(step.corner()) > 0.0
+    let next = if after { p + step } else { p - step }
+    if hit == 0 or (hit == 1 and not after) { return FAIL }
+    if hit == many - 1 or (hit == many - 2 and after) { return FAIL }
+    if not creative(w, u.player) {
+        let there = state(w, l, next)
+        let shafts = (if has_pulley(s) { 0 } else { 1 }) + (if is_belt(there) and get(there, props.PART) == props.PART_MIDDLE { 1 } else { 0 })
+        if not take_parts(mut w, u.player, shafts) { return FAIL }
+    }
+    let_go(mut w, l, all)
+    let inv = own_inventory(w, first)
+    switch_state(mut w, l, p, with(s, props.PART, if after { props.PART_END } else { props.PART_START }))
+    let other = with(state(w, l, next), props.PART, if after { props.PART_START } else { props.PART_END })
+    switch_state(mut w, l, next, other)
+    wool_sound(mut w, l, p, true, SOUND_SOURCE_PLAYERS, 2.3)
+
+    // What's past the cut goes to the new belt.
+    let to = belt_at(w, l, if after { next } else { p }) else return SUCCESS
+    let old = inv else return SUCCESS
+    forget(mut w, to)
+    let here = w.bes[to].pos
+    set_controller(mut w, to, here)
+    let past = hit + if after { 1 } else { 0 }
+    let lying = items_on(w, inv)
+    if w.belts.invs.contains(old) { w.belts.invs[old].items = lying.filter(|t| t.at - f32.nearest(past) <= 0.0) }
+    move_onto(mut w, to, lying.filter(|t| t.at - f32.nearest(past) > 0.0), -past)
+    return SUCCESS
+}
+
+fn shorten(w: mut World, u: Use, first: Be, all: List<Pos>, many: i32) {
+    let (l, p, s) = (u.level, u.pos, u.state)
+    let last = get(s, props.PART) == props.PART_END
+    let_go(mut w, l, all)
+    let inv = own_inventory(w, first)
+    let next = if last { p - along(s) } else { p + along(s) }
+    let there = state(w, l, next)
+    let segment = belt_at(w, l, next)
+    let end = in_water(w, l, next, with_flag(s, props.CASING, cased(w, segment)))
+    switch_state(mut w, l, next, end)
+    // The first block of a belt throws off all that lies on it as it goes.
+    let gone = in_water(w, l, p, AIR)
+    _ = set_block(mut w, l, p, gone, UPDATE_KEEP)
+    remove_entity(mut w, l, p)
+    break_effects(w, l, p, s)
+    if not creative(w, u.player) and is_belt(there) and get(there, props.PART) == props.PART_PULLEY { give(mut w, u.player, Stack.new(items.SHAFT)) }
+    let i = inv else return
+    if last {
+        if not w.belts.invs.contains(i) { return }
+        let over = w.belts.invs[i].items.filter(|t| t.at > f32.nearest(many - 1))
+        for t in over { eject(w, i, t) }
+        w.belts.invs[i].items = w.belts.invs[i].items.filter(|t| t.at <= f32.nearest(many - 1))
+    } else if let be = segment {
+        forget(mut w, be)
+        set_controller(mut w, be, next)
+    }
+}
+
+fn cased(w: World, be: Be?) -> bool { return if let b = be { w.belts.all.at[w.bes[b].data].casing != NO_CASING } else { false } }
+
+// Takes the shafts and the belt a cut needs out of a player's inventory. Gives them back where
+// that's not enough.
+fn take_parts(w: mut World, p: u64, shafts: i32) -> bool {
+    var (got, belt) = (0, false)
+    for i in 0..43u32 {
+        if got == shafts and belt { return true }
+        let s = if i < 41 { stack_in(mut w, p, i) } else { EMPTY }
+        if s.is(items.BELT_CONNECTOR) and not belt {
+            set_stack_in(mut w, p, i, s.less(1))
+            belt = true
+        } else if s.is(items.SHAFT) {
+            let n = s.count.min(shafts - got)
+            set_stack_in(mut w, p, i, s.less(n))
+            got += n
+        }
+    }
+    give(mut w, p, Stack.new(items.SHAFT, got))
+    if belt { give(mut w, p, Stack.new(items.BELT_CONNECTOR)) }
+    return false
+}
+
+/// `useConnector`: adds a block at the belt's end, or joins it with the belt that's there.
+pub fn extend(w: mut World, u: Use) -> i32 {
+    let (l, p, s) = (u.level, u.pos, u.state)
+    let first = controller_at(w, l, p) else return TRY_EMPTY
+    let many = length(w, first)
+    if many == w.config.max_belt_length { return FAIL }
+    if not at_end(s, p, u.hit) { return TRY_EMPTY }
+    let starts = get(s, props.PART) == props.PART_START
+    let step = along(s)
+    let next = if starts { p - step } else { p + step }
+    let there = state(w, l, next)
+    if not replaceable(there) {
+        if not is_belt(there) or not compatible(s, there) { return FAIL }
+        let other = controller_at(w, l, next) else return FAIL
+        if length(w, other) + many > w.config.max_belt_length { return FAIL }
+        merge(mut w, u, first, other, next)
+        return SUCCESS
+    }
+
+    let all = chain(w, l, w.bes[first].pos)
+    let_go(mut w, l, all)
+    let inv = own_inventory(w, first)
+    switch_state(mut w, l, p, with(s, props.PART, props.PART_MIDDLE))
+    let end = in_water(w, l, next, with_flag(s, props.CASING, false))
+    _ = set_block(mut w, l, next, end, UPDATE_KEEP)
+    let segment = belt_at(w, l, next)
+    if let be = segment {
+        let color = w.belts.all.at[w.bes[first].data].color
+        w.belts.all.at[w.bes[be].data].color = color
+    }
+    wool_sound(mut w, l, p, false, SOUND_SOURCE_PLAYERS, 1.0)
+    if let be = segment {
+        if starts and inv != none {
+            set_controller(mut w, be, next)
+            let lying = items_on(w, inv)
+            move_onto(mut w, be, lying, 1)
+        }
+    }
+    return SUCCESS
+}
+
+// Makes one belt of the one clicked and the one its end is at.
+fn merge(w: mut World, u: Use, first: Be, other: Be, next: Pos) {
+    let (l, p, s) = (u.level, u.pos, u.state)
+    let (many, more) = (length(w, first), length(w, other))
+    let flips = get(s, props.FACING) != get(state(w, l, next), props.FACING)
+    let color = w.belts.all.at[w.bes[first].data].color
+    for at in chain(w, l, w.bes[other].pos) {
+        let be = belt_at(w, l, at) else continue
+        let_go_of(mut w, be)
+        w.belts.all.at[w.bes[be].data].color = color
+        if flips {
+            let back = flipped(state(w, l, at))
+            _ = set_block(mut w, l, at, back, UPDATE_KEEP)
+        }
+    }
+    if flips {
+        if let i = own_inventory(w, other) {
+            for n in 0..w.belts.invs[i].items.len() {
+                let t = w.belts.invs[i].items[n]
+                w.belts.invs[i].items[n].at = f32.nearest(more) - t.at
+                w.belts.invs[i].items[n].was_at = f32.nearest(more) - t.was_at
+            }
+        }
+    }
+    let all = chain(w, l, w.bes[other].pos)
+    let_go(mut w, l, all)
+    let (mine, theirs) = (own_inventory(w, first), own_inventory(w, other))
+    switch_state(mut w, l, p, with(s, props.PART, props.PART_MIDDLE))
+    wool_sound(mut w, l, p, true, SOUND_SOURCE_PLAYERS, 1.3)
+    let segment = belt_at(w, l, next)
+    let middle = with(with_flag(s, props.CASING, cased(w, segment)), props.PART, props.PART_MIDDLE)
+    switch_state(mut w, l, next, middle)
+    if not creative(w, u.player) {
+        give(mut w, u.player, Stack.new(items.SHAFT, 2))
+        give(mut w, u.player, Stack.new(items.BELT_CONNECTOR))
+    }
+    for at in chain(w, l, w.bes[first].pos) {
+        if let be = belt_at(w, l, at) { w.belts.all.at[w.bes[be].data].handler = none }
+    }
+
+    // What lies on the two goes to whichever is the first block now.
+    var at = w.bes[first].pos
+    for _ in 0..10000 {
+        let there = state(w, l, at)
+        if not is_belt(there) { return }
+        if get(there, props.PART) == props.PART_START { break }
+        at = at - along(s)
+    }
+    let start = belt_at(w, l, at) else return
+    if start != first and mine != none {
+        let lying = items_on(w, mine)
+        set_controller(mut w, start, at)
+        forget(mut w, first)
+        move_onto(mut w, start, lying, more)
+    }
+    if start != other and theirs != none {
+        let lying = items_on(w, theirs)
+        set_controller(mut w, start, at)
+        forget(mut w, other)
+        move_onto(mut w, start, lying, if start == first { many } else { 0 })
+    }
+}

@@ -1,0 +1,182 @@
+/// `BeltConnectorItem`: makes a belt between two shafts, clicked one after the other.
+module belts.connector
+
+import calcite.{SOUND_SOURCE_BLOCKS}
+import core.awards.{award_player}
+import core.level.{break_block, loaded, state}
+import core.nbt.{pos_of, pos_tag}
+import core.player.{cooldown, creative, hold}
+import core.pos.{EAST, NORTH, Pos, SOUTH, WEST, X, Y, Z, axis_step, direction_on}
+import core.stack.{component, with_component, without_component}
+import core.state.{default_state, get, hardness, is, replaceable, with}
+import core.types.{Stack}
+import core.world.{FAIL, ItemClass, SUCCESS, Use, World}
+import belts.shape.{in_water, is_belt}
+import belts.slicer.{wool_sound}
+import gen.blocks
+import gen.items
+import gen.props
+import kinetics.network.{full_speed, kinetic_at, sign, switch_state}
+
+const FIRST: str = "create:belt_first_shaft"
+
+pub fn register(w: mut World) { w.items[usize(items.BELT_CONNECTOR)] = ItemClass { use_on: some(use_on) } }
+
+fn is_shaft(s: u32) -> bool { return is(s, blocks.SHAFT) }
+
+// `validateAxis`.
+fn may_start(w: World, l: usize, p: Pos) -> bool { return loaded(w, l, p) and is_shaft(state(w, l, p)) }
+
+fn first_shaft(w: World, s: Stack) -> Pos? {
+    let t = component(w, s, FIRST) else return none
+    return pos_of(t)
+}
+
+fn use_on(w: mut World, u: Use) -> i32 {
+    let (l, p) = (u.level, u.pos)
+    var s = u.stack
+    if u.player != 0 and u.sneaking {
+        s = without_component(mut w, s, FIRST)
+        hold(mut w, u.player, u.hand, s)
+        return SUCCESS
+    }
+    if let a = first_shaft(w, s) {
+        if not may_start(w, l, a) or not a.closer_than(p, f64(w.config.max_belt_length * 2)) {
+            s = without_component(mut w, s, FIRST)
+            hold(mut w, u.player, u.hand, s)
+        }
+    }
+    if not may_start(w, l, p) or u.player == 0 { return FAIL }
+    if let a = first_shaft(w, s) {
+        if not can_connect(w, l, a, p) { return FAIL }
+        if a != p {
+            make_belt(mut w, l, a, p)
+            award_player(w, u.player, "belt")
+            if not creative(w, u.player) { s = s.less(1) }
+        }
+        if not s.is_empty() {
+            s = without_component(mut w, s, FIRST)
+            cooldown(w, u.player, s.item, 5)
+        }
+        hold(mut w, u.player, u.hand, s)
+        return SUCCESS
+    }
+    s = with_component(mut w, s, FIRST, pos_tag(p))
+    hold(mut w, u.player, u.hand, s)
+    cooldown(w, u.player, s.item, 5)
+    return SUCCESS
+}
+
+/// `canConnect`: whether a belt can go from one shaft to another.
+pub fn can_connect(w: World, l: usize, a: Pos, b: Pos) -> bool {
+    if not loaded(w, l, a) or not loaded(w, l, b) or not b.closer_than(a, f64(w.config.max_belt_length)) { return false }
+    let diff = b - a
+    let along = get(state(w, l, a), props.AXIS)
+    let (x, y, z) = (diff.x.abs(), diff.y.abs(), diff.z.abs())
+    let same = (if x == y { 1 } else { 0 }) + (if y == z { 1 } else { 0 }) + (if z == x { 1 } else { 0 })
+    if diff.along(along) != 0 or same != 1 or along != get(state(w, l, b), props.AXIS) { return false }
+    if along == Y and x != 0 and z != 0 { return false }
+    let one = kinetic_at(w, l, a) else return false
+    let two = kinetic_at(w, l, b) else return false
+    if sign(full_speed(w, one)) * sign(full_speed(w, two)) < 0 { return false }
+    let step = Pos.new(diff.x.max(-1).min(1), diff.y.max(-1).min(1), diff.z.max(-1).min(1))
+    var at = a + step
+    for _ in 0..1000 {
+        if at == b { break }
+        let s = state(w, l, at)
+        if not (is_shaft(s) and get(s, props.AXIS) == along) and not replaceable(s) { return false }
+        at = at + step
+    }
+    return true
+}
+
+fn start_sound(w: mut World, l: usize, a: Pos, b: Pos) {
+    let at = ((a + b).center() * 0.5).block()
+    wool_sound(mut w, l, at, false, SOUND_SOURCE_BLOCKS, 1.0)
+}
+
+// Puts one block of a belt where there's something else. False where that can't be broken.
+fn put(w: mut World, l: usize, p: Pos, slope: i32, part: i32, d: i32) -> bool {
+    let there = state(w, l, p)
+    if hardness(there) == -1.0 { return false }
+    if not replaceable(there) { _ = break_block(mut w, l, p, false) }
+    let s = with(with(with(default_state(blocks.BELT), props.SLOPE, slope), props.PART, part), props.FACING, d)
+    let wet = in_water(w, l, p, s)
+    switch_state(mut w, l, p, wet)
+    return true
+}
+
+/// `createSortedBelts`: a belt between two shafts, whose first block and way don't depend on which
+/// of them was clicked first.
+pub fn make_belt(w: mut World, l: usize, a: Pos, b: Pos) {
+    start_sound(mut w, l, a, b)
+    let diff = b - a
+    var (slope, d, step) = (props.SLOPE_HORIZONTAL, EAST, Pos.new(1, 0, 0))
+    var (start, count) = (a, 0)
+    if diff.y != 0 and (diff.x != 0 or diff.z != 0) {
+        let off = if diff.x != 0 { diff.x } else { diff.z }
+        let up = (diff.y > 0) == (off < 0)
+        start = if off < 0 { a } else { b }
+        slope = if up { props.SLOPE_UPWARD } else { props.SLOPE_DOWNWARD }
+        d = if diff.x != 0 { WEST } else { NORTH }
+        step = Pos.zero().to(d).offset(0, if up { 1 } else { -1 }, 0)
+        count = off.abs()
+    } else if diff.y != 0 {
+        start = if diff.y > 0 { a } else { b }
+        slope = props.SLOPE_VERTICAL
+        d = if get(state(w, l, start), props.AXIS) == X { SOUTH } else { EAST }
+        step = Pos.new(0, 1, 0)
+        count = diff.y.abs()
+    } else {
+        let off = if diff.x != 0 { diff.x } else { diff.z }
+        start = if off > 0 { a } else { b }
+        d = if diff.x != 0 { EAST } else { SOUTH }
+        step = Pos.zero().to(d)
+        count = off.abs()
+        if get(state(w, l, start), props.AXIS) == Y { slope = props.SLOPE_SIDEWAYS }
+    }
+
+    if not put(mut w, l, start, slope, props.PART_START, d) { return }
+    for i in 1..count.max(1) + 1 {
+        let p = start + step.times(i)
+        let part = if i >= count { props.PART_END } else if is_shaft(state(w, l, p)) { props.PART_PULLEY } else { props.PART_MIDDLE }
+        if put(mut w, l, p, slope, part, d) { continue }
+        // Something there can't be broken, so none of it stays.
+        for j in 1..i + 1 { break_belt(mut w, l, start + step.times(i - j)) }
+        return
+    }
+}
+
+fn break_belt(w: mut World, l: usize, p: Pos) {
+    if is_belt(state(w, l, p)) { _ = break_block(mut w, l, p, false) }
+}
+
+/// `createBelts`: a belt from one place to another, as a schematic has it.
+pub fn make_belts(w: mut World, l: usize, a: Pos, b: Pos) {
+    start_sound(mut w, l, a, b)
+    let diff = b - a
+    var slope = if diff.y == 0 { props.SLOPE_HORIZONTAL } else if diff.x == 0 and diff.z == 0 { props.SLOPE_VERTICAL } else if diff.y > 0 { props.SLOPE_UPWARD } else { props.SLOPE_DOWNWARD }
+    let axis = if diff.x == 0 { Z } else { X }
+    let way = if diff.x == 0 and diff.z == 0 { diff.y } else { diff.along(axis) }
+    var d = direction_on(axis, way > 0)
+    if diff.x == diff.z { d = direction_on(if get(state(w, l, a), props.AXIS) == X { Z } else { X }, way > 0) }
+
+    var all: List<Pos> = [a]
+    var at = a
+    for _ in 0..1001 {
+        at = if slope == props.SLOPE_VERTICAL { at.offset(0, axis_step(d), 0) } else { at.to(d).offset(0, if slope == props.SLOPE_HORIZONTAL { 0 } else if slope == props.SLOPE_UPWARD { 1 } else { -1 }, 0) }
+        if at == b { break }
+        all.push(at)
+    }
+    all.push(b)
+
+    for p in all {
+        let there = state(w, l, p)
+        let shaft = is_shaft(there)
+        if hardness(there) != -1.0 and shaft and get(there, props.AXIS) == Y { slope = props.SLOPE_SIDEWAYS }
+        let part = if p == a { props.PART_START } else if p == b { props.PART_END } else if shaft { props.PART_PULLEY } else { props.PART_MIDDLE }
+        if put(mut w, l, p, slope, part, d) { continue }
+        for each in all { break_belt(mut w, l, each) }
+        return
+    }
+}

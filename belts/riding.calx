@@ -1,0 +1,181 @@
+/// Entities on belts: `BeltMovementHandler`, `BeltBlock.entityInside` and `onEntityMovement`.
+module belts.riding
+
+import calcite.{LIVE_FIELD_FALL_DISTANCE, LIVE_FIELD_ON_GROUND, LIVE_SLOT_FEET, LiveEntity}
+import core.entity.{IGNORES_PISTONS, IS_ITEM, IS_LIVING, IS_PLAYER, SNEAKING, SPECTATOR, add_effect, block_pos, bounds, entities_in, entity, feet, is, item_of, kind, move_by, put_at, remove, riders, set_field, set_item, set_motion, slot}
+import core.inventory.{insert, is_nothing}
+import core.level.{state}
+import core.player.{FLYING, flag, player_of}
+import core.pos.{Pos, Vec3, X, Z, axis_of, clockwise, direction_on}
+import core.state.{get}
+import core.types.{Be, EMPTY}
+import core.world.{World}
+import data.belts.{Passenger}
+import belts.segments.{belt_at, belt_speed, controller_at, tunnel_on}
+import belts.handler.{belt_items}
+import belts.shape.{carries, is_belt}
+import gen.entity_types
+import gen.items
+import gen.props
+import kinetics.network.{speed}
+
+// `canBeTransported`.
+fn may_ride(w: mut World, e: LiveEntity) -> bool {
+    if not is(e, IS_PLAYER) or not is(e, SNEAKING) { return true }
+    return if let f = w.links.stealthy { f(mut w, e.entity) } else { false }
+}
+
+/// Moves everyone who's on a running belt, as its controller's tick does.
+pub fn carry(w: mut World, first: Be) {
+    let row = w.bes[first].data
+    w.belts.all.at[row].ran = true
+    let longest = if get(w.bes[first].state, props.SLOPE) != props.SLOPE_HORIZONTAL { 3 } else { 1 }
+    var off = List<u64>()
+    for (who, on) in w.belts.all.at[row].passengers.copy() {
+        let there = entity(w, who)
+        let may = if let e = there { may_ride(mut w, e) and on.ticks <= longest } else { false }
+        let e = there else {
+            off.push(who)
+            continue
+        }
+        if not may {
+            off.push(who)
+            continue
+        }
+        w.belts.all.at[row].passengers.insert(who, Passenger { ticks: on.ticks + 1, pos: on.pos, state: on.state })
+        if not transport(w, first, e, on) { w.belts.all.at[row].passengers.insert(who, on) }
+    }
+    for who in off { _ = w.belts.all.at[row].passengers.remove(who) }
+}
+
+// `transportEntity`. False where something's in its way, and it's to stay on as it is.
+fn transport(w: World, first: Be, e: LiveEntity, on: Passenger) -> bool {
+    let (l, who) = (w.bes[first].level, e.entity)
+    let on_belt = belt_at(w, l, on.pos) else return true
+    if let under = belt_at(w, l, block_pos(e)) {
+        // The next belt moves it.
+        if under != on_belt { return true }
+    }
+    let turning = speed(w, first)
+    if turning.abs() < 1.0 or e.y - 0.25 < f64(on.pos.y) { return true }
+    let is_player = is(e, IS_PLAYER)
+    let mob = is(e, IS_LIVING) and not is_player
+    if mob { add_effect(w, who, "minecraft:slowness", 10, 1, false) }
+
+    let (d, slope, part) = (get(on.state, props.FACING), get(on.state, props.SLOPE), get(on.state, props.PART))
+    let axis = axis_of(d)
+    let to = direction_on(axis, turning < 0.0)
+    let fast = belt_speed(w, first)
+    var by = Vec3.unit(direction_on(axis, axis != X)) * f64(fast)
+    let off = if axis == Z { f64(on.pos.x) + 0.5 - e.x } else { f64(on.pos.z) + 0.5 - e.z }
+    if off.abs() > 0.75 { return true }
+
+    let height = e.y - f64(on.pos.y)
+    let (upper, lower) = if slope == props.SLOPE_UPWARD { (props.PART_END, props.PART_START) } else { (props.PART_START, props.PART_END) }
+    let inner = part == props.PART_MIDDLE or part == props.PART_PULLEY
+    let on_slope = get(w.bes[first].state, props.SLOPE) != props.SLOPE_HORIZONTAL and (inner or (part == upper and height < 0.8125) or (part == lower and height > 0.8125))
+    let with_it = on_slope and slope == (if to == d { props.SLOPE_DOWNWARD } else { props.SLOPE_UPWARD })
+    let against = on_slope and slope == (if to == d { props.SLOPE_UPWARD } else { props.SLOPE_DOWNWARD })
+    let (down, up) = if axis == Z { (against, with_it) } else { (with_it, against) }
+    if up { by.y += by.along(axis).abs() }
+    if down { by.y -= by.along(axis).abs() }
+    // Toward the middle, unless they walk themselves, which the server doesn't tell.
+    by = by + Vec3.unit(direction_on(axis_of(clockwise(d)), true)) * (off * f64(fast.abs().min(0.1)) * 4.0)
+
+    if fast.abs() < 0.5 and in_the_way(w, l, e, by) {
+        set_motion(w, who, Vec3.zero())
+        return false
+    }
+
+    set_field(w, who, LIVE_FIELD_FALL_DISTANCE, 0.0)
+    // A player's client moves them. The server puts them back where that says they are.
+    if not is_player {
+        let level = Vec3 { x: by.x, y: 0.0, z: by.z }
+        if up {
+            _ = move_by(w, who, Vec3 { x: 0.0, y: -f64(f32.nearest(by.y.abs()).max(0.13)), z: 0.0 })
+            _ = move_by(w, who, level)
+        } else if down {
+            _ = move_by(w, who, level)
+            _ = move_by(w, who, Vec3 { x: 0.0, y: by.y, z: 0.0 })
+        } else {
+            _ = move_by(w, who, by)
+        }
+    }
+    set_field(w, who, LIVE_FIELD_ON_GROUND, 1.0)
+
+    let now = entity(w, who) else return true
+    let p = block_pos(now)
+    if not on_slope or not (is_belt(state(w, l, p)) or is_belt(state(w, l, p.below()))) { return true }
+    if not down and fast != 0.0 and not is_player { put_at(w, who, feet(now) + Vec3 { x: 0.0, y: by.y, z: 0.0 }) }
+    set_motion(w, who, by, true)
+    return true
+}
+
+// Whether something stands where it's going.
+fn in_the_way(w: World, l: usize, e: LiveEntity, by: Vec3) -> bool {
+    let ahead = by.normalized() * 0.5
+    let box = bounds(e).moved(ahead).inflated(Vec3 { x: -ahead.x.abs(), y: -ahead.y.abs(), z: -ahead.z.abs() })
+    for other in entities_in(w, l, box) {
+        if other.entity == e.entity or is(other, SPECTATOR) or is(other, IGNORES_PISTONS) { continue }
+        let k = kind(other)
+        // `HangingEntity`.
+        if k == entity_types.ITEM_FRAME or k == entity_types.GLOW_ITEM_FRAME or k == entity_types.PAINTING { continue }
+        if not carries_rider(w, e.entity, other.entity) { return true }
+    }
+    return false
+}
+
+// `isRidingOrBeingRiddenBy`.
+fn carries_rider(w: World, who: u64, other: u64) -> bool {
+    for r in riders(w, who) {
+        if r == other or carries_rider(w, r, other) { return true }
+    }
+    return false
+}
+
+/// `onEntityMovement`: an entity that moved is on a belt, or on something that's on one.
+pub fn landed(w: mut World, l: usize, _p: Pos, _s: u32, who: u64) {
+    let e = entity(w, who) else return
+    var p = block_pos(e)
+    if not is_belt(state(w, l, p)) { p = p.below() }
+    let s = state(w, l, p)
+    if is_belt(s) { touched(mut w, l, p, s, who) }
+}
+
+/// `entityInside`: an item goes onto the belt, anyone else rides on it.
+pub fn touched(w: mut World, l: usize, p: Pos, s: u32, who: u64) {
+    if not carries(s) { return }
+    let e = entity(w, who) else return
+    let shoes = if is(e, IS_LIVING) { slot(mut w, who, LIVE_SLOT_FEET) } else { EMPTY }
+    if is(e, IS_PLAYER) {
+        if is(e, SNEAKING) and not shoes.is(items.CARDBOARD_BOOTS) { return }
+        if flag(w, player_of(w, who), FLYING) { return }
+    }
+    if shoes.is(items.COPPER_DIVING_BOOTS) or shoes.is(items.NETHERITE_DIVING_BOOTS) { return }
+    let be = belt_at(w, l, p) else return
+
+    let is_item = is(e, IS_ITEM)
+    let stack = if is_item { item_of(mut w, who) } else if let f = w.links.package_box { f(mut w, who) } else { EMPTY }
+    if not stack.is_empty() {
+        if e.vy > 0.0 { return }
+        if let f = w.links.center_package {
+            if not f(mut w, who, p.center() + Vec3 { x: 0.0, y: 0.3125, z: 0.0 }) { return }
+        }
+        if tunnel_on(w, l, p) != none { return }
+        let inv = belt_items(mut w, be, -1)
+        if is_nothing(inv) { return }
+        let n = insert(mut w, inv, stack)
+        if n == stack.count { remove(w, who) } else if is_item and n != 0 { set_item(w, who, stack.less(n)) }
+        return
+    }
+
+    let first = controller_at(w, l, p) else return
+    let row = w.bes[first].data
+    if not w.belts.all.at[row].ran { return }
+    let before = w.belts.all.at[row].passengers.get(who)
+    if let on = before {
+        if on.ticks == 0 and p != block_pos(e) { return }
+    }
+    w.belts.all.at[row].passengers.insert(who, Passenger { pos: p, state: s })
+    if before == none { set_field(w, who, LIVE_FIELD_ON_GROUND, 1.0) }
+}

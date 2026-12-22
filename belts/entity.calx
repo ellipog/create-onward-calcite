@@ -1,0 +1,302 @@
+/// `BeltBlockEntity`: what one block of a belt does by itself and what it saves.
+module belts.entity
+
+import core.effects.{break_effects}
+import core.level.{alive, be_of, break_block, changed, loaded, notify, send, state}
+import core.nbt.{Nbt}
+import core.pos.{Pos, Vec3, X, axis_of, axis_step, is_horizontal, opposite}
+import core.stack.{COLORS}
+import core.state.{collision, block_of, default_state, get, on, with_flag}
+import core.targets.{add_version_tracker}
+import core.transported.{another}
+import core.types.{Be, EMPTY, Stack, Transported}
+import core.world.{BeltInputClass, KindClass, TransportedClass, World}
+import data.belts.{ANDESITE, BRASS, Belt, NO_CASING, Passenger}
+import belts.handler.{belt_items, find_handler}
+import belts.lying.{add, apply_at_block, eject_all, has_room, load, near_block, save}
+import belts.riding.{carry}
+import belts.running.{run}
+import belts.segments.{belt_at, controller_of, controller_pos, flap_tunnel, forward_speed, index, inventory, is_controller, moving_to, own_inventory, place_on, set_controller}
+import belts.shape.{belt_axis, carries, chain, is_belt, next_segment}
+import gen.blocks
+import gen.ids
+import gen.props
+import kinetics.network.{attach, speed, switch_state}
+
+// `CasingType`.
+const CASINGS: [str; 3] = ["none", "andesite", "brass"]
+
+pub fn register(w: mut World) {
+    w.kinds[usize(ids.BLOCK_ENTITY_BELT)] = KindClass {
+        known: true,
+        kinetic: true,
+        create: some(create),
+        free: some(free),
+        before: some(join_up),
+        tick: some(tick),
+        destroyed: some(destroyed),
+        write: some(write),
+        read: some(read),
+        ratio: some(ratio),
+        reaches: some(reaches),
+        cleared: some(cleared),
+        items: some(belt_items),
+        transported: some(TransportedClass { near: near_block, apply: apply_at_block, place: place }),
+        belt_input: some(BeltInputClass { insert: some(take_in), from: some(takes), occupied: some(occupied) }),
+    }
+}
+
+fn create(w: mut World, be: Be) {
+    let row = w.belts.all.add(Belt { controller: some(Pos.zero()), passengers: LinkedMap<u64, Passenger>() })
+    w.bes[be].data = row
+    add_version_tracker(mut w, be)
+}
+
+fn free(w: mut World, row: usize) {
+    if let i = w.belts.all.at[row].inv { _ = w.belts.invs.remove(i) }
+    w.belts.all.at[row] = Belt { passengers: LinkedMap<u64, Passenger>() }
+    w.belts.all.give_back(row)
+}
+
+fn destroyed(w: mut World, be: Be) {
+    if not is_controller(w, be) { return }
+    if let i = inventory(mut w, be) { eject_all(mut w, i) }
+}
+
+fn tick(w: mut World, be: Be) {
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    if not is_belt(state(w, l, p)) { return }
+    find_handler(mut w, be)
+    if not is_controller(w, be) { return }
+    let i = inventory(mut w, be) else return
+    run(mut w, i)
+    if alive(w, be) and speed(w, be) != 0.0 { carry(mut w, be) }
+}
+
+/// `BeltBlock.initBelt`: a belt whose length isn't known finds its whole chain, and breaks where
+/// that isn't one.
+fn join_up(w: mut World, be: Be) {
+    if w.belts.all.at[w.bes[be].data].length != 0 { return }
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    if not is_belt(state(w, l, p)) { return }
+    var first = p
+    for _ in 0..1000 {
+        let s = state(w, l, first)
+        if not is_belt(s) {
+            _ = break_block(mut w, l, p)
+            return
+        }
+        let before = next_segment(s, first, false) else break
+        if not loaded(w, l, before) { return }
+        first = before
+    }
+    let all = chain(w, l, first)
+    if all.len() < 2 {
+        _ = break_block(mut w, l, first)
+        return
+    }
+    for n in 0..all.len() {
+        let s = state(w, l, all[n])
+        let there = if is_belt(s) { belt_at(w, l, all[n]) } else { none }
+        let one = there else {
+            _ = break_block(mut w, l, first)
+            return
+        }
+        let row = w.bes[one].data
+        set_controller(mut w, one, first)
+        w.belts.all.at[row].length = i32.wrap(all.len())
+        w.belts.all.at[row].index = i32.wrap(n)
+        attach(mut w, one)
+        if not alive(w, one) { continue }
+        changed(mut w, one)
+        send(mut w, one)
+        if is_controller(w, one) and not carries(s) { destroyed(mut w, one) }
+    }
+}
+
+// Saving
+
+fn write(w: World, be: Be, n: mut Nbt, _client: bool) {
+    let row = w.bes[be].data
+    if let p = w.belts.all.at[row].controller { n.put_pos("Controller", p) }
+    n.put_bool("IsController", is_controller(w, be))
+    n.put_i32("Length", w.belts.all.at[row].length)
+    n.put_i32("Index", w.belts.all.at[row].index)
+    n.put_text("Casing", String(CASINGS[usize.wrap(w.belts.all.at[row].casing)]))
+    n.put_bool("Covered", w.belts.all.at[row].covered)
+    if w.belts.all.at[row].color >= 0 { n.put_text("Dye", String(COLORS[usize.wrap(w.belts.all.at[row].color)])) }
+    if is_controller(w, be) { n.put_compound("Inventory", save(w, be)) }
+}
+
+fn numbered(names: List<String>, name: String, other: i32) -> i32 { return if let i = names.position(|n| n == name) { i32.wrap(i) } else { other } }
+
+fn read(w: mut World, be: Be, n: Nbt, _client: bool) {
+    let row = w.bes[be].data
+    let here = w.bes[be].pos
+    if n.bool("IsController") { w.belts.all.at[row].controller = some(here) }
+    var (colors, casings) = (List<String>(), List<String>())
+    for c in COLORS { colors.push(String(c)) }
+    for c in CASINGS { casings.push(String(c)) }
+    w.belts.all.at[row].color = numbered(colors, n.text("Dye"), -1)
+    if not w.bes[be].kin.moved {
+        if not is_controller(w, be) { w.belts.all.at[row].controller = n.find_pos("Controller") }
+        w.belts.all.at[row].index = n.i32("Index")
+        w.belts.all.at[row].length = n.i32("Length")
+    }
+    if is_controller(w, be) { load(mut w, be, n.compound("Inventory")) }
+    w.belts.all.at[row].casing = numbered(casings, n.text("Casing"), NO_CASING)
+    w.belts.all.at[row].covered = n.bool("Covered")
+}
+
+// Turning
+
+fn cleared(w: mut World, be: Be) {
+    let row = w.bes[be].data
+    w.belts.all.at[row].length = 0
+    w.belts.all.at[row].index = 0
+    w.belts.all.at[row].controller = none
+}
+
+// `propagateRotationTo`: the blocks of one belt turn together.
+fn ratio(w: World, from: Be, to: Be, by_axis: bool, _: bool) -> f32 {
+    if by_axis or w.bes[to].kind != ids.BLOCK_ENTITY_BELT { return 0.0 }
+    return if controller_pos(w, from) == controller_pos(w, to) { 1.0 } else { 0.0 }
+}
+
+// `canPropagateDiagonally`: a sloped belt reaches the next ones across a corner.
+fn reaches(w: World, be: Be, out: mut List<Pos>) {
+    let (p, s) = (w.bes[be].pos, w.bes[be].state)
+    let slope = get(s, props.SLOPE)
+    if slope != props.SLOPE_UPWARD and slope != props.SLOPE_DOWNWARD { return }
+    let a = belt_axis(s)
+    for z in -1..2 {
+        for y in -1..2 {
+            for x in -1..2 {
+                let o = Pos.new(x, y, z)
+                if o.along(a) == 0 and o.manhattan(Pos.zero()) == 2 { out.push(p + o) }
+            }
+        }
+    }
+}
+
+// Items
+
+// `getWorldPositionOf`.
+fn place(w: World, be: Be, t: Transported) -> Vec3 {
+    let first = controller_of(w, be) else return Vec3.zero()
+    return place_on(w, first, t.at)
+}
+
+// `canInsertFrom`.
+fn takes(w: World, be: Be, side: i32) -> bool {
+    return speed(w, be) != 0.0 and carries(w.bes[be].state) and moving_to(w, be) != opposite(side)
+}
+
+// `isOccupied`.
+fn occupied(w: World, be: Be, side: i32) -> bool {
+    let first = controller_of(w, be) else return true
+    if speed(w, be) == 0.0 or moving_to(w, be) == opposite(side) { return true }
+    let i = own_inventory(w, first) else return moving_to(w, first) == opposite(side)
+    return not has_room(w, i, index(w, be), side)
+}
+
+// `tryInsertingFromSide`.
+fn take_in(w: mut World, be: Be, given: Transported, side: i32, simulate: bool) -> Stack {
+    if not carries(w.bes[be].state) { return given.stack }
+    let first = controller_of(w, be) else return given.stack
+    let i = inventory(mut w, first) else return given.stack
+    let (l, p, n) = (w.bes[be].level, w.bes[be].pos, index(w, be))
+    if let above = be_of(w, l, p.above(), ids.BLOCK_ENTITY_BRASS_TUNNEL) {
+        if let c = w.links.tunnel {
+            if (c.distributes)(w, above) {
+                if not (c.held)(w, above).is_empty() or not (c.passes)(mut w, above, opposite(side), given.stack) { return given.stack }
+                if not simulate {
+                    flap_tunnel(mut w, first, n, opposite(side), true)
+                    (c.give)(mut w, above, given.stack, opposite(side))
+                }
+                return EMPTY
+            }
+        }
+    }
+    if occupied(w, be, side) { return given.stack }
+    if simulate { return EMPTY }
+
+    var t = another(mut w, given, given.stack)
+    let fast = forward_speed(w, be)
+    let way = if fast > 0.0 { 1.0f32 } else if fast < 0.0 { -1.0 } else { 0.0 }
+    t.at = f32.nearest(n) + 0.5 - way / 16.0
+    let to = moving_to(w, be)
+    if is_horizontal(side) {
+        if to != side {
+            t.side = f32.nearest(axis_step(side)) * 0.675
+            if axis_of(side) == X { t.side = -t.side }
+        } else {
+            // One that comes from the belt before goes over smoothly.
+            let over = if t.was_at != 0.0 and belt_at(w, l, p.to(opposite(to))) != none { 0.26f32 } else { 0.0 }
+            t.at = if fast > 0.0 { f32.nearest(n) - over } else { f32.nearest(n + 1) + over }
+        }
+    }
+    t.was_side = t.side
+    t.segment = n
+    t.from = side
+    t.was_at = t.at
+    flap_tunnel(mut w, first, n, opposite(side), true)
+    add(mut w, i, t)
+    notify(mut w, first)
+    return EMPTY
+}
+
+// Casings, covers and colors
+
+/// `setCasingType`.
+pub fn set_casing(w: mut World, be: Be, casing: i32) {
+    let row = w.bes[be].data
+    let before = w.belts.all.at[row].casing
+    if before == casing { return }
+    let (l, p, s) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    if before != NO_CASING { break_effects(w, l, p, default_state(if before == ANDESITE { blocks.ANDESITE_CASING } else { blocks.BRASS_CASING })) }
+    if on(s, props.CASING) != (casing != NO_CASING) { switch_state(mut w, l, p, with_flag(s, props.CASING, casing != NO_CASING)) }
+    if not alive(w, be) { return }
+    w.belts.all.at[row].casing = casing
+    notify(mut w, be)
+}
+
+/// The casing an item puts on, `NO_CASING` for any other.
+pub fn casing_of(item_block: u32) -> i32 { return if item_block == blocks.BRASS_CASING { BRASS } else if item_block == blocks.ANDESITE_CASING { ANDESITE } else { NO_CASING } }
+
+/// `updateCoverProperty`: whether a casing's top shows depends on the block above.
+pub fn cover(w: mut World, l: usize, p: Pos, s: u32) {
+    if not on(s, props.CASING) or get(s, props.SLOPE) != props.SLOPE_HORIZONTAL { return }
+    let be = belt_at(w, l, p) else return
+    let covered = covers(w, state(w, l, p.above()))
+    let row = w.bes[be].data
+    if w.belts.all.at[row].covered == covered { return }
+    w.belts.all.at[row].covered = covered
+    notify(mut w, be)
+}
+
+// `isBlockCoveringBelt`.
+fn covers(w: World, s: u32) -> bool {
+    let boxes = collision(s)
+    if boxes.is_empty() { return false }
+    var whole = boxes[0]
+    for b in boxes { whole = whole.union(b) }
+    if whole.size().x < 0.5 or whole.size().z < 0.5 or whole.min.y > 0.0 { return false }
+    let b = block_of(s)
+    if b == blocks.CRUSHING_WHEEL_CONTROLLER or b == blocks.ANDESITE_TUNNEL or b == blocks.BRASS_TUNNEL { return false }
+    if let is_funnel = w.links.is_funnel {
+        if is_funnel(s) and get(s, props.FACING) != 1 { return false }
+    }
+    return true
+}
+
+/// `applyColor`: dyes the whole belt, or with -1 washes it. False where it has that color.
+pub fn dye(w: mut World, be: Be, color: i32) -> bool {
+    if w.belts.all.at[w.bes[be].data].color == color { return false }
+    for p in chain(w, w.bes[be].level, controller_pos(w, be)) {
+        let one = belt_at(w, w.bes[be].level, p) else continue
+        w.belts.all.at[w.bes[one].data].color = color
+        notify(mut w, one)
+    }
+    return true
+}

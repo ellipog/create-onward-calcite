@@ -22,8 +22,9 @@ pub struct Belt {
     pub inv: Handle<BeltInv>? = none
     /// `itemHandler`: the inventory of the controller and this belt's place on it.
     pub handler: (Handle<BeltInv>, i32)? = none
-    /// Those riding on it, by their handles; none until it ran.
-    pub passengers: LinkedMap<u64, Passenger>? = none
+    /// Those riding on it, by their handles, and whether it ever ran: no one rides before that.
+    pub passengers: LinkedMap<u64, Passenger>
+    pub ran: bool = false
 }
 
 /// `BeltInventory`: what lies on a whole belt, the furthest along first.
