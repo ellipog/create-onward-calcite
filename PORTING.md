@@ -117,6 +117,9 @@ port has them, so breaking, hardness, light, plain drops and outlines need nothi
 the block's definition asks for it. For `neighbor`, `shape`, `tick`, `place` and `remove` the generator sets that from the port's class; the rest are in
 `tools/callbacks.txt`, one line for each callback with the blocks or items that ask for it. If a callback of yours is never called, look there first.
 
+A name that nothing has, such as that of a tag, sound or advancement, fails without a message. `tools/names.calx` finds those: run it after
+adding any. It prints three that are right: two marks of the plugin's own and the path of a file.
+
 What else the server does for the plugin, and the function to use:
 
 | For | Use |
