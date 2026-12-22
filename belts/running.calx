@@ -5,7 +5,7 @@ module belts.running
 
 import core.assist.{solid_side}
 import core.inventory.{container_at, insert}
-import core.level.{alive, be_at, be_of, behaviour, changed, loaded, notify, show, state}
+import core.level.{alive, be_at, be_of, behaviour, changed, loaded, notify, state}
 import core.pos.{HORIZONTALS, Pos, axis_of, opposite}
 import core.state.{block_of, get, on}
 import core.targets.{await_version, still_waiting, target_insert, target_inv}
@@ -26,8 +26,6 @@ const EJECT: i32 = 1
 const INSERT: i32 = 2
 const BLOCKED: i32 = 3
 
-// How often clients to come get the items where they are now, in ticks.
-const FRESH: i64 = 20
 
 fn margin(ending: i32) -> f32 { return if ending == INSERT { 0.25 } else if ending == BLOCKED { 0.45 } else { 0.0 } }
 
@@ -99,8 +97,6 @@ pub fn run(w: mut World, i: Handle<BeltInv>) {
             take_off(mut w, i, at, t)
         }
     }
-    // Java gives a client that starts to see the belt what's on it right then. The server keeps what it gives them.
-    if w.ticks % FRESH == 0 and alive(w, first) { show(w, first, false) }
 }
 
 // One item's part of the tick. False where it left the belt.
