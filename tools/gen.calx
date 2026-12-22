@@ -272,25 +272,26 @@ fn blocks(root: Json, out: mut Out) ! Error {
             rows += 1
         }
         for s in array(b, "states") {
-            let key = "{s}"
-            var at = fact_ids.get(key) ?? fact_ids.len()
-            if not fact_ids.contains(key) {
-                at = fact_ids.len()
+            var row = List<u8>()
+            row.push(u8.wrap(int(s, "light")))
+            row.push(u8.wrap(int(s, "dampening")))
+            row.push(u8.wrap(index_of(pushes, text(s, "push"))))
+            row.push(u8.wrap(int(s, "map_color")))
+            row.push(u8.wrap(int(s, "sturdy")))
+            row.push(u8.wrap(index_of(instruments, text(s, "instrument"))))
+            let fluid = text(s, "fluid")
+            row.push(if fluid.is_empty() { 0u8 } else { u8.wrap(fluid_ids.get(fluid)!) })
+            row.push(0)
+            u16s(mut row, usize(flag_bits(text(s, "flags"))))
+            for shape in ["collision", "outline", "occlusion", "support", "interaction"] {
+                let i = int(s, shape)
+                u16s(mut row, if i < 0 { 65535usize } else { usize.wrap(i) })
+            }
+            let key = "{row}"
+            let at = fact_ids.get(key) ?? fact_ids.len()
+            if at == fact_ids.len() {
                 fact_ids.insert(key, at)
-                facts.push(u8.wrap(int(s, "light")))
-                facts.push(u8.wrap(int(s, "dampening")))
-                facts.push(u8.wrap(index_of(pushes, text(s, "push"))))
-                facts.push(u8.wrap(int(s, "map_color")))
-                facts.push(u8.wrap(int(s, "sturdy")))
-                facts.push(u8.wrap(index_of(instruments, text(s, "instrument"))))
-                let fluid = text(s, "fluid")
-                facts.push(if fluid.is_empty() { 0u8 } else { u8.wrap(fluid_ids.get(fluid)!) })
-                facts.push(0)
-                u16s(mut facts, usize(flag_bits(text(s, "flags"))))
-                for shape in ["collision", "outline", "occlusion", "support", "interaction"] {
-                    let i = int(s, shape)
-                    u16s(mut facts, if i < 0 { 65535usize } else { usize.wrap(i) })
-                }
+                facts.extend(row)
             }
             u16s(mut state_fact, at)
             u16s(mut state_block, n)
@@ -369,6 +370,8 @@ fn flag_bits(given: String) -> u32 {
             "random_ticks" => 2048,
             "burns" => 4096,
             "full_collision" => 8192,
+            // Only the server asks.
+            "pathfindable" => 0,
             _ => panic("a flag {f}"),
         }
     }
@@ -472,6 +475,9 @@ fn definitions(root: Json, out: mut Out) ! Error {
         count += 1
     }
     let shapes = array(root, "shapes")
+    let asked = try asks()
+    for b in array(root, "blocks") { check_asks(b, "block", asked) }
+    for i in array(root, "items") { check_asks(i, "item", asked) }
     var templates = Map<String, List<LinkedMap<String, Tag>>>()
     var template_properties = Map<String, String>()
     for b in array(root, "blocks") {
@@ -486,7 +492,7 @@ fn definitions(root: Json, out: mut Out) ! Error {
             }
             continue
         }
-        define(mut bytes, "block", id, block_definition(b, shapes, templates, template_properties, entity_kinds(root)))
+        define(mut bytes, "block", id, block_definition(b, shapes, templates, template_properties, entity_kinds(root), asked))
         count += 1
     }
     for e in array(root, "block_entity_types") {
@@ -538,6 +544,11 @@ fn definitions(root: Json, out: mut Out) ! Error {
         m.insert("components", components)
         let block = text(i, "block")
         if not block.is_empty() { m.insert("block", Tag.String(block)) }
+        let left = text(i, "remainder")
+        if not left.is_empty() { m.insert("crafting_remainder", Tag.String(left)) }
+        if names_of(i, "overrides").contains("getUseDuration") { m.insert("use_duration", Tag.Int(i32.wrap(int(i, "use_duration")))) }
+        let calls = asked_by(asked, "item", id)
+        if not calls.is_empty() { m.insert("callbacks", Tag.List(calls)) }
         define(mut bytes, "item", id, Tag.Compound(m))
         count += 1
     }
@@ -582,6 +593,8 @@ fn entity_definition(root: Json, id: String, given: Tag) -> LinkedMap<String, Ta
     out.insert("tracking_range", Tag.Int(i32.wrap(int(e, "tracking_range"))))
     out.insert("update_interval", Tag.Int(i32.wrap(int(e, "update_interval"))))
     out.insert("fire_immune", Tag.Byte(if bool_of(e, "fire_immune") { 1 } else { 0 }))
+    out.insert("summonable", Tag.Byte(if bool_of(e, "summonable") { 1 } else { 0 }))
+    out.insert("sync_velocity", Tag.Byte(if bool_of(e, "track_deltas") { 1 } else { 0 }))
     for (key, value) in m {
         if key != "data" { out.insert(key.copy(), value.copy()) }
     }
@@ -665,7 +678,65 @@ fn covered(shapes: List<Json>, index: i64) -> i32 {
     return out
 }
 
-fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<LinkedMap<String, Tag>>>, template_properties: Map<String, String>, entities: Map<String, String>) -> Tag {
+// Who asks for which callback, from `tools/callbacks.txt`: a registry, a callback and a colon, then names.
+fn asks() -> List<(String, String, String)> ! Error {
+    var out = List<(String, String, String)>()
+    var registry = String()
+    var call = String()
+    for line in ((try fs.read_text("tools/callbacks.txt")) ?? panic("run this in the repo")).lines() {
+        if line.trim().is_empty() or line.starts_with("#") { continue }
+        var rest = line.trim().copy()
+        if not line.starts_with(" ") {
+            let colon = line.find(":") ?? panic("callbacks.txt: {line}")
+            let words = line[..colon].split(" ")
+            registry = words[0].copy()
+            call = words[1].copy()
+            rest = line[colon + 1..].trim().copy()
+        }
+        if call == "use_duration" { continue }
+        for name in rest.split(" ") {
+            if not name.is_empty() { out.push((registry.copy(), call.copy(), "create:{name}")) }
+        }
+    }
+    return out
+}
+
+fn asked_by(asked: List<(String, String, String)>, registry: str, id: String) -> List<Tag> {
+    var out = List<Tag>()
+    for (r, call, name) in asked {
+        if r == registry and name == id { out.push(Tag.String(call.copy())) }
+    }
+    return out
+}
+
+// What the port's class has and the callback that stands for it.
+const ASKED_FOR: [(str, str, str); 16] = [
+    ("block", "entityInside", "inside"), ("block", "EntityControlBlock", "land"), ("block", "stepOn", "step_on"), ("block", "fallOn", "fall_on"),
+    ("block", "onProjectileHit", "projectile"), ("block", "onHit", "projectile"), ("block", "MinecartPassBlock", "minecart"),
+    ("block", "NeighborChangeListeningBlock", "neighbor_changed_entity"), ("block", "playerWillDestroy", "before_break"),
+    ("block", "BreakControlBlock", "before_break"), ("block", "getDrops", "drops"), ("item", "onUseTick", "use_tick"),
+    ("item", "finishUsingItem", "finish"), ("item", "releaseUsing", "release"), ("item", "overrideStackedOnOther", "stacked_on"),
+    ("item", "overrideOtherStackedOnMe", "stacked_on_me"),
+]
+
+// Every method of the port's that a callback stands for has to be asked for.
+fn check_asks(entry: Json, registry: str, asked: List<(String, String, String)>) {
+    let id = text(entry, "id")
+    if not id.starts_with("create:") { return }
+    let has = names_of(entry, "overrides")
+    for (r, method, call) in ASKED_FOR {
+        if r != registry or not has.contains(method) { continue }
+        if asked.position(|a| a.0 == registry and a.1 == call and a.2 == id) == none { panic("tools/callbacks.txt: {id} has {method} but doesn't ask for {call}") }
+    }
+}
+
+fn names_of(entry: Json, key: str) -> List<String> {
+    var out = List<String>()
+    for n in array(entry, key) { out.push(n.as_str()!.copy()) }
+    return out
+}
+
+fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<LinkedMap<String, Tag>>>, template_properties: Map<String, String>, entities: Map<String, String>, asked: List<(String, String, String)>) -> Tag {
     var m = LinkedMap<String, Tag>()
     let class = text(b, "class")
     var template = String("minecraft:stone")
@@ -693,6 +764,18 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     if analog { m.insert("analog", Tag.Byte(1)) }
     var callbacks = List<Tag>()
     for name in callbacks_of(class, states, not kind.is_empty()) { callbacks.push(Tag.String(name.copy())) }
+    let id = text(b, "id")
+    let mine = asked_by(asked, "block", id)
+    callbacks.extend(mine)
+    let has = names_of(b, "overrides")
+    let friction = float(b, "friction")
+    if f32.nearest(friction) != 0.6f32 { m.insert("friction", Tag.Float(f32.nearest(friction))) }
+    if has.contains("WeakPowerControlBlock") { m.insert("passes_power", Tag.Byte(0)) }
+    // A sticker has its own only where it faces up, which the plugin adds to vanilla's.
+    if has.contains("LandingEffectControlBlock") and class != "content.contraptions.chassis.StickerBlock" { m.insert("landing_particles", Tag.Byte(0)) }
+    // `SailBlock.fallOn` and `SeatBlock.fallOn`. The others hurt as much as any block.
+    if class.ends_with(".SailBlock") and id != "create:sail_frame" { m.insert("fall_damage", Tag.Float(0.0)) }
+    if class.ends_with(".SeatBlock") { m.insert("fall_damage", Tag.Float(0.5)) }
     if not callbacks.is_empty() { m.insert("callbacks", Tag.List(callbacks)) }
     // The states' own settings, each with the fewest properties that tell it apart.
     var given = List<(String, List<String>)>()
@@ -703,7 +786,6 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
         given.push((p.at(0)!.as_str()!, values))
     }
     var settings = List<LinkedMap<String, Tag>>()
-    let id = text(b, "id")
     for i in 0..states.len() {
         var s = state_settings(states[i], shapes)
         if let (weak, strong) = signals_of(id, given, values_at(given, i)) {
@@ -711,6 +793,13 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
             s.insert("strong", strong)
         }
         settings.push(s)
+    }
+    if not kind.is_empty() {
+        for i in 0..states.len() { settings[i].insert("has_block_entity", Tag.Byte(if bool_of(states[i], "bare") { 0 } else { 1 })) }
+    }
+    let picked = mine.position(|t| "{t}".contains("pick")) == none and states.position(|s| text(s, "picked") != text(b, "item") and not text(s, "picked").is_empty()) != none
+    if picked {
+        for i in 0..states.len() { settings[i].insert("picked", Tag.String(text(states[i], "picked"))) }
     }
     var overrides = List<Tag>()
     var by_properties = LinkedMap<String, LinkedMap<String, LinkedMap<String, Tag>>>()
@@ -721,7 +810,7 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
         if alike {
             // What it has as its template does is left out.
             var same = true
-            for i in 0..values.len() { same = same and values[i] == "{templates[template][i][key]}" }
+            for i in 0..values.len() { same = same and templates[template][i].contains(key) and values[i] == "{templates[template][i][key]}" }
             if same { continue }
         }
         let needed = needed_properties(given, values)
@@ -848,9 +937,10 @@ fn state_settings(s: Json, shapes: List<Json>) -> LinkedMap<String, Tag> {
     m.insert("outline", boxes(shapes, int(s, "outline")))
     m.insert("occlusion", Tag.Int(covered(shapes, int(s, "occlusion"))))
     m.insert("map_color", Tag.Int(i32.wrap(int(s, "map_color"))))
+    m.insert("wire", Tag.Int(i32.wrap(int(s, "wire"))))
     let fluid = text(s, "fluid")
     m.insert("fluid", Tag.String(if fluid.is_empty() { String("minecraft:empty") } else { fluid }))
-    for (key, flag) in [("conductor", "conductor"), ("replaceable", "replaceable"), ("random_ticks", "random_ticks"), ("occludes", "occludes"), ("shape_occludes", "shape_occludes"), ("skylight", "skylight"), ("solid", "solid"), ("suffocates", "suffocating"), ("burns", "burns"), ("air", "air")] {
+    for (key, flag) in [("conductor", "conductor"), ("replaceable", "replaceable"), ("random_ticks", "random_ticks"), ("occludes", "occludes"), ("shape_occludes", "shape_occludes"), ("skylight", "skylight"), ("solid", "solid"), ("suffocates", "suffocating"), ("burns", "burns"), ("air", "air"), ("pathfindable", "pathfindable")] {
         m.insert(String(key), Tag.Byte(if flags.contains(String(flag)) { 1 } else { 0 }))
     }
     return m
