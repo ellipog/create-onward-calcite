@@ -21,7 +21,7 @@ tick 5
 payload create:instant_schematic 086d696c6c2e6e62740000050000000050000001c000003003
 tick 40
 payload create:place_schematic 01c012070098010703039401086d696c6c2e6e62749701009501000000000000a050930103416e6e920101960100
-tick 10
+tick 40
 execute if entity @e[type=wither]
 expect passed
 execute if block 1 82 10 wither_skeleton_skull

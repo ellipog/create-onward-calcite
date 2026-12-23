@@ -1,0 +1,11 @@
+# The world of glue_restarting.txt, loaded again: Ann gets the glue and the package with the mod's own packets, as her client can't read others for them.
+tick 5
+as Ann
+execute if entity @e[type=create:super_glue]
+expect passed
+got create:super_glue_spawn
+expect 4008000000000000c04d800000000000400c000000000000
+got add_entity
+expect-not 4008000000000000c04d800000000000400c000000000000
+got create:package_spawn
+expect ab0140

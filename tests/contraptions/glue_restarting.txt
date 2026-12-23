@@ -1,0 +1,16 @@
+# Ann stands by super glue and a package as the server restarts.
+forceload add -16 -16 32 32
+tick 20
+gamerule spawn_mobs false
+join Ann
+tp Ann 8.5 -60 14.5
+tick 5
+summon create:super_glue 3.0 -59 3.5 {Box:[-1.0d,0.0d,-0.5d,2.0d,3.0d,0.5d]}
+summon create:package 5.5 -60 6.5 {Box:{id:"create:cardboard_package_12x12",count:1}}
+tick 5
+as Ann
+got create:super_glue_spawn
+expect 4008000000000000c04d800000000000400c000000000000
+got add_entity
+expect-not 4008000000000000c04d800000000000400c000000000000
+restart
