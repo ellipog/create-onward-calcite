@@ -325,6 +325,20 @@ fn main() {
     if handed == none { rig.tick_n(40) }
     println("server started in {unsafe { Instant.now() }.secs_since(start)} s")
     hear(mut rig, mut heard)
+    // `parallel-regions` splits a world only while players are far apart, so with `GW_WORKERS` two watch places far from
+    // the scripts' and each other's.
+    if env.variable("GW_WORKERS") != none {
+        if handed == none {
+            for (name, x) in [(String("Far"), 20000), (String("Farther"), -20000)] {
+                _ = rig.join(name.copy())
+                rig.console("gamemode spectator {name}")
+                rig.console("tp {name} {x} 100 {x}")
+            }
+            rig.tick_n(40)
+            hear(mut rig, mut heard)
+        }
+        if let first = heard.names.position(|n| not n.starts_with("Far")) { heard.who = first }
+    }
     // With `GW_FAR` something is loaded far away, so the server ticks two regions side by side. A player there would do
     // too, but takes an entity number the scripts count on.
     if env.variable("GW_FAR") != none {

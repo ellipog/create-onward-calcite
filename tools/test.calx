@@ -20,10 +20,10 @@ struct Args {
     /// How many run at once.
     @short("j")
     jobs: usize = 4
-    /// Has something loaded far away, so that the server has two regions. `core/far_apart` counts them, and fails then.
+    /// Has something loaded far away, so that the server has two regions. A script that counts them is left out.
     far: bool
-    /// Hands each region's spawning, random ticks and weather to a worker, as `parallel-regions=true` does. That takes
-    /// two regions, so it goes with `--far`.
+    /// Hands each region's spawning, random ticks and weather to a worker, as `parallel-regions=true` does, with two
+    /// players far apart. Entities have other numbers then, so scripts that go by those are left out as well.
     workers: bool
     /// Players don't have the mod.
     plain: bool
@@ -42,7 +42,14 @@ struct Script {
     /// The script whose world it goes on in, which runs first.
     before: String?
     claims: bool
+    /// Whether it counts the regions the server ticks.
+    regions: bool
+    /// Whether it says which entity it means by its number, as the client does.
+    numbers: bool
 }
+
+// What the mod's client sends about an entity by its number.
+const BY_NUMBER: [str; 5] = ["attack ", "interact ", "payload create:contraption_interact ", "payload create:elevator_set_floor ", "payload create:relocate_train "]
 
 struct Running {
     script: Script
@@ -70,7 +77,9 @@ fn script_of(file: String) -> Script {
         before = some(path.with_file_name(at, "{lines[0][said.len()..lines[0].find(".txt")!]}.txt"))
     }
     let area = path.file_name(path.parent_dir(at) ?? String()) ?? String()
-    return Script { path: at.copy(), name: "{area}-{path.file_stem(at) ?? String()}", before: before, claims: lines.any(|line| line.starts_with("claim ")) }
+    var numbers = lines.any(|line| BY_NUMBER.any(|start| line.starts_with(start)))
+    if let first = before { numbers = numbers or script_of(first).numbers }
+    return Script { path: at.copy(), name: "{area}-{path.file_stem(at) ?? String()}", before: before, claims: lines.any(|line| line.starts_with("claim ")), regions: lines.any(|line| line == "regions"), numbers: numbers }
 }
 
 fn build(top: String, dir: String, source: String, out: String) {
@@ -177,7 +186,10 @@ fn main() {
     fs.make_dir_all("{top}/run/plugins")!
     fs.make_dir_all("{top}/run/logs")!
     let files = if args.scripts.is_empty() { fs.glob("{top}/tests/*/*.txt")! } else { args.scripts.copy() }
-    var left = files.map(|file| script_of(file))
+    let found = files.map(|file| script_of(file))
+    // Region by region the server gives out other entity numbers.
+    var left = found.filter(|s| not (s.regions and (args.far or args.workers)) and not (s.numbers and args.workers))
+    if left.len() < found.len() { println("left out: {found.len() - left.len()} that count regions or go by entity numbers") }
     if not args.no_build {
         build(top, top, "create.calx", "plugins/create.so")
         if left.any(|s| s.claims) { build(top, "{top}/tests/plugins/claims", "claims.calx", "plugins/claims.so") }
