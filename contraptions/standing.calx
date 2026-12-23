@@ -33,7 +33,13 @@ fn moved(w: mut World, player: u64, bytes: List<u8>) {
     out.i32(now.id)
     out.vec(feet(now))
     out.f32(swing)
-    for other in watchers(w, e) { send_payload(w, other, String("create:limbswing_update"), out.bytes) }
+    tell_others(w, player, e, "create:limbswing_update", out.bytes)
+}
+
+// `sendToTrackingPlayers`. A player sees themself too, but their own client would take the position it's told
+// for a correction, and pull them off what they stand on.
+fn tell_others(w: World, player: u64, e: u64, channel: str, bytes: List<u8>) {
+    for other in watchers(w, e) { if other != player { send_payload(w, other, String(channel), bytes) } }
 }
 
 // `Player.causeFallDamage`.
@@ -81,5 +87,5 @@ fn locked(w: mut World, player: u64, bytes: List<u8>) {
     out.varint(id)
     out.f64(offset)
     out.varint(now.id)
-    for other in watchers(w, e) { send_payload(w, other, String("create:contraption_collider_lock"), out.bytes) }
+    tell_others(w, player, e, "create:contraption_collider_lock", out.bytes)
 }

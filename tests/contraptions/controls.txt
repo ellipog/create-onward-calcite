@@ -104,3 +104,9 @@ got create:limbswing_update
 expect 00000001
 got create:contraption_collider_lock
 expect 073fe000000000000001
+# The player isn't told, as the mod doesn't: their client would take it for a correction, and pull them off.
+as Ann
+got create:limbswing_update
+expect-not 0000
+got create:contraption_collider_lock
+expect-not 0000
