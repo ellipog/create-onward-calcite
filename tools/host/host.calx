@@ -8,6 +8,7 @@
 module host
 
 import std.cli.{cli}
+import std.env.{os}
 import std.fs
 import std.process.{Command, exit}
 
@@ -43,12 +44,13 @@ fn main() {
     let source = "{calcite}/src/gw_host.calx"
     fs.make_dir_all("{top}/run/host")!
     fs.copy("{top}/tools/host/server.calx", source)!
-    let built = calx(calcite, ["oracle/fetch.calx"]) and calx(calcite, ["build", "src/gw_host.calx", "-o", "{top}/run/host/gw_host.new"])
+    let end = if os() == "windows" { ".exe" } else { "" }
+    let built = calx(calcite, ["oracle/fetch.calx"]) and calx(calcite, ["build", "src/gw_host.calx", "-o", "{top}/run/host/gw_host_new{end}"])
     fs.remove_file(source)!
     if not built { exit(1) }
     if fs.is_dir("{top}/sdk") { fs.remove_dir_all("{top}/sdk")! }
     fs.copy_dir_all("{calcite}/plugins/sdk", "{top}/sdk")!
-    fs.rename("{top}/run/host/gw_host.new", "{top}/run/host/gw_host")!
+    fs.rename("{top}/run/host/gw_host_new{end}", "{top}/run/host/gw_host{end}")!
     fs.write_text("{top}/run/host/calcite.txt", calcite)!
     println("Calcite {Command.new("git").args(["log", "-1", "--format=%h %s"]).dir(calcite).read()!}")
 }

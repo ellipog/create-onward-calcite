@@ -7,6 +7,7 @@
 module test
 
 import std.cli.{cli}
+import std.env.{os}
 import std.fs
 import std.io.{flush}
 import std.path
@@ -82,6 +83,11 @@ fn script_of(file: String) -> Script {
     return Script { path: at.copy(), name: "{area}-{path.file_stem(at) ?? String()}", before: before, claims: lines.any(|line| line.starts_with("claim ")), regions: lines.any(|line| line == "regions"), numbers: numbers }
 }
 
+// The file of the plugin `id`, as the server looks for it on this system.
+fn library(id: str) -> String {
+    return "{id}.{if os() == "windows" { "dll" } else if os() == "macos" { "dylib" } else { "so" }}"
+}
+
 fn build(top: String, dir: String, source: String, out: String) {
     match Command.new("calx").args(["build", "--plugin", source.copy(), "-o", "{top}/run/{out}"]).dir(dir).status() {
         ok(status) => { if status.code != some(0) { exit(1) } },
@@ -105,13 +111,13 @@ impl Tests {
         let dir = "{top}/run/tests/{s.name}"
         if fs.is_dir(dir) { fs.remove_dir_all(dir)! }
         fs.make_dir_all("{dir}/plugins/create")!
-        place("{top}/run/plugins/create.so", "{dir}/plugins/create.so")
+        place("{top}/run/plugins/{library("create")}", "{dir}/plugins/{library("create")}")
         fs.copy("{top}/create.toml", "{dir}/plugins/create.toml")!
         // Has the plugin's data pack lie below those of the world.
         fs.copy("{top}/pack.mcmeta", "{dir}/plugins/create/pack.mcmeta")!
         fs.copy_dir_all("{top}/pack", "{dir}/plugins/create/data")!
         if s.claims {
-            place("{top}/run/plugins/claims.so", "{dir}/plugins/claims.so")
+            place("{top}/run/plugins/{library("claims")}", "{dir}/plugins/{library("claims")}")
             fs.copy("{top}/tests/plugins/claims/claims.toml", "{dir}/plugins/claims.toml")!
         }
         // A data pack of the script's own, in a folder with its name.
@@ -123,7 +129,7 @@ impl Tests {
     fn start(self, s: Script, file: String, first: bool, keep: bool) -> Running {
         let dir = if keep { "{self.top}/run/tests/{s.name}" } else { self.prepare(s) }
         let log = "{self.top}/run/logs/{s.name}{if first { "-before" } else { "" }}.log"
-        var c = Command.new("{self.top}/run/host/gw_host").args([dir, file.copy(), String("create")])
+        var c = Command.new("{self.top}/run/host/gw_host{if os() == "windows" { ".exe" } else { "" }}").args([dir, file.copy(), String("create")])
         if s.claims { c = c.arg("claims") }
         if keep { c = c.arg("--keep") }
         if not self.args.plain { c = c.env("GW_CHANNELS", self.channels.copy()) }
@@ -191,8 +197,8 @@ fn main() {
     var left = found.filter(|s| not (s.regions and (args.far or args.workers)) and not (s.numbers and args.workers))
     if left.len() < found.len() { println("left out: {found.len() - left.len()} that count regions or go by entity numbers") }
     if not args.no_build {
-        build(top, top, "create.calx", "plugins/create.so")
-        if left.any(|s| s.claims) { build(top, "{top}/tests/plugins/claims", "claims.calx", "plugins/claims.so") }
+        build(top, top, "create.calx", "plugins/{library("create")}")
+        if left.any(|s| s.claims) { build(top, "{top}/tests/plugins/claims", "claims.calx", "plugins/{library("claims")}") }
     }
     // What a client with the mod says it knows as it joins.
     let source = fs.read_text("{top}/core/channels.calx")! ?? String()
