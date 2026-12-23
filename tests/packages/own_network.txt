@@ -1,0 +1,17 @@
+# What's put down with data that names no network is on one of its own, as without any data.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 -60 0 create:stock_ticker{Categories:[{id:"create:filter",count:1}]}
+setblock 2 -60 0 create:stock_link[face=floor,facing=south]{Power:3}
+setblock 4 -60 0 create:stock_ticker{Freq:[I;1,2,3,4]}
+tick 5
+data get block 0 -60 0 Freq
+expect [I;
+data get block 2 -60 0 Freq
+expect [I;
+data get block 4 -60 0 Freq
+expect [I; 1, 2, 3, 4]
+# Other data leaves the network as it is.
+data merge block 4 -60 0 {Categories:[{id:"create:filter",count:1}]}
+data get block 4 -60 0 Freq
+expect [I; 1, 2, 3, 4]

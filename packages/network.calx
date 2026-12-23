@@ -208,7 +208,7 @@ fn write(w: World, _be: Be, i: usize, n: mut Nbt, _client: bool) {
 }
 
 fn read(w: mut World, _be: Be, i: usize, n: Nbt, _client: bool) {
-    w.packages.links.at[i].freq = n.find_uuid("Freq")
+    if let freq = n.find_uuid("Freq") { w.packages.links.at[i].freq = some(freq) }
     w.packages.links.at[i].power = n.i32("Power")
     w.packages.links.at[i].added = n.bool("Added")
 }
