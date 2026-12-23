@@ -23,7 +23,7 @@ save-all
 tick 5
 data get entity @e[type=create:stationary_contraption,limit=1]
 expect minecraft:emerald
-# Taken out, and away. Ann is number 1, the contraption 2, then 5 and 7 as it's back.
+# Taken out, and away. Ann is number 1, the contraption 2, then 5 and 6 as it's back.
 payload create:contraption_interact 0100000000020000000000000000
 tick 2
 data get entity Ann Inventory
@@ -55,7 +55,7 @@ forceload add -16 -16 16 16
 tick 60
 tp Ann 0 79 3
 tick 5
-payload create:contraption_interact 0100000000070000000000000000
+payload create:contraption_interact 0100000000060000000000000000
 tick 2
 data get entity Ann Inventory
 expect minecraft:diamond

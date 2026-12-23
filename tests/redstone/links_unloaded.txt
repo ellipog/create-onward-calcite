@@ -1,0 +1,35 @@
+# Two links in one chunk go away and come back: the one that receives stays on, and what it powers isn't set off again.
+gamerule spawn_mobs false
+forceload add 160 160
+tick 20
+fill 160 79 160 170 79 170 minecraft:stone
+setblock 162 80 162 create:redstone_link[facing=up,receiver=false]
+setblock 166 80 162 create:redstone_link[facing=up,receiver=true]
+setblock 166 78 162 minecraft:redstone_lamp
+setblock 167 80 162 minecraft:dropper[facing=up]{Items:[{Slot:0b,id:"minecraft:apple",count:9}]}
+tick 5
+setblock 163 80 162 minecraft:redstone_block
+tick 20
+execute if block 166 80 162 create:redstone_link[powered=true]
+expect Test passed
+data get block 167 80 162 Items
+expect count: 8
+forceload remove all
+tick 60
+execute if loaded 162 80 162
+expect Test failed
+forceload add 160 160
+tick 40
+execute if block 166 80 162 create:redstone_link[powered=true]
+expect Test passed
+execute if block 166 78 162 minecraft:redstone_lamp[lit=true]
+expect Test passed
+data get block 166 80 162 Receive
+expect 15
+data get block 167 80 162 Items
+expect count: 8
+# Without its signal it goes off, so the two still know each other.
+setblock 163 80 162 minecraft:air
+tick 10
+execute if block 166 80 162 create:redstone_link[powered=false]
+expect Test passed
