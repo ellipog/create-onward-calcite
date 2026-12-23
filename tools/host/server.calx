@@ -42,7 +42,7 @@ import std.process.{exit}
 import std.time.{Instant}
 import storage.level.{DataPacks, LevelData, Spawn, VANILLA_FEATURES, feature_ids}
 import storage.symlinks.{AllowList}
-import test.support.hostile.{Client, Rig, Vanilla, answer, hex, load_vanilla_data, open_server_after, packet, stopped, with_plugin_blocks_from}
+import test.support.hostile.{Client, Rig, Vanilla, answer, hex, load_vanilla_data, open_server_in, packet, stopped, with_plugin_blocks_from}
 import world.advancements.{Advancements}
 import world.modes.{Difficulty, GameType}
 import world.pos.{BlockPos}
@@ -461,7 +461,7 @@ fn started(host: own PluginHost, dir: String, fresh: bool) -> Rig {
     let net = Net.new()!
     let world = join(dir.copy(), "world")
     // The plugins go in before the world opens, so that its levels place their feature types.
-    var server = open_server_after(v, Link.live(net), world.copy(), fresh, true, none, none, -1, false, some(ready))
+    var server = open_server_in(v, Link.live(net), world.copy(), fresh, true, none, none, -1, false, none, some(ready))
     // Players and what plugins keep are saved too, for `--keep`.
     let players = join(world.copy(), "players/data")
     fs.make_dir_all(players.copy())!
