@@ -6,7 +6,7 @@ doesn't make or support it, so don't report problems with it to them.
 
 There are no textures, models, sounds or translations here: clients have them from the mod.
 
-It needs a Calcite server with plugin API 1.21 and its `live` functions, which is on a branch for now (see
+It needs a Calcite server with plugin API 1.22 and its `live` functions, which is on a branch for now (see
 [PLAN.md](PLAN.md)).
 
 ## Build
