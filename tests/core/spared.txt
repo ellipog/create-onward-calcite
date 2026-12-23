@@ -1,0 +1,80 @@
+# Another plugin lets nothing hurt a pig, and a cow only by half a heart. Machines ask it, as every other hit does.
+gamerule random_tick_speed 0
+gamerule spawn_mobs false
+forceload add -16 -16 47 31
+tick 20
+claim 100 60 100 101 61 101
+expect claimed 1
+tick 2
+# Three drills, with a pig, a cow and a sheep in them.
+fill 0 79 0 20 79 20 minecraft:stone
+setblock 0 80 0 create:creative_motor[facing=east]
+setblock 1 80 0 create:mechanical_drill[facing=east]
+setblock 0 80 4 create:creative_motor[facing=east]
+setblock 1 80 4 create:mechanical_drill[facing=east]
+setblock 0 80 8 create:creative_motor[facing=east]
+setblock 1 80 8 create:mechanical_drill[facing=east]
+summon pig 1.5 80 0.5 {NoAI:1b,Tags:["drill"]}
+summon cow 1.5 80 4.5 {NoAI:1b,Tags:["drill"]}
+summon sheep 1.5 80 8.5 {NoAI:1b,Tags:["drill"]}
+tick 5
+data get entity @e[type=cow,tag=drill,limit=1] Health
+expect 9.0f
+data get entity @e[type=sheep,tag=drill,limit=1] Health
+expect 6.25f
+tick 35
+data get entity @e[type=pig,tag=drill,limit=1] Health
+expect 10.0f
+data get entity @e[type=cow,tag=drill,limit=1] Health
+expect 6.0f
+data get entity @e[type=sheep,tag=drill,limit=1] Health
+expect 1.0f
+# A fan that blows past lava.
+fill 0 80 12 0 80 14 minecraft:glass
+setblock 0 80 13 create:creative_motor[facing=east]
+setblock 1 80 13 create:encased_fan[facing=east]
+fill 2 80 12 2 80 14 minecraft:glass
+setblock 2 80 13 minecraft:lava
+summon pig 4.5 80 13.5 {NoAI:1b,Tags:["fan"]}
+summon cow 5.5 80 13.5 {NoAI:1b,Tags:["fan"]}
+summon sheep 3.5 80 13.5 {NoAI:1b,Tags:["fan"]}
+tick 15
+data get entity @e[type=pig,tag=fan,limit=1] Health
+expect 10.0f
+data get entity @e[type=cow,tag=fan,limit=1] Health
+expect 8.0f
+execute if entity @e[type=sheep,tag=fan]
+expect failed
+# Two crushing wheels.
+setblock 28 80 10 create:creative_motor[facing=north]
+setblock 28 80 9 create:crushing_wheel[axis=z]
+setblock 30 80 8 create:creative_motor[facing=south]
+setblock 30 80 9 create:crushing_wheel[axis=z]
+tick 25
+summon sheep 29.5 81.5 9.5 {Tags:["wheels"]}
+tick 100
+execute if entity @e[type=sheep,tag=wheels]
+expect failed
+summon pig 29.5 81.5 9.5 {Tags:["wheels"]}
+tick 100
+data get entity @e[type=pig,tag=wheels,limit=1] Health
+expect 10.0f
+# Drills that turn on a bearing, which an entity of the plugin's carries.
+summon pig 30.5 81 -1.5 {NoAI:1b,NoGravity:1b,Tags:["bearing"]}
+summon cow 30.5 81 2.5 {NoAI:1b,NoGravity:1b,Tags:["bearing"]}
+summon sheep 28.8 81 1.7 {NoAI:1b,NoGravity:1b,Tags:["bearing"]}
+setblock 30 81 0 minecraft:slime_block
+setblock 31 81 0 minecraft:slime_block
+setblock 29 81 0 minecraft:slime_block
+setblock 32 81 0 create:mechanical_drill[facing=south]
+setblock 28 81 0 create:mechanical_drill[facing=south]
+setblock 30 80 0 create:mechanical_bearing[facing=up]
+setblock 30 79 0 create:creative_motor[facing=up]
+# The drills push who isn't dead out of their way.
+tick 240
+data get entity @e[type=pig,tag=bearing,limit=1] Health
+expect 10.0f
+data get entity @e[type=cow,tag=bearing,limit=1] Health
+expect 8.0f
+data get entity @e[type=sheep,tag=bearing,limit=1] Health
+expect-not 8.0f

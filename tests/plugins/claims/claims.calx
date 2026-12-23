@@ -1,14 +1,15 @@
 /// A plugin for the tests: `/claim X Y Z X Y Z` keeps other plugins from changing anything in a box, as
-/// a land claims plugin does, and `/unclaim` lets go of it.
-import calcite.{AbiError, BlockPos, GlobalCtx}
-import calcite.attrs.{command, plugin}
-import calcite.kit.{Text}
+/// a land claims plugin does, and `/unclaim` lets go of it. It lets nothing hurt a pig, and a cow only by half a heart.
+import calcite.{AbiError, BlockPos, Entity, GlobalCtx, REGISTRY_ENTITY_TYPE, RegionCtx}
+import calcite.attrs.{command, on, plugin}
+import calcite.kit.{Event, Text}
 import calcite.world_tools.{CAUSE_PLUGIN, Guard, mask_of, set_guards}
 
 @plugin(id: "claims")
 pub struct Claims {
     claim: Claim
     unclaim: Unclaim
+    spare: Spare
 }
 
 fn keep(ctx: GlobalCtx, boxes: List<Guard>) -> Text {
@@ -26,3 +27,14 @@ pub fn claim(ctx: GlobalCtx, x: i32, y: i32, z: i32, to_x: i32, to_y: i32, to_z:
 
 @command("unclaim")
 pub fn unclaim(ctx: GlobalCtx) -> Text { return keep(ctx, []) }
+
+@on("entity_damage")
+pub fn spare(ctx: RegionCtx, e: Event) ! AbiError {
+    let raw = e.get<u64>("entity") else return
+    let kind = (try ctx.entity_snapshot(Entity { raw: raw })).kind
+    if kind == (try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:pig")).raw { try Event.cancel(ctx, true) }
+    if kind == (try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:cow")).raw {
+        var hit = e.copy()
+        try hit.set(ctx, "amount", 1.0f32)
+    }
+}

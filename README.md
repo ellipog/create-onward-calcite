@@ -58,6 +58,7 @@ Fabric mod.
 
 - Machines and contraptions neither take from nor change a place that another plugin guards against plugins, such as a
   land claim. Contraptions stop before it, and what one would put down inside it drops instead.
+- Another plugin can stop or change what a machine does to a mob or a player, as with every other hit.
 - Maps from a world of the Fabric mod lose their station marks. Use the map on the station again to get them back.
 - There's no `disableWorldGen`. To keep zinc and the striated ores out of new chunks, leave
   `minecraft/worldgen/biome` out of the plugin's `data/` folder.

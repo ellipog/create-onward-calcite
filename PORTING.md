@@ -204,7 +204,7 @@ Each line is one of these; `#` starts a comment. The world is flat, its ground a
 | `click SLOT BUTTON INPUT`, `close` | Clicks in the plugin's open menu (inputs as in `ContainerInput`: 0 pickup, 1 quick move, ...) |
 | `payload CHANNEL HEX` | Sends one of the mod's packets |
 | `got NAME` | Everything they were sent since last asked by that packet name or payload channel, as hex |
-| `claim X Y Z X Y Z`, `unclaim` | Keeps the mod from changing anything in a box, as a land claims plugin does (`tests/plugins/claims`) |
+| `claim X Y Z X Y Z`, `unclaim` | Keeps the mod from changing anything in a box, as a land claims plugin does (`tests/plugins/claims`). With a `claim` in the script nothing hurts pigs, and hits take 1 from cows |
 | `restart` | The last line of a script that another goes on from: a hot restart instead of a stop. The other starts with everyone in play |
 
 A script goes on in another's world where its first line is `# The world of NAME.txt, loaded again` and more words if you like.
