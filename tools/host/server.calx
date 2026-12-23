@@ -310,6 +310,9 @@ fn main() {
     }
     println("plugins loaded in {unsafe { Instant.now() }.secs_since(start)} s")
     var rig = started(loaded, dir.copy(), not keep)
+    // With `GW_WORKERS` each region's spawning, random ticks and weather are a worker's, as `parallel-regions=true`
+    // has it.
+    if env.variable("GW_WORKERS") != none { _ = rig.server.use_parallel_regions(true) }
     var heard = Heard()
     if let from = handed {
         rig.server.continue_counts(from)
@@ -368,7 +371,10 @@ fn main() {
             while heard.names.len() <= at { heard.names.push(String()) }
             heard.names[at] = words[1].copy()
             heard.who = at
-            if env.variable("GW_FAR") != none { println("regions: {rig.server.lockstep_region_counts().0}") }
+            if env.variable("GW_FAR") != none {
+                let (regions, workers) = rig.server.lockstep_region_counts()
+                println("regions: {regions}, with workers: {workers}")
+            }
         } else if words[0] == "as" {
             heard.who = heard.names.position(|n| n == words[1]) ?? panic("{words[1]} hasn't joined")
         } else if words[0] == "forget" {

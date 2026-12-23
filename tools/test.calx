@@ -22,6 +22,9 @@ struct Args {
     jobs: usize = 4
     /// Has something loaded far away, so that the server has two regions. `core/far_apart` counts them, and fails then.
     far: bool
+    /// Hands each region's spawning, random ticks and weather to a worker, as `parallel-regions=true` does. That takes
+    /// two regions, so it goes with `--far`.
+    workers: bool
     /// Players don't have the mod.
     plain: bool
     /// Keeps what players are sent in this folder, a file for each script.
@@ -115,7 +118,8 @@ impl Tests {
         if s.claims { c = c.arg("claims") }
         if keep { c = c.arg("--keep") }
         if not self.args.plain { c = c.env("GW_CHANNELS", self.channels.copy()) }
-        if self.args.far { c = c.env("GW_FAR", "1") }
+        if self.args.far or self.args.workers { c = c.env("GW_FAR", "1") }
+        if self.args.workers { c = c.env("GW_WORKERS", "1") }
         if let folder = self.args.packets {
             let kept = "{fs.absolute(folder)!}/{s.name}.bin"
             if fs.is_file(kept) and not keep { fs.remove_file(kept)! }
