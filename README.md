@@ -65,7 +65,7 @@ Fabric mod.
 - Contraptions don't push leash knots.
 - Mobs never go for a deployer that hits them, as with `ignoreDeployerAttacks = "ALL"`, whatever that setting is.
 - `minecartContraptionInContainers` does nothing: minecart contraptions never go into shulker boxes, toolboxes or packages.
-- `/restart` leaves players in play, and in their seats on trains and contraptions. The mod's server has no such restart.
+- `/restart` leaves players in play, and in their seats on trains and contraptions. On Windows their clients join again instead. The mod's server has no such restart.
 
 ## Licenses
 
