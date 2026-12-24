@@ -4,13 +4,13 @@ The server side of [Gearwright](../gearwright) (Create 6.0.9 for Fabric 26.4.1) 
 Task: CAL-2676. The Fabric client from `../gearwright` joins a Calcite server that runs this plugin. [PORTING.md](PORTING.md) says
 how it's written.
 
-There are no assets here. Nothing is pushed and no PR is opened until everything works. Everything Calcite lacked for this is on one
-branch, `cal-2676-port-the-server-side-of-the-crea`.
+There are no assets here. Everything Calcite lacked for this went into its `main` with
+[#1746](https://github.com/ellipog/calcite/pull/1746), as plugin API 1.22.
 
 ## How it works
 
 One instance of the plugin runs the whole mod. It keeps its state in memory between calls and runs on the server thread, as Create does
-on Fabric. For that the Calcite branch adds the `live` scope to the plugin API:
+on Fabric. For that the plugin API has the `live` scope:
 
 - A plugin with the `live` capability gets a heap that lasts from load to unload.
 - The server calls it a few times a tick: once a level at the block entity step, at the end of the tick, and as chunks load, save and
