@@ -15,7 +15,7 @@ With a checkout of that Calcite in `../calcite`:
 
 ```sh
 calx run --release tools/host/host.calx -- ../calcite
-calx build --plugin --release create.calx -o create.so
+calx build --plugin --plugin-interrupt --release create.calx -o create.so
 ```
 
 The first gets the plugin SDK, and the server for the tests. Run it again when the checkout changes. Without `--release`

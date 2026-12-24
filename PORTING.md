@@ -179,8 +179,8 @@ Docs are at https://calxlang.com; start with https://calxlang.com/guide/from-pyt
   and again when that checkout changes: the SDK and the server have to be of the same commit.
 - `calx run --release tools/test.calx -- tests/AREA/*.txt` builds the plugin and runs test scripts on a real Calcite server, each on
   one of its own, with the log of each in `run/logs/`. Without a file it runs all of them. `--help` lists the rest.
-- What a server runs and what's timed is built with `calx build --plugin --release create.calx -o create.so`: it's five times as fast
-  as the debug build of the tests.
+- What a server runs and what's timed is built with `calx build --plugin --plugin-interrupt --release create.calx -o create.so`: it's five
+  times as fast as the debug build of the tests, and the flag lets a server stop a call that runs past its time.
 - Everything the `World` keeps has `@marks` (`core/marks.calx`), which finds the components of stacks that are still used. A new struct
   or enum in `data/` needs it. A patch's number goes in a field named `patch`, never in one of another name or in a key.
 - Commit small, with a plain message ("Add the mechanical press"), once your tests and those in `tests/core` pass.
