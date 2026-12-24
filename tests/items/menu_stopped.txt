@@ -1,0 +1,36 @@
+# The world of menu_stopping.txt, loaded again: each has what was on their cursor, once.
+join Ada
+tick 3
+data get entity Ada Inventory
+expect minecraft:diamond
+clear Ada minecraft:diamond 0
+expect 3 matching
+clear Ada minecraft:dirt 0
+expect 40 matching
+data get block 2 80 2 Inventory
+expect-not minecraft:dirt
+join Ben
+tick 3
+data get entity Ben Inventory
+clear Ben minecraft:cobblestone 0
+expect 20 matching
+data get block -4 80 2 Inventory
+expect count: 20, id: "minecraft:cobblestone"
+join Cid
+tick 3
+data get entity Cid Inventory
+expect create:filter
+clear Cid minecraft:emerald 0
+expect 12 matching
+# What was over the chest lies on the ground.
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:gold_ingot",count:9}}]
+expect Count: 1
+data get block -6 80 -6
+expect-not minecraft:gold_ingot
+# So does what Fay had no room for.
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot",count:7}}]
+expect Count: 1
+data get block 2 80 -10 Inventory
+expect-not count: 7
+execute if entity @e[type=item]
+expect Count: 2

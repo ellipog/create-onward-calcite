@@ -1,0 +1,114 @@
+# Menus that are open as the server stops, each with a stack on the cursor. menu_stopped.txt goes on from here.
+forceload add -16 -16 16 16
+gamerule spawn_mobs false
+tick 20
+fill -12 79 -12 12 79 12 minecraft:stone
+setworldspawn 0 80 0
+# Ada: her own 40 dirt over a toolbox, and three diamonds that stay where they are.
+setblock 2 80 2 create:red_toolbox
+join Ada
+gamemode survival Ada
+tp Ada 1 80 1
+item replace entity Ada container.9 with minecraft:dirt 40
+item replace entity Ada container.10 with minecraft:diamond 3
+tick 2
+use 2 80 2 up
+tick 2
+click 32 0 0
+tick 1
+data get entity Ada Inventory
+expect-not minecraft:dirt
+expect minecraft:diamond
+# Ben: half of the 40 cobblestone he put in one.
+setblock -4 80 2 create:blue_toolbox
+join Ben
+gamemode survival Ben
+tp Ben -4 80 4
+item replace entity Ben container.9 with minecraft:cobblestone 40
+tick 2
+use -4 80 2 up
+tick 2
+click 32 0 0
+click 0 0 0
+click 0 1 0
+tick 1
+data get entity Ben Inventory
+expect-not minecraft:cobblestone
+data get block -4 80 2 Inventory
+expect count: 20, id: "minecraft:cobblestone"
+# Cid: 12 emeralds over the menu of a filter in the hand.
+join Cid
+gamemode survival Cid
+tp Cid 6 80 -6
+item replace entity Cid weapon.mainhand with create:filter
+item replace entity Cid container.10 with minecraft:emerald 12
+tick 2
+use-item
+tick 2
+click 1 0 0
+tick 1
+data get entity Cid Inventory
+expect-not minecraft:emerald
+# Dee: 9 gold ingots over a chest, which is vanilla's.
+setblock -6 80 -6 minecraft:chest
+join Dee
+gamemode survival Dee
+tp Dee -6 80 -4
+item replace entity Dee container.9 with minecraft:gold_ingot 9
+tick 2
+use -6 80 -6 up
+tick 2
+click 27 0 0
+tick 1
+data get entity Dee Inventory
+expect-not minecraft:gold_ingot
+# Fay: 7 iron ingots out of a toolbox, with no room for them.
+setblock 2 80 -10 create:lime_toolbox{Inventory:{Items:{size:32,items:{"0":{id:"minecraft:iron_ingot",count:7}}},Compartments:[{id:"minecraft:iron_ingot"}]}}
+join Fay
+gamemode survival Fay
+tp Fay 1 80 -11
+item replace entity Fay container.0 with minecraft:wooden_sword
+item replace entity Fay container.1 with minecraft:wooden_sword
+item replace entity Fay container.2 with minecraft:wooden_sword
+item replace entity Fay container.3 with minecraft:wooden_sword
+item replace entity Fay container.4 with minecraft:wooden_sword
+item replace entity Fay container.5 with minecraft:wooden_sword
+item replace entity Fay container.6 with minecraft:wooden_sword
+item replace entity Fay container.7 with minecraft:wooden_sword
+item replace entity Fay container.8 with minecraft:wooden_sword
+item replace entity Fay container.9 with minecraft:wooden_sword
+item replace entity Fay container.10 with minecraft:wooden_sword
+item replace entity Fay container.11 with minecraft:wooden_sword
+item replace entity Fay container.12 with minecraft:wooden_sword
+item replace entity Fay container.13 with minecraft:wooden_sword
+item replace entity Fay container.14 with minecraft:wooden_sword
+item replace entity Fay container.15 with minecraft:wooden_sword
+item replace entity Fay container.16 with minecraft:wooden_sword
+item replace entity Fay container.17 with minecraft:wooden_sword
+item replace entity Fay container.18 with minecraft:wooden_sword
+item replace entity Fay container.19 with minecraft:wooden_sword
+item replace entity Fay container.20 with minecraft:wooden_sword
+item replace entity Fay container.21 with minecraft:wooden_sword
+item replace entity Fay container.22 with minecraft:wooden_sword
+item replace entity Fay container.23 with minecraft:wooden_sword
+item replace entity Fay container.24 with minecraft:wooden_sword
+item replace entity Fay container.25 with minecraft:wooden_sword
+item replace entity Fay container.26 with minecraft:wooden_sword
+item replace entity Fay container.27 with minecraft:wooden_sword
+item replace entity Fay container.28 with minecraft:wooden_sword
+item replace entity Fay container.29 with minecraft:wooden_sword
+item replace entity Fay container.30 with minecraft:wooden_sword
+item replace entity Fay container.31 with minecraft:wooden_sword
+item replace entity Fay container.32 with minecraft:wooden_sword
+item replace entity Fay container.33 with minecraft:wooden_sword
+item replace entity Fay container.34 with minecraft:wooden_sword
+item replace entity Fay container.35 with minecraft:wooden_sword
+tick 2
+use 2 80 -10 up
+tick 2
+click 0 0 0
+tick 1
+data get block 2 80 -10 Inventory
+expect-not count: 7
+execute if entity @e[type=item]
+expect Test failed

@@ -1,0 +1,7 @@
+# The world of barrel_stopping.txt, loaded again: Ann has the diamonds, once, and the barrel the rest.
+join Ann
+tick 3
+clear Ann minecraft:diamond 0
+expect 40 matching
+data get entity @e[type=create:stationary_contraption,limit=1]
+expect items: {1: {count: 9, id: "minecraft:emerald"}}
