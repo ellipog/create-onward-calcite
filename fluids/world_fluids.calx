@@ -2,11 +2,12 @@
 /// `FluidDrainingBehaviour` and `FluidFillingBehaviour`.
 module fluids.world_fluids
 
+import calcite.{BlockBox}
 import core.awards.{award}
 import core.bytes.{Writer}
 import core.effects.{drops, sound_named}
 import core.entity.{pop}
-import core.level.{add_behaviour, behaviour, guarded, loaded, place_of, schedule_fluid, send, set_block, state}
+import core.level.{add_behaviour, behaviour, guarded, host, loaded, place_of, schedule_fluid, send, set_block, state}
 import core.nbt.{Nbt}
 import core.placing.{can_stay}
 import core.player.{feet_of, level_with, players, send_payload}
@@ -14,11 +15,12 @@ import core.pos.{DOWN, Pos, UP}
 import core.stack.{block_in_tag, fluid_in_tag}
 import core.state.{AIR, block_of, fluid, get, has, is_air, no_collision, on, with, with_flag}
 import core.types.{BEHAVIOUR_FLUID_DRAIN, BEHAVIOUR_FLUID_FILL, BUCKET, Be, Fluid, NO_FLUID}
-import core.world.{BehaviourClass, World}
+import core.world.{BehaviourClass, VIRTUAL, World}
 import data.fluids.{Reach, Spread}
 import fluids.liquids.{evaporates, hiss, is_liquid, liquid}
 import gen.fluids
 import gen.props
+import std.bytes.{u32_le}
 
 const SEARCHED_PER_TICK: i32 = 1024
 const VALIDATION_TIMER_MIN: i32 = 160
@@ -114,14 +116,39 @@ fn reset(w: mut World, be: Be, i: usize) {
 
 fn destroyed(w: mut World, be: Be, i: usize) { reset(mut w, be, i) }
 
-// `scheduleUpdatesInAffectedArea`: the fluids in and around it start to flow.
+// `scheduleUpdatesInAffectedArea`: the fluids in and around it start to flow. The area can take in
+// millions of blocks, so what's loaded of it is read a cube of 16 at a time.
 fn flow_again(w: mut World, l: usize, from: Pos, to: Pos) {
-    for z in from.z - 1..=to.z + 1 {
-        for x in from.x - 1..=to.x + 1 {
-            if not loaded(w, l, Pos.new(x, from.y, z)) { continue }
-            for y in from.y - 1..=to.y + 1 {
-                let p = Pos.new(x, y, z)
-                if fluid(state(w, l, p)) != fluids.EMPTY { schedule_fluid(w, l, p, w.random(5)) }
+    if l >= VIRTUAL { return }
+    let (low, high) = (Pos.new(from.x - 1, from.y - 1, from.z - 1), Pos.new(to.x + 1, to.y + 1, to.z + 1))
+    for cz in (low.z >> 4)..=(high.z >> 4) {
+        for cx in (low.x >> 4)..=(high.x >> 4) {
+            if not loaded(w, l, Pos.new(cx * 16, from.y, cz * 16)) { continue }
+            for cy in (low.y >> 4)..=(high.y >> 4) {
+                flow_in(mut w, l, BlockBox {
+                    min_x: low.x.max(cx * 16), min_y: low.y.max(cy * 16), min_z: low.z.max(cz * 16),
+                    max_x: high.x.min(cx * 16 + 15), max_y: high.y.min(cy * 16 + 15), max_z: high.z.min(cz * 16 + 15),
+                })
+            }
+        }
+    }
+}
+
+fn flow_in(w: mut World, l: usize, box: BlockBox) {
+    let ok(bytes) = w.ctx.live_blocks_read(host(w, l), box) else return
+    var at = 0usize
+    // Most are the same as the one before.
+    var (last, wet) = (AIR, false)
+    for y in box.min_y..=box.max_y {
+        for z in box.min_z..=box.max_z {
+            for x in box.min_x..=box.max_x {
+                let s = u32_le(bytes, at)
+                at += 4
+                if s != last {
+                    last = s
+                    wet = fluid(s) != fluids.EMPTY
+                }
+                if wet { schedule_fluid(w, l, Pos.new(x, y, z), w.random(5)) }
             }
         }
     }
