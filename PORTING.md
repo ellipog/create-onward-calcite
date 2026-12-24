@@ -2,7 +2,7 @@
 
 How the server side of Create is written here. Read all of it before you port anything.
 
-The Java that's ported is `../gearwright/src/main/java/com/zurrtum/create` (called "the port" below), not upstream Create: it has the
+The Java that's ported is `../create-onward/src/main/java/com/zurrtum/create` (called "the port" below), not upstream Create: it has the
 same behaviour on Minecraft 26.4.1, and its client is what joins the server. For vanilla's own source, run `./gradlew genSources` there.
 
 ## Goal
@@ -213,9 +213,9 @@ Put players near what they use first (`tp NAME 0 81 2`). Force the chunks loaded
 `tick 20`. `data get block` shows what's saved, with what clients are sent under `"calcite:client"`. A forced chunk
 keeps the two around it loaded too, so for one that is to be unloaded, force none within three and have nobody near (`tests/belts/border.txt`).
 
-The port's own game tests, `../gearwright/src/gametest/java`, say what's expected of many machines: use them as a source for your
+The port's own game tests, `../create-onward/src/gametest/java`, say what's expected of many machines: use them as a source for your
 scripts. `tools/gametests.calx` turns them into scripts.
 
 With `--packets FOLDER` the test tool keeps every packet players are sent, a file for each script. `./gradlew runCheckPackets
--Ppackets=FOLDER` in `../gearwright` reads them with the port's own codecs, and writes to `FOLDER/report.txt` which a real client
+-Ppackets=FOLDER` in `../create-onward` reads them with the port's own codecs, and writes to `FOLDER/report.txt` which a real client
 couldn't read.

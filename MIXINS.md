@@ -1,6 +1,6 @@
 # What the port changes in vanilla
 
-The port's server mixins (`../gearwright/src/main/java/com/zurrtum/create/mixin`) and how each comes to the
+The port's server mixins (`../create-onward/src/main/java/com/zurrtum/create/mixin`) and how each comes to the
 plugin. Whoever ports an area does the rows with its name and strikes nothing out: change the last column instead.
 
 "Definition" means a key of the block's, item's or entity type's definition in `gen/definitions.bin`. "Hook" means a live call the server

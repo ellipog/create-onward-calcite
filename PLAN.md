@@ -1,8 +1,8 @@
 # Plan
 
-The server side of [Gearwright](../gearwright) (Create 6.0.9 for Fabric 26.4.1) as a Calcite plugin, written in Calx.
-Task: CAL-2676. The Fabric client from `../gearwright` joins a Calcite server that runs this plugin. [PORTING.md](PORTING.md) says
-how it's written.
+The server side of [Create Onward](https://github.com/ellipog/create-onward) (Create 6.0.9 for Fabric 26.4.1) as a Calcite
+plugin, written in Calx. Task: CAL-2676. The Fabric client from `../create-onward` joins a Calcite server that runs this plugin.
+[PORTING.md](PORTING.md) says how it's written.
 
 There are no assets here. Everything Calcite lacked for this went into its `main` with
 [#1746](https://github.com/ellipog/calcite/pull/1746), as plugin API 1.22.

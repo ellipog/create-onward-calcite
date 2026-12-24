@@ -1,8 +1,8 @@
-# Gearwright for Calcite
+# Create Onward for Calcite
 
-The server side of [Gearwright](../gearwright), an unofficial port of Create 6.0.9 to Fabric for Minecraft 26.4.1, as a
-plugin for a [Calcite](../calcite) server. Players join with the Fabric mod. It's a local test project. The Create team
-doesn't make or support it, so don't report problems with it to them.
+The server side of [Create Onward](https://github.com/ellipog/create-onward), an unofficial port of Create 6.0.9 to
+Fabric for Minecraft 26.4.1, as a plugin for a [Calcite](https://github.com/ellipog/calcite) server. Players join with the
+Fabric mod. The Create team doesn't make or support it, so don't report problems with it to them.
 
 There are no textures, models, sounds or translations here: clients have them from the mod.
 
@@ -35,7 +35,7 @@ The server writes `create/config.toml` on its first start, with the settings the
 
 ## Play
 
-Join with a Fabric 26.4.1 client that has the mod, or start one with `./gradlew runClient` in `../gearwright`. That one has
+Join with a Fabric 26.4.1 client that has the mod, or start one with `./gradlew runClient` in `../create-onward`. That one has
 no Minecraft account, so the server needs `online-mode=false` in `server.properties` for it.
 
 Players without the mod can join too. They see vanilla's blocks and items in place of the mod's.
