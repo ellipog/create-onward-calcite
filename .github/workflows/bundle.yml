@@ -1,0 +1,105 @@
+# Builds the plugin for Linux and Windows, and packs both into create.calcite for the plugin store.
+#
+#   gh workflow run bundle.yml -f calcite=nightly-2026-12-25
+name: bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      calcite:
+        description: The Calcite release that packs it and whose SDK it's built with. With a branch or commit it's built and not packed
+        required: true
+      calx:
+        description: The Calx release it's built with
+        required: true
+        default: 0.1.0-nightly.202612242106
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          # The oldest Ubuntu Calcite runs on, as a library needs the glibc it was built with or a newer one.
+          - target: linux-x64
+            os: ubuntu-22.04
+          - target: windows-x64
+            os: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ellipog/calcite
+          ref: ${{ inputs.calcite }}
+          path: run/calcite
+          sparse-checkout: plugins/sdk
+          persist-credentials: false
+      - name: Install Calx
+        if: runner.os == 'Linux'
+        env:
+          CALX_VERSION: ${{ inputs.calx }}
+        run: |
+          set -euo pipefail
+          curl -fsSL https://calxlang.com/install.sh | sh
+          echo "$HOME/.calx/bin" >> "$GITHUB_PATH"
+      - name: Install Calx
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CALX_VERSION: ${{ inputs.calx }}
+        run: |
+          irm https://calxlang.com/install.ps1 | iex
+          "$HOME\.calx\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -R run/calcite/plugins/sdk sdk
+          calx run --release tools/bundle.calx
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            run/bundle/native/*.so
+            run/bundle/native/*.dll
+          if-no-files-found: error
+
+  pack:
+    name: Pack
+    needs: build
+    if: startsWith(inputs.calcite, 'nightly-') || startsWith(inputs.calcite, 'v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: run/built
+          merge-multiple: true
+      - name: Pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CALCITE: ${{ inputs.calcite }}
+          CALX_VERSION: ${{ inputs.calx }}
+        run: |
+          set -euo pipefail
+          curl -fsSL https://calxlang.com/install.sh | sh
+          mkdir -p run/server
+          gh release download "$CALCITE" -R ellipog/calcite -D run/server -p calcite-linux-x64.tar.gz -p SHA256SUMS
+          (cd run/server && grep -E '^[0-9a-f]{64}  calcite-linux-x64\.tar\.gz$' SHA256SUMS | sha256sum -c && tar -xzf calcite-linux-x64.tar.gz)
+          "$HOME/.calx/bin/calx" run --release tools/bundle.calx -- --no-build --calcite run/server/calcite/calcite run/built/*.so run/built/*.dll
+          sha256sum run/bundle/create.calcite
+      - uses: actions/upload-artifact@v4
+        with:
+          name: create.calcite
+          path: run/bundle/create.calcite
+          if-no-files-found: error

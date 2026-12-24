@@ -6,7 +6,7 @@ Fabric mod. The Create team doesn't make or support it, so don't report problems
 
 There are no textures, models, sounds or translations here: clients have them from the mod.
 
-It needs a Calcite server with plugin API 1.22, which is on Calcite's `main` since 24 December 2026.
+It needs Calcite from 25 December 2026 or later.
 
 ## Build
 
@@ -14,24 +14,20 @@ With a checkout of Calcite's `main` in `../calcite`:
 
 ```sh
 calx run --release tools/host/host.calx -- ../calcite
-calx build --plugin --plugin-interrupt --release create.calx -o create.so
+calx run --release tools/bundle.calx -- --calcite path/to/calcite
 ```
 
-The first gets the plugin SDK, and the server for the tests. Run it again when the checkout changes. Without `--release`
-the plugin is about five times as slow. On Windows the file is `create.dll`, here and below.
+The first gets the plugin SDK, and the server for the tests. Run it again when the checkout changes. The second builds
+the plugin for this system and has the server program `calcite` pack it, as `run/bundle/create.calcite`.
+
+The workflow `bundle.yml` packs it for Linux and Windows together, for the plugin store.
 
 ## Install
 
-In the server's `plugins/` folder:
+Copy `create.calcite` into the server's `plugins/` folder.
 
-| File | From |
-| --- | --- |
-| `create.so` | the build |
-| `create.toml` | `create.toml` |
-| `create/data/` | `pack/` |
-| `create/pack.mcmeta` | `pack.mcmeta` |
-
-The server writes `create/config.toml` on its first start, with the settings the mod has in `config/create/server.json`.
+The server writes `plugins/create/config.toml` on its first start, with the settings the mod has in
+`config/create/server.json`.
 
 ## Play
 
@@ -47,6 +43,8 @@ Players without the mod can join too. They see vanilla's blocks and items in pla
 calx run --release tools/test.calx
 # Only some
 calx run --release tools/test.calx -- tests/trains/*.txt
+# With the plugin as it's packed
+calx run --release tools/test.calx -- --bundle run/bundle/create.calcite
 ```
 
 Each file in `tests/` is a script of commands, clicks and what's expected of them, which runs on a server of its own.
@@ -59,8 +57,7 @@ Fabric mod.
   land claim. Contraptions stop before it, and what one would put down inside it drops instead.
 - Another plugin can stop or change what a machine does to a mob or a player, as with every other hit.
 - Maps from a world of the Fabric mod lose their station marks. Use the map on the station again to get them back.
-- There's no `disableWorldGen`. To keep zinc and the striated ores out of new chunks, leave
-  `minecraft/worldgen/biome` out of the plugin's `data/` folder.
+- There's no `disableWorldGen`, so new chunks get zinc and the striated ores.
 - Contraptions don't push leash knots.
 - Mobs never go for a deployer that hits them, as with `ignoreDeployerAttacks = "ALL"`, whatever that setting is.
 - `minecartContraptionInContainers` does nothing: minecart contraptions never go into shulker boxes, toolboxes or packages.

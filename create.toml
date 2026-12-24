@@ -1,4 +1,35 @@
 id = "create"
+name = "Create Onward"
 version = "6.0.9"
 api_version = "1.22"
-capabilities = ["live", "modded_clients", "registries", "events", "commands", "world_write", "player_admin", "persistence", "messaging", "files", "raw_packets", "providers"]
+capabilities = ["live", "modded_clients", "registries", "persistence", "files", "providers"]
+
+# What the plugin store shows. The server doesn't read it.
+[directory]
+summary = "The machines, contraptions, trains and logistics of the mod Create on a Calcite server. An unofficial port of Create 6.0.9. Players need the mod Create Onward for Fabric."
+category = "gameplay"
+tags = ["create", "machines", "automation", "trains", "logistics"]
+homepage = "https://github.com/ellipog/create-onward"
+source = "https://github.com/ellipog/create-onward-calcite"
+issues = "https://github.com/ellipog/create-onward-calcite/issues"
+license = "MIT"
+notes = "The first release."
+description_file = "assets/description.md"
+
+[directory.port]
+upstream = "Create"
+project_page = "https://modrinth.com/mod/create"
+authors = ["simibubi", "The Create Team"]
+maintainers = ["Elliot"]
+license_or_permission = "MIT, for Create's code and data. None of its textures, models or sounds are in the plugin."
+
+[[directory.compatibility]]
+mc_version = "26.4.1"
+protocol = 779
+calcite_version = "0.1.0"
+
+[directory.compatibility.players]
+mod = "Create Onward"
+mod_version = "6.0.9-3"
+loader = "Fabric"
+loader_version = "0.20.1"

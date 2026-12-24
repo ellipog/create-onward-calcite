@@ -32,6 +32,8 @@ struct Args {
     packets: String?
     /// Runs the plugin as it was built last.
     no_build: bool
+    /// Runs the plugin as it's in this file, which `tools/bundle.calx` packs.
+    bundle: String?
     /// How many seconds a script may take.
     timeout: u64 = 1800
 }
@@ -116,12 +118,17 @@ impl Tests {
         let top = self.top.copy()
         let dir = "{top}/run/tests/{s.name}"
         if fs.is_dir(dir) { fs.remove_dir_all(dir)! }
-        fs.make_dir_all("{dir}/plugins/create")!
-        place("{top}/run/plugins/{library("create")}", "{dir}/plugins/{library("create")}")
-        fs.copy("{top}/create.toml", "{dir}/plugins/create.toml")!
-        // Has the plugin's data pack lie below those of the world.
-        fs.copy("{top}/pack.mcmeta", "{dir}/plugins/create/pack.mcmeta")!
-        fs.copy_dir_all("{top}/pack", "{dir}/plugins/create/data")!
+        if let bundle = self.args.bundle {
+            fs.make_dir_all("{dir}/plugins")!
+            place(fs.absolute(bundle)!, "{dir}/plugins/create.calcite")
+        } else {
+            fs.make_dir_all("{dir}/plugins/create")!
+            place("{top}/run/plugins/{library("create")}", "{dir}/plugins/{library("create")}")
+            fs.copy("{top}/create.toml", "{dir}/plugins/create.toml")!
+            // Has the plugin's data pack lie below those of the world.
+            fs.copy("{top}/pack.mcmeta", "{dir}/plugins/create/pack.mcmeta")!
+            fs.copy_dir_all("{top}/pack", "{dir}/plugins/create/data")!
+        }
         if s.claims {
             place("{top}/run/plugins/{library("claims")}", "{dir}/plugins/{library("claims")}")
             fs.copy("{top}/tests/plugins/claims/claims.toml", "{dir}/plugins/claims.toml")!
@@ -208,7 +215,7 @@ fn main() {
     var left = found.filter(|s| not (s.regions and (args.far or args.workers)) and not (s.numbers and args.workers))
     if left.len() < found.len() { println("left out: {found.len() - left.len()} that count regions or go by entity numbers") }
     if not args.no_build {
-        build(top, top, "create.calx", "plugins/{library("create")}")
+        if args.bundle == none { build(top, top, "create.calx", "plugins/{library("create")}") }
         if left.any(|s| s.claims) { build(top, "{top}/tests/plugins/claims", "claims.calx", "plugins/{library("claims")}") }
     }
     // What a client with the mod says it knows as it joins.

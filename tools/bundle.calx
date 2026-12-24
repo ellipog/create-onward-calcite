@@ -1,0 +1,70 @@
+/// Builds the plugin for this system and packs it as the plugin store takes it, `run/bundle/create.calcite`:
+///
+///     calx run --release tools/bundle.calx -- --calcite CALCITE [LIBRARY...]
+///
+/// CALCITE is the server's program, which packs it. Each LIBRARY is the plugin built for another system and named for
+/// it, such as `linux-x64.so`. Without `--calcite` it only builds `run/bundle/native/`, as another system needs it.
+/// `tools/host/host.calx` has to have run before, for the SDK.
+module bundle
+
+import std.cli.{cli}
+import std.env.{arch, os}
+import std.fs
+import std.path
+import std.process.{Command, exit}
+
+@cli(name: "bundle")
+struct Args {
+    /// The plugin built for other systems.
+    @positional
+    libraries: List<String>
+    /// The server's program.
+    calcite: String?
+    /// Packs only the libraries given.
+    no_build: bool
+}
+
+fn run(program: String, args: List<String>, dir: String) {
+    match Command.new(program).args(args).dir(dir).status() {
+        ok(status) => { if status.code != some(0) { exit(1) } },
+        err(e) => {
+            eprintln("{program}: {e}")
+            exit(1)
+        },
+    }
+}
+
+fn main() {
+    let args = Args.parse()
+    let top = fs.current_dir()!
+    if not fs.is_file("{top}/create.calx") {
+        eprintln("run it in the plugin's folder")
+        exit(1)
+    }
+    var libraries = args.libraries.copy()
+    if not args.no_build {
+        let ending = if os() == "windows" { "dll" } else if os() == "macos" { "dylib" } else { "so" }
+        let arm = arch() == "aarch64"
+        let library = "{top}/run/bundle/native/{os()}-{if arm { "arm64" } else { "x64" }}.{ending}"
+        fs.make_dir_all("{top}/run/bundle/native")!
+        var build: List<String> = ["build", "--plugin", "--plugin-interrupt", "--release"]
+        // Calcite's builds for older processors load it too then.
+        if not arm { build.extend(["--cpu", "x86-64-v2"]) }
+        build.extend(["create.calx", "-o", library.copy()])
+        run(String("calx"), build, top)
+        println("built {library}")
+        libraries.push(library)
+    }
+    let calcite = args.calcite.copy() else return
+
+    let folder = "{top}/run/bundle/create"
+    if fs.is_dir(folder) { fs.remove_dir_all(folder)! }
+    fs.make_dir_all("{folder}/native")!
+    fs.make_dir_all("{folder}/assets")!
+    for library in libraries { fs.copy(library, "{folder}/native/{path.file_name(library)!}")! }
+    fs.copy("{top}/create.toml", "{folder}/plugin.toml")!
+    fs.copy("{top}/pack.mcmeta", "{folder}/pack.mcmeta")!
+    fs.copy("{top}/description.md", "{folder}/assets/description.md")!
+    fs.copy_dir_all("{top}/pack", "{folder}/data")!
+    run(fs.absolute(calcite)!, ["--pack-plugin", folder], top)
+}
