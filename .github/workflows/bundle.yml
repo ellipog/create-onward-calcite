@@ -81,6 +81,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # The tool that packs it doesn't use the SDK, but `calx.toml` names it.
+      - uses: actions/checkout@v4
+        with:
+          repository: ellipog/calcite
+          ref: ${{ inputs.calcite }}
+          path: run/calcite
+          sparse-checkout: plugins/sdk
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           path: run/built
@@ -93,6 +101,7 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsSL https://calxlang.com/install.sh | sh
+          cp -R run/calcite/plugins/sdk sdk
           mkdir -p run/server
           gh release download "$CALCITE" -R ellipog/calcite -D run/server -p calcite-linux-x64.tar.gz -p SHA256SUMS
           (cd run/server && grep -E '^[0-9a-f]{64}  calcite-linux-x64\.tar\.gz$' SHA256SUMS | sha256sum -c && tar -xzf calcite-linux-x64.tar.gz)
