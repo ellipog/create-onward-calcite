@@ -6,7 +6,7 @@ Fabric mod. The Create team doesn't make or support it, so don't report problems
 
 There are no textures, models, sounds or translations here: clients have them from the mod.
 
-It needs Calcite from 25 December 2026 or later.
+It needs Calcite 1.0 or later.
 
 ## Build
 

@@ -1,6 +1,6 @@
 [package]
 name = "create"
-version = "6.0.9"
+version = "1.0.0"
 allow_unsafe_modules = ["calcite.abi"]
 
 [dependencies]
