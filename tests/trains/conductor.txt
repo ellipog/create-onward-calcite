@@ -11,7 +11,7 @@ tick 20
 payload create:configure_station 0000010000005fc40000000001055374617274
 payload create:configure_station 0000078000005fc4000000000103456e64
 tick 2
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 setblock 3 -59 3 create:small_bogey[axis=x]
 setblock 3 -58 3 create:railway_casing
@@ -33,7 +33,7 @@ tp Ann 3.5 -60 5.5
 item replace entity Ann weapon.mainhand with create:schedule[create:train_schedule={Entries:[{Instruction:{Id:"create:destination",Data:{Text:"E*"}},Conditions:[{Column:[{Id:"create:delay",Data:{Value:2,TimeUnit:1}}]}]},{Instruction:{Id:"create:destination",Data:{Text:"Back"}},Conditions:[{Column:[{Id:"create:delay",Data:{Value:3,TimeUnit:1}}]}]}],Cyclic:1b}]
 tick 5
 # The entity has number 3, and the blaze burner is at -1 2 0.
-payload create:contraption_interact 010000000003ffffffc000000002
+payload create:contraption_interact 010100000003ffffffc00000000202
 tick 1
 data get entity Ann SelectedItem
 expect no elements
@@ -63,7 +63,7 @@ tp Ann 29.5 -60 5.5
 tick 5
 data get entity @e[type=create:carriage_contraption,limit=1] Pos
 expect [29.5d, -59.0d, 3.5d]
-payload create:contraption_interact 010000000003ffffffc000000002
+payload create:contraption_interact 010100000003ffffffc00000000202
 tick 2
 data get entity Ann SelectedItem
 expect id: "create:schedule"

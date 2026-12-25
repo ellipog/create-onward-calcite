@@ -1,0 +1,56 @@
+# The range of a chassis by its panel, which shows 1 to 16 and sends 0 to 15.
+forceload add -16 -16 16 16
+tick 20
+gamerule spawn_mobs false
+fill -4 79 -4 8 79 8 minecraft:stone
+join Ann
+tp Ann 1.5 80 3.5
+setblock 0 80 0 create:linear_chassis[axis=x]
+setblock 1 80 0 create:linear_chassis[axis=x]
+setblock 2 80 0 create:linear_chassis[axis=x]
+setblock 6 80 0 create:radial_chassis[axis=y]
+tick 2
+# What a new one has.
+data get block 0 80 0 ScrollValue
+expect : 9
+data get block 6 80 0 ScrollValue
+expect : 9
+# 5 is picked, then the least and the most.
+payload create:value_settings 000000000000005000040000010000
+tick 1
+data get block 0 80 0 ScrollValue
+expect : 5
+data get block 1 80 0 ScrollValue
+expect : 9
+payload create:value_settings 000000000000005000000000010000
+tick 1
+data get block 0 80 0 ScrollValue
+expect : 1
+payload create:value_settings 0000000000000050000f0000010000
+tick 1
+data get block 0 80 0 ScrollValue
+expect : 16
+# With control, 8 for all that hang together.
+payload create:value_settings 000000000000005000070000010100
+tick 1
+data get block 0 80 0 ScrollValue
+expect : 8
+data get block 1 80 0 ScrollValue
+expect : 8
+data get block 2 80 0 ScrollValue
+expect : 8
+data get block 6 80 0 ScrollValue
+expect : 9
+# A clipboard has what the panel shows it by, and takes it on.
+item replace entity Ann hotbar.0 with create:clipboard
+slot 0
+tick 10
+use 0 80 0 south
+tick 1
+data get entity Ann SelectedItem.components
+expect Chassis
+expect Value: 7
+hit 6 80 0 south
+tick 2
+data get block 6 80 0 ScrollValue
+expect : 8

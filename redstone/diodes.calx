@@ -5,8 +5,8 @@ import core.effects.{conditions, drops, survives}
 import core.entity.{pop}
 import core.level.{UPDATE_CLIENTS, guarded, notify, place_of, remove_block, schedule, set_block, signal_from, state, update_neighbors, update_neighbors_except, update_one}
 import core.nbt.{Nbt}
-import core.player.{may_build}
-import core.pos.{Pos, clockwise, counter_clockwise, opposite}
+import core.player.{held, may_build, sneaking}
+import core.pos.{Pos, UP, clockwise, counter_clockwise, opposite}
 import core.stack.{block_of_item}
 import core.state.{block_of, cycled, default_state, get, on, with_flag}
 import core.types.{Be}
@@ -41,7 +41,7 @@ pub fn register(w: mut World) {
 
     var k = KindClass {
         known: true, create: some(create), free: some(free), write: some(write), read: some(read),
-        value_changed: some(delay_set), copies: some(copies), pastes: some(pastes),
+        value_changed: some(delay_set), copies: some(copies), pastes: some(pastes), tapped: some(tap),
     }
     k.tick = some(repeat)
     w.kinds[usize(ids.BLOCK_ENTITY_PULSE_REPEATER)] = k
@@ -197,6 +197,14 @@ fn invert(w: mut World, u: Use) -> i32 {
     _ = set_block(mut w, u.level, u.pos, cycled(u.state, props.INVERTED))
     click(w, u.level, u.pos, 0.3, if on(u.state, props.INVERTED) { 0.5 } else { 0.6 })
     return SUCCESS
+}
+
+// `onShortInteract`: a click on its value, for which clients send no use of the block. It's the same.
+fn tap(w: mut World, be: Be, who: u64, hand: i32) {
+    let (l, p, s) = (w.bes[be].level, w.bes[be].pos, w.bes[be].state)
+    let stack = held(mut w, who, hand)
+    let sneaks = sneaking(w, who)
+    _ = invert(mut w, Use { player: who, hand: hand, stack: stack, level: l, pos: p, state: s, face: UP, hit: p.center(), sneaking: sneaks })
 }
 
 fn create(w: mut World, be: Be) {

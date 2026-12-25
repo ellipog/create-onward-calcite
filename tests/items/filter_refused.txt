@@ -14,7 +14,7 @@ item replace entity Ada hotbar.1 with create:attribute_filter
 item replace entity Ada hotbar.2 with minecraft:stone_bricks
 slot 0
 tick 2
-payload create:value_settings 00000040000010500000010100020001
+payload create:value_settings 00000040000010500000010101003ff800000000000040542000000000003ff000000000000002000000400000105000020001
 tick 2
 data get block 1 80 1 Filter
 expect create:filter
@@ -23,7 +23,7 @@ expect Test failed
 # Its place taken by something else, the player gets it.
 slot 2
 tick 2
-payload create:value_settings 00000040000010500000010100020001
+payload create:value_settings 00000040000010500000010101003ff800000000000040542000000000003ff000000000000002000000400000105000020001
 tick 2
 data get block 1 80 1 Filter
 expect minecraft:stone_bricks
@@ -32,7 +32,7 @@ expect Count: 1
 # A tunnel has no filter on its top.
 slot 1
 tick 2
-payload create:value_settings 00000080000010500000010100010001
+payload create:value_settings 0000008000001050000001010100400400000000000040544000000000003ff800000000000001000000800000105000010001
 tick 2
 execute if items entity Ada container.* create:attribute_filter
 expect Count: 1

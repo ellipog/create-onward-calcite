@@ -44,7 +44,7 @@ tick 1
 data get entity Ada SelectedItem.components."create:clipboard_content".pages
 expect [[{icon: {}, checked: 0b, item_amount: 0, text: "World"}, {icon: {}, checked: 0b, item_amount: 0, text: "Hello"}]]
 # A line that runs a command empties what was sent; on the block, it's no longer written.
-payload create:clipboard_edit 0001010101000a0800047465787400017a0a000b636c69636b5f6576656e74080006616374696f6e000b72756e5f636f6d6d616e6400000000000000000000010000004000000050
+payload create:clipboard_edit 0001010101000a0a000b636c69636b5f6576656e74080006616374696f6e000b72756e5f636f6d6d616e64080007636f6d6d616e6400042f736179000800047465787400017a000000000000000000010000004000000050
 tick 2
 data get block 1 80 0
 expect LastEdit

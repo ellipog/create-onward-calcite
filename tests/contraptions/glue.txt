@@ -20,7 +20,7 @@ data get entity Ann SelectedItem
 expect damage": 1
 # Not where nothing's between them, nor from far away.
 payload create:glue_in_area 00000140000000500000018000000050
-payload create:glue_in_area 0000000000000050000019000000005
+payload create:glue_in_area 00000000000000500000190000000050
 tick 2
 execute if entity @e[type=create:super_glue]
 expect Count: 1

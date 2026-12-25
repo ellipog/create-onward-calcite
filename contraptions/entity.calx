@@ -21,7 +21,7 @@ import core.player.{body, eyes_of, feet_of, held, level_with, player as player_n
 import core.pos.{AXIS_NAMES, Aabb, Pos, Vec3, axis_of}
 import core.sounds.{CONTRAPTION_DISASSEMBLE}
 import core.state.{block_of}
-import core.world.{EntityClass, World}
+import core.world.{EntityClass, MAIN_HAND, OFF_HAND, World}
 import data.contraptions.{BEARING, CARRIAGE, CONTROLLED, Con, Mover, Moving, ON_GANTRY, ON_TRACK, ORIENTED, STABILIZED, Transform, Tried}
 import gen.entity_types
 import gen.items
@@ -512,7 +512,7 @@ pub fn disassemble(w: mut World, m: Mover) {
 // `AllHandle.onContraptionInteraction`.
 fn interacted(w: mut World, player: u64, bytes: List<u8>) {
     var r = Reader.new(bytes.copy())
-    let hand = if r.bool() { r.varint() } else { 0 }
+    let hand = if r.bool() { if r.bool() { MAIN_HAND } else { OFF_HAND } } else { MAIN_HAND }
     let id = r.i32()
     let p = r.pos()
     let l = level_with(mut w, player)

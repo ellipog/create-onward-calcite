@@ -21,7 +21,7 @@ setblock 24 -59 5 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetL
 tick 5
 data get block 24 -60 5
 expect minecraft:apple
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 setblock 3 -59 3 create:small_bogey[axis=x]
 setblock 3 -58 3 create:railway_casing

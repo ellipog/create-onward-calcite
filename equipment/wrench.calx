@@ -1,21 +1,44 @@
 /// The wrench: `WrenchItem` and `WrenchEventHandler`.
 module equipment.wrench
 
+import core.bytes.{Reader}
 import core.effects.{drops}
 import core.entity.{entity, hurt, kind}
-import core.level.{break_block, guarded}
-import core.player.{body, creative, give, may_build}
+import core.level.{break_block, guarded, loaded, shaped, state}
+import core.player.{body, creative, give, held, level_with, may_build, reaches, spectator}
 import core.stack.{block_in_tag, in_tag}
-import core.state.{block_of}
+import core.state.{block_of, get, has, with}
 import core.world.{PASS, SUCCESS, Use, World}
+import gen.blocks
 import gen.entity_types
 import gen.items
-import kinetics.blocks.{remove_sound, sneak_wrench, wrench}
+import gen.props
+import kinetics.blocks.{remove_sound, rotate_sound, sneak_wrench, wrench}
+import kinetics.network.{switch_state}
 
 pub fn register(w: mut World) {
     w.items[usize(items.WRENCH)].use_on = some(use_wrench)
     w.items[usize(items.WRENCH)].attack = some(break_cart)
     w.hooks.use_block.push(use_other_wrench)
+    w.packets.insert("create:radial_wrench_menu_submit", turned_by_menu)
+}
+
+// `onRadialWrenchMenuSubmit`: the state chosen in the wrench's menu. The mod's server sets any it's sent, wherever
+// that is. Here it has to be one the menu offers: the block turned by one of `VALID_PROPERTIES`, within reach.
+fn turned_by_menu(w: mut World, player: u64, bytes: List<u8>) {
+    var r = Reader.new(bytes.copy())
+    let (p, to) = (r.pos(), u32.wrap(r.varint()))
+    if r.short or spectator(w, player) or not may_build(w, player) or not held(mut w, player).is(items.WRENCH) { return }
+    let l = level_with(mut w, player)
+    if not loaded(w, l, p) or not reaches(w, player, p, 20.0) or guarded(w, l, p) { return }
+    let now = state(w, l, p)
+    let b = block_of(now)
+    if to == now or block_of(to) != b or b == blocks.LARGE_WATER_WHEEL or b == blocks.WATER_WHEEL_STRUCTURE { return }
+    if not [props.AXIS, props.FACING, props.TARGET, props.VERTICAL].any(|t| has(now, t) and with(now, t, get(to, t)) == to) { return }
+    var next = to
+    for d in [4, 5, 2, 3, 0, 1] { next = shaped(mut w, l, p, next, d) }
+    switch_state(mut w, l, p, next)
+    rotate_sound(mut w, l, p)
 }
 
 // `WrenchItem.useOn`.

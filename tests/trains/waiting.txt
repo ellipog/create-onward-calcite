@@ -18,7 +18,7 @@ setblock 20 -60 5 create:track_signal{TargetTrack:[I;0,0,-2],TargetDirection:0b}
 setblock 36 -60 5 create:track_signal{TargetTrack:[I;0,0,-2],TargetDirection:0b}
 tick 20
 data get block 20 -60 5
-payload create:configure_station 0000078000005fc40001000000
+payload create:configure_station 0000078000005fc4000100010001034d6964
 tick 2
 setblock 29 -59 3 create:small_bogey[axis=x]
 setblock 29 -58 3 create:railway_casing
@@ -33,7 +33,7 @@ data get block 20 -60 5
 expect State: "red"
 tp Ann 10.5 -60 8.5
 tick 2
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 setblock 3 -59 3 create:small_bogey[axis=x]
 setblock 3 -58 3 create:railway_casing

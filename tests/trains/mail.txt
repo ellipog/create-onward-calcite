@@ -21,7 +21,7 @@ setblock 30 -60 7 create:red_postbox{AddressFilter:"shed",AcceptsPackages:1b,Tar
 setblock 50 -60 7 create:blue_postbox{AddressFilter:"far*",AcceptsPackages:1b,Target:{type:"create:train_station",relative_pos:[I;0,0,-2]}}
 # The stations learn of their postboxes within a second and a half.
 tick 30
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 setblock 3 -59 3 create:small_bogey[axis=x]
 setblock 3 -58 3 create:railway_casing
@@ -52,7 +52,7 @@ expect-not "nowhere"
 # What nobody takes is still in the train's chest.
 tp Ann 48.5 -60 8.5
 tick 2
-payload create:configure_station 00000c8000005fc40001000000
+payload create:configure_station 00000c8000005fc400010001000103466172
 tick 2
 data get block 48 -59 3
 expect "nowhere"

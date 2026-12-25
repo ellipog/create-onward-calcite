@@ -25,7 +25,7 @@ data merge block 0 80 0 {Filter:{id:"create:filter",count:1}}
 clear Ann
 item replace entity Ann weapon.mainhand with create:filter 2
 tick 2
-payload create:value_settings 00000000000000500000010100010001
+payload create:value_settings 00000000000000500000010101003fe000000000000040544000000000003fe000000000000001000000000000005000010001
 tick 2
 data get block 0 80 0
 expect create:filter

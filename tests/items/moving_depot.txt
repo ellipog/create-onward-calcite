@@ -17,7 +17,7 @@ expect passed
 item replace entity Ann weapon.mainhand with minecraft:iron_ingot 40
 tick 1
 # The contraption has number 2. A full stack goes on the depot, and the rest stays with the player.
-payload create:contraption_interact 0100000000020000000000000001
+payload create:contraption_interact 010100000002000000000000000102
 tick 2
 data get entity Ann Inventory
 expect count: 16

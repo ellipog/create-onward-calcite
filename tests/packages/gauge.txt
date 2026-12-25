@@ -85,13 +85,13 @@ expect bottom_right: {
 # Tapped with nothing, it asks what to watch, and with something it watches that.
 item replace entity Bob weapon.mainhand with minecraft:air
 got custom_payload
-payload create:value_settings 0000003fffffdfc40000010100010002
+payload create:value_settings 0000003fffffdfc40000010101003fe0000000000000c04d800000000000c004000000000000010000003fffffdfc400010002
 tick 1
 got custom_payload
 expect 6372656174653a6f70656e5f73637265656e
 close
 item replace entity Bob weapon.mainhand with minecraft:apple 3
-payload create:value_settings 0000003fffffdfc40000010100010002
+payload create:value_settings 0000003fffffdfc40000010101003fe0000000000000c04d800000000000c004000000000000010000003fffffdfc400010002
 tick 1
 data get block 0 -60 -3 top_left.Filter
 expect minecraft:apple

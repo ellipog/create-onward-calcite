@@ -17,7 +17,7 @@ tick 2
 data get block 4 -60 5
 data get block 30 -60 5
 # Assembly mode.
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 execute if block 4 -60 5 create:track_station[assembling=true]
 expect passed
@@ -54,7 +54,7 @@ expect [29.5d, -59.0d, 3.5d]
 data get block 30 -60 5
 expect TrainPresent: 1b
 # Assembly mode with a train there takes it apart.
-payload create:configure_station 0000078000005fc40001000000
+payload create:configure_station 0000078000005fc400010001000103456e64
 tick 2
 got create:remove_train
 execute if block 29 -59 3 create:small_bogey[axis=x]

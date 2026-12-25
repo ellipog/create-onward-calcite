@@ -18,7 +18,7 @@ execute if entity @e[type=create:stationary_contraption]
 expect passed
 # Ann is number 1, the contraption 2. The sounds have a volume of 0.75.
 got sound
-payload create:contraption_interact 0100000000020000004000000000
+payload create:contraption_interact 010100000002000000400000000002
 got sound
 expect 3f4000003f800000
 click 0 0 1
@@ -26,7 +26,7 @@ close
 tick 1
 got sound
 expect-not 3f4000003f800000
-payload create:contraption_interact 010000000002ffffffc000000000
+payload create:contraption_interact 010100000002ffffffc00000000002
 got sound
 expect 3f4000003f800000
 close

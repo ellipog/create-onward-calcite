@@ -15,7 +15,7 @@ tick 5
 execute if entity @e[type=create:stationary_contraption]
 expect passed
 # The barrel is at 0, 1, 0 of it.
-payload create:contraption_interact 0100000000020000000000000001
+payload create:contraption_interact 010100000002000000000000000102
 tick 1
 click 0 0 0
 tick 1

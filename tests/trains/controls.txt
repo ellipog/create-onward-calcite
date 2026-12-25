@@ -11,7 +11,7 @@ tick 20
 payload create:configure_station 0000010000005fc40000000001055374617274
 payload create:configure_station 0000078000005fc4000000000103456e64
 tick 2
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 setblock 3 -59 3 create:small_bogey[axis=x]
 setblock 3 -58 3 create:railway_casing
@@ -26,7 +26,7 @@ tick 2
 tp Ann 3.5 -60 5.5
 tick 5
 # Its entity has number 3. Ann takes the controls and holds the forward key.
-payload create:contraption_interact 0100000000030000000000000002
+payload create:contraption_interact 010100000003000000000000000202
 payload create:controls_input 01000100000003000000000000000200
 tick 9
 got create:s_train_hud

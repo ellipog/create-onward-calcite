@@ -47,16 +47,16 @@ setblock 3 80 8 create:mechanical_drill[facing=east]
 setblock 5 80 8 minecraft:stone
 setblock 0 80 9 create:creative_motor[facing=north]
 tick 2
-payload create:contraption_interact 0100000000030000004000000001
-payload create:contraption_interact 0100000000030000003ffffff000
-payload create:contraption_interact 0100000000040000004000000001
-payload create:contraption_interact 0100000000040000004000000001
-payload create:contraption_interact 0100000000040000003ffffff000
-payload create:contraption_interact 0100000000040000003ffffff000
+payload create:contraption_interact 010100000003000000400000000102
+payload create:contraption_interact 0101000000030000003ffffff00002
+payload create:contraption_interact 010100000004000000400000000102
+payload create:contraption_interact 010100000004000000400000000102
+payload create:contraption_interact 0101000000040000003ffffff00002
+payload create:contraption_interact 0101000000040000003ffffff00002
 # Nothing where there's no block, where one does nothing, or of an entity that isn't there.
-payload create:contraption_interact 0100000000030000000000000009
-payload create:contraption_interact 0100000000030000000000000000
-payload create:contraption_interact 0100000000990000000000000001
+payload create:contraption_interact 010100000003000000000000000902
+payload create:contraption_interact 010100000003000000000000000002
+payload create:contraption_interact 010100000099000000000000000102
 tick 90
 execute if block 5 80 0 minecraft:stone
 expect passed
@@ -78,7 +78,7 @@ data get block 7 81 8
 expect Disabled: 0b
 
 # Train controls on something that isn't a train: a key doesn't do anything, and nothing breaks.
-payload create:controls_input 010001000000030000000000000001000000
+payload create:controls_input 01000100000003000000000000000100
 
 # A basin on a bearing drops what's in it when it's upside down.
 setblock 20 90 20 create:mechanical_bearing[facing=south]
@@ -97,7 +97,7 @@ expect count: 2, id: "minecraft:emerald"
 as Bob
 got create:limbswing_update
 as Ann
-payload create:client_motion 00000000000000003fe00000000000000000000000000000003f800000
+payload create:client_motion 00000000000000003fe00000000000000000000000000000013f800000
 payload create:contraption_collider_lock_request 073fe0000000000000
 as Bob
 got create:limbswing_update

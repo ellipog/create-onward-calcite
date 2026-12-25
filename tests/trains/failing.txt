@@ -10,7 +10,7 @@ tick 20
 payload create:configure_station 0000010000005fc40000000001055374617274
 payload create:configure_station 0000010000005fc4000001010000
 tick 1
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 payload create:configure_station 0000010000005fc4000001010000
 tick 1
@@ -50,7 +50,7 @@ setblock -3 -59 3 air
 payload create:configure_station 0000010000005fc4000001010000
 tick 1
 data get block 4 -60 5
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 1
 data get block 4 -60 5
 expect-not TrainPresent

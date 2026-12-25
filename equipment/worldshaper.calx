@@ -65,6 +65,7 @@ pub fn register(w: mut World) {
     w.items[usize(items.HANDHELD_WORLDSHAPER)] = ItemClass { use_on: some(use_on), use: some(shape) }
     w.hooks.attack_block.push(select)
     w.packets.insert("create:configure_worldshaper", configured)
+    w.packets.insert("create:left_click", select_far)
 }
 
 // What the player set on it: the names of an enum, by its place.
@@ -113,6 +114,9 @@ fn select(w: mut World, u: Use) -> bool {
     if not u.sneaking { try_select(mut w, u.player) }
     return true
 }
+
+// `onLeftClick`: a left click that hits nothing within reach, which chooses from afar.
+fn select_far(w: mut World, p: u64, _: List<u8>) { if held(mut w, p).is(items.HANDHELD_WORLDSHAPER) and not sneaking(w, p) { try_select(mut w, p) } }
 
 fn try_select(w: mut World, p: u64) {
     let (l, at, _, _) = target(mut w, p)

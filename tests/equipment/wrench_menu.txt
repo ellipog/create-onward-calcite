@@ -1,0 +1,63 @@
+# The wrench's menu turns a block as it's chosen there, and does nothing else that's sent.
+forceload add -16 -16 16 16
+tick 20
+gamerule spawn_mobs false
+fill -4 79 -4 4 79 4 minecraft:stone
+setblock 1 80 2 create:creative_motor[facing=east]
+setblock 2 80 2 create:shaft[axis=y]
+setblock 2 80 0 create:clutch[axis=x]
+join Ada
+tp Ada 0.5 80 3.5
+item replace entity Ada weapon.mainhand with create:wrench
+tick 5
+data get block 2 80 2
+expect-not Speed: 16
+# The shaft along the motor's, which turns it.
+payload create:radial_wrench_menu_submit 0000008000002050dda702
+tick 3
+execute if block 2 80 2 create:shaft[axis=x]
+expect passed
+data get block 2 80 2
+expect Speed: 16
+# And back.
+payload create:radial_wrench_menu_submit 0000008000002050dfa702
+tick 3
+execute if block 2 80 2 create:shaft[axis=y]
+expect passed
+data get block 2 80 2
+expect-not Speed: 16
+# One of the game's own, stairs, which make a corner with those beside them.
+setblock 2 80 -2 minecraft:oak_stairs[facing=west]
+setblock 2 80 -3 minecraft:oak_stairs[facing=east]
+payload create:radial_wrench_menu_submit 000000bfffffe050e22a
+tick 1
+execute if block 2 80 -2 minecraft:oak_stairs[facing=north,shape=outer_right]
+expect passed
+# Not another block, a cogwheel, and not something else about it, a clutch with a signal.
+payload create:radial_wrench_menu_submit 0000008000002050d1a702
+payload create:radial_wrench_menu_submit 0000008000000050c1ab02
+tick 1
+execute if block 2 80 2 create:shaft[axis=y]
+expect passed
+execute if block 2 80 0 create:clutch[powered=false]
+expect passed
+# Not without a wrench, and not from far away.
+item replace entity Ada weapon.mainhand with minecraft:stick
+payload create:radial_wrench_menu_submit 0000008000002050dda702
+tick 1
+item replace entity Ada weapon.mainhand with create:wrench
+tp Ada 2.5 130 2.5
+payload create:radial_wrench_menu_submit 0000008000002050dda702
+tick 1
+execute if block 2 80 2 create:shaft[axis=y]
+expect passed
+# No block there, or no such state.
+tp Ada 0.5 80 3.5
+tick 2
+payload create:radial_wrench_menu_submit 0000008000002050ffffffff0f
+payload create:radial_wrench_menu_submit 0000008000002050ffffffff07
+payload create:radial_wrench_menu_submit 00000080000020
+payload create:radial_wrench_menu_submit 000000800000205a00
+tick 1
+execute if block 2 80 2 create:shaft[axis=y]
+expect passed

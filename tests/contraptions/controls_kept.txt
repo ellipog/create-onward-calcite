@@ -17,7 +17,7 @@ save-all
 tick 5
 data get entity @e[type=create:stationary_contraption,limit=1]
 expect DisabledActors: [
-payload create:contraption_interact 0100000000020000004000000001
+payload create:contraption_interact 010100000002000000400000000102
 tick 2
 save-all
 tick 5

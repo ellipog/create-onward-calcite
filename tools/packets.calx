@@ -112,7 +112,7 @@ fn read_channel(line: String, next: mut i64) -> Channel {
     var c = Channel { name: parts[0].trim(), first: [], again: [], kinds: [], values: [], checks: [] }
     for one in setup { if one.starts_with("!") { c.first.push(one[1..].copy()) } else { c.again.push(one.copy()) } }
     for word in parts[2].split(" ") {
-        if word.trim() == "" { continue }
+        if word.trim() == "" or word == "-" { continue }
         let at = word.find(":") ?? panic("{c.name}: {word}")
         c.kinds.push(word[..at].copy())
         c.values.push(valid(word[..at], word[at + 1..]))

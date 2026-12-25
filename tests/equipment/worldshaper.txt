@@ -96,3 +96,19 @@ use-item 180 28.4
 tick 4
 data get block 0 80 0 front_text
 expect one
+# A left click takes a block that's out of reach too, but not when sneaking.
+setblock 3 80 3 minecraft:air
+setblock 14 80 3 minecraft:birch_log[axis=z]
+look -90 5
+tick 1
+sneak on
+payload create:left_click
+sneak off
+tick 1
+data get entity Ada SelectedItem
+expect-not minecraft:birch_log
+payload create:left_click
+tick 1
+data get entity Ada SelectedItem
+expect minecraft:birch_log
+expect axis: "z"

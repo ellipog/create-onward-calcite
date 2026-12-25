@@ -27,7 +27,7 @@ setblock 42 -59 5 minecraft:stone
 setblock 42 -58 5 create:train_door[facing=south,half=lower]
 setblock 42 -57 5 create:train_door[facing=south,half=upper]
 data merge block 44 -60 5 {DoorControl:"north"}
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 setblock 3 -59 3 create:small_bogey[axis=x]
 setblock 3 -58 3 create:railway_casing
@@ -61,7 +61,7 @@ expect passed
 # The door the train has is put down shut.
 tp Ann 44.5 -60 8.5
 tick 2
-payload create:configure_station 00000b0000005fc40001000000
+payload create:configure_station 00000b0000005fc400010001000103456e64
 tick 2
 execute if block 42 -58 4 create:train_door[half=lower,open=false]
 expect passed

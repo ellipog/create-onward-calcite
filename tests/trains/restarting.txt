@@ -20,8 +20,8 @@ payload create:configure_station 00000a0000005fc4000000000103456e64
 tp Ann 10.5 -60 8.5
 payload create:configure_station 000001000000ffc400000000010453696465
 tick 2
-payload create:configure_station 0000010000005fc40001000000
-payload create:configure_station 000001000000ffc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
+payload create:configure_station 000001000000ffc40001000100010453696465
 tick 2
 setblock 3 -59 3 create:small_bogey[axis=x]
 setblock 3 -58 3 create:railway_casing
@@ -56,11 +56,11 @@ tp Cid 4.5 -60 15.5
 as Ben
 tp Ben 20.5 -57 10.5
 tick 3
-payload create:contraption_interact 0100000000080000004000000000
+payload create:contraption_interact 010100000008000000400000000002
 as Cid
-payload create:contraption_interact 0100000000070000004000000002
+payload create:contraption_interact 010100000007000000400000000202
 as Ann
-payload create:contraption_interact 0100000000060000004000000002
+payload create:contraption_interact 010100000006000000400000000202
 tick 2
 execute as Ann on vehicle run data get entity @s Pos
 expect -59.0d, 3.5d]

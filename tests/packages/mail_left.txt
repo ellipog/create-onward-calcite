@@ -16,13 +16,13 @@ tick 5
 payload create:configure_station 0000618000005fc4000000000103456e64
 setblock 390 -60 7 create:white_postbox{AddressFilter:"old",AcceptsPackages:1b,Target:{type:"create:train_station",relative_pos:[I;0,0,-2]},Inventory:[{id:"create:cardboard_package_12x12",count:1,components:{"create:package_address":"elsewhere","create:package_contents":[{slot:0,item:{id:"minecraft:flint",count:3}}]}}]}
 tick 25
-payload create:package_port_configuration 0000618000007fc404736865640100
+payload create:package_port_configuration 0000618000007fc4047368656401
 tick 2
 data get block 390 -60 7 Inventory
 expect minecraft:flint
 tp Ann 10.5 -60 8.5
 tick 5
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 setblock 3 -59 3 create:small_bogey[axis=x]
 setblock 3 -58 3 create:railway_casing
@@ -50,7 +50,7 @@ tp Ann 388.5 -60 8.5
 tick 60
 data get block 390 -60 7 Inventory
 expect-not minecraft:flint
-payload create:configure_station 0000618000005fc40001000000
+payload create:configure_station 0000618000005fc400010001000103456e64
 tick 2
 data get block 388 -59 3
 expect minecraft:flint

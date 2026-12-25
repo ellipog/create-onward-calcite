@@ -58,7 +58,7 @@ gamemode creative Ada
 item replace entity Ada hotbar.1 with create:filter
 slot 1
 tick 2
-payload create:value_settings 00000040000010500000010100020001
+payload create:value_settings 00000040000010500000010101003ff800000000000040542000000000003ff000000000000002000000400000105000020001
 tick 2
 data get block 1 80 1 Filter
 expect create:filter
@@ -66,7 +66,7 @@ expect-not Old
 execute if items entity Ada container.* create:filter[minecraft:custom_name="Old"]
 expect Count: 1
 data modify block 1 80 1 Filter set value {id:"create:filter",count:1,components:{"minecraft:custom_name":"Old"}}
-payload create:value_settings 00000040000010500000010100020001
+payload create:value_settings 00000040000010500000010101003ff800000000000040542000000000003ff000000000000002000000400000105000020001
 tick 2
 execute if items entity Ada container.* create:filter[minecraft:custom_name="Old"]
 expect Count: 1

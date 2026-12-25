@@ -19,7 +19,7 @@ tick 5
 payload create:configure_station 0000100000005fc4000000000103456e64
 tp Ann 10.5 -60 8.5
 tick 5
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 setblock 3 -59 3 create:small_bogey[axis=x]
 setblock 3 -58 3 create:railway_casing

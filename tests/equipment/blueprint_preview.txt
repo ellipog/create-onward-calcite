@@ -21,7 +21,7 @@ expect 6372656174653a626c75657072696e745f70726576696577000000
 # Two planks for sticks, set as a recipe viewer does. What was set by hand before goes.
 interact 2
 tick 1
-payload create:blueprint_complete_recipe 04014b0000000000014b000004bb080000
+payload create:blueprint_complete_recipe 04014b00000000014b000004bb080000
 click 36 0 1
 click 30 0 0
 payload create:blueprint_complete_recipe 04014b00000000014b000004bb080000

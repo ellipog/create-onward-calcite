@@ -215,33 +215,33 @@ clear Ada
 tp Ada 1 80 1
 tp Ada 0 72 0
 tick 2
-payload create:contraption_interact 0100000000070000000000000fec
+payload create:contraption_interact 0101000000070000000000000fec02
 tick 1
 payload create:contraption_interact 
 tick 1
-payload create:contraption_interact 01000000000700
+payload create:contraption_interact 01010000000700
 tick 1
 payload create:contraption_interact ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 tick 1
-payload create:contraption_interact 01ffffffff0f000000070000000000000fec
+payload create:contraption_interact 0101000000000000000000000fec02
 tick 1
-payload create:contraption_interact 01ffffffff07000000070000000000000fec
+payload create:contraption_interact 0101ffffffff0000000000000fec02
 tick 1
-payload create:contraption_interact 018080808008000000070000000000000fec
+payload create:contraption_interact 01017fffffff0000000000000fec02
 tick 1
-payload create:contraption_interact 0100000000000000000000000fec
+payload create:contraption_interact 010100000007000000000000000002
 tick 1
 tp Ada 0 72 0
 tick 2
-payload create:contraption_interact 0100ffffffff0000000000000fec
+payload create:contraption_interact 010100000007ffffffffffffffff02
 tick 1
-payload create:contraption_interact 01007fffffff0000000000000fec
+payload create:contraption_interact 0101000000077fffffffffffffff02
 tick 1
-payload create:contraption_interact 0100000000070000000000000000
+payload create:contraption_interact 0101000000070000000000000fecffffffff0f
 tick 1
-payload create:contraption_interact 010000000007ffffffffffffffff
+payload create:contraption_interact 0101000000070000000000000fecffffffff07
 tick 1
-payload create:contraption_interact 0100000000077fffffffffffffff
+payload create:contraption_interact 0101000000070000000000000fec8080808008
 tick 1
 # controls_input
 close
@@ -370,7 +370,7 @@ tp Ada 1 80 1
 setblock 2 80 2 create:mechanical_crafter
 item replace entity Ada weapon.mainhand with create:filter
 use-item
-payload create:clear_container 00
+payload create:clear_container 
 tick 1
 payload create:clear_container 
 tick 1
@@ -493,6 +493,52 @@ setblock 2 80 3 create:brass_tunnel
 payload create:value_settings 00000080000020500014000100400000000000000040540000000000004000000000000000010000008000002050000100ffffffff07
 tick 1
 payload create:value_settings 000000800000205000140001004000000000000000405400000000000040000000000000000100000080000020500001008080808008
+tick 1
+# radial_wrench_menu_submit
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 create:shaft[axis=y]
+item replace entity Ada weapon.mainhand with create:wrench
+payload create:radial_wrench_menu_submit 0000008000002050dda702
+tick 1
+execute if block 2 80 2 create:shaft[axis=x]
+expect passed
+payload create:radial_wrench_menu_submit 
+tick 1
+payload create:radial_wrench_menu_submit 0000008000
+tick 1
+payload create:radial_wrench_menu_submit ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+tick 1
+payload create:radial_wrench_menu_submit 0000000000000000dda702
+tick 1
+payload create:radial_wrench_menu_submit ffffffffffffffffdda702
+tick 1
+payload create:radial_wrench_menu_submit 7fffffffffffffffdda702
+tick 1
+payload create:radial_wrench_menu_submit 0000008000002050ffffffff0f
+tick 1
+setblock 2 80 2 create:shaft[axis=y]
+item replace entity Ada weapon.mainhand with create:wrench
+payload create:radial_wrench_menu_submit 0000008000002050ffffffff07
+tick 1
+payload create:radial_wrench_menu_submit 00000080000020508080808008
+tick 1
+# left_click
+close
+setblock 2 80 2 minecraft:air
+clear Ada
+tp Ada 1 80 1
+setblock 2 80 2 minecraft:stone
+item replace entity Ada weapon.mainhand with create:handheld_worldshaper
+payload create:left_click 
+tick 1
+payload create:left_click 
+tick 1
+payload create:left_click 
+tick 1
+payload create:left_click ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 tick 1
 # configure_symmetry_wand
 close
@@ -1892,19 +1938,13 @@ close
 setblock 2 80 2 minecraft:air
 clear Ada
 tp Ada 1 80 1
-payload create:train_map_request 00000000
+payload create:train_map_request 
 tick 1
 payload create:train_map_request 
 tick 1
-payload create:train_map_request 0000
+payload create:train_map_request 
 tick 1
 payload create:train_map_request ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-tick 1
-payload create:train_map_request 00000000
-tick 1
-payload create:train_map_request ffffffff
-tick 1
-payload create:train_map_request 7fffffff
 tick 1
 # configure_station
 close
@@ -1947,13 +1987,13 @@ setblock 2 80 2 minecraft:air
 clear Ada
 tp Ada 1 80 1
 item replace entity Ada weapon.mainhand with create:track
-payload create:place_curved_track 01
+payload create:place_curved_track 0100
 tick 1
 data get entity Ada SelectedItem
 expect create:track_extend_curve
 payload create:place_curved_track 
 tick 1
-payload create:place_curved_track 
+payload create:place_curved_track 01
 tick 1
 payload create:place_curved_track ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 tick 1

@@ -36,6 +36,20 @@ use 1 80 4 up
 tick 1
 execute if block 1 80 4 create:pulse_timer[inverted=true]
 expect Test passed
+# A short click on its value does the same, and with a wrench or when sneaking it doesn't.
+payload create:value_settings 00000040000040500000010101003ff80000000000004054080000000000401200000000000001000000400000405000010000
+tick 1
+execute if block 1 80 4 create:pulse_timer[inverted=false]
+expect Test passed
+sneak on
+payload create:value_settings 00000040000040500000010101003ff80000000000004054080000000000401200000000000001000000400000405000010000
+sneak off
+give Ada create:wrench
+payload create:value_settings 00000040000040500000010101003ff80000000000004054080000000000401200000000000001000000400000405000010000
+clear Ada
+tick 1
+execute if block 1 80 4 create:pulse_timer[inverted=false]
+expect Test passed
 sneak on
 use 1 80 6 up
 sneak off

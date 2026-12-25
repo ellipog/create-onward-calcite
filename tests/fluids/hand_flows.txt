@@ -17,7 +17,7 @@ setblock 18 80 0 create:smart_fluid_pipe[face=floor,facing=east]
 setblock 17 80 0 create:fluid_tank
 setblock 19 81 0 create:cogwheel[axis=x]
 slot 0
-payload create:value_settings 00000480000000500000010100010001
+payload create:value_settings 0000048000000050000001010100403280000000000040544000000000003fe000000000000001000004800000005000010001
 tick 2
 data get block 18 80 0
 expect id: "minecraft:lava_bucket"
@@ -26,7 +26,7 @@ tick 60
 data get block 17 80 0
 expect-not Fluid:
 slot 1
-payload create:value_settings 00000480000000500000010100010001
+payload create:value_settings 0000048000000050000001010100403280000000000040544000000000003fe000000000000001000004800000005000010001
 tick 2
 data get block 18 80 0
 expect id: "minecraft:water_bucket"

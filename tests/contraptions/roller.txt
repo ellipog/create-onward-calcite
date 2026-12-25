@@ -47,8 +47,8 @@ setblock 20 80 2 create:mechanical_roller[facing=east]
 setworldspawn 22 80 1
 join Ann
 item replace entity Ann weapon.mainhand with minecraft:stone 1
-payload create:value_settings 00000500000000500000010100030001
-payload create:value_settings 000005000000005000010000030000
+payload create:value_settings 0000050000000050000001010100403480000000000040542000000000003ff000000000000003000005000000005000030001
+payload create:value_settings 000005000000005000010000010000
 data get block 20 80 2
 expect minecraft:stone
 expect ScrollValue: 1

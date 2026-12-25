@@ -15,7 +15,7 @@ tick 5
 setblock 0 79 0 create:creative_motor[facing=up]
 tick 20
 item replace entity Ann weapon.mainhand with minecraft:emerald 3
-payload create:contraption_interact 0100000000020000000000000000
+payload create:contraption_interact 010100000002000000000000000002
 tick 2
 data get entity Ann Inventory
 expect-not minecraft:emerald
@@ -24,7 +24,7 @@ tick 5
 data get entity @e[type=create:stationary_contraption,limit=1]
 expect minecraft:emerald
 # Taken out, and away. Ann is number 1, the contraption 2, then 5 and 6 as it's back.
-payload create:contraption_interact 0100000000020000000000000000
+payload create:contraption_interact 010100000002000000000000000002
 tick 2
 data get entity Ann Inventory
 expect minecraft:emerald
@@ -40,13 +40,13 @@ data get entity @e[type=create:stationary_contraption,limit=1]
 expect Actors
 tp Ann 0 79 3
 tick 5
-payload create:contraption_interact 0100000000050000000000000000
+payload create:contraption_interact 010100000005000000000000000002
 tick 2
 data get entity Ann Inventory
 expect-not minecraft:emerald
 # Left in it, and taken out as it's back.
 item replace entity Ann weapon.mainhand with minecraft:diamond 3
-payload create:contraption_interact 0100000000050000000000000000
+payload create:contraption_interact 010100000005000000000000000002
 tick 2
 tp Ann 200 -60 0
 forceload remove -16 -16 16 16
@@ -55,7 +55,7 @@ forceload add -16 -16 16 16
 tick 60
 tp Ann 0 79 3
 tick 5
-payload create:contraption_interact 0100000000060000000000000000
+payload create:contraption_interact 010100000006000000000000000002
 tick 2
 data get entity Ann Inventory
 expect minecraft:diamond

@@ -21,7 +21,7 @@ expect State: "red"
 data get block 17 -60 1
 expect State: "red"
 tick 2
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 setblock 3 -59 3 create:small_bogey[axis=x]
 setblock 3 -58 3 create:railway_casing

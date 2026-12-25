@@ -11,7 +11,7 @@ tick 20
 payload create:configure_station 0000010000005fc40000000001055374617274
 payload create:configure_station 0000078000005fc4000000000103456e64
 tick 2
-payload create:configure_station 0000010000005fc40001000000
+payload create:configure_station 0000010000005fc4000100010001055374617274
 tick 2
 setblock 3 -59 3 create:small_bogey[axis=x]
 setblock 3 -58 3 create:railway_casing
@@ -39,7 +39,7 @@ got create:s_train_honk
 expect 9b26b6ce0f5c4d799941219d8c42a2f901
 payload create:c_train_hud 9b26b6ce0f5c4d799941219d8c42a2f9013fe0000000000000
 # To the track beside its own, facing east, then further on, facing west.
-payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f90000028000009fc43ff000000000000000000000000000000000000000000000000000030100
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f90000028000009fc43ff000000000000000000000000000000000000000000000000000030000
 tick 3
 data get entity @e[type=create:carriage_contraption,limit=1] Pos
 expect [11.5d, -59.0d, 9.5d]
@@ -47,18 +47,18 @@ data get block 4 -60 5
 expect-not TrainPresent
 tp Ann 14.5 -60 6.5
 tick 12
-payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f90000038000009fc4bff000000000000000000000000000000000000000000000000000030100
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f90000038000009fc4bff000000000000000000000000000000000000000000000000000030000
 tick 3
 data get entity @e[type=create:carriage_contraption,limit=1] Pos
 expect [13.5d, -59.0d, 9.5d]
 # Not where there's no track, and not from far away.
-payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f9000003800000bfc43ff000000000000000000000000000000000000000000000000000030100
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f9000003800000bfc43ff000000000000000000000000000000000000000000000000000030000
 tick 2
 data get entity @e[type=create:carriage_contraption,limit=1] Pos
 expect [13.5d, -59.0d, 9.5d]
 tp Ann 100.5 -60 6.5
 tick 5
-payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f90000050000009fc43ff000000000000000000000000000000000000000000000000000030100
+payload create:relocate_train 9b26b6ce0f5c4d799941219d8c42a2f90000050000009fc43ff000000000000000000000000000000000000000000000000000030000
 tick 2
 data get entity @e[type=create:carriage_contraption,limit=1] Pos
 expect [13.5d, -59.0d, 9.5d]

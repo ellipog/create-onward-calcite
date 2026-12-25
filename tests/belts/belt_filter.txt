@@ -18,7 +18,7 @@ setblock 2 79 2 minecraft:stone
 setworldspawn 2 80 2
 join Pat
 item replace entity Pat weapon.mainhand with minecraft:diamond
-payload create:value_settings 00000080000000510000010100030001
+payload create:value_settings 0000008000000051000001010100400400000000000040546000000000003ff000000000000003000000800000005100030001
 data get block 2 81 0
 expect minecraft:diamond
 data merge block 0 81 -1 {Items:[{Slot:0b,id:"minecraft:diamond",count:2},{Slot:1b,id:"minecraft:copper_ingot",count:2}]}

@@ -39,7 +39,7 @@ payload create:configure_station 0000074000055fc7000000000103456e64
 tp Ann 12.5 -60 6.5
 tick 2
 payload create:configure_station 0000040000005fc40000000001055374617274
-payload create:configure_station 0000040000005fc40001000000
+payload create:configure_station 0000040000005fc4000100010001055374617274
 tick 2
 setblock 15 -59 3 create:small_bogey[axis=x]
 setblock 10 -59 3 create:large_bogey[axis=x]
@@ -72,7 +72,7 @@ execute as @e[type=create:carriage_contraption,sort=furthest,limit=1,x=0,y=-59,z
 expect [27.5d, -56.0d, 84.5
 tp Ann 25.5 -57 80.5
 tick 5
-payload create:configure_station 0000074000055fc70001000000
+payload create:configure_station 0000074000055fc700010001000103456e64
 tick 3
 execute if entity @e[type=create:carriage_contraption]
 expect failed

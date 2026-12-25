@@ -93,7 +93,7 @@ payload create:toolbox_equip 01000000c000000fc40103
 tick 2
 data get entity Ada Inventory
 expect {count: 5, Slot: 3b, id: "minecraft:diamond"}
-payload create:toolbox_equip 000003
+payload create:toolbox_equip 00fbffffff0f03
 tick 2
 data get entity Ada Inventory
 expect-not minecraft:diamond

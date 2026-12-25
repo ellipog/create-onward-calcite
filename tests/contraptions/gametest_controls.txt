@@ -129,14 +129,14 @@ execute if block 4 81 6 minecraft:farmland
 expect passed
 execute if block 4 82 7 minecraft:wheat[age=0]
 expect passed
-payload create:contraption_interact 010000000006000000c000000001
+payload create:contraption_interact 010100000006000000c00000000102
 use 5 84 4 east
 tick 60
 execute if block 2 81 4 minecraft:farmland
 expect passed
 execute if block 1 82 4 minecraft:wheat[age=7]
 expect passed
-payload create:contraption_interact 0100000000060000008000000001
+payload create:contraption_interact 010100000006000000800000000102
 use 5 84 4 east
 tick 60
 execute if block 4 81 2 minecraft:dirt

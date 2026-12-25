@@ -15,7 +15,7 @@ import core.stack.{in_tag}
 import core.state.{block_of, cycled, default_state, get, on, with, with_flag}
 import core.turning.{mirrored_side, turned_side}
 import core.types.{Be}
-import core.values.{SCROLL_BULK, add_scroll, scroll}
+import core.values.{SCROLL_CHASSIS, add_scroll, scroll}
 import core.world.{BlockClass, KindClass, SUCCESS, TRY_EMPTY, Use, World}
 import gen.blocks
 import gen.ids
@@ -151,7 +151,7 @@ fn turned_about(d: i32, quarters: i32, axis: i32) -> i32 {
 
 fn create(w: mut World, be: Be) {
     let most = w.config.max_chassis_range
-    add_scroll(mut w, be, 1, most, most / 2, SCROLL_BULK)
+    add_scroll(mut w, be, 1, most, (most / 2 + 1).min(most), SCROLL_CHASSIS, "Chassis")
 }
 
 /// `collectChassisGroup`.

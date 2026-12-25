@@ -22,12 +22,13 @@ import std.nbt.{Tag}
 
 /// How a value's laid out in its panel: as it is; `ServerKineticScrollValueBehaviour`, with the way
 /// it turns as the row; the same on a valve handle; `ServerBrassDiodeScrollValueBehaviour`, with
-/// ticks, seconds and minutes as rows; `ServerBulkScrollValueBehaviour`.
+/// ticks, seconds and minutes as rows; `ServerChassisScrollValueBehaviour`, one less than it is, and
+/// for a whole group at once.
 pub const SCROLL_PLAIN: u32 = 0
 pub const SCROLL_SPEED: u32 = 1
 pub const SCROLL_VALVE: u32 = 2
 pub const SCROLL_TIME: u32 = 3
-pub const SCROLL_BULK: u32 = 4
+pub const SCROLL_CHASSIS: u32 = 4
 
 pub fn register(w: mut World) {
     w.behaviours[usize(BEHAVIOUR_SCROLL)] = BehaviourClass { free: some(free_scroll), write: some(write_scroll), read: some(read_scroll), copies: some(copy_scroll), pastes: some(paste_scroll), safe: true }
@@ -78,6 +79,7 @@ fn scroll_settings(w: World, at: usize) -> (i32, i32) {
     return match w.scrolls.at[at].style {
         SCROLL_SPEED | SCROLL_VALVE => (if v < 0 { 0 } else { 1 }, v.abs()),
         SCROLL_TIME => if v > 1200 { (2, v / 1200) } else if v > 60 { (1, v / 20) } else { (0, v) },
+        SCROLL_CHASSIS => (0, v - 1),
         _ => (0, v),
     }
 }
@@ -85,17 +87,18 @@ fn scroll_settings(w: World, at: usize) -> (i32, i32) {
 fn set_scroll_settings(w: mut World, be: Be, at: usize, row: i32, value: i32, control: bool) {
     let style = w.scrolls.at[at].style
     let same = scroll_settings(w, at) == (row, value)
-    if same and (style == SCROLL_PLAIN or (style == SCROLL_BULK and not control)) { return }
+    if same and (style == SCROLL_PLAIN or (style == SCROLL_CHASSIS and not control)) { return }
     if not same { feedback(w, be) }
-    if style == SCROLL_BULK and control {
+    if style == SCROLL_CHASSIS and control {
         if let f = w.kinds[usize(w.bes[be].kind)].group {
-            for other in f(mut w, be) { set_scroll(mut w, other, value) }
+            for other in f(mut w, be) { set_scroll(mut w, other, value.wrapping_add(1)) }
             return
         }
     }
     let v = match style {
         SCROLL_SPEED | SCROLL_VALVE => if row == 0 { -value.max(1) } else { value.max(1) },
-        SCROLL_TIME => (value.max(1) * (if row == 0 { 1 } else if row == 1 { 20 } else { 1200 })).max(2),
+        SCROLL_TIME => value.max(1).wrapping_mul(if row == 0 { 1 } else if row == 1 { 20 } else { 1200 }).max(2),
+        SCROLL_CHASSIS => value.wrapping_add(1),
         _ => value,
     }
     set_scroll(mut w, be, v)
