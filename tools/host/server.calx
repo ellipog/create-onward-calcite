@@ -116,6 +116,21 @@ fn middle(d: i32) -> (f32, f32, f32) {
     }
 }
 
+// Which of `wanted`, packets' names and payloads' channels, a player was sent, in that order.
+fn order(rig: Rig, heard: Heard, wanted: List<String>) -> List<String> {
+    let names = packet_names(State.Play, Bound.Clientbound)
+    var out = List<String>()
+    for (id, bytes) in rig.clients[heard.who].play_bytes.copy() ?? List<(i32, List<u8>)>() {
+        var name = names[usize.wrap(id)].copy()
+        if name == "custom_payload" {
+            var r = Reader.new(bytes.copy())
+            if let ok(channel) = Identifier.read(mut r) { name = "{channel.namespace}:{channel.path}" }
+        }
+        if wanted.contains(name) { out.push(name) }
+    }
+    return out
+}
+
 // What a player was sent since they were last asked, by the packet's name or a payload's channel.
 fn got(rig: mut Rig, heard: Heard, what: String) -> List<List<u8>> {
     let names = packet_names(State.Play, Bound.Clientbound)
@@ -410,6 +425,9 @@ fn main() {
             println("> {command}\n{heard.last}")
         } else if words[0] == "got" {
             heard.last = got(mut rig, heard, words[1]).map(|bytes| hex(bytes)).join("\n")
+            println("> {command}\n{heard.last}")
+        } else if words[0] == "order" {
+            heard.last = order(rig, heard, words[1..].copy()).join(" ")
             println("> {command}\n{heard.last}")
         } else if words[0] == "protection" {
             // Spawn protection, off at first. It holds once someone is an operator, for who isn't:

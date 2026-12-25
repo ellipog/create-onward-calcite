@@ -1,0 +1,73 @@
+# As a contraption is put down, its clients are told before its entity goes, so that they lift whoever stands on
+# it onto the blocks. Held by slime, by super glue, which is there again before the entity goes, and with another
+# contraption on it.
+forceload add -16 -16 16 16
+tick 20
+join Ada
+tp Ada 3 82 3
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+setblock 0 81 0 minecraft:slime_block
+setblock 1 81 0 minecraft:gold_block
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 20
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+forget
+setblock 0 79 0 minecraft:air
+tick 5
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+order create:contraption_disassemble remove_entities
+expect create:contraption_disassemble remove_entities
+# With glue.
+setblock 0 81 0 minecraft:oak_planks
+setblock 1 81 0 minecraft:oak_planks
+item replace entity Ada weapon.mainhand with create:super_glue
+tick 2
+payload create:glue_in_area 00000000000000510000004000000051
+tick 2
+execute if entity @e[type=create:super_glue]
+expect passed
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 20
+execute if entity @e[type=create:stationary_contraption]
+expect passed
+execute if entity @e[type=create:super_glue]
+expect Test failed
+forget
+setblock 0 79 0 minecraft:air
+tick 5
+execute if entity @e[type=create:super_glue]
+expect passed
+order create:contraption_disassemble remove_entities
+expect create:contraption_disassemble remove_entities
+# A bearing on it, with a glued contraption of its own.
+kill @e[type=create:super_glue]
+fill -3 81 -3 3 83 3 minecraft:air
+tick 5
+setblock 0 81 0 minecraft:oak_planks
+setblock 1 81 0 minecraft:oak_planks
+summon create:super_glue 1.0 81.0 0.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,1.0d,0.5d]}
+setblock 1 82 0 create:mechanical_bearing[facing=up]
+setblock 1 83 0 minecraft:oak_planks
+setblock 2 83 0 minecraft:oak_planks
+summon create:super_glue 1.5 81.0 0.5 {Box:[-0.5d,0.0d,-0.5d,0.5d,2.0d,0.5d]}
+summon create:super_glue 2.0 83.0 0.5 {Box:[-1.0d,0.0d,-0.5d,1.0d,1.0d,0.5d]}
+tick 2
+execute if entity @e[type=create:super_glue]
+expect Count: 3
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 20
+execute if entity @e[type=create:contraption]
+expect Count: 1
+execute if entity @e[type=create:super_glue]
+expect Test failed
+forget
+setblock 0 79 0 minecraft:air
+tick 5
+execute if entity @e[type=create:contraption]
+expect Test failed
+execute if entity @e[type=create:super_glue]
+expect Count: 3
+order create:contraption_disassemble remove_entities
+expect create:contraption_disassemble create:contraption_disassemble remove_entities

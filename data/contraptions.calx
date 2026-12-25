@@ -256,6 +256,8 @@ pub struct Moving {
     pub pilot: Uuid? = none
     /// `skipActorStop`.
     pub quiet: bool = false
+    /// Whether clients were told that it's put down.
+    pub told: bool = false
     pub gone: bool = false
     /// Who rides it, with their UUID and network ID, as it was last told.
     pub riders: LinkedMap<u64, (Uuid, i32)>

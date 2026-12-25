@@ -22,7 +22,7 @@ import core.pos.{AXIS_NAMES, Aabb, Pos, Vec3, axis_of}
 import core.sounds.{CONTRAPTION_DISASSEMBLE}
 import core.state.{block_of}
 import core.world.{EntityClass, World}
-import data.contraptions.{BEARING, CARRIAGE, CONTROLLED, Con, Mover, Moving, ON_GANTRY, ON_TRACK, ORIENTED, STABILIZED, Tried}
+import data.contraptions.{BEARING, CARRIAGE, CONTROLLED, Con, Mover, Moving, ON_GANTRY, ON_TRACK, ORIENTED, STABILIZED, Transform, Tried}
 import gen.entity_types
 import gen.items
 
@@ -443,6 +443,28 @@ pub fn shift(w: mut World, m: Mover, by: Vec3) {
 
 // Taking it apart
 
+// Tells clients that it's put down, and then the same of the contraptions on it. The mod does the latter once the
+// blocks are there again. But the server only sends this before the entity goes if nothing new came in between, and
+// with the blocks comes their glue. Clients lift who stands on them, for which the entity still has to be there.
+fn tell_down(w: mut World, m: Mover, t: Transform) {
+    if w.contraptions.movers[m].told { return }
+    w.contraptions.movers[m].told = true
+    var out = Writer.new()
+    write_transform(mut out, t)
+    send_seen(w, m, "create:contraption_disassemble", out.bytes)
+    let c = w.contraptions.movers[m].con else return
+    let e = w.contraptions.movers[m].entity
+    if e == 0 { return }
+    for rider in riders(w, e) {
+        let sub = mover_of(w, rider) else continue
+        if not moving(w, sub) or w.contraptions.movers[sub].con == none { continue }
+        let (p, d) = w.contraptions.all[c].subs.get(w.contraptions.movers[sub].uuid) else continue
+        move_to(mut w, sub, apply_pos(t, p.to(d)).corner())
+        let its = make_transform(w, sub)
+        tell_down(mut w, sub, its)
+    }
+}
+
 /// `disassemble`: its blocks go back into the world, and who rode it with them.
 pub fn disassemble(w: mut World, m: Mover) {
     if not moving(w, m) { return }
@@ -454,9 +476,7 @@ pub fn disassemble(w: mut World, m: Mover) {
     let e = w.contraptions.movers[m].entity
     let t = make_transform(w, m)
     stop(mut w, c)
-    var out = Writer.new()
-    write_transform(mut out, t)
-    send_seen(w, m, "create:contraption_disassemble", out.bytes)
+    tell_down(mut w, m, t)
     put_blocks(mut w, c, l, t)
     if e != 0 { count_riders(mut w, m) }
     let on_it = w.contraptions.movers[m].riders.copy()
