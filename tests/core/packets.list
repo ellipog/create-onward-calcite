@@ -62,5 +62,5 @@ upload_schematic | setblock 2 80 2 create:schematic_table | v:0 v:100 b:1 t:abc.
 place_schematic | - | S:01050000 | 0 |
 instant_schematic | item replace entity Ada weapon.mainhand with create:schematic_and_quill | t:abc.nbt p:2,80,2 p:3,3,3 | 0 | data get entity Ada SelectedItem;expect create:schematic_bounds
 sync_schematic | item replace entity Ada weapon.mainhand with create:schematic | v:0 b:1 p:2,80,2 v:1 v:1 | 0 | data get entity Ada SelectedItem;expect create:schematic_anchor
-configure_schedule | item replace entity Ada weapon.mainhand with create:schedule | v:1 n:0a080002496400126372656174653a64657374696e6174696f6e0a000444617461000000 v:1 v:1 n:0a080002496400126372656174653a74696d655f6f665f6461790a0004446174610000 b:1 v:0 | 0 | data get entity Ada SelectedItem;expect create:destination
+configure_schedule | item replace entity Ada weapon.mainhand with create:schedule | v:1 n:0a080002496400126372656174653a64657374696e6174696f6e0a0004446174610000 v:1 v:1 n:0a080002496400126372656174653a74696d655f6f665f6461790a0004446174610000 b:1 v:0 | 0 | data get entity Ada SelectedItem;expect create:destination;expect create:time_of_day;expect Cyclic: 1b
 configure_sequencer | setblock 2 80 2 create:sequenced_gearshift | p:2,80,2 v:2 v:0 v:0 v:90 v:4 v:0 v:0 | 0 | data get block 2 80 2;expect turn_angle
