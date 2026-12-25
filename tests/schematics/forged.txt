@@ -51,7 +51,8 @@ setblock 9 80 10 chest{Items:[{Slot:0b,id:"minecraft:stone",count:1},{Slot:1b,id
 click 1 0 1
 item replace entity Ann hotbar.0 with create:schematic[create:schematic_deployed=true,create:schematic_owner="Ann",create:schematic_file="frame.nbt",create:schematic_anchor=[I;2,88,30]]
 click 32 0 1
-tick 5
+# This one waits to be started, once its file is read.
+tick 100
 payload create:configure_schematicannon 0601
 tick 1000
 data get block 8 80 10
