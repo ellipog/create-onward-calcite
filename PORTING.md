@@ -196,6 +196,7 @@ Each line is one of these; `#` starts a comment. The world is flat, its ground a
 | any console command | Runs it and keeps its answer: `setblock 0 80 0 create:shaft[axis=x]`, `data get block 0 80 0` |
 | `expect TEXT`, `expect-not TEXT` | Fails if the last answer doesn't (does) contain TEXT |
 | `join NAME` | A player with the mod joins, op and in creative, and is who the next lines are about; `as NAME` changes that |
+| `join-without NAME` | A player without the mod tries to join. Gives `turned away` or `let in`, and what the server said of it |
 | `look YAW PITCH`, `slot N`, `sneak on` | Turns them, picks a hotbar slot, sneaks |
 | `use X Y Z SIDE [HX HY HZ] [off]` | Uses what they hold on a block's side, `up` or 1; where it hits is the side's middle or given from 0 to 1 |
 | `use-item [YAW PITCH] [off]`, `release` | Uses what they hold in the air, and lets go |

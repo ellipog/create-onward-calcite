@@ -29,9 +29,8 @@ pub fn register(ctx: GlobalCtx) ! AbiError { for name in TO_CLIENTS { try ctx.ch
 pub fn has_mod(said: List<u8>) -> bool { return (String.from_utf8(said.copy()) ?? String()).split("\0").contains("create:nbt_spawn") }
 
 /// Has the server send the mod's blocks, items and so on to a client that has the mod, which numbers
-/// them as the server does. Others are shown vanilla's in their place.
-pub fn greet(ctx: NetCtx, connection: Connection, said: List<u8>) ! AbiError {
-    if not has_mod(said) { return }
+/// them as the server does.
+pub fn greet(ctx: NetCtx, connection: Connection) ! AbiError {
     for (registry, (first, count)) in SHARED {
         var mapping = List<u8>()
         for id in first..first + count {

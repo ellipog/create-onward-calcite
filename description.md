@@ -6,7 +6,7 @@ It's an unofficial port. The Create team doesn't make or support it, so report p
 
 The mod [Create Onward](https://github.com/ellipog/create-onward) on Fabric for Minecraft 26.4.1. There's no jar to download, since Create's textures, models and sounds may not be shared. The mod's page says how to build it.
 
-Players without the mod can join too. They see vanilla's blocks and items in place of Create's.
+Players without the mod can't join. They're told which mod they need.
 
 ## Settings
 

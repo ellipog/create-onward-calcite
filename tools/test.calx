@@ -26,8 +26,6 @@ struct Args {
     /// Hands each region's spawning, random ticks and weather to a worker, as `parallel-regions=true` does, with two
     /// players far apart. Entities have other numbers then, so scripts that go by those are left out as well.
     workers: bool
-    /// Players don't have the mod.
-    plain: bool
     /// Keeps what players are sent in this folder, a file for each script.
     packets: String?
     /// Runs the plugin as it was built last.
@@ -145,7 +143,7 @@ impl Tests {
         var c = Command.new("{self.top}/run/host/gw_host{if os() == "windows" { ".exe" } else { "" }}").args([dir, file.copy(), String("create")])
         if s.claims { c = c.arg("claims") }
         if keep { c = c.arg("--keep") }
-        if not self.args.plain { c = c.env("GW_CHANNELS", self.channels.copy()) }
+        c = c.env("GW_CHANNELS", self.channels.copy())
         if self.args.far or self.args.workers { c = c.env("GW_FAR", "1") }
         if self.args.workers { c = c.env("GW_WORKERS", "1") }
         if let folder = self.args.packets {

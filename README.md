@@ -34,7 +34,7 @@ The server writes `plugins/create/config.toml` on its first start, with the sett
 Join with a Fabric 26.4.1 client that has the mod, or start one with `./gradlew runClient` in `../create-onward`. That one has
 no Minecraft account, so the server needs `online-mode=false` in `server.properties` for it.
 
-Players without the mod can join too. They see vanilla's blocks and items in place of the mod's.
+Players without the mod can't join. They're told which mod they need.
 
 ## Test
 

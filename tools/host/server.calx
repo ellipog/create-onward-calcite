@@ -146,8 +146,9 @@ fn got(rig: mut Rig, heard: Heard, what: String) -> List<List<u8>> {
 }
 
 // Joins as a client with the mod does: it says what channels it knows before the plugin's
-// configuration task runs. `names` are those, with a space between them.
-fn join_modded(rig: mut Rig, name: String, names: String) -> usize {
+// configuration task runs, which `GW_CHANNELS` has with a space between them.
+fn join_modded(rig: mut Rig, name: String) -> usize {
+    let names = env.variable("GW_CHANNELS") ?? panic("no GW_CHANNELS")
     let at = rig.begin_configuration(name)
     rig.clients[at].registry_packets = some([])
     rig.send(at, packet(ServerboundClientInformation { information: ClientInformation.default() }, State.Configuration))
@@ -330,7 +331,7 @@ fn main() {
     if env.variable("GW_WORKERS") != none {
         if handed == none {
             for (name, x) in [(String("Far"), 20000), (String("Farther"), -20000)] {
-                _ = rig.join(name.copy())
+                _ = join_modded(mut rig, name.copy())
                 rig.console("gamemode spectator {name}")
                 rig.console("tp {name} {x} 100 {x}")
             }
@@ -377,7 +378,7 @@ fn main() {
             let last = heard.last.copy()
             if last.contains(text) != (words[0] == "expect") { fail_line(mut heard, command, "got {last}") }
         } else if words[0] == "join" {
-            let at = if let names = env.variable("GW_CHANNELS") { join_modded(mut rig, words[1].copy(), names) } else { rig.join(words[1].copy()) }
+            let at = join_modded(mut rig, words[1].copy())
             rig.console("op {words[1]}")
             rig.console("gamemode creative {words[1]}")
             if rig.clients[at].play_bytes == none { rig.clients[at].play_bytes = some([]) }
@@ -389,6 +390,14 @@ fn main() {
                 let (regions, workers) = rig.server.lockstep_region_counts()
                 println("regions: {regions}, with workers: {workers}")
             }
+        } else if words[0] == "join-without" {
+            // Someone without the mod, and what the server said of it.
+            _ = rig.server.take_logs()
+            let at = rig.configure(words[1].copy())
+            rig.tick_n(2)
+            let said = rig.server.take_logs().map(|e| e.message.copy())
+            heard.last = "{if rig.clients[at].closed { "turned away" } else { "let in" }}\n{said.join("\n")}"
+            println("> {command}\n{heard.last}")
         } else if words[0] == "as" {
             heard.who = heard.names.position(|n| n == words[1]) ?? panic("{words[1]} hasn't joined")
         } else if words[0] == "forget" {

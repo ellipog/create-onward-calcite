@@ -1,0 +1,8 @@
+# A player without the mod is turned away and told what they need, and one with it still gets in.
+join-without Eve
+expect turned away
+expect You need the mod Create Onward for Fabric to join this server.
+join Ada
+list
+expect Ada
+expect-not Eve
