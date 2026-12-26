@@ -1,12 +1,31 @@
 # Create Onward for Calcite
 
+![A windmill drives a workshop of Create's machines beside a wheat field](https://calcite-media.aaen.studio/media/70dfa80a87df44a3e9833bcb54f2bf1f4d279e80ec9aa2c530a25479be7f9feb.png)
+
 The server side of [Create Onward](https://github.com/ellipog/create-onward), an unofficial port of Create 6.0.9 to
 Fabric for Minecraft 26.4.1, as a plugin for a [Calcite](https://github.com/ellipog/calcite) server. Players join with the
 Fabric mod. The Create team doesn't make or support it, so don't report problems with it to them.
 
 There are no textures, models, sounds or translations here: clients have them from the mod.
 
-It needs Calcite 1.0 or later.
+## Install
+
+You need a server with Calcite 1.0 or later, on Linux, Windows or a Mac with Apple silicon. In its console, run:
+
+```
+plugin install create
+```
+
+Then restart the server. The plugin is [Create Onward](https://calcitemc.com/plugins/create) in the plugin store.
+
+The server writes `plugins/create/config.toml` on its first start with the plugin, with the settings the mod has in
+`config/create/server.json`.
+
+## Play
+
+Players need the mod on Fabric for Minecraft 26.4.1. There's no jar to download: they build it with
+[these steps](https://github.com/ellipog/create-onward#install). Players without the mod can't join. They're told which mod
+they need.
 
 ## Build
 
@@ -20,21 +39,12 @@ calx run --release tools/bundle.calx -- --calcite path/to/calcite
 The first gets the plugin SDK, and the server for the tests. Run it again when the checkout changes. The second builds
 the plugin for this system and has the server program `calcite` pack it, as `run/bundle/create.calcite`.
 
-The workflow `bundle.yml` packs it for Linux and Windows together, for the plugin store.
+The workflow `bundle.yml` builds it for every system Calcite has a release for, packs them together for the plugin store and tests that.
 
-## Install
+To use your own build, stop the server and copy `create.calcite` into its `plugins/` folder.
 
-Copy `create.calcite` into the server's `plugins/` folder.
-
-The server writes `plugins/create/config.toml` on its first start, with the settings the mod has in
-`config/create/server.json`.
-
-## Play
-
-Join with a Fabric 26.4.1 client that has the mod, or start one with `./gradlew runClient` in `../create-onward`. That one has
-no Minecraft account, so the server needs `online-mode=false` in `server.properties` for it.
-
-Players without the mod can't join. They're told which mod they need.
+To try it, start a client with `./gradlew runClient` in `../create-onward`. It has no Minecraft account, so the server needs
+`online-mode=false` in `server.properties` for it.
 
 ## Test
 

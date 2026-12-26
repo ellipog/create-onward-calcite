@@ -1,6 +1,7 @@
-# Builds the plugin for Linux and Windows, and packs both into create.calcite for the plugin store.
+# Builds the plugin for every system Calcite has a release for, packs them into create.calcite for the plugin store,
+# starts that with the release on each system and runs the test scripts with it.
 #
-#   gh workflow run bundle.yml -f calcite=nightly-2026-12-25
+#   gh workflow run bundle.yml -f calcite=v1.0.0
 name: bundle
 
 on:
@@ -13,6 +14,10 @@ on:
         description: The Calx release it's built with
         required: true
         default: 0.1.0-nightly.202612242106
+      tests:
+        description: Whether to run all test scripts, too
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -22,14 +27,22 @@ jobs:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     strategy:
       matrix:
         include:
           # The oldest Ubuntu Calcite runs on, as a library needs the glibc it was built with or a newer one.
           - target: linux-x64
             os: ubuntu-22.04
+          - target: linux-arm64
+            os: ubuntu-22.04-arm
           - target: windows-x64
             os: windows-2025
+          - target: windows-arm64
+            os: windows-11-arm
+          - target: macos-arm64
+            os: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,7 +55,7 @@ jobs:
           sparse-checkout: plugins/sdk
           persist-credentials: false
       - name: Install Calx
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         env:
           CALX_VERSION: ${{ inputs.calx }}
         run: |
@@ -69,6 +82,7 @@ jobs:
           path: |
             run/bundle/native/*.so
             run/bundle/native/*.dll
+            run/bundle/native/*.dylib
           if-no-files-found: error
 
   pack:
@@ -105,10 +119,136 @@ jobs:
           mkdir -p run/server
           gh release download "$CALCITE" -R ellipog/calcite -D run/server -p calcite-linux-x64.tar.gz -p SHA256SUMS
           (cd run/server && grep -E '^[0-9a-f]{64}  calcite-linux-x64\.tar\.gz$' SHA256SUMS | sha256sum -c && tar -xzf calcite-linux-x64.tar.gz)
-          "$HOME/.calx/bin/calx" run --release tools/bundle.calx -- --no-build --calcite run/server/calcite/calcite run/built/*.so run/built/*.dll
+          "$HOME/.calx/bin/calx" run --release tools/bundle.calx -- --no-build --calcite run/server/calcite/calcite run/built/*
           sha256sum run/bundle/create.calcite
       - uses: actions/upload-artifact@v4
         with:
           name: create.calcite
           path: run/bundle/create.calcite
           if-no-files-found: error
+
+  start:
+    name: Start on ${{ matrix.target }}
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, os: ubuntu-22.04, end: tar.gz }
+          - { target: linux-arm64, os: ubuntu-22.04-arm, end: tar.gz }
+          - { target: windows-x64, os: windows-2025, end: zip }
+          - { target: windows-arm64, os: windows-11-arm, end: zip }
+          - { target: macos-arm64, os: macos-15, end: tar.gz }
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: create.calcite
+          path: package
+      - name: Turn a cogwheel on the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CALCITE: ${{ inputs.calcite }}
+          ARCHIVE: calcite-${{ matrix.target }}.${{ matrix.end }}
+        run: |
+          set -euo pipefail
+          gh release download "$CALCITE" -R ellipog/calcite -p "$ARCHIVE"
+          if [ "$RUNNER_OS" = Windows ]; then 7z x "$ARCHIVE" > /dev/null; else tar -xzf "$ARCHIVE"; fi
+          cd calcite
+          mkdir -p plugins
+          cp ../package/create.calcite plugins/
+          echo eula=true > eula.txt
+          printf 'online-mode=false\nlevel-type=minecraft\\:flat\ngenerate-structures=false\n' > server.properties
+          printf 'heartbeat=false\nconsole-dashboard=off\n' > calcite.properties
+          touch console.txt
+          said() { for _ in $(seq 1 "$2"); do if grep -qF "$1" server.log; then return 0; fi; sleep 1; done; cat server.log; echo "::error::the server never said: $1"; exit 1; }
+          tail -f console.txt | ./calcite > server.log 2>&1 &
+          said 'Done (' 180
+          said 'Loaded plugin create' 5
+          {
+            echo 'forceload add 0 0'
+            echo 'setblock 4 -50 4 create:creative_motor[facing=east]'
+            echo 'setblock 5 -50 4 create:cogwheel[axis=x]'
+          } >> console.txt
+          sleep 3
+          echo 'data get block 5 -50 4 Speed' >> console.txt
+          said 'block data: 16.0f' 10
+          echo stop >> console.txt
+          said "Saving chunks for level 'ServerLevel[world]'/minecraft:the_nether" 30
+          sleep 3
+          cat server.log
+          pkill tail || true
+
+  tests:
+    name: Tests on ${{ matrix.system.target }}, ${{ matrix.part.name }}
+    if: inputs.tests
+    needs: pack
+    runs-on: ${{ matrix.system.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        system:
+          - { target: linux-x64, os: ubuntu-22.04 }
+          - { target: linux-arm64, os: ubuntu-22.04-arm }
+          - { target: windows-x64, os: windows-2025 }
+          - { target: windows-arm64, os: windows-11-arm }
+          - { target: macos-arm64, os: macos-15 }
+        part:
+          - { name: 1, areas: contraptions belts kinetics worlds }
+          - { name: 2, areas: trains packages schematics }
+          - { name: 3, areas: core crafting decoration equipment }
+          - { name: 4, areas: fluids items processing redstone }
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ellipog/calcite
+          ref: ${{ inputs.calcite }}
+          path: run/calcite
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: create.calcite
+          path: run/package
+      - name: Install Calx
+        if: runner.os != 'Windows'
+        env:
+          CALX_VERSION: ${{ inputs.calx }}
+        run: |
+          set -euo pipefail
+          curl -fsSL https://calxlang.com/install.sh | sh
+          echo "$HOME/.calx/bin" >> "$GITHUB_PATH"
+      - name: Install Calx
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CALX_VERSION: ${{ inputs.calx }}
+        run: |
+          irm https://calxlang.com/install.ps1 | iex
+          "$HOME\.calx\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Build the server of the tests
+        shell: bash
+        run: |
+          cp -R run/calcite/plugins/sdk sdk
+          calx run --release tools/host/host.calx -- run/calcite
+      - name: Test
+        shell: bash
+        env:
+          AREAS: ${{ matrix.part.areas }}
+        run: |
+          set -euo pipefail
+          scripts=()
+          for area in $AREAS; do scripts+=(tests/"$area"/*.txt); done
+          calx run --release tools/test.calx -- --bundle run/package/create.calcite "${scripts[@]}"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs-${{ matrix.system.target }}-${{ matrix.part.name }}
+          path: run/logs/

@@ -1,6 +1,6 @@
 id = "create"
 name = "Create Onward"
-version = "1.0.0"
+version = "1.0.1"
 api_version = "1.26"
 capabilities = ["live", "modded_clients", "registries", "persistence", "files", "providers"]
 
@@ -13,7 +13,7 @@ homepage = "https://github.com/ellipog/create-onward"
 source = "https://github.com/ellipog/create-onward-calcite"
 issues = "https://github.com/ellipog/create-onward-calcite/issues"
 license = "MIT"
-notes = "The first release."
+notes = "Now also for Linux and Windows on ARM64 and for macOS on Apple silicon. Nothing else changed."
 description_file = "assets/description.md"
 
 [directory.port]
