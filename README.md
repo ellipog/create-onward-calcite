@@ -23,9 +23,9 @@ The server writes `plugins/create/config.toml` on its first start with the plugi
 
 ## Play
 
-Players need the mod on Fabric for Minecraft 26.4.1. There's no jar to download: they build it with
-[these steps](https://github.com/ellipog/create-onward#install). Players without the mod can't join. They're told which mod
-they need.
+Players need the mod on Fabric for Minecraft 26.4.1. Download it from its
+[latest release](https://github.com/ellipog/create-onward/releases/latest). Players without the mod can't join. They're
+told which mod they need.
 
 ## Build
 
