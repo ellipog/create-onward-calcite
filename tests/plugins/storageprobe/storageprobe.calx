@@ -1,0 +1,181 @@
+/// Test probe: runs the storage and container calls from a live instance, on ground use.
+import calcite.{AbiError, BlockUseCall, CALL_KIND_LIVE, GlobalCtx, LIVE_CALL_TICK_END, LIVE_CALL_USE_BLOCK, LiveCtx, LOG_LEVEL_INFO, REGISTRY_FLUID, STORAGE_KIND_FLUID, World}
+import calcite.abi
+import std.bytes.{i64_le, put_u32_le, u32_le}
+import std.nbt.{encode_any, parse_snbt}
+
+fn nbt(snbt: String) -> List<u8> {
+    var out = List<u8>()
+    encode_any(parse_snbt(snbt)!, mut out)
+    return out
+}
+
+fn register(ctx: GlobalCtx) ! AbiError {
+    _ = try ctx.registry_register(REGISTRY_FLUID, String("other"), nbt("\{\}"))
+    return
+}
+
+@export_c("calcite_v1_on_load")
+fn load(token: u64) -> i32 {
+    return match register(GlobalCtx { token: token }) {
+        ok => 0,
+        err(e) => e.code,
+    }
+}
+
+@export_c("calcite_v1_on_call")
+fn call(token: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+    return abi.live_call(token, kind, target, input_len, create)
+}
+
+fn create() -> dyn abi.LiveInstance { return Probe {} }
+
+struct Probe {
+    pending: String = String()
+    ticks: i32 = 0
+}
+
+fn say(ctx: LiveCtx, what: String) { ctx.log(LOG_LEVEL_INFO, what)! }
+
+fn variant_named(ctx: LiveCtx, name: String, comps: String) -> List<u8> ! AbiError {
+    var out = List<u8>()
+    let fluid = try ctx.id_resolve(REGISTRY_FLUID, name)
+    put_u32_le(mut out, u32.wrap(fluid.raw))
+    if not comps.is_empty() { out.extend(nbt(comps)) }
+    return out
+}
+
+fn variant(ctx: LiveCtx, comps: String) -> List<u8> ! AbiError {
+    return try variant_named(ctx, String("minecraft:water"), comps)
+}
+
+fn views(ctx: LiveCtx, world: World, x: i32, side: u32) -> String ! AbiError {
+    let bytes = match ctx.live_storage_read(world, x, -60, 8, side, STORAGE_KIND_FLUID) {
+        ok(b) => b,
+        err(e) => return "err:{e.name()}",
+    }
+    let water = u32.wrap((try ctx.id_resolve(REGISTRY_FLUID, String("minecraft:water"))).raw)
+    let other = u32.wrap((try ctx.id_resolve(REGISTRY_FLUID, String("storageprobe:other"))).raw)
+    var out = String()
+    var at = 0usize
+    while at < bytes.len() {
+        if bytes.len() - at < 4 { return "{out}bad" }
+        let size = usize(u32_le(bytes, at))
+        at += 4
+        if size < 20 or bytes.len() - at < size { return "{out}bad" }
+        let vlen = usize(u32_le(bytes, at))
+        if vlen > size - 20 { return "{out}bad" }
+        let id = if vlen >= 4 { u32_le(bytes, at + 4) } else { 0u32 }
+        let amount = i64_le(bytes, at + 4 + vlen)
+        let cap = i64_le(bytes, at + 12 + vlen)
+        let extra = if vlen > 4 { String(" comp") } else { String() }
+        let name = if id == 0 { String("empty") } else if id == water { String("water") } else if id == other { String("other") } else { "id{id}" }
+        out = "{out}[{name} {amount}/{cap}{extra}]"
+        at += size
+    }
+    return if out.is_empty() { String("noanswer") } else { out }
+}
+
+fn moved(ctx: LiveCtx, world: World, x: i32, side: u32, fluid: List<u8>, amount: i64, take: bool, simulate: bool) -> String {
+    return match ctx.live_storage_move(world, x, -60, 8, side, STORAGE_KIND_FLUID, fluid.copy(), amount, take, simulate) {
+        ok(n) => "{n}",
+        err(e) => "err:{e.name()}",
+    }
+}
+
+fn container(ctx: LiveCtx, world: World, x: i32) -> String {
+    let slots = match ctx.live_container(world, x, -60, 8) {
+        ok(n) => n,
+        err(e) => return "err:{e.name()}",
+    }
+    let bytes = match ctx.live_container_read(world, x, -60, 8) {
+        ok(b) => b,
+        err(e) => return "readerr:{e.name()}",
+    }
+    var count = 0i32
+    if bytes.len() >= 16 { count = i32.wrap(u32_le(bytes, 12)) }
+    return "slots={slots} count={count}"
+}
+
+fn step(ctx: LiveCtx, n: i32, world: World) -> String ! AbiError {
+    let water = try variant(ctx, "")
+    let water_c = try variant(ctx, "\{grade:1\}")
+    if n == 16 {
+        return "probe16: {try views(ctx, world, 8, 6)} stone={try views(ctx, world, 12, 6)}"
+    } else if n == 17 {
+        let sim = moved(ctx, world, 8, 6, water, i64(20000), false, true)
+        return "probe17: sim={sim} after={try views(ctx, world, 8, 6)}"
+    } else if n == 18 {
+        let put = moved(ctx, world, 8, 6, water, i64(20000), false, false)
+        return "probe18: put={put} after={try views(ctx, world, 8, 6)}"
+    } else if n == 19 {
+        let put = moved(ctx, world, 9, 6, water_c, i64(400), false, false)
+        return "probe19: put={put} after={try views(ctx, world, 9, 6)}"
+    } else if n == 20 {
+        let sim = moved(ctx, world, 9, 6, water_c, i64(100), true, true)
+        let take = moved(ctx, world, 9, 6, water_c, i64(100), true, false)
+        return "probe20: sim={sim} take={take} after={try views(ctx, world, 9, 6)}"
+    } else if n == 21 {
+        let wrong = moved(ctx, world, 9, 6, water, i64(100), true, false)
+        let sim = moved(ctx, world, 8, 6, water, i64(10000), true, true)
+        let take = moved(ctx, world, 8, 6, water, i64(10000), true, false)
+        return "probe21: wrong={wrong} sim={sim} take={take} after={try views(ctx, world, 8, 6)}"
+    } else if n == 22 {
+        let down = try views(ctx, world, 10, 0)
+        let up = try views(ctx, world, 10, 1)
+        return "probe22: down={down} up={up}"
+    } else if n == 23 {
+        return "probe23: {container(ctx, world, 11)}"
+    } else if n == 24 {
+        return "probe24: hose={try views(ctx, world, 13, 6)}"
+    } else if n == 25 {
+        let other = try variant_named(ctx, String("storageprobe:other"), "")
+        let sim = moved(ctx, world, 14, 6, other, i64(100), false, true)
+        let put = moved(ctx, world, 14, 6, other, i64(100), false, false)
+        return "probe25: sim={sim} put={put} after={try views(ctx, world, 14, 6)}"
+    } else if n == 26 {
+        let sim = moved(ctx, world, 15, 6, water, i64(100), true, true)
+        let real = moved(ctx, world, 15, 6, water, i64(100), true, false)
+        return "probe26: empty sim={sim} real={real} views={try views(ctx, world, 15, 6)}"
+    } else if n == 27 {
+        let wrong_sim = moved(ctx, world, 16, 6, water, i64(100), true, true)
+        let wrong_real = moved(ctx, world, 16, 6, water, i64(100), true, false)
+        let lava = try variant_named(ctx, String("minecraft:lava"), "")
+        let sim = moved(ctx, world, 16, 6, lava, i64(100), true, true)
+        let real = moved(ctx, world, 16, 6, lava, i64(100), true, false)
+        return "probe27: wrong={wrong_sim}/{wrong_real} lava={sim}/{real}"
+    }
+    return String()
+}
+
+impl abi.LiveInstance for Probe {
+    fn call(mut self, ctx: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+        let c = LiveCtx { token: ctx }
+        if kind == CALL_KIND_LIVE and target == u64(LIVE_CALL_TICK_END) {
+            if not self.pending.is_empty() {
+                if self.ticks > 0 {
+                    self.ticks -= 1
+                } else {
+                    say(c, self.pending.copy())
+                    self.pending = String()
+                }
+            }
+            return 0
+        }
+        if kind != CALL_KIND_LIVE or target != u64(LIVE_CALL_USE_BLOCK) { return 0 }
+        var input = List<u8>()
+        if input_len > 0 {
+            let got = abi.invocation_input(ctx, mut input)
+            if got < 0 { return got }
+        }
+        let use = BlockUseCall.read(input, 0)
+        if use.y != -61 { return 0 }
+        let n = use.x + use.z * 4 + i32.wrap(use.face) * 16
+        self.pending = match step(c, n, World { raw: use.world }) {
+            ok(text) => text,
+            err(e) => "probe err {n}: {e.name()}",
+        }
+        self.ticks = 2
+        return 0
+    }
+}
