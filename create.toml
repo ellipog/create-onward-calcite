@@ -1,6 +1,6 @@
 id = "create"
 name = "Create Onward"
-version = "1.0.2"
+version = "1.1.0"
 api_version = "1.26"
 capabilities = ["live", "modded_clients", "registries", "persistence", "files", "providers", "messaging"]
 
