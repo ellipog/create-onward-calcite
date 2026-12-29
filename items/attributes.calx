@@ -111,7 +111,7 @@ pub fn applies(w: mut World, i: usize, s: Stack) -> bool {
         ATTRIBUTE_RENAMED => full_component(mut w, s, "minecraft:custom_name") != none,
         ATTRIBUTE_DAMAGED => is_damaged(mut w, s),
         ATTRIBUTE_BADLY_DAMAGED => is_damaged(mut w, s) and f32.nearest(damage(w, s)) / f32.nearest(max_damage(mut w, s)) > 0.75,
-        ATTRIBUTE_NOT_STACKABLE => max_count(w, s) <= 1 or (damageable(mut w, s) and is_damaged(mut w, s)),
+        ATTRIBUTE_NOT_STACKABLE => max_count(mut w, s) <= 1 or (damageable(mut w, s) and is_damaged(mut w, s)),
         ATTRIBUTE_EQUIPABLE => equipable(mut w, s),
         ATTRIBUTE_FURNACE_FUEL => full_component(mut w, s, "minecraft:cooking_fuel") != none,
         ATTRIBUTE_WASHABLE => goes_in(w, RECIPE_SPLASHING, s),

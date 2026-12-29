@@ -438,7 +438,7 @@ fn beside(w: mut World, be: Be, side: i32, through: i32) -> Inv {
 fn take_in(w: mut World, be: Be, side: i32, start: f32) {
     let inv = beside(mut w, be, side, -1)
     if is_nothing(inv) or not works(w, be) or still_waiting(mut w, be, inv) { return }
-    let (most, exact) = asks(w, be)
+    let (most, exact) = asks(mut w, be)
     let pick = Pick.Test(accepted, some(be), 0)
     let s = if exact { extract_exact(mut w, inv, most, pick) } else { extract(mut w, inv, most, pick) }
     if s.is_empty() { await_version(mut w, be, inv) } else { fill_at(mut w, be, s, start) }
@@ -447,14 +447,14 @@ fn take_in(w: mut World, be: Be, side: i32, start: f32) {
 fn accepted(w: mut World, s: Stack, be: Be?, _n: i64) -> bool { return if let b = be { accepts(mut w, b, s) } else { false } }
 
 // `getExtractionAmount` and `getExtractionMode`.
-fn asks(w: World, be: Be) -> (i32, bool) {
+fn asks(w: mut World, be: Be) -> (i32, bool) {
     if not is_smart(w, be) { return (16, false) }
     let (l, p) = place_of(w, be)
     // `isExtracting`, and `isCountVisible`.
     let from = state(w, l, if item_motion(w, be) < 0.0 { p.above() } else { p.below() })
     let set = filter_item(w, be)
     let (count, up_to) = filter_amount(w, be)
-    if is_chute(from) or replaceable(from) or (not set.is_empty() and max_count(w, set) <= 1) or count == 0 { return (64, false) }
+    if is_chute(from) or replaceable(from) or (not set.is_empty() and max_count(mut w, set) <= 1) or count == 0 { return (64, false) }
     return (count, not up_to)
 }
 

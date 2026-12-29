@@ -356,7 +356,7 @@ fn apply(w: mut World, be: Be) {
         let one = if known.is_empty() { assemble(mut w, r, s) } else { [known] }
         var all = one.copy()
         all.push(remainder(s))
-        made = multiplied(w, all, s.count)
+        made = multiplied(mut w, all, s.count)
     }
     empty(mut w, at)
     for i in 0..made.len().min(SLOTS - 1) { w.invs.at[inv].slots[i + 1] = made[i] }

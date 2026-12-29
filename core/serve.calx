@@ -91,7 +91,7 @@ pub fn serve(w: mut World, what: u32, input: List<u8>) -> bool {
         // left out: a hopper reads the container only where there's one with room.
         w.answer.push(1)
         let given = unpack(mut w, input[28..].copy())
-        let most = max_count(w, given)
+        let most = max_count(mut w, given)
         let all = stacks(mut w, inv)
         for i in 0..all.len() {
             if not all[i].is_empty() and (all[i].count >= most or not all[i].stacks_with(given)) { continue }

@@ -2,9 +2,10 @@
 /// blocks or items before this one, or another version of the game, would shift them.
 module core.check
 
-import calcite.{REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_MAP_DECORATION_TYPE, REGISTRY_SOUND_EVENT}
+import calcite.{REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_MAP_DECORATION_TYPE, REGISTRY_SOUND_EVENT}
 import core.world.{World}
 import gen.block_names.{BLOCKS}
+import gen.entity_types.{ENTITY_TYPES}
 import gen.fluids.{FLUIDS}
 import gen.ids
 import gen.item_names.{ITEMS}
@@ -13,7 +14,7 @@ import gen.item_names.{ITEMS}
 pub fn numbers_agree(w: World) -> bool {
     var wrong = 0
     var first = String()
-    for (registry, names) in [(REGISTRY_BLOCK, BLOCKS[..]), (REGISTRY_ITEM, ITEMS[..]), (REGISTRY_FLUID, FLUIDS[..])] {
+    for (registry, names) in [(REGISTRY_BLOCK, BLOCKS[..]), (REGISTRY_ITEM, ITEMS[..]), (REGISTRY_FLUID, FLUIDS[..]), (REGISTRY_ENTITY_TYPE, ENTITY_TYPES[..])] {
         for i in 0..names.len() {
             if not names[i].starts_with("create:") { continue }
             if number(w, registry, String(names[i])) == some(u32.wrap(i)) { continue }

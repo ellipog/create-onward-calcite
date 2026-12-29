@@ -83,10 +83,10 @@ pub fn lying(w: World, at: usize) -> Stack { return if let t = w.depots.at[at].h
 fn outputs_empty(w: World, at: usize) -> bool { return not w.invs.at[w.depots.at[at].outputs].slots.any(|s| not s.is_empty()) }
 
 /// `maxStackSize`, 0 for no limit of its own.
-fn most(w: World, be: Be, at: usize) -> i32 {
+fn most(w: mut World, be: Be, at: usize) -> i32 {
     if let f = class(w, be).most { return f(w, be) }
     let s = lying(w, at)
-    return if s.is_empty() { 99 } else { max_count(w, s) }
+    return if s.is_empty() { 99 } else { max_count(mut w, s) }
 }
 
 fn open(w: World, be: Be) -> bool { return if let f = class(w, be).open { f(w, be) } else { true } }
@@ -117,7 +117,7 @@ fn tick(w: mut World, be: Be, at: usize) {
             continue
         }
         if let held = w.depots.at[at].held {
-            if held.stack.stacks_with(t.stack) and held.stack.count + t.stack.count <= max_count(w, held.stack) {
+            if held.stack.stacks_with(t.stack) and held.stack.count + t.stack.count <= max_count(mut w, held.stack) {
                 var more = held
                 more.stack = held.stack.more(t.stack.count)
                 w.depots.at[at].held = some(more)
@@ -247,11 +247,11 @@ fn read(w: mut World, be: Be, at: usize, n: Nbt, _client: bool) {
 }
 
 // `getRemainingSpace`.
-fn room(w: World, be: Be, at: usize, s: Stack) -> i32 {
+fn room(w: mut World, be: Be, at: usize, s: Stack) -> i32 {
     var there = present(w, at)
     for t in w.depots.at[at].incoming { there += t.stack.count }
-    let n = most(w, be, at)
-    return (if n == 0 { 99 } else { n }).min(max_count(w, s)) - there
+    let n = most(mut w, be, at)
+    return (if n == 0 { 99 } else { n }).min(max_count(mut w, s)) - there
 }
 
 /// `insert`: puts something on it, or only tells what would be left.
@@ -259,10 +259,10 @@ pub fn insert(w: mut World, be: Be, at: usize, t: Transported, simulate: bool) -
     let s = t.stack
     if not open(w, be) or not accepts(mut w, be, s) { return s }
     if class(w, be).merges {
-        let space = room(w, be, at, s)
+        let space = room(mut w, be, at, s)
         let here = w.depots.at[at].held
         if space <= 0 { return s }
-        if let held = here { if not (held.stack.stacks_with(s) and held.stack.count + s.count <= max_count(w, held.stack)) { return s } }
+        if let held = here { if not (held.stack.stacks_with(s) and held.stack.count + s.count <= max_count(mut w, held.stack)) { return s } }
         var put = t
         if space < s.count { put = another(mut w, t, s.of_count(space)) }
         if not simulate {
@@ -270,7 +270,7 @@ pub fn insert(w: mut World, be: Be, at: usize, t: Transported, simulate: bool) -
         }
         return s.less(put.stack.count)
     }
-    let n = max_count(w, s)
+    let n = max_count(mut w, s)
     let left = s.less(n)
     if simulate { return left }
     let (l, p) = place_of(w, be)
@@ -378,7 +378,7 @@ fn items_may_put(w: mut World, inv: Inv, slot: usize, s: Stack) -> bool {
     let (be, at) = parts(inv) else return false
     if slot != 0 or not accepts(mut w, be, s) or not open(w, be) { return false }
     if class(w, be).merges {
-        let n = most(w, be, at)
+        let n = most(mut w, be, at)
         return n == 0 or lying(w, at).count < n
     }
     return lying(w, at).is_empty() and outputs_empty(w, at)
@@ -399,7 +399,7 @@ pub fn use_depot(w: mut World, u: Use) -> i32 {
     var there = lying(w, at)
     if not there.is_empty() {
         if there.stacks_with(hand) {
-            let taken = there.count.min(max_count(w, hand) - hand.count)
+            let taken = there.count.min(max_count(mut w, hand) - hand.count)
             if taken != 0 {
                 hand = hand.more(taken)
                 hold(mut w, u.player, u.hand, hand)
@@ -459,10 +459,10 @@ pub fn fullness(w: mut World, l: usize, p: Pos, _s: u32) -> i32 {
     let at = behaviour(w, be, BEHAVIOUR_DEPOT) else return 0
     w.same()
     let there = present(w, at)
-    let n = most(w, be, at)
+    let n = most(mut w, be, at)
     let s = lying(w, at)
     var full = if n == 0 { 99 } else { n }
-    if not s.is_empty() { full = full.min(max_count(w, s)) }
+    if not s.is_empty() { full = full.min(max_count(mut w, s)) }
     let part = f32.nearest(there) / f32.nearest(full)
     return (i32.saturate((part * 14.0).floor()) + (if part > 0.0 { 1 } else { 0 })).max(0).min(15)
 }

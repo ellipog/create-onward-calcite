@@ -45,8 +45,10 @@ struct Script {
     /// Whether that one ends in `restart`, which hands its players on.
     handed: bool
     claims: bool
-    /// Whether it loads the fixture plugin that registers a foreign item and fluid.
-    interop: bool
+    /// Fixture plugins named by `with` lines.
+    fixtures: List<String>
+    /// Text the server is expected to refuse the plugin load with.
+    refused: String?
     /// Whether it counts the regions the server ticks.
     regions: bool
     /// Whether it says which entity it means by its number, as the client does.
@@ -88,11 +90,33 @@ fn script_of(file: String) -> Script {
         numbers = numbers or script_of(first).numbers
         handed = (fs.read_text(first)! ?? String()).lines().contains(String("restart"))
     }
-    return Script { path: at.copy(), name: "{area}-{path.file_stem(at) ?? String()}", before: before, handed: handed, claims: lines.any(|line| line.starts_with("claim ")), interop: lines.any(|line| line == "with interop"), regions: lines.any(|line| line == "regions"), numbers: numbers }
+    var fixtures = List<String>()
+    var refused: String? = none
+    for line in lines {
+        let line_text = line.trim()
+        if line_text.starts_with("with ") {
+            for name in line_text["with ".len()..].split(" ") {
+                if name.is_empty() { continue }
+                if not fixtures.contains(name) { fixtures.push(name.copy()) }
+            }
+        }
+        if line_text.starts_with("# refused: ") { refused = some(line_text["# refused: ".len()..].copy()) }
+    }
+    let top = fs.current_dir()!
+    for name in fixtures {
+        if not fs.is_dir("{top}/tests/plugins/{name}") {
+            panic("{file}: unknown fixture {name}; there's no tests/plugins/{name}")
+        }
+    }
+    // The kinetics fixture loads the untrusted plugin beside its probe, as its API branch does.
+    if fixtures.contains("kinprobe") and not fixtures.contains("kinthief") and fs.is_dir("{top}/tests/plugins/kinthief") {
+        fixtures.push(String("kinthief"))
+    }
+    return Script { path: at.copy(), name: "{area}-{path.file_stem(at) ?? String()}", before: before, handed: handed, claims: lines.any(|line| line.starts_with("claim ")), fixtures: fixtures, refused: refused, regions: lines.any(|line| line == "regions"), numbers: numbers }
 }
 
 // The file of the plugin `id`, as the server looks for it on this system.
-fn library(id: str) -> String {
+fn library(id: String) -> String {
     return "{id}.{if os() == "windows" { "dll" } else if os() == "macos" { "dylib" } else { "so" }}"
 }
 
@@ -101,6 +125,23 @@ fn build(top: String, dir: String, source: String, out: String) {
         ok(status) => { if status.code != some(0) { exit(1) } },
         err(e) => panic("{e}"),
     }
+}
+
+// Builds a fixture from its own folder, or from a copy that lends it the plugin API when it has no
+// calx.toml of its own (the kinetics fixtures).
+fn build_fixture(top: String, name: String) {
+    let dir = "{top}/tests/plugins/{name}"
+    if fs.is_file("{dir}/calx.toml") {
+        build(top, dir, "{name}.calx", "plugins/{library(name.copy())}")
+        return
+    }
+    let source = "{top}/run/{name}-src"
+    if fs.is_dir(source) { fs.remove_dir_all(source)! }
+    fs.make_dir_all(source)!
+    fs.copy("{dir}/{name}.calx", "{source}/{name}.calx")!
+    if fs.is_file("{top}/api/kinetics.calx") { fs.copy("{top}/api/kinetics.calx", "{source}/create_api.calx")! }
+    fs.write_text("{source}/calx.toml", "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nallow_unsafe_modules = [\"calcite.abi\"]\n\n[dependencies]\ncalcite = \{ path = \"../../sdk\" \}\n")!
+    build(top, source, "{name}.calx", "plugins/{library(name.copy())}")
 }
 
 // Puts a file where a server looks for it: a link, or a copy where the system lets nobody make one.
@@ -123,22 +164,26 @@ impl Tests {
             place(fs.absolute(bundle)!, "{dir}/plugins/create.calcite")
         } else {
             fs.make_dir_all("{dir}/plugins/create")!
-            place("{top}/run/plugins/{library("create")}", "{dir}/plugins/{library("create")}")
+            place("{top}/run/plugins/{library(String("create"))}", "{dir}/plugins/{library(String("create"))}")
             fs.copy("{top}/create.toml", "{dir}/plugins/create.toml")!
             // Has the plugin's data pack lie below those of the world.
             fs.copy("{top}/pack.mcmeta", "{dir}/plugins/create/pack.mcmeta")!
             fs.copy_dir_all("{top}/pack", "{dir}/plugins/create/data")!
         }
         if s.claims {
-            place("{top}/run/plugins/{library("claims")}", "{dir}/plugins/{library("claims")}")
+            place("{top}/run/plugins/{library(String("claims"))}", "{dir}/plugins/{library(String("claims"))}")
             fs.copy("{top}/tests/plugins/claims/claims.toml", "{dir}/plugins/claims.toml")!
         }
-        if s.interop {
-            fs.make_dir_all("{dir}/plugins/interop")!
-            place("{top}/run/plugins/{library("interop")}", "{dir}/plugins/{library("interop")}")
-            fs.copy("{top}/tests/plugins/interop/interop.toml", "{dir}/plugins/interop.toml")!
-            fs.copy("{top}/tests/plugins/interop/pack.mcmeta", "{dir}/plugins/interop/pack.mcmeta")!
-            fs.copy_dir_all("{top}/tests/plugins/interop/data", "{dir}/plugins/interop/data")!
+        for name in s.fixtures {
+            fs.make_dir_all("{dir}/plugins/{name}")!
+            place("{top}/run/plugins/{library(name.copy())}", "{dir}/plugins/{library(name.copy())}")
+            fs.copy("{top}/tests/plugins/{name}/{name}.toml", "{dir}/plugins/{name}.toml")!
+            if fs.is_file("{top}/tests/plugins/{name}/pack.mcmeta") {
+                fs.copy("{top}/tests/plugins/{name}/pack.mcmeta", "{dir}/plugins/{name}/pack.mcmeta")!
+            }
+            if fs.is_dir("{top}/tests/plugins/{name}/data") {
+                fs.copy_dir_all("{top}/tests/plugins/{name}/data", "{dir}/plugins/{name}/data")!
+            }
         }
         // A data pack of the script's own, in a folder with its name.
         let beside = s.path[0..s.path.len() - ".txt".len()].copy()
@@ -151,7 +196,7 @@ impl Tests {
         let log = "{self.top}/run/logs/{s.name}{if first { "-before" } else { "" }}.log"
         var c = Command.new("{self.top}/run/host/gw_host{if os() == "windows" { ".exe" } else { "" }}").args([dir, file.copy(), String("create")])
         if s.claims { c = c.arg("claims") }
-        if s.interop { c = c.arg("interop") }
+        for name in s.fixtures { c = c.arg(name.copy()) }
         if keep { c = c.arg("--keep") }
         c = c.env("GW_CHANNELS", self.channels.copy())
         if self.args.far or self.args.workers { c = c.env("GW_FAR", "1") }
@@ -223,9 +268,15 @@ fn main() {
     var left = found.filter(|s| not (s.regions and (args.far or args.workers)) and not (s.numbers and args.workers))
     if left.len() < found.len() { println("left out: {found.len() - left.len()} that count regions or go by entity numbers") }
     if not args.no_build {
-        if args.bundle == none { build(top, top, "create.calx", "plugins/{library("create")}") }
-        if left.any(|s| s.claims) { build(top, "{top}/tests/plugins/claims", "claims.calx", "plugins/{library("claims")}") }
-        if left.any(|s| s.interop) { build(top, "{top}/tests/plugins/interop", "interop.calx", "plugins/{library("interop")}") }
+        if args.bundle == none { build(top, top, "create.calx", "plugins/{library(String("create"))}") }
+        if left.any(|s| s.claims) { build(top, "{top}/tests/plugins/claims", "claims.calx", "plugins/{library(String("claims"))}") }
+        var fixtures = List<String>()
+        for s in left {
+            for name in s.fixtures {
+                if not fixtures.contains(name) { fixtures.push(name.copy()) }
+            }
+        }
+        for name in fixtures { build_fixture(top, name.copy()) }
     }
     // What a client with the mod says it knows as it joins.
     let source = fs.read_text("{top}/core/channels.calx")! ?? String()
@@ -248,8 +299,11 @@ fn main() {
                 i += 1
                 continue
             }
-            let passed = status.code == some(0)
             let r = running.remove(i)
+            var passed = status.code == some(0)
+            if let want = r.script.refused {
+                passed = status.code != some(0) and (fs.read_text(r.log)! ?? String()).contains(want)
+            }
             if r.first and passed {
                 running.push(tests.start(r.script, r.script.path.copy(), false, true))
                 continue

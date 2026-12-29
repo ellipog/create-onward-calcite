@@ -142,14 +142,22 @@ pub fn with_patch(w: mut World, s: Stack, patch: Nbt) -> Stack {
 /// The same item and components in another item: `transmuteCopy`.
 pub fn as_item(s: Stack, item: u32, count: i32) -> Stack { return if s.is_empty() { EMPTY } else { Stack { item: item, count: count, patch: s.patch } } }
 
+/// An item's default components from the host, kept in the component cache. None where the host
+/// couldn't give them, such as for an item it doesn't know.
+fn live_defaults(w: mut World, item: u32) -> Nbt? {
+    if let n = w.item_components.find(item) { return some(n.copy()) }
+    let bytes = match w.ctx.live_item(item) {
+        ok(bytes) => bytes,
+        err(_) => return none,
+    }
+    let found = Nbt.read(bytes)
+    w.item_components.insert(item, found.copy())
+    return some(found)
+}
+
 /// An item's default components, by their IDs.
 pub fn defaults(w: mut World, item: u32) -> Nbt {
-    if let n = w.item_components.find(item) { return n.copy() }
-    let found = match w.ctx.live_item(item) {
-        ok(bytes) => Nbt.read(bytes),
-        err(_) => Nbt.new(),
-    }
-    w.item_components.insert(item, found.copy())
+    let found = live_defaults(mut w, item) else return Nbt.new()
     return found
 }
 
@@ -162,14 +170,18 @@ pub fn full_component(w: mut World, s: Stack, id: str) -> Tag? {
 }
 
 /// `getMaxStackSize`.
-pub fn max_count(w: World, s: Stack) -> i32 {
+pub fn max_count(w: mut World, s: Stack) -> i32 {
     if s.is_empty() { return 64 }
     if let most = component_int(w, s, "minecraft:max_stack_size") { return most.max(1).min(99) }
     if usize(s.item) < ITEMS { return i32(ITEM_STACK[usize(s.item)]) }
     // A plugin's item: its default component from the host, not the table built with this plugin.
-    let found = match w.ctx.live_item(s.item) {
-        ok(bytes) => Nbt.read(bytes),
-        err(_) => Nbt.new(),
+    let found = match live_defaults(mut w, s.item) {
+        some(n) => n,
+        none => {
+            // Don't call a failed lookup a confirmed stack of 64; keep an unknown item unstackable.
+            w.say("live_item couldn't read the default components of item {s.item}")
+            return 1
+        }
     }
     return found.i32("minecraft:max_stack_size", 64).max(1).min(99)
 }

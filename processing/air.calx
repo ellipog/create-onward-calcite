@@ -285,7 +285,7 @@ pub fn fan(w: mut World, s: Stack, k: u32) -> List<Stack>? {
     if k == FAN_SMOKING {
         let r = smoked else return none
         let made = assemble(mut w, r, s)
-        return some(multiplied(w, made, s.count))
+        return some(multiplied(mut w, made, s.count))
     }
     let r = cooking(w, RECIPE_SMELTING, s) ?? cooking(w, RECIPE_BLASTING, s) else return some([])
     let made = assemble(mut w, r, s)
@@ -295,7 +295,7 @@ pub fn fan(w: mut World, s: Stack, k: u32) -> List<Stack>? {
         let cooked = assemble(mut w, other, s)
         if not cooked.is_empty() and cooked[0].item == made[0].item { return some([]) }
     }
-    return some(multiplied(w, made, s.count))
+    return some(multiplied(mut w, made, s.count))
 }
 
 /// `affectEntity`: what the air does to those who aren't items.

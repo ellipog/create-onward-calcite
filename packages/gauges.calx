@@ -158,7 +158,7 @@ pub fn count_promised(w: mut World, be: Be, slot: usize) -> i32 {
 fn reset_slightly(w: mut World, i: usize, slot: usize) { w.packages.boards.at[i].panels[slot].timer = w.config.factory_gauge_timer / 2 }
 
 // `getAmount`, in items.
-fn demanded(w: World, e: Panel) -> i32 { return if e.up_to { e.count } else { e.count.wrapping_mul(max_count(w, e.filter)) } }
+fn demanded(w: mut World, e: Panel) -> i32 { return if e.up_to { e.count } else { e.count.wrapping_mul(max_count(mut w, e.filter)) } }
 
 // Whether that's what it said last.
 fn says(e: Panel, stored: i32, coming: i32, unloaded: i32, satisfied: bool, promised_satisfied: bool) -> bool {
@@ -176,7 +176,8 @@ fn watch_stock(w: mut World, be: Be, slot: usize) {
     }
     let stored = count_stored(mut w, be, slot)
     let coming = count_promised(mut w, be, slot)
-    let demand = demanded(w, w.packages.boards.at[i].panels[slot])
+    let panel = w.packages.boards.at[i].panels[slot].copy()
+    let demand = demanded(mut w, panel)
     let satisfied = filter.is_empty() or stored >= demand
     let promised_satisfied = filter.is_empty() or stored.wrapping_add(coming) >= demand
     if says(w.packages.boards.at[i].panels[slot], stored, coming, unloaded, satisfied, promised_satisfied) { return }
@@ -290,7 +291,7 @@ fn restock(w: mut World, be: Be, slot: usize) {
     }
     let stored = count_stored(mut w, be, slot)
     let coming = count_promised(mut w, be, slot)
-    let n = demanded(w, e).wrapping_sub(coming).wrapping_sub(stored).max(0).min(max_count(w, e.filter) * 9)
+    let n = demanded(mut w, e).wrapping_sub(coming).wrapping_sub(stored).max(0).min(max_count(mut w, e.filter) * 9)
     let ordered = big(e.filter, n.min(there))
     show(w, be, slot, me, true)
     if not request(mut w, e.network, FOR_RESTOCK, Wanted.of([ordered]), here, e.address) { return }

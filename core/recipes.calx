@@ -602,22 +602,22 @@ pub fn apply_recipe(w: mut World, count: i32, i: usize, input: List<Stack>) -> L
     var out = List<Stack>()
     var open = List<Stack>()
     for _ in 0..count {
-        for s in assemble(mut w, i, if input.is_empty() { EMPTY } else { input[0] }) { gather(w, mut out, mut open, s) }
-        for s in left { gather(w, mut out, mut open, s) }
+        for s in assemble(mut w, i, if input.is_empty() { EMPTY } else { input[0] }) { gather(mut w, mut out, mut open, s) }
+        for s in left { gather(mut w, mut out, mut open, s) }
     }
     out.extend(open)
     return out.filter(|s| not s.is_empty())
 }
 
 // Puts a stack with those like it, and moves a full stack over to `out`.
-fn gather(w: World, out: mut List<Stack>, open: mut List<Stack>, s: Stack) {
+fn gather(w: mut World, out: mut List<Stack>, open: mut List<Stack>, s: Stack) {
     if s.is_empty() { return }
     let at = open.position(|o| o.item == s.item and o.patch == s.patch) else {
         open.push(s)
         return
     }
     let n = open[at].count + s.count
-    let most = max_count(w, s)
+    let most = max_count(mut w, s)
     if n >= most {
         open[at] = Stack { item: s.item, count: n - most, patch: s.patch }
         out.push(s.of_count(most))

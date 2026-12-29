@@ -52,7 +52,7 @@ pub fn new_stand_in(w: mut World, id: Uuid, l: usize, at: Vec3, yaw: f32, pitch:
 // first free slot, which is its hand while that's empty.
 fn stash(w: mut World, p: u64, s: Stack) {
     let i = stand_in(p)
-    let most = max_count(w, s)
+    let most = max_count(mut w, s)
     var left = s
     let main = w.stand_ins.at[i].main
     if main.stacks_with(left) and main.count < most {

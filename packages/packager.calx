@@ -243,11 +243,11 @@ fn count_items(w: mut World, be: Be) {
     }
     let all = stacks(mut w, inv)
     if is_endless(inv) {
-        add(w, mut now, all[0], ENDLESS)
+        add(mut w, mut now, all[0], ENDLESS)
         w.packages.packagers.at[i].items = some(now)
         return
     }
-    for s in all { add(w, mut now, s, s.count) }
+    for s in all { add(mut w, mut now, s, s.count) }
     await_version(mut w, be, inv)
     new_arrivals(mut w, be, now)
     w.packages.packagers.at[i].items = some(now)
@@ -280,7 +280,7 @@ fn new_arrivals(w: mut World, be: Be, now: Summary) {
     }
     if gauges.is_empty() and networks.is_empty() { return }
     var before = if let was = w.packages.packagers.at[i].items { was.copy() } else { summary() }
-    for b in listed(now) { add(w, mut before, b.stack, -b.count) }
+    for b in listed(now) { add(mut w, mut before, b.stack, -b.count) }
     for b in listed(before) {
         if b.count >= 0 { continue }
         for (k, slot) in gauges { arrived(mut w.packages.boards.at[k].panels[slot].promises, b.stack, -b.count) }
@@ -442,7 +442,7 @@ pub fn send_asked(w: mut World, be: Be, asked: List<Asked>) {
         var list = List<Stack>()
         for (s, n) in requests {
             var left = extract_stack(mut w, inv, s.of_count(n))
-            let most = max_count(w, s)
+            let most = max_count(mut w, s)
             while left > 0 {
                 list.push(s.of_count(left.min(most)))
                 left -= most
@@ -671,7 +671,7 @@ fn repacked(w: mut World, order: i32, boxes: List<Stack>) -> List<Big> {
         if let part = part_of(mut w, box) {
             if let o = part.about { if not o.is_empty() { about = some(o.copy()) } }
         }
-        for s in contents(mut w, box) { add(w, mut all, s, s.count) }
+        for s in contents(mut w, box) { add(mut w, mut all, s, s.count) }
     }
     var out = List<Big>()
     var wanted = List<Big>()
@@ -688,7 +688,7 @@ fn repacked(w: mut World, order: i32, boxes: List<Stack>) -> List<Big> {
             if left[k].count == 0 { continue }
             if let t = target { if not left[k].stack.stacks_with(t.stack) { continue } } else { ask = left[k].count }
             while ask > 0 {
-                let n = ask.min(max_count(w, left[k].stack)).min(left[k].count)
+                let n = ask.min(max_count(mut w, left[k].stack)).min(left[k].count)
                 if n == 0 { break }
                 ask -= n
                 left[k].count -= n
@@ -722,14 +722,14 @@ fn by_recipe(w: mut World, all: mut Summary, crafts: List<Craft>) -> List<Big> {
             var taken = List<Stack>()
             for s in needs {
                 if count_of(all, s) <= 0 { break }
-                add(w, mut all, s, -1)
+                add(mut w, mut all, s, -1)
                 taken.push(s)
             }
             if taken.len() == needs.len() {
                 n += 1
                 continue
             }
-            for s in taken { add(w, mut all, s, 1) }
+            for s in taken { add(mut w, mut all, s, 1) }
             break
         }
         if n == 0 { continue }

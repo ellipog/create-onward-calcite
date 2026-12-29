@@ -273,6 +273,13 @@ pub struct ItemClass {
     pub dispense: (fn(mut World, usize, Pos, i32, Stack) -> bool)? = none
 }
 
+/// The callbacks of `item`, or none for an item outside the plugin's table, such as an item
+/// another plugin registered.
+pub fn item_class(w: World, item: u32) -> ItemClass? {
+    if usize(item) >= w.items.len() { return none }
+    return some(w.items[usize(item)])
+}
+
 /// Someone using an item over time.
 @marks
 pub struct Using {

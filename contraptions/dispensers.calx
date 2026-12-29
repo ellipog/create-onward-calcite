@@ -66,7 +66,7 @@ fn pick_slot(w: mut World, c: Con, inv: Inv) -> usize? {
     let all = stacks(mut w, inv)
     for (slot, s) in all.enumerate() {
         if s.is_empty() { continue }
-        let most = max_count(w, s)
+        let most = max_count(mut w, s)
         if s.count == 1 and most != 1 {
             set(mut w, inv, slot, EMPTY)
             let from = all_items(mut w, store)

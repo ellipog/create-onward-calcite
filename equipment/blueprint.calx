@@ -400,7 +400,7 @@ fn craft(w: mut World, who: u64, l: usize, wanted: List<Stack>) {
             grid.push(theirs[slot].of_count(1))
         }
         let c = crafted(mut w, l, grid, 3, 3) else return
-        if c.result.is_empty() or c.result.count + made > max_count(w, c.result) { return }
+        if c.result.is_empty() or c.result.count + made > max_count(mut w, c.result) { return }
         if made == 0 {
             let pitch = 1.0 + w.random_f32()
             sound_named(w, l, feet_of(w, who).block().center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
@@ -541,10 +541,10 @@ fn count_one(all: mut List<Stack>, s: Stack) {
 }
 
 // `BlueprintPreviewPacket.toList`: in stacks no larger than they get.
-fn in_stacks(w: World, all: List<Stack>) -> List<Stack> {
+fn in_stacks(w: mut World, all: List<Stack>) -> List<Stack> {
     var out = List<Stack>()
     for s in all {
-        let most = max_count(w, s)
+        let most = max_count(mut w, s)
         var left = s
         while left.count > most {
             out.push(s.of_count(most))
@@ -572,17 +572,21 @@ fn preview(w: mut World, who: u64, e: u64, i: i32, crouched: bool) -> List<u8> {
             count_one(mut missing, filter)
         }
     }
-    if not missing.is_empty() { return preview_bytes(w, in_stacks(w, there), in_stacks(w, missing), wanted[RESULT]) }
+    if not missing.is_empty() {
+        let there_stacks = in_stacks(mut w, there)
+        let missing_stacks = in_stacks(mut w, missing)
+        return preview_bytes(w, there_stacks, missing_stacks, wanted[RESULT])
+    }
     let l = w.equipment.prints[e].level
-    let c = crafted(mut w, l, grid, 3, 3) else return preview_bytes(w, in_stacks(w, there), [], EMPTY)
-    if c.result.is_empty() { return preview_bytes(w, in_stacks(w, there), [], EMPTY) }
+    let c = crafted(mut w, l, grid, 3, 3) else return preview_bytes(w, in_stacks(mut w, there), [], EMPTY)
+    if c.result.is_empty() { return preview_bytes(w, in_stacks(mut w, there), [], EMPTY) }
     let times = if crouched { how_often(mut w, wanted, theirs, mut taken, c) } else { 1 }
-    return preview_bytes(w, in_stacks(w, there.map(|s| s.of_count(s.count * times))), [], c.result.of_count(c.result.count * times))
+    return preview_bytes(w, in_stacks(mut w, there.map(|s| s.of_count(s.count * times))), [], c.result.of_count(c.result.count * times))
 }
 
 // How often it can be crafted till the result is a full stack. What the first one takes is in `taken`.
 fn how_often(w: mut World, wanted: List<Stack>, theirs: List<Stack>, taken: mut List<i32>, c: Crafted) -> i32 {
-    let most = max_count(w, c.result)
+    let most = max_count(mut w, c.result)
     var times = 1
     while c.result.count * (times + 1) <= most {
         for filter in wanted[..INPUTS].copy() {

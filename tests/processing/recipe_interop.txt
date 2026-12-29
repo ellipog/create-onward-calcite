@@ -73,7 +73,35 @@ summon item 10.5 78.8 1.5 {Item:{id:"minecraft:iron_ingot",count:1}}
 tick 300
 data get block 10 78 1
 expect Output: [{count: 1, id: "minecraft:diamond"}]
-expect-not InputTanks: [{Speed: 0.25f, Target: 0.0f, Value: 0.0f, TankContent: {amount: 1000, id: "interop:seed_oil"}}
+expect-not interop:seed_oil
+# The foreign item's host max_stack of 16 splits a stack of 20 into 16 and 4 in a basin.
+setblock 14 78 1 create:basin
+setblock 13 79 0 create:creative_motor[facing=up]
+setblock 13 80 0 create:large_cogwheel[axis=y]
+setblock 14 80 1 create:mechanical_mixer
+tick 5
+summon item 14.5 78.8 1.5 {Item:{id:"minecraft:iron_ingot",count:1}}
+tick 300
+data get block 14 78 1
+expect Output: [{count: 16, id: "interop:zinc_ingot"}, {count: 4, id: "interop:zinc_ingot"}]
+# A stack-level max_stack_size of 8 overrides the item default and splits 10 into 8 and 2.
+setblock 14 78 1 minecraft:air
+tick 2
+setblock 14 78 1 create:basin
+tick 5
+summon item 14.5 78.8 1.5 {Item:{id:"minecraft:gold_ingot",count:1}}
+tick 300
+data get block 14 78 1
+expect Output: [{components: {"minecraft:max_stack_size": 8}, count: 8, id: "interop:zinc_ingot"}, {components: {"minecraft:max_stack_size": 8}, count: 2, id: "interop:zinc_ingot"}]
+# Two stacks of 12 of the foreign ingot merge up to its 16 max stack, leaving 8 on the ground.
+setblock 2 78 1 create:basin
+summon item 2.5 78.8 1.5 {Item:{id:"interop:zinc_ingot",count:12}}
+summon item 2.5 78.8 1.5 {Item:{id:"interop:zinc_ingot",count:12}}
+tick 40
+data get block 2 78 1
+expect Input: [{count: 16, id: "interop:zinc_ingot"}]
+data get entity @e[type=item,limit=1] Item
+expect {count: 8, id: "interop:zinc_ingot"}
 # A fluid tank loads the plugin's fluid from NBT and saves the same name.
 setblock 8 80 0 create:fluid_tank{Size:1,Height:1,Fluid:{id:"interop:seed_oil",amount:1000}}
 tick 5

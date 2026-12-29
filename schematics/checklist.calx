@@ -76,8 +76,8 @@ fn sorted(w: mut World, list: Checklist) -> (List<(u32, i32)>, List<(u32, i32)>)
     return (missing, done)
 }
 
-fn entry(w: World, item: u32, amount: i32, unfinished: bool, for_book: bool) -> Nbt {
-    let size = max_count(w, Stack.new(item))
+fn entry(w: mut World, item: u32, amount: i32, unfinished: bool, for_book: bool) -> Nbt {
+    let size = max_count(mut w, Stack.new(item))
     var hover = Nbt.new()
     hover.put("action", text_tag("show_item"))
     hover.put_text("id", item_name(w, item))
@@ -111,7 +111,7 @@ pub fn written_book(w: mut World, list: Checklist) -> Stack {
                 page = literal("")
             }
             written += 1
-            page = joined(page, entry(w, item, amount, unfinished, true))
+            page = joined(page, entry(mut w, item, amount, unfinished, true))
         }
     }
     pages.push(raw(page))
@@ -156,7 +156,7 @@ pub fn written_clipboard(w: mut World, list: Checklist) -> Stack {
                 page.clear()
             }
             written += 1
-            page.push(line(w, not unfinished, entry(w, item, amount, unfinished, false), Stack.new(item), if unfinished { amount } else { 0 }))
+            page.push(line(w, not unfinished, entry(mut w, item, amount, unfinished, false), Stack.new(item), if unfinished { amount } else { 0 }))
         }
     }
     pages.push(Tag.List(page))
