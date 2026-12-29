@@ -302,11 +302,11 @@ pub fn read_need(w: mut World, j: Json) -> Need ! String {
     var n = Need { items: [], components: LinkedMap<String, Tag>(), native: [] }
     match j {
         Json.Str(s) => {
-            if s.starts_with("#") { n.items = tag_entries(w, "item", full_id(s[1..])) } else { n.items.push(try item_of(j)) }
+            if s.starts_with("#") { n.items = tag_entries(w, "item", full_id(s[1..])) } else { n.items.push(try item_of(w, j)) }
         },
         Json.Array(list) => {
             if list.is_empty() { fail "an ingredient is an empty list" }
-            for one in list { n.items.push(try item_of(one)) }
+            for one in list { n.items.push(try item_of(w, one)) }
         },
         Json.Object(m) => {
             if text_of(j, "fabric:type") != "fabric:components" { fail "no such kind of ingredient: {j}" }
@@ -336,9 +336,9 @@ pub fn read_need(w: mut World, j: Json) -> Need ! String {
 }
 
 // `Item.CODEC`.
-fn item_of(j: Json) -> u32 ! String {
+fn item_of(w: World, j: Json) -> u32 ! String {
     let Json.Str(s) = j else fail "not an item: {j}"
-    let item = item_named(full_id(s)) else fail "no such item: {s}"
+    let item = item_named(w, s) else fail "no such item: {s}"
     if item == 0 { fail "an item is air" }
     return item
 }
@@ -415,8 +415,8 @@ pub fn read_output(w: mut World, j: Json) -> Output ! String {
 
 /// `ItemStackTemplate.CODEC`, which takes an item's ID alone too.
 pub fn read_template(w: mut World, j: Json) -> Stack ! String {
-    let Json.Object(m) = j else return Stack.new(try item_of(j))
-    let item = try item_of(try field(m, "id"))
+    let Json.Object(m) = j else return Stack.new(try item_of(w, j))
+    let item = try item_of(w, try field(m, "id"))
     let count = if let v = m.find("count") { try whole(v, "count") } else { 1 }
     if count < 1 or count > 99 { fail "its count is {count}, not 1 to 99" }
     var s = Stack.new(item, count)
@@ -431,7 +431,7 @@ pub fn read_template(w: mut World, j: Json) -> Stack ! String {
 // `FluidStack.CODEC`.
 fn read_fluid(w: mut World, j: Json) -> Fluid ! String {
     let Json.Object(m) = j else fail "not a fluid: {j}"
-    let id = try fluid_of(try field(m, "id"))
+    let id = try fluid_of(w, try field(m, "id"))
     // `orElse(1)`: a wrong amount is 1.
     var amount = 1
     if let Json.Int(n) = m.find("amount") { amount = i32.wrap(n).max(1) }
@@ -444,9 +444,9 @@ fn read_fluid(w: mut World, j: Json) -> Fluid ! String {
     return f
 }
 
-fn fluid_of(j: Json) -> u32 ! String {
+fn fluid_of(w: World, j: Json) -> u32 ! String {
     let Json.Str(s) = j else fail "not a fluid: {j}"
-    let id = fluid_named(s) ?? 0
+    let id = fluid_named(w, s) ?? 0
     if id == 0 { fail "no such fluid: {s}" }
     return id
 }
@@ -458,7 +458,7 @@ pub fn read_fluid_need(w: mut World, j: Json) -> FluidNeed ! String {
     var n = FluidNeed { fluids: [], components: LinkedMap<String, Tag>(), amount: 81000, bottle: String(), potions: [] }
     if let v = m.find("amount") { n.amount = try whole(v, "amount") }
     match text_of(j, "type") {
-        "fluid_stack" => n.fluids.push(try fluid_of(try field(m, "fluid"))),
+        "fluid_stack" => n.fluids.push(try fluid_of(w, try field(m, "fluid"))),
         "fluid_tag" => {
             let tag = text_of(j, "fluid_tag")
             if not tag.starts_with("#") { fail "a fluid ingredient has no fluid_tag" }

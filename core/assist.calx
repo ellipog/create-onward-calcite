@@ -51,7 +51,7 @@ pub fn place_offer(w: mut World, u: Use, offer: (Pos, u32)?) -> i32 {
     _ = set_block(mut w, u.level, p, s)
     place_sound(mut w, u.level, p, block_of(s))
     game_event(w, u.level, p.center(), "minecraft:block_place")
-    count_stat(w, u.player, "minecraft:used", item_name(u.stack.item))
+    count_stat(w, u.player, "minecraft:used", item_name(w, u.stack.item))
     var v = u
     v.pos = p
     v.state = s

@@ -457,7 +457,7 @@ pub fn wear(w: mut World, p: u64, hand: i32, by: i32 = 1) {
     let left = damaged(mut w, s, worn)
     hold(mut w, p, hand, left)
     if left.count == s.count or is_stand_in(p) { return }
-    count_stat(w, p, "minecraft:broken", item_name(s.item))
+    count_stat(w, p, "minecraft:broken", item_name(w, s.item))
     let l = level_with(mut w, p)
     let pitch = 0.8 + w.random_f32() * 0.4
     sound_named(w, l, feet_of(w, p), "minecraft:entity.item.break", SOUND_SOURCE_PLAYERS, 0.8, pitch)

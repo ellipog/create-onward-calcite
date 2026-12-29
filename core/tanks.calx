@@ -2,6 +2,7 @@
 /// `Tanks` says which: the mod's own, several as one, or some a table works out.
 module core.tanks
 
+import calcite.{REGISTRY_FLUID, RegistryEntry}
 import core.level.{be_at}
 import core.nbt.{Nbt}
 import core.pos.{Pos}
@@ -12,14 +13,26 @@ import core.world.{PickFluid, TankInv, Tanks, World}
 import gen.fluids.{FLUIDS}
 import std.nbt.{Tag}
 
-pub fn fluid_name(id: u32) -> String { return if usize(id) < FLUIDS.len() { String(FLUIDS[usize(id)]) } else { String("minecraft:empty") } }
+/// The fluid's ID. A plugin's fluid is named by the host registry; there is no host call for a
+/// custom fluid's display name, so its translation key follows the block.<namespace>.<path> rule.
+pub fn fluid_name(w: World, id: u32) -> String {
+    if usize(id) < FLUIDS.len() { return String(FLUIDS[usize(id)]) }
+    let entry = RegistryEntry { raw: w.handles[usize(REGISTRY_FLUID)] | u64(id) }
+    return match w.ctx.id_name(entry) {
+        ok(name) => name,
+        err(_) => String("minecraft:empty"),
+    }
+}
 
-pub fn fluid_named(id: String) -> u32? {
+pub fn fluid_named(w: World, id: String) -> u32? {
     let full = full_id(id)
     for i in 0..FLUIDS.len() {
         if full == FLUIDS[i] { return some(u32.wrap(i)) }
     }
-    return none
+    return match w.ctx.id_resolve(REGISTRY_FLUID, full) {
+        ok(e) => some(u32.wrap(e.raw)),
+        err(_) => none,
+    }
 }
 
 /// New tanks, for `Tanks.Own`. `kind` is a row of `w.tank_kinds` with their rules.
@@ -337,7 +350,7 @@ pub fn drainable_exact(w: mut World, t: Tanks, most: i32, pick: PickFluid, also:
 pub fn save_fluid(w: World, fluid: Fluid) -> Tag {
     var m = LinkedMap<String, Tag>()
     if fluid.is_empty() { return Tag.Compound(m) }
-    m.insert("id", Tag.String(fluid_name(fluid.id)))
+    m.insert("id", Tag.String(fluid_name(w, fluid.id)))
     m.insert("amount", Tag.Int(fluid.amount))
     if fluid.patch != 0 { m.insert("components", Tag.Compound(w.patches.rows[usize(fluid.patch)].tags.copy())) }
     return Tag.Compound(m)
@@ -347,7 +360,7 @@ pub fn load_fluid(w: mut World, t: Tag?) -> Fluid {
     let v = t else return NO_FLUID
     let Tag.Compound(m) = v else return NO_FLUID
     var id = 0u32
-    if let Tag.String(name) = m.find("id") { id = fluid_named(name) ?? 0 }
+    if let Tag.String(name) = m.find("id") { id = fluid_named(w, name) ?? 0 }
     // `orElse(1)`: also where it's none or less.
     let amount = Nbt.of(v.copy()).i32("amount").max(1)
     var fluid = Fluid.new(id, amount)
@@ -357,7 +370,7 @@ pub fn load_fluid(w: mut World, t: Tag?) -> Fluid {
 
 /// `FluidStack.getName`: the name of the fluid's block, or a potion's.
 pub fn fluid_text(w: World, fluid: Fluid) -> Nbt {
-    let name = fluid_name(fluid.id)
+    let name = fluid_name(w, fluid.id)
     if name != "create:potion" { return translate("block.{name.replace(":", ".")}") }
     let tags = w.patches.rows[usize(fluid.patch)].tags.copy()
     let item = match if let Tag.String(b) = tags.find("create:potion_fluid_bottle_type") { b.copy() } else { String() } {

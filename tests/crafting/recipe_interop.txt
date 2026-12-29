@@ -1,0 +1,21 @@
+# A mechanical crafting recipe of another plugin's pack takes its item in a crafter grid.
+with interop
+forceload add -16 -16 16 16
+tick 20
+difficulty peaceful
+setblock 0 -59 3 create:creative_motor[facing=north]
+setblock 0 -59 2 create:cogwheel[axis=z]
+setblock -1 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 0 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 1 -60 2 create:mechanical_crafter[facing=north,pointing=left]
+setblock 2 -60 2 minecraft:chest
+join Steve
+gamemode survival Steve
+tick 5
+give Steve interop:zinc_sheet 3
+use -1 -60 2 north
+use 0 -60 2 north
+use 1 -60 2 north
+tick 400
+data get block 2 -60 2
+expect create:iron_sheet

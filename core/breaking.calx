@@ -30,7 +30,7 @@ pub fn is_breakable(w: mut World, s: u32) -> bool { return not is_liquid(s) and 
 pub fn mine_with(w: mut World, player: u64, tool: Stack, s: u32) {
     let rules = full_component(mut w, tool, "minecraft:tool") else return
     if hardness(s) != 0.0 { wear(mut w, player, MAIN_HAND, Nbt.of(rules).i32("damage_per_block", 1)) }
-    count_stat(w, player, "minecraft:used", item_name(tool.item))
+    count_stat(w, player, "minecraft:used", item_name(w, tool.item))
 }
 
 /// `destroyBlockAs`: breaks a block with a tool, for a player or with 0 for none, and gives what it

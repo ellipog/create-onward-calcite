@@ -34,7 +34,7 @@ fn mixing(w: mut World, id: own String, j: Json) -> Recipe? {
     let output = j.get("output") else return none
     let need = fluid_need(mut w, input) else return none
     let item = reagent.get("item") else return none
-    let made = item_named(full_id(text_of(output, "id"))) else return none
+    let made = item_named(w, full_id(text_of(output, "id"))) else return none
     var tags = LinkedMap<String, Tag>()
     if let c = output.get("components") {
         if let Json.Object(m) = c {

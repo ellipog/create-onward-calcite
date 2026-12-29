@@ -163,7 +163,7 @@ pub fn placed(w: mut World, v: Use, block: u32, sound: (str, f32, f32)? = none) 
     } else { place_sound(mut w, l, p, block, except) }
     game_event(w, l, p.center(), "minecraft:block_place")
     if v.player != 0 {
-        count_stat(w, v.player, "minecraft:used", item_name(v.stack.item))
+        count_stat(w, v.player, "minecraft:used", item_name(w, v.stack.item))
         if not creative(w, v.player) { hold(mut w, v.player, v.hand, v.stack.less(1)) }
     }
     if block_of(now) != block { return }

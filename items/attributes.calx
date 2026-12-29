@@ -7,8 +7,8 @@ import core.stack.{block_of_item, damage, full_component, full_id, in_tag_named,
 import core.state.{block_name}
 import core.types.{Stack}
 import core.world.{World}
+import core.tanks.{fluid_named}
 import data.items.{Attribute}
-import gen.fluids.{FLUIDS}
 import gen.tabs.{TABS, TAB_ITEMS, TAB_STACKS}
 import gen.vanilla_items
 import std.json
@@ -61,7 +61,7 @@ fn place(names: List<str>, name: String) -> i32? {
 }
 
 /// `ItemAttribute.CODEC`: an attribute as it's saved, or none where it isn't one.
-pub fn read_attribute(n: Nbt) -> Attribute? {
+pub fn read_attribute(w: World, n: Nbt) -> Attribute? {
     let id = full_id(n.text("type"))
     if not id.starts_with("create:") { return none }
     let row = place(NAMES[..], id[7..]) else return none
@@ -90,8 +90,8 @@ pub fn read_attribute(n: Nbt) -> Attribute? {
         let at = place(COLORS[..], text) else return none
         a.number = at
     } else if kind == ATTRIBUTE_HAS_FLUID {
-        let at = place(FLUIDS[..], full_id(text)) else return none
-        a.number = at
+        let at = fluid_named(w, text) else return none
+        a.number = i32.wrap(at)
     } else {
         a.text = text
     }
@@ -127,7 +127,7 @@ pub fn applies(w: mut World, i: usize, s: Stack) -> bool {
         },
         ATTRIBUTE_IN_ITEM_GROUP => in_tab(mut w, number, s),
         ATTRIBUTE_ADDED_BY => {
-            let name = item_name(s.item)
+            let name = item_name(w, s.item)
             name[..name.find(":") ?? 0] == w.goods.attributes[i].text
         },
         ATTRIBUTE_HAS_ENCHANT => {
@@ -187,7 +187,7 @@ fn equipable(w: mut World, s: Stack) -> bool {
 fn goes_in(w: World, kind: u32, s: Stack) -> bool { return w.recipes.by_item.contains((u64(kind) << 32) | u64(s.item)) }
 
 fn in_tab(w: mut World, tab: i32, s: Stack) -> bool {
-    if TAB_ITEMS[usize(s.item)] >> u32.wrap(tab) & 1 == 1 { return true }
+    if usize(s.item) < TAB_ITEMS.len() and TAB_ITEMS[usize(s.item)] >> u32.wrap(tab) & 1 == 1 { return true }
     if s.patch == 0 { return false }
     if not w.goods.tab_stacks.contains(tab) {
         var all = List<Stack>()
@@ -231,7 +231,7 @@ fn colors_of(w: mut World, s: Stack) -> List<i32> {
             }
         }
     }
-    let name = item_name(s.item)
+    let name = item_name(w, s.item)
     let path = name[(name.find(":") ?? 0) + 1..]
     for i in 0..COLORS.len() {
         if path.starts_with("{COLORS[i]}_") { out.push(i32.wrap(i)) }

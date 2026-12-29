@@ -366,6 +366,7 @@ fn main() {
     for line in script.lines() {
         let command = line.trim()
         if command.is_empty() or command.starts_with("#") { continue }
+        if command.starts_with("with ") { continue }
         if restarts { panic("nothing can come after restart") }
         let words = command.split(" ")
         if command == "restart" {

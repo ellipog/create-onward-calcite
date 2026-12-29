@@ -329,7 +329,7 @@ fn use_on(w: mut World, u: Use) -> i32 {
     }
     var data = Nbt.new()
     // Its block entity's type has the same name.
-    data.put_text("id", item_name(u.stack.item))
+    data.put_text("id", item_name(w, u.stack.item))
     data.put_bool("TargetDirection", (component_int(w, u.stack, FACING) ?? 0) != 0)
     if let c = curve { data.put_compound("Bezier", curve_nbt(c.pos("curve_target").minus(to), c.i32("segment"))) }
     data.put_pos("TargetTrack", target.minus(to))

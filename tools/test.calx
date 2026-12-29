@@ -45,6 +45,8 @@ struct Script {
     /// Whether that one ends in `restart`, which hands its players on.
     handed: bool
     claims: bool
+    /// Whether it loads the fixture plugin that registers a foreign item and fluid.
+    interop: bool
     /// Whether it counts the regions the server ticks.
     regions: bool
     /// Whether it says which entity it means by its number, as the client does.
@@ -86,7 +88,7 @@ fn script_of(file: String) -> Script {
         numbers = numbers or script_of(first).numbers
         handed = (fs.read_text(first)! ?? String()).lines().contains(String("restart"))
     }
-    return Script { path: at.copy(), name: "{area}-{path.file_stem(at) ?? String()}", before: before, handed: handed, claims: lines.any(|line| line.starts_with("claim ")), regions: lines.any(|line| line == "regions"), numbers: numbers }
+    return Script { path: at.copy(), name: "{area}-{path.file_stem(at) ?? String()}", before: before, handed: handed, claims: lines.any(|line| line.starts_with("claim ")), interop: lines.any(|line| line == "with interop"), regions: lines.any(|line| line == "regions"), numbers: numbers }
 }
 
 // The file of the plugin `id`, as the server looks for it on this system.
@@ -131,6 +133,13 @@ impl Tests {
             place("{top}/run/plugins/{library("claims")}", "{dir}/plugins/{library("claims")}")
             fs.copy("{top}/tests/plugins/claims/claims.toml", "{dir}/plugins/claims.toml")!
         }
+        if s.interop {
+            fs.make_dir_all("{dir}/plugins/interop")!
+            place("{top}/run/plugins/{library("interop")}", "{dir}/plugins/{library("interop")}")
+            fs.copy("{top}/tests/plugins/interop/interop.toml", "{dir}/plugins/interop.toml")!
+            fs.copy("{top}/tests/plugins/interop/pack.mcmeta", "{dir}/plugins/interop/pack.mcmeta")!
+            fs.copy_dir_all("{top}/tests/plugins/interop/data", "{dir}/plugins/interop/data")!
+        }
         // A data pack of the script's own, in a folder with its name.
         let beside = s.path[0..s.path.len() - ".txt".len()].copy()
         if fs.is_dir(beside) { fs.copy_dir_all(beside, "{dir}/datapacks/test")! }
@@ -142,6 +151,7 @@ impl Tests {
         let log = "{self.top}/run/logs/{s.name}{if first { "-before" } else { "" }}.log"
         var c = Command.new("{self.top}/run/host/gw_host{if os() == "windows" { ".exe" } else { "" }}").args([dir, file.copy(), String("create")])
         if s.claims { c = c.arg("claims") }
+        if s.interop { c = c.arg("interop") }
         if keep { c = c.arg("--keep") }
         c = c.env("GW_CHANNELS", self.channels.copy())
         if self.args.far or self.args.workers { c = c.env("GW_FAR", "1") }
@@ -215,6 +225,7 @@ fn main() {
     if not args.no_build {
         if args.bundle == none { build(top, top, "create.calx", "plugins/{library("create")}") }
         if left.any(|s| s.claims) { build(top, "{top}/tests/plugins/claims", "claims.calx", "plugins/{library("claims")}") }
+        if left.any(|s| s.interop) { build(top, "{top}/tests/plugins/interop", "interop.calx", "plugins/{library("interop")}") }
     }
     // What a client with the mod says it knows as it joins.
     let source = fs.read_text("{top}/core/channels.calx")! ?? String()

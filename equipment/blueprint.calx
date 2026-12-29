@@ -139,7 +139,7 @@ fn hang(w: mut World, u: Use) -> i32 {
     add(mut w, u.level, e, h, n.compound("Recipes"))
     keep(w, e, saved(h, n.compound("Recipes")))
     sound_named(w, u.level, middle(h), "minecraft:entity.painting.place", SOUND_SOURCE_NEUTRAL)
-    if u.player != 0 { count_stat(w, u.player, "minecraft:used", item_name(u.stack.item)) }
+    if u.player != 0 { count_stat(w, u.player, "minecraft:used", item_name(w, u.stack.item)) }
     use_up(mut w, u.player, u.hand)
     return SUCCESS
 }
@@ -406,7 +406,7 @@ fn craft(w: mut World, who: u64, l: usize, wanted: List<Stack>) {
             sound_named(w, l, feet_of(w, who).block().center(), "minecraft:entity.item.pickup", SOUND_SOURCE_PLAYERS, 0.2, pitch)
         }
         made += c.result.count
-        count_stat(w, who, "minecraft:crafted", item_name(c.result.item))
+        count_stat(w, who, "minecraft:crafted", item_name(w, c.result.item))
         for i in 0..theirs.len() {
             if taken[i] != 0 { set_stack_in(mut w, who, u32.wrap(i), theirs[i].less(taken[i])) }
         }
