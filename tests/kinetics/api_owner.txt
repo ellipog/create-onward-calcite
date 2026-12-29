@@ -1,0 +1,51 @@
+# Registrations belong to the caller plugin; another caller cannot update or remove them.
+with kinprobe
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=east]
+setblock 1 80 0 create:shaft[axis=x]
+setblock 2 80 0 minecraft:iron_block
+tick 5
+kinprobe consumer minecraft:overworld 2 80 0 0 64
+expect true
+kinprobe state minecraft:overworld 2 80 0
+expect true 16 1024 262144 false
+kinthief state minecraft:overworld 2 80 0
+expect true 16 1024 262144 false
+kinthief consumer minecraft:overworld 2 80 0 0 999
+expect false
+kinthief remove minecraft:overworld 2 80 0
+expect false
+kinprobe state minecraft:overworld 2 80 0
+expect true 16 1024 262144 false
+kinprobe consumer minecraft:overworld 2 80 0 0 128
+expect true
+kinprobe state minecraft:overworld 2 80 0
+expect true 16 2048 262144 false
+kinprobe remove minecraft:overworld 2 80 0
+expect true
+kinthief consumer minecraft:overworld 2 80 0 0 64
+expect true
+kinprobe consumer minecraft:overworld 2 80 0 0 128
+expect false
+kinprobe remove minecraft:overworld 2 80 0
+expect false
+kinthief remove minecraft:overworld 2 80 0
+expect true
+# Heat registrations have the same ownership.
+kinprobe heat minecraft:overworld 5 79 5 2
+expect true
+kinthief heat minecraft:overworld 5 79 5 1
+expect false
+kinthief heat minecraft:overworld 5 79 5 -1
+expect false
+kinprobe heat minecraft:overworld 5 79 5 1
+expect true
+kinprobe heat minecraft:overworld 5 79 5 -1
+expect true
+kinthief heat minecraft:overworld 5 79 5 1
+expect true
+kinprobe heat minecraft:overworld 5 79 5 -1
+expect false
+kinthief heat minecraft:overworld 5 79 5 -1
+expect true

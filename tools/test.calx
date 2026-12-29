@@ -135,6 +135,8 @@ impl Tests {
         if s.probe {
             place("{top}/run/plugins/{library("kinprobe")}", "{dir}/plugins/{library("kinprobe")}")
             fs.copy("{top}/tests/plugins/kinprobe/kinprobe.toml", "{dir}/plugins/kinprobe.toml")!
+            place("{top}/run/plugins/{library("kinthief")}", "{dir}/plugins/{library("kinthief")}")
+            fs.copy("{top}/tests/plugins/kinthief/kinthief.toml", "{dir}/plugins/kinthief.toml")!
         }
         // A data pack of the script's own, in a folder with its name.
         let beside = s.path[0..s.path.len() - ".txt".len()].copy()
@@ -147,7 +149,10 @@ impl Tests {
         let log = "{self.top}/run/logs/{s.name}{if first { "-before" } else { "" }}.log"
         var c = Command.new("{self.top}/run/host/gw_host{if os() == "windows" { ".exe" } else { "" }}").args([dir, file.copy(), String("create")])
         if s.claims { c = c.arg("claims") }
-        if s.probe { c = c.arg("kinprobe") }
+        if s.probe {
+            c = c.arg("kinprobe")
+            c = c.arg("kinthief")
+        }
         if keep { c = c.arg("--keep") }
         c = c.env("GW_CHANNELS", self.channels.copy())
         if self.args.far or self.args.workers { c = c.env("GW_FAR", "1") }
@@ -229,6 +234,13 @@ fn main() {
             fs.copy("{top}/tests/plugins/kinprobe/kinprobe.calx", "{dir}/kinprobe.calx")!
             fs.copy("{top}/api/kinetics.calx", "{dir}/create_api.calx")!
             build(top, dir, "kinprobe.calx", "plugins/{library("kinprobe")}")
+            let thief = "{top}/run/kinthief-src"
+            if fs.is_dir(thief) { fs.remove_dir_all(thief)! }
+            fs.make_dir_all(thief)!
+            fs.write_text("{thief}/calx.toml", "[package]\nname = \"kinthief\"\nversion = \"1.0.0\"\nallow_unsafe_modules = [\"calcite.abi\"]\n\n[dependencies]\ncalcite = \{ path = \"../../sdk\" \}\n")!
+            fs.copy("{top}/tests/plugins/kinthief/kinthief.calx", "{thief}/kinthief.calx")!
+            fs.copy("{top}/api/kinetics.calx", "{thief}/create_api.calx")!
+            build(top, thief, "kinthief.calx", "plugins/{library("kinthief")}")
         }
     }
     // What a client with the mod says it knows as it joins.

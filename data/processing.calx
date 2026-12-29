@@ -57,7 +57,7 @@ pub struct Processing {
     pub fanned: Map<u64, (u32, i32)>
     pub haunted: Map<u64, i32>
     /// External heaters by level and packed position, from the `create.heat` service.
-    pub heats: List<Map<i64, i32>>
+    pub heats: List<Map<i64, Heater>>
 }
 
 impl Processing {
@@ -163,6 +163,13 @@ pub struct Air {
     /// `affectedItemHandlers`, each with a `FAN_...` of `core.transported`.
     pub holders: List<(Be, u32)>
     pub caught: List<u64>
+}
+
+/// An external heater from the `create.heat` service.
+@marks
+pub struct Heater {
+    pub level: i32 = 0
+    pub owner: String = ""
 }
 
 /// `AirCurrentSegment`: a `FAN_...`, and how far from the source it ends.

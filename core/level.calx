@@ -41,19 +41,22 @@ pub fn host(w: World, l: usize) -> Host { return Host { raw: if l >= VIRTUAL { 0
 /// The number of the level with a handle.
 pub fn level_of(w: mut World, handle: u64) -> usize {
     for i in 0..w.levels.len() {
-        if w.levels[i].handle == handle {
-            w.kinetics.active_level = i
-            return i
-        }
+        if w.levels[i].handle == handle { return i }
     }
     let name = match w.ctx.world_name(Host { raw: handle }) {
         ok(n) => n,
         err(_) => String(),
     }
-    w.levels.push(Level { handle: handle, name: name, at: Map<Pos, Be>(), ticking: [], time: 0 })
-    let l = w.levels.len() - 1
-    w.kinetics.active_level = l
-    return l
+    w.levels.push(Level { handle: handle, name: name, at: Map<Pos, Be>(), external: Map<Pos, Be>(), ticking: [], time: 0 })
+    return w.levels.len() - 1
+}
+
+/// The level with a handle Create knows, or none. Service calls use this and fail closed.
+pub fn known_level(w: World, handle: u64) -> usize? {
+    for i in 0..w.levels.len() {
+        if w.levels[i].handle == handle { return some(i) }
+    }
+    return none
 }
 
 pub fn is_virtual(l: usize) -> bool { return l >= VIRTUAL }
@@ -98,6 +101,18 @@ pub fn guarded(w: World, l: usize, p: Pos) -> bool {
 
 /// The mod's block entity at a position.
 pub fn be_at(w: World, l: usize, p: Pos) -> Be? { return if l >= VIRTUAL { w.virtuals.at[l - VIRTUAL].bes.get(p) } else { w.levels[l].at.get(p) } }
+
+/// A foreign kinetic overlay node at a position.
+pub fn external_at(w: World, l: usize, p: Pos) -> Be? {
+    if l >= VIRTUAL { return none }
+    return w.levels[l].external.get(p)
+}
+
+/// Puts a foreign kinetic overlay node at a position.
+pub fn external_put(w: mut World, l: usize, p: Pos, be: Be) {
+    if l >= VIRTUAL { return }
+    w.levels[l].external.insert(p, be)
+}
 
 /// The one there where it's of that type.
 pub fn be_of(w: World, l: usize, p: Pos, kind: u32) -> Be? {
@@ -550,10 +565,17 @@ pub fn remove_entity(w: mut World, l: usize, p: Pos) {
     if let be = be_at(w, l, p) { destroy(mut w, be, true) }
 }
 
+/// Removes a foreign kinetic overlay node at a position.
+pub fn remove_external(w: mut World, l: usize, p: Pos) {
+    if let be = external_at(w, l, p) { destroy(mut w, be, true) }
+}
+
 fn unlist(w: mut World, be: Be) {
     let (l, p) = (w.bes[be].level, w.bes[be].pos)
     w.bes[be].gone = true
+    if l >= VIRTUAL { return }
     if w.levels[l].at.get(p) == some(be) { _ = w.levels[l].at.remove(p) }
+    if w.levels[l].external.get(p) == some(be) { _ = w.levels[l].external.remove(p) }
 }
 
 // `invalidate`, and frees what it has.
@@ -650,6 +672,7 @@ pub fn load_into(w: mut World, be: Be, n: Nbt) {
 
 /// `setChanged`: it's to be saved.
 pub fn changed(w: mut World, be: Be) {
+    if w.kinds[usize(w.bes[be].kind)].external { return }
     let (l, p) = place_of(w, be)
     w.bes[be].changed = true
     let b = usize(block_of(w.bes[be].state))
@@ -658,6 +681,7 @@ pub fn changed(w: mut World, be: Be) {
 
 /// `sendData`: clients get it once the tick ends.
 pub fn send(w: mut World, be: Be) {
+    if w.kinds[usize(w.bes[be].kind)].external { return }
     if w.bes[be].stale { return }
     w.bes[be].stale = true
     w.stale.push(be)
@@ -689,7 +713,7 @@ pub fn settle(w: mut World) {
 /// Has clients get it as it is now: with `now` those who see it already too, else only who comes later.
 pub fn show(w: World, be: Be, now: bool) {
     // External kinetic nodes have no block entity in the server's world.
-    if usize(w.bes[be].kind) >= KIND_COUNT { return }
+    if w.kinds[usize(w.bes[be].kind)].external { return }
     let (l, p) = place_of(w, be)
     let bytes = write(w, be, true).bytes()
     if let err(x) = w.ctx.live_block_entity_write(host(w, l), p.x, p.y, p.z, [], bytes, now) { w.failed("live_block_entity_write", x) }
@@ -697,7 +721,7 @@ pub fn show(w: World, be: Be, now: bool) {
 
 /// `saveWithoutMetadata` where the server keeps it.
 pub fn save(w: mut World, be: Be) {
-    if usize(w.bes[be].kind) >= KIND_COUNT {
+    if w.kinds[usize(w.bes[be].kind)].external {
         w.bes[be].changed = false
         return
     }

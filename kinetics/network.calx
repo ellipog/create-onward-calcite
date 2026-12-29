@@ -3,7 +3,7 @@
 module kinetics.network
 
 import core.effects.{particle, particles}
-import core.level.{alive, be_at, break_block, changed, loaded, send, set_block, state}
+import core.level.{alive, be_at, break_block, changed, external_at, loaded, send, set_block, state}
 import core.nbt.{Nbt, text_tag}
 import core.pos.{AXIS_NAMES, Pos, Vec3, axis_of, is_positive, nearest_direction, opposite}
 import core.state.{block_of, get, on}
@@ -64,10 +64,11 @@ pub fn large_cog(w: World, s: u32) -> bool { return w.blocks[usize(block_of(s))]
 
 pub fn is_kinetic(w: World, be: Be) -> bool { return w.kinds[usize(w.bes[be].kind)].kinetic }
 
-/// The kinetic block entity at a position.
+/// The kinetic block entity at a position, including a foreign kinetic overlay node.
 pub fn kinetic_at(w: World, l: usize, p: Pos) -> Be? {
-    let be = be_at(w, l, p) else return none
-    return if is_kinetic(w, be) { some(be) } else { none }
+    if let be = be_at(w, l, p) { return if is_kinetic(w, be) { some(be) } else { none } }
+    if let be = external_at(w, l, p) { return if is_kinetic(w, be) { some(be) } else { none } }
+    return none
 }
 
 /// `getSpeed`: how fast it turns, 0 while there's too much stress on it.
@@ -205,6 +206,19 @@ fn tell(w: mut World, n: usize, be: Be) {
 pub fn network_size(w: mut World, be: Be) -> i32 {
     let n = network(mut w, be) else return 0
     return w.kinetics.networks.at[n].unloaded + i32.wrap(w.kinetics.networks.at[n].members.len())
+}
+
+/// Whether its network has a source other than `exclude`.
+pub fn has_other_source(w: World, be: Be, exclude: Be?) -> bool {
+    let id = w.bes[be].kin.network else return is_source(w, be) and exclude != some(be)
+    let l = w.bes[be].level
+    if l >= w.kinetics.ids.len() { return false }
+    let n = w.kinetics.ids[l].get(id) else return false
+    for (source, _) in w.kinetics.networks.at[n].sources {
+        if exclude == some(source) { continue }
+        if alive(w, source) and is_source(w, source) { return true }
+    }
+    return false
 }
 
 /// Another live member of its network, if it has one.
@@ -604,8 +618,7 @@ fn apply_speed(w: mut World, be: Be, was: f32, now: f32) {
     if has_source(w, be) {
         if was.abs() >= now.abs() {
             // Slower than what drives it: only the way it turns matters.
-            let (l, p) = (w.bes[be].level, w.bes[be].pos)
-            if sign(was) != sign(now) { _ = break_block(mut w, l, p) }
+            if sign(was) != sign(now) { reject_or_break(mut w, be) }
             return
         }
         detach(mut w, be)
@@ -755,6 +768,26 @@ struct Spreading {
     at: usize = 0
 }
 
+fn is_external(w: World, be: Be) -> bool { return w.kinds[usize(w.bes[be].kind)].external }
+
+// Takes an external node out of the network instead of destroying its host block.
+fn reject_external(w: mut World, be: Be) {
+    if not alive(w, be) { return }
+    if w.bes[be].kin.speed != 0.0 { detach(mut w, be) }
+    remove_source(mut w, be)
+    if alive(w, be) { w.bes[be].kin.update_speed = false }
+    w.kinetics.rejected = true
+}
+
+fn reject_or_break(w: mut World, be: Be) {
+    if is_external(w, be) {
+        reject_external(mut w, be)
+        return
+    }
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    _ = break_block(mut w, l, p)
+}
+
 /// `propagateNewSource`: gives what it's joined to its speed, or takes theirs. Two that can't turn
 /// together break it.
 pub fn spread(w: mut World, start: Be) {
@@ -777,6 +810,15 @@ pub fn spread(w: mut World, start: Be) {
         let most = f32.nearest(w.config.max_rotation_speed)
         let against = sign(given) * sign(theirs) < 0
         if given.abs() > most or taken.abs() > most or w.bes[be].kin.flicker > MAX_FLICKER or against {
+            if is_external(w, be) {
+                reject_external(mut w, be)
+                _ = stack.pop()
+                continue
+            }
+            if is_external(w, other) {
+                reject_external(mut w, other)
+                continue
+            }
             _ = break_block(mut w, l, p)
             _ = stack.pop()
             continue
@@ -798,7 +840,16 @@ pub fn spread(w: mut World, start: Be) {
         if given.abs() >= theirs.abs() {
             if not has_network(w, be) or w.bes[be].kin.network == w.bes[other].kin.network {
                 // Round in a circle: a loop that speeds itself up breaks.
-                if given.abs() > theirs.abs() + theirs.abs() / 256.0 / 256.0 { _ = break_block(mut w, l, p) }
+                if given.abs() > theirs.abs() + theirs.abs() / 256.0 / 256.0 {
+                    if is_external(w, be) {
+                        reject_external(mut w, be)
+                        _ = stack.pop()
+                    } else if is_external(w, other) {
+                        reject_external(mut w, other)
+                    } else {
+                        _ = break_block(mut w, l, p)
+                    }
+                }
                 continue
             }
             if w.bes[be].kin.source == some(w.bes[other].pos) { remove_source(mut w, be) }

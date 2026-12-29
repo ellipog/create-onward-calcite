@@ -42,22 +42,22 @@ fn load(token: u64) -> i32 {
         err(e) => return e.code,
     }
     let kinetics = GlobalCtx { token: token }
-    match kinetics.service_export("create.kinetics", "1.0.0") {
-        ok(_) => {},
+    let kinetics_handle = match kinetics.service_export("create.kinetics", "1.0.0") {
+        ok(s) => s.raw,
         err(e) => {
             if let err(_) = kinetics.log(LOG_LEVEL_ERROR, "service create.kinetics: {e}") {}
             return e.code
         },
     }
     let heat = GlobalCtx { token: token }
-    match heat.service_export("create.heat", "1.0.0") {
-        ok(_) => {},
+    let heat_handle = match heat.service_export("create.heat", "1.0.0") {
+        ok(s) => s.raw,
         err(e) => {
             if let err(_) = heat.log(LOG_LEVEL_ERROR, "service create.heat: {e}") {}
             return e.code
         },
     }
-    return 0
+    return kinetic_api.publish(GlobalCtx { token: token }, kinetics_handle, heat_handle)
 }
 
 @export_c("calcite_v1_on_call")
@@ -114,7 +114,7 @@ impl abi.LiveInstance for Create {
         self.world.ctx = LiveCtx { token: ctx }
         self.world.answer.clear()
         if kind == CALL_KIND_SERVICE {
-            let status = kinetic_api.serve(mut self.world, input)
+            let status = kinetic_api.serve(mut self.world, ctx, target, input)
             if status < 0 { return status }
             return abi.invocation_output(ctx, self.world.answer)
         }

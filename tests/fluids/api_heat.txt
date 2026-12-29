@@ -4,31 +4,31 @@ forceload add -16 -16 16 16
 tick 20
 fill -4 78 -4 12 78 4 minecraft:stone
 fill 0 80 0 1 81 1 create:fluid_tank
-kinprobe heat 0 79 0 2
+kinprobe heat minecraft:overworld 0 79 0 2
 expect true
-kinprobe heat 1 79 0 2
+kinprobe heat minecraft:overworld 1 79 0 2
 expect true
-kinprobe heat 0 79 1 2
+kinprobe heat minecraft:overworld 0 79 1 2
 expect true
-kinprobe heat 1 79 1 2
+kinprobe heat minecraft:overworld 1 79 1 2
 expect true
-kinprobe heat 0 79 0 3
+kinprobe heat minecraft:overworld 0 79 0 3
 expect false
 setblock 0 82 0 create:steam_engine[face=floor,facing=north]
 tick 5
 data get block 0 80 0
 expect ActiveHeat: 8
-kinprobe heat 0 79 0 1
+kinprobe heat minecraft:overworld 0 79 0 1
 expect true
 tick 2
 data get block 0 80 0
 expect ActiveHeat: 7
-kinprobe heat 0 79 0 -1
+kinprobe heat minecraft:overworld 0 79 0 -1
 expect true
 tick 2
 data get block 0 80 0
 expect ActiveHeat: 6
-kinprobe heat 0 79 0 -1
+kinprobe heat minecraft:overworld 0 79 0 -1
 expect false
 # A basin over an external heater makes a heated mixing recipe.
 setblock 8 78 1 create:basin
@@ -36,12 +36,12 @@ setblock 7 79 0 create:creative_motor[facing=up]
 setblock 7 80 0 create:large_cogwheel[axis=y]
 setblock 8 80 1 create:mechanical_mixer
 tick 2
-kinprobe heat 8 77 1 1
+kinprobe heat minecraft:overworld 8 77 1 1
 expect true
 summon item 8.5 78.8 1.5 {Item:{id:"minecraft:copper_ingot",count:1}}
 summon item 8.5 78.8 1.5 {Item:{id:"create:zinc_ingot",count:1}}
 tick 300
 data get block 8 78 1
 expect create:brass_ingot
-kinprobe heat 8 77 1 -1
+kinprobe heat minecraft:overworld 8 77 1 -1
 expect true

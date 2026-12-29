@@ -7,59 +7,54 @@ import core.pos.{Pos, UP}
 import core.stack.{block_in_tag}
 import core.state.{block_of, get, has, on}
 import core.world.{World}
+import data.processing.{Heater}
+import gen.blocks
 import gen.props
 
 /// The external heat level at a position, from `create.heat`: -1 none, 0 smouldering,
 /// 1 fading or kindled, 2 seething. None where no external heater is registered.
 pub fn foreign_heat(w: World, l: usize, p: Pos) -> i32? {
     if l >= w.processing.heats.len() { return none }
-    return w.processing.heats[l].get(p.packed())
+    if let heater = w.processing.heats[l].find(p.packed()) { return some(heater.level) }
+    return none
 }
 
 fn touch_boiler(w: mut World, l: usize, p: Pos) {
-    let be = be_at(w, l, p.to(UP)) else return
+    let above = p.to(UP)
+    let s = state(w, l, above)
+    let b = block_of(s)
+    if b != blocks.FLUID_TANK and b != blocks.CREATIVE_FLUID_TANK { return }
+    let be = be_at(w, l, above) else return
     let c = controller(w, be) else return
     let i = w.bes[c].data
     if i < w.fluids.vessels.at.len() { w.fluids.vessels.at[i].boiler.needs_heat = true }
 }
 
-/// Sets or clears an external heater at a position. Returns true when it changed.
-pub fn set_foreign(w: mut World, l: usize, p: Pos, level: i32) -> bool {
+/// Sets or clears an external heater at a known level and position, for its owner plugin.
+pub fn set_foreign(w: mut World, l: usize, p: Pos, level: i32, owner: String) -> bool {
     if level < -1 or level > 2 { return false }
-    while w.processing.heats.len() <= l { w.processing.heats.push(Map<i64, i32>()) }
+    while w.processing.heats.len() <= l { w.processing.heats.push(Map<i64, Heater>()) }
     let key = p.packed()
-    let old = w.processing.heats[l].get(key)
-    if level == -1 {
-        if old == none { return false }
-        _ = w.processing.heats[l].remove(key)
+    var current: i32? = none
+    if let heater = w.processing.heats[l].find(key) {
+        if heater.owner.copy() != owner { return false }
+        current = some(heater.level)
+    }
+    if let cur = current {
+        if level == -1 {
+            _ = w.processing.heats[l].remove(key)
+            touch_boiler(mut w, l, p)
+            return true
+        }
+        if cur == level { return true }
+        w.processing.heats[l].insert(key, Heater { level: level, owner: owner.copy() })
         touch_boiler(mut w, l, p)
         return true
     }
-    if old == some(level) { return true }
-    w.processing.heats[l].insert(key, level)
+    if level == -1 { return false }
+    w.processing.heats[l].insert(key, Heater { level: level, owner: owner.copy() })
     touch_boiler(mut w, l, p)
     return true
-}
-
-/// The level an external heater at a position belongs to.
-pub fn heat_level(w: World, p: Pos) -> usize? {
-    if w.levels.is_empty() { return none }
-    let key = p.packed()
-    for i in 0..w.processing.heats.len() {
-        if w.processing.heats[i].get(key) != none { return some(i) }
-    }
-    let active = if w.kinetics.active_level < w.levels.len() {
-        some(w.kinetics.active_level)
-    } else {
-        some(0)
-    }
-    if let a = active {
-        if a < w.levels.len() and be_at(w, a, p.to(UP)) != none { return some(a) }
-    }
-    for i in 0..w.levels.len() {
-        if be_at(w, i, p.to(UP)) != none { return some(i) }
-    }
-    return active
 }
 
 /// The heat at a position for a basin: a `BLAZE_...` code of `gen.props`, external heat first.

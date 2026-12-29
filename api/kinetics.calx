@@ -8,8 +8,9 @@
 /// - `create.kinetics` 1.0.0
 /// - `create.heat` 1.0.0
 ///
-/// All positions are resolved in the level Create is currently ticking; see `API.md` in the
-/// Create plugin checkout for the full contract and examples.
+/// Every call takes `world: u64`, the host world handle (Calcite `World.raw`, the world handle
+/// from a live call's input). Create resolves only that world and fails with `not_found` for an
+/// unknown handle. See `API.md` in the Create plugin checkout for the full contract and examples.
 module create_api
 
 import calcite.{AbiError, GlobalCtx, LiveCtx, NetCtx, RegionCtx, ServerCtx, Service, STATUS_BAD_LAYOUT}
@@ -177,23 +178,26 @@ impl Kinetics {
         return Kinetics { service: service }
     }
 
-    /// Reads the kinetic state at a position.
-    pub fn state<C: ApiCtx>(self, ctx: C, x: i32, y: i32, z: i32) -> KineticState ! AbiError {
+    /// Reads the kinetic state at a position in `world`.
+    pub fn state<C: ApiCtx>(self, ctx: C, world: u64, x: i32, y: i32, z: i32) -> KineticState ! AbiError {
         var args = LinkedMap<String, Tag>()
+        args.insert(String("world"), Tag.Long(i64.wrap(world)))
         args.insert(String("x"), Tag.Int(x))
         args.insert(String("y"), Tag.Int(y))
         args.insert(String("z"), Tag.Int(z))
         return try state_of(try call_tag(ctx, self.service, KINETICS_STATE, args))
     }
 
-    /// Attaches or updates an external kinetic consumer at a position.
+    /// Attaches or updates an external kinetic consumer at a position in `world`.
     ///
     /// `axis` is 0 for X, 1 for Y and 2 for Z; the node has a shaft on both ends of that axis.
-    /// `stress` is its stress impact in SU per RPM. False when the position holds a Create block
-    /// entity that isn't an external node, or the axis is invalid.
+    /// `stress` is its stress impact in SU per RPM and must be finite and non-negative. False
+    /// when the position holds a Create block entity that isn't an external node, another plugin
+    /// owns the external node, or the axis or stress is invalid.
     pub fn set_consumer<C: ApiCtx>(
         self,
         ctx: C,
+        world: u64,
         x: i32,
         y: i32,
         z: i32,
@@ -201,6 +205,7 @@ impl Kinetics {
         stress: f32,
     ) -> bool ! AbiError {
         var args = LinkedMap<String, Tag>()
+        args.insert(String("world"), Tag.Long(i64.wrap(world)))
         args.insert(String("x"), Tag.Int(x))
         args.insert(String("y"), Tag.Int(y))
         args.insert(String("z"), Tag.Int(z))
@@ -209,14 +214,17 @@ impl Kinetics {
         return try bool_of(try call_tag(ctx, self.service, KINETICS_SET_CONSUMER, args))
     }
 
-    /// Attaches or updates an external kinetic generator at a position.
+    /// Attaches or updates an external kinetic generator at a position in `world`.
     ///
-    /// `speed` is its signed generated RPM in its axis frame; `capacity` is its stress capacity
-    /// in SU per RPM. False when the position holds a Create block entity that isn't an external
-    /// node, or the axis is invalid.
+    /// `speed` is its signed generated RPM in its axis frame, finite and at most Create's
+    /// `max_rotation_speed` in magnitude; `capacity` is its stress capacity in SU per RPM and must
+    /// be finite and non-negative. False when the position holds a Create block entity that isn't
+    /// an external node, another plugin owns the external node, an input is invalid, or the
+    /// generator would turn against another source next to it.
     pub fn set_generator<C: ApiCtx>(
         self,
         ctx: C,
+        world: u64,
         x: i32,
         y: i32,
         z: i32,
@@ -225,6 +233,7 @@ impl Kinetics {
         capacity: f32,
     ) -> bool ! AbiError {
         var args = LinkedMap<String, Tag>()
+        args.insert(String("world"), Tag.Long(i64.wrap(world)))
         args.insert(String("x"), Tag.Int(x))
         args.insert(String("y"), Tag.Int(y))
         args.insert(String("z"), Tag.Int(z))
@@ -234,9 +243,11 @@ impl Kinetics {
         return try bool_of(try call_tag(ctx, self.service, KINETICS_SET_GENERATOR, args))
     }
 
-    /// Removes an external kinetic node. False where there is none at the position.
-    pub fn remove<C: ApiCtx>(self, ctx: C, x: i32, y: i32, z: i32) -> bool ! AbiError {
+    /// Removes an external kinetic node in `world`. False where there is none, or another plugin
+    /// owns it.
+    pub fn remove<C: ApiCtx>(self, ctx: C, world: u64, x: i32, y: i32, z: i32) -> bool ! AbiError {
         var args = LinkedMap<String, Tag>()
+        args.insert(String("world"), Tag.Long(i64.wrap(world)))
         args.insert(String("x"), Tag.Int(x))
         args.insert(String("y"), Tag.Int(y))
         args.insert(String("z"), Tag.Int(z))
@@ -256,13 +267,14 @@ impl Heat {
         return Heat { service: service }
     }
 
-    /// Sets or clears an external heater at a position.
+    /// Sets or clears an external heater at a position in `world`.
     ///
     /// `level` is -1 for none, 0 for smouldering, 1 for fading or kindled, and 2 for seething,
     /// the shape Create's boiler heat lookup uses. True when the heater changed, false for an
-    /// invalid level or clearing a position with no external heater.
-    pub fn set_heater<C: ApiCtx>(self, ctx: C, x: i32, y: i32, z: i32, level: i32) -> bool ! AbiError {
+    /// invalid level, clearing a position with no external heater, or another plugin owning it.
+    pub fn set_heater<C: ApiCtx>(self, ctx: C, world: u64, x: i32, y: i32, z: i32, level: i32) -> bool ! AbiError {
         var args = LinkedMap<String, Tag>()
+        args.insert(String("world"), Tag.Long(i64.wrap(world)))
         args.insert(String("x"), Tag.Int(x))
         args.insert(String("y"), Tag.Int(y))
         args.insert(String("z"), Tag.Int(z))

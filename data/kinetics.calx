@@ -76,6 +76,8 @@ pub struct ForeignNode {
     pub capacity: f32 = 0.0
     /// Signed generated speed, or 0 while it generates nothing.
     pub generated: f32 = 0.0
+    /// The plugin that registered it; only that plugin may update or remove it.
+    pub owner: String = ""
 }
 
 /// `SequencedGearshiftBlockEntity`.
@@ -104,8 +106,8 @@ pub struct Kinetics {
     pub foreign: Slab<ForeignNode>
     /// The kind row of an external consumer; the generator row is one after it.
     pub foreign_kind: u32 = 0
-    /// The level Create last worked in, for the worldless service calls.
-    pub active_level: usize = 0
+    /// Set by propagation when an external node was rejected; read by the service call.
+    pub rejected: bool = false
 }
 
 impl Kinetics {

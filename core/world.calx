@@ -55,6 +55,8 @@ pub struct Level {
     pub name: String
     /// The mod's block entities in it, and the order they tick in.
     pub at: Map<Pos, Be>
+    /// External kinetic nodes at foreign blocks' positions, apart from `at`.
+    pub external: Map<Pos, Be> = Map<Pos, Be>()
     pub ticking: List<Be>
     pub time: i64
     /// Whether another plugin guards any of it, as of this tick.
@@ -417,6 +419,8 @@ pub struct OpenCount {
 /// What a block entity type does. Those left out do nothing.
 pub struct KindClass {
     pub known: bool = false
+    /// Whether it's a synthetic row of a foreign kinetic node, with no host block entity.
+    pub external: bool = false
     /// Whether it's a `KineticBlockEntity`, and a `GeneratingKineticBlockEntity`.
     pub kinetic: bool = false
     pub generator: bool = false

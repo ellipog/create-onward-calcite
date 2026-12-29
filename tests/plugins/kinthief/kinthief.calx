@@ -1,0 +1,146 @@
+/// A second caller plugin for ownership checks in the Create service tests.
+module kinthief
+
+import calcite.{AbiError, CALL_KIND_COMMAND, GlobalCtx, LiveCtx}
+import calcite.abi
+import calcite.kit.{CommandInput, arg_spec, arg_text, command_spec, to_bytes}
+import create_api.{Heat, Kinetics}
+import std.nbt.{Tag}
+
+@export_c("calcite_v1_on_load")
+fn load(token: u64) -> i32 {
+    let ctx = GlobalCtx { token: token }
+    let args: List<Tag> = [arg_spec("args", "greedy_string", LinkedMap<String, Tag>(), false)]
+    return match ctx.command_register(command_spec(["kinthief"], args, 0, "", "live")) {
+        ok(_) => 0,
+        err(e) => e.code,
+    }
+}
+
+@export_c("calcite_v1_on_call")
+fn call(token: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+    return abi.live_call(token, kind, target, input_len, create)
+}
+
+fn create() -> dyn abi.LiveInstance { return Thief {} }
+
+struct Thief {}
+
+fn reply(ctx: LiveCtx, text: String) -> i32 {
+    return match ctx.command_reply(to_bytes(Tag.String(text.copy())), false) {
+        ok => 0,
+        err(e) => e.code,
+    }
+}
+
+fn error_name(e: AbiError) -> String { return String(e.name()) }
+
+fn word(parts: List<String>, at: usize, fallback: String = "") -> String {
+    if at >= parts.len() { return fallback.copy() }
+    return parts[at].copy()
+}
+
+fn whole(parts: List<String>, at: usize) -> i32 {
+    return i32.parse(word(parts, at)) ?? 0
+}
+
+fn real(parts: List<String>, at: usize) -> f32 {
+    return f32.parse(word(parts, at)) ?? 0.0f32
+}
+
+fn world_of(ctx: LiveCtx, dim: String) -> u64? {
+    let world = match ctx.world_by_name(dim) {
+        ok(w) => w,
+        err(_) => return none,
+    }
+    return some(world.raw)
+}
+
+fn run(ctx: LiveCtx, line: String) -> String {
+    let parts = line.trim().split(" ")
+    if parts.is_empty() { return String("kinthief: missing action") }
+    let action = parts[0].copy()
+    if action == "state" {
+        let world = world_of(ctx, word(parts, 1)) else return "world error"
+        let api = match Kinetics.lookup(ctx) {
+            ok(k) => k,
+            err(e) => return "lookup error {error_name(e)}",
+        }
+        return match api.state(ctx, world, whole(parts, 2), whole(parts, 3), whole(parts, 4)) {
+            ok(s) => "{s.found} {i32.saturate(s.speed)} {i32.saturate(s.stress)} {i32.saturate(s.capacity)} {s.overstressed}",
+            err(e) => "error {error_name(e)}",
+        }
+    }
+    if action == "consumer" {
+        let world = world_of(ctx, word(parts, 1)) else return "world error"
+        let api = match Kinetics.lookup(ctx) {
+            ok(k) => k,
+            err(e) => return "lookup error {error_name(e)}",
+        }
+        return match api.set_consumer(
+            ctx, world, whole(parts, 2), whole(parts, 3), whole(parts, 4), whole(parts, 5), real(parts, 6),
+        ) {
+            ok(v) => "{v}",
+            err(e) => "error {error_name(e)}",
+        }
+    }
+    if action == "generator" {
+        let world = world_of(ctx, word(parts, 1)) else return "world error"
+        let api = match Kinetics.lookup(ctx) {
+            ok(k) => k,
+            err(e) => return "lookup error {error_name(e)}",
+        }
+        return match api.set_generator(
+            ctx, world, whole(parts, 2), whole(parts, 3), whole(parts, 4), whole(parts, 5), real(parts, 6), real(parts, 7),
+        ) {
+            ok(v) => "{v}",
+            err(e) => "error {error_name(e)}",
+        }
+    }
+    if action == "remove" {
+        let world = world_of(ctx, word(parts, 1)) else return "world error"
+        let api = match Kinetics.lookup(ctx) {
+            ok(k) => k,
+            err(e) => return "lookup error {error_name(e)}",
+        }
+        return match api.remove(ctx, world, whole(parts, 2), whole(parts, 3), whole(parts, 4)) {
+            ok(v) => "{v}",
+            err(e) => "error {error_name(e)}",
+        }
+    }
+    if action == "heat" {
+        let world = world_of(ctx, word(parts, 1)) else return "world error"
+        let api = match Heat.lookup(ctx) {
+            ok(h) => h,
+            err(e) => return "lookup error {error_name(e)}",
+        }
+        return match api.set_heater(
+            ctx, world, whole(parts, 2), whole(parts, 3), whole(parts, 4), whole(parts, 5),
+        ) {
+            ok(v) => "{v}",
+            err(e) => "error {error_name(e)}",
+        }
+    }
+    return "kinthief: unknown action {action}"
+}
+
+impl abi.LiveInstance for Thief {
+    fn call(mut self, ctx: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+        var input = List<u8>()
+        if input_len > 0 {
+            let n = abi.invocation_input(ctx, mut input)
+            if n < 0 { return n }
+        }
+        if kind != CALL_KIND_COMMAND { return 0 }
+        let live = LiveCtx { token: ctx }
+        let cmd = match CommandInput.read(input) {
+            ok(c) => c,
+            err(_) => return reply(live, String("bad command")),
+        }
+        let text = match arg_text(cmd, "args") {
+            ok(v) => v ?? String(""),
+            err(_) => String(""),
+        }
+        return reply(live, run(live, text))
+    }
+}

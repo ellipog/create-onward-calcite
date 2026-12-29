@@ -1,0 +1,13 @@
+# Non-live callers can read and update Create services with the authoritative world handle.
+with kinprobe
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=east]
+setblock 1 80 0 create:shaft[axis=x]
+tick 5
+kinprobeglobal state minecraft:overworld 1 80 0
+expect true 16 0 262144 false
+kinprobeglobal consumer minecraft:overworld 2 80 0 0 64
+expect true
+kinprobe state minecraft:overworld 2 80 0
+expect true 16 1024 262144 false
