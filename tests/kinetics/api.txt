@@ -9,7 +9,7 @@ kinprobe state minecraft:overworld 1 80 0
 expect true 16 0 262144 false
 kinprobe state minecraft:overworld 0 79 0
 expect false
-kinprobe consumer minecraft:overworld 2 80 0 0 64
+kinprobe consumer minecraft:overworld 2 80 0 48 64
 expect true
 kinprobe state minecraft:overworld 2 80 0
 expect true 16 1024 262144 false
@@ -17,13 +17,13 @@ data get block 1 80 0
 expect Speed: 16.0f
 expect Stress: 1024.0f
 expect Capacity: 262144.0f
-kinprobe consumer minecraft:overworld 1 80 0 0 64
+kinprobe consumer minecraft:overworld 1 80 0 48 64
 expect false
-kinprobe consumer minecraft:overworld 2 80 0 4 64
+kinprobe consumer minecraft:overworld 2 80 0 0 64
 expect false
 setblock 3 80 0 create:shaft[axis=x]
 tick 2
-kinprobe consumer minecraft:overworld 4 80 0 0 20000
+kinprobe consumer minecraft:overworld 4 80 0 48 20000
 expect true
 kinprobe state minecraft:overworld 4 80 0
 expect true 0 321024 262144 true
@@ -39,7 +39,7 @@ kinprobe state minecraft:overworld 2 80 0
 expect true 16 1024 262144 false
 setblock 11 80 0 create:shaft[axis=x]
 tick 2
-kinprobe generator minecraft:overworld 10 80 0 0 32 64
+kinprobe generator minecraft:overworld 10 80 0 48 32 64
 expect true
 tick 5
 kinprobe state minecraft:overworld 11 80 0
@@ -47,11 +47,11 @@ expect true 32 0 2048 false
 data get block 11 80 0
 expect Speed: 32.0f
 expect Capacity: 2048.0f
-kinprobe generator minecraft:overworld 10 80 0 0 16 64
+kinprobe generator minecraft:overworld 10 80 0 48 16 64
 expect true
 kinprobe state minecraft:overworld 11 80 0
 expect true 16 0 1024 false
-kinprobe consumer minecraft:overworld 12 80 0 0 100
+kinprobe consumer minecraft:overworld 12 80 0 48 100
 expect true
 kinprobe state minecraft:overworld 11 80 0
 expect true 0 1600 1024 true

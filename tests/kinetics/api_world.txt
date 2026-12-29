@@ -8,9 +8,9 @@ setblock 1 80 0 create:shaft[axis=x]
 execute in minecraft:the_nether run setblock 0 80 0 create:creative_motor[facing=east]
 execute in minecraft:the_nether run setblock 1 80 0 create:shaft[axis=x]
 tick 5
-kinprobe consumer minecraft:overworld 2 80 0 0 64
+kinprobe consumer minecraft:overworld 2 80 0 48 64
 expect true
-kinprobe consumer minecraft:the_nether 2 80 0 0 128
+kinprobe consumer minecraft:the_nether 2 80 0 48 128
 expect true
 kinprobe state minecraft:overworld 2 80 0
 expect true 16 1024 262144 false

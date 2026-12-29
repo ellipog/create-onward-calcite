@@ -7,7 +7,7 @@ setblock 1 80 0 create:shaft[axis=x]
 tick 5
 kinprobeglobal state minecraft:overworld 1 80 0
 expect true 16 0 262144 false
-kinprobeglobal consumer minecraft:overworld 2 80 0 0 64
+kinprobeglobal consumer minecraft:overworld 2 80 0 48 64
 expect true
 kinprobe state minecraft:overworld 2 80 0
 expect true 16 1024 262144 false

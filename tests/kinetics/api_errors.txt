@@ -7,44 +7,44 @@ setblock 1 80 0 create:shaft[axis=x]
 setblock 2 80 0 minecraft:iron_block
 tick 5
 # Opposite speed and over-limit generators next to a real block are rejected, not broken.
-kinprobe generator minecraft:overworld 2 80 0 0 -32 64
+kinprobe generator minecraft:overworld 2 80 0 48 -32 64
 expect false
-kinprobe generator minecraft:overworld 2 80 0 0 300 64
+kinprobe generator minecraft:overworld 2 80 0 48 300 64
 expect false
-kinprobe generator minecraft:overworld 2 80 0 0 -300 64
+kinprobe generator minecraft:overworld 2 80 0 48 -300 64
 expect false
-kinprobe generator minecraft:overworld 2 80 0 3 32 64
+kinprobe generator minecraft:overworld 2 80 0 5 32 64
 expect false
-kinprobe generator minecraft:overworld 2 80 0 0 32 -1
+kinprobe generator minecraft:overworld 2 80 0 48 32 -1
 expect false
-kinprobe generator minecraft:overworld 2 80 0 0 nan 64
+kinprobe generator minecraft:overworld 2 80 0 48 nan 64
 expect false
-kinprobe generator minecraft:overworld 2 80 0 0 inf 64
+kinprobe generator minecraft:overworld 2 80 0 48 inf 64
 expect false
 execute if block 2 80 0 minecraft:iron_block
 expect passed
 kinprobe state minecraft:overworld 2 80 0
 expect false
 # Bad consumer inputs also leave the real block and any previous node alone.
-kinprobe consumer minecraft:overworld 2 80 0 0 -1
+kinprobe consumer minecraft:overworld 2 80 0 48 -1
 expect false
-kinprobe consumer minecraft:overworld 2 80 0 0 nan
+kinprobe consumer minecraft:overworld 2 80 0 48 nan
 expect false
-kinprobe consumer minecraft:overworld 2 80 0 0 inf
+kinprobe consumer minecraft:overworld 2 80 0 48 inf
 expect false
-kinprobe consumer minecraft:overworld 2 80 0 3 64
+kinprobe consumer minecraft:overworld 2 80 0 5 64
 expect false
 execute if block 2 80 0 minecraft:iron_block
 expect passed
-kinprobe consumer minecraft:overworld 2 80 0 0 64
+kinprobe consumer minecraft:overworld 2 80 0 48 64
 expect true
 kinprobe state minecraft:overworld 2 80 0
 expect true 16 1024 262144 false
-kinprobe consumer minecraft:overworld 2 80 0 0 -5
+kinprobe consumer minecraft:overworld 2 80 0 48 -5
 expect false
-kinprobe consumer minecraft:overworld 2 80 0 0 nan
+kinprobe consumer minecraft:overworld 2 80 0 48 nan
 expect false
-kinprobe consumer minecraft:overworld 2 80 0 3 64
+kinprobe consumer minecraft:overworld 2 80 0 5 64
 expect false
 kinprobe state minecraft:overworld 2 80 0
 expect true 16 1024 262144 false
@@ -54,17 +54,17 @@ expect true
 setblock 10 80 0 minecraft:iron_block
 setblock 11 80 0 create:shaft[axis=x]
 tick 2
-kinprobe generator minecraft:overworld 10 80 0 0 32 64
+kinprobe generator minecraft:overworld 10 80 0 48 32 64
 expect true
 kinprobe state minecraft:overworld 11 80 0
 expect true 32 0 2048 false
-kinprobe generator minecraft:overworld 10 80 0 0 1000 64
+kinprobe generator minecraft:overworld 10 80 0 48 1000 64
 expect false
-kinprobe generator minecraft:overworld 10 80 0 0 32 -1
+kinprobe generator minecraft:overworld 10 80 0 48 32 -1
 expect false
-kinprobe generator minecraft:overworld 10 80 0 0 nan 64
+kinprobe generator minecraft:overworld 10 80 0 48 nan 64
 expect false
-kinprobe generator minecraft:overworld 10 80 0 3 32 64
+kinprobe generator minecraft:overworld 10 80 0 5 32 64
 expect false
 execute if block 10 80 0 minecraft:iron_block
 expect passed

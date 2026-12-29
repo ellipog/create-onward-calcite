@@ -13,7 +13,16 @@ kinprobe heat minecraft:overworld 1 77 1 1
 expect true
 summon item 1.5 78.8 1.5 {Item:{id:"minecraft:copper_ingot",count:1}}
 summon item 1.5 78.8 1.5 {Item:{id:"create:zinc_ingot",count:1}}
-tick 300
+tick 80
+kinprobe heat minecraft:overworld 1 77 1 2
+expect true
+tick 80
+kinprobe heat minecraft:overworld 1 77 1 2
+expect true
+tick 80
+kinprobe heat minecraft:overworld 1 77 1 2
+expect true
+tick 60
 data get block 1 78 1
 expect create:brass_ingot
 kinprobe heat minecraft:overworld 1 77 1 -1

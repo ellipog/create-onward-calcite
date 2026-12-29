@@ -770,13 +770,14 @@ struct Spreading {
 
 fn is_external(w: World, be: Be) -> bool { return w.kinds[usize(w.bes[be].kind)].external }
 
-// Takes an external node out of the network instead of destroying its host block.
+// Takes an external node out of the network instead of destroying its host block. `foreign.sweep`
+// takes the node itself out once nothing walks the network any more.
 fn reject_external(w: mut World, be: Be) {
     if not alive(w, be) { return }
     if w.bes[be].kin.speed != 0.0 { detach(mut w, be) }
     remove_source(mut w, be)
     if alive(w, be) { w.bes[be].kin.update_speed = false }
-    w.kinetics.rejected = true
+    w.kinetics.refused.push(be)
 }
 
 fn reject_or_break(w: mut World, be: Be) {

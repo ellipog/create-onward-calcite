@@ -28,6 +28,9 @@ pub const KINETICS_SET_GENERATOR: u32 = 2
 pub const KINETICS_REMOVE: u32 = 3
 pub const HEAT_SET_HEATER: u32 = 0
 
+/// The bit of `shafts` for a side: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
+pub fn shaft(side: i32) -> i32 { return 1 << side }
+
 /// The kinetic state at a position.
 ///
 /// `speed` is the effective speed, 0 while overstressed or frozen. `stress` and `capacity` are
@@ -190,10 +193,13 @@ impl Kinetics {
 
     /// Attaches or updates an external kinetic consumer at a position in `world`.
     ///
-    /// `axis` is 0 for X, 1 for Y and 2 for Z; the node has a shaft on both ends of that axis.
-    /// `stress` is its stress impact in SU per RPM and must be finite and non-negative. False
-    /// when the position holds a Create block entity that isn't an external node, another plugin
-    /// owns the external node, or the axis or stress is invalid.
+    /// `shafts` says which sides have a shaft, `shaft(side)` for one or two of them added for both
+    /// ends of an axis. `stress` is its stress impact in SU per RPM, finite and not negative.
+    ///
+    /// True where the node is there now. It stays for 100 ticks, so call this again as your block
+    /// ticks; with the same values that costs next to nothing. False where it isn't: for values
+    /// that can't be, a place that's Create's or another plugin's, or where it can't turn with
+    /// what's next to it.
     pub fn set_consumer<C: ApiCtx>(
         self,
         ctx: C,
@@ -201,7 +207,7 @@ impl Kinetics {
         x: i32,
         y: i32,
         z: i32,
-        axis: i32,
+        shafts: i32,
         stress: f32,
     ) -> bool ! AbiError {
         var args = LinkedMap<String, Tag>()
@@ -209,18 +215,16 @@ impl Kinetics {
         args.insert(String("x"), Tag.Int(x))
         args.insert(String("y"), Tag.Int(y))
         args.insert(String("z"), Tag.Int(z))
-        args.insert(String("axis"), Tag.Int(axis))
+        args.insert(String("shafts"), Tag.Int(shafts))
         args.insert(String("stress"), Tag.Float(stress))
         return try bool_of(try call_tag(ctx, self.service, KINETICS_SET_CONSUMER, args))
     }
 
     /// Attaches or updates an external kinetic generator at a position in `world`.
     ///
-    /// `speed` is its signed generated RPM in its axis frame, finite and at most Create's
-    /// `max_rotation_speed` in magnitude; `capacity` is its stress capacity in SU per RPM and must
-    /// be finite and non-negative. False when the position holds a Create block entity that isn't
-    /// an external node, another plugin owns the external node, an input is invalid, or the
-    /// generator would turn against another source next to it.
+    /// `shafts` as for `set_consumer`. `speed` is its signed generated RPM in its axis frame, finite
+    /// and at most Create's `max_rotation_speed` in magnitude; `capacity` is its stress capacity in
+    /// SU per RPM, finite and not negative. It answers and lasts as `set_consumer` says.
     pub fn set_generator<C: ApiCtx>(
         self,
         ctx: C,
@@ -228,7 +232,7 @@ impl Kinetics {
         x: i32,
         y: i32,
         z: i32,
-        axis: i32,
+        shafts: i32,
         speed: f32,
         capacity: f32,
     ) -> bool ! AbiError {
@@ -237,7 +241,7 @@ impl Kinetics {
         args.insert(String("x"), Tag.Int(x))
         args.insert(String("y"), Tag.Int(y))
         args.insert(String("z"), Tag.Int(z))
-        args.insert(String("axis"), Tag.Int(axis))
+        args.insert(String("shafts"), Tag.Int(shafts))
         args.insert(String("speed"), Tag.Float(speed))
         args.insert(String("capacity"), Tag.Float(capacity))
         return try bool_of(try call_tag(ctx, self.service, KINETICS_SET_GENERATOR, args))
@@ -270,8 +274,9 @@ impl Heat {
     /// Sets or clears an external heater at a position in `world`.
     ///
     /// `level` is -1 for none, 0 for smouldering, 1 for fading or kindled, and 2 for seething,
-    /// the shape Create's boiler heat lookup uses. True when the heater changed, false for an
-    /// invalid level, clearing a position with no external heater, or another plugin owning it.
+    /// the shape Create's boiler heat lookup uses. It stays for 100 ticks, so call this again as your
+    /// block ticks. True where it's as asked now, false for an invalid level, clearing a position
+    /// with no external heater, or another plugin's.
     pub fn set_heater<C: ApiCtx>(self, ctx: C, world: u64, x: i32, y: i32, z: i32, level: i32) -> bool ! AbiError {
         var args = LinkedMap<String, Tag>()
         args.insert(String("world"), Tag.Long(i64.wrap(world)))

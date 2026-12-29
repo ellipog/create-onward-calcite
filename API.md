@@ -29,14 +29,24 @@ unknown world handle returns `not_found`, with no lookup or mutation in another 
 
 All coordinates are block coordinates in `world`.
 
-The external node has a shaft on both ends of `axis`: 0 is X, 1 is Y, 2 is Z. Stress and capacity
+`shafts` says on which sides the node has a shaft, a bit for each: 1 down, 2 up, 4 north, 8 south, 16
+west, 32 east. They have to be on one axis, so it's one side or two opposite ones, such as 48 for west
+and east. It only joins what's on those sides. Stress and capacity
 are per RPM, as Create's `calculateStressApplied` and `calculateAddedStressCapacity` return them.
 Create multiplies them by the absolute speed or generated speed when summing the network.
 
 The first caller that registers an external node owns it. Only that caller may update or remove
-it; other callers get `false` for mutations (reads still work). Nodes are not persisted in Create
-NBT: the owner attaches them on its block entity load or placement, updates them when speed or
-stress changes, and removes them on block entity removal or chunk unload.
+it; other callers get `false` for mutations (reads still work).
+
+**A node lasts 100 ticks after its owner's last call.** Call `set_consumer` or `set_generator` again
+as your block ticks: with the same values it only renews. So a node goes by itself where your plugin
+stops, your chunk unloads or your block breaks without you noticing, and it's back by itself after
+Create restarted. Ticks the world is frozen don't count. Still remove it as your block goes, so that
+nothing turns for those last ticks.
+
+**`true` means the node is there, `false` that you have none there.** One that can't turn with what's
+next to it is taken out, whether the call finds that out or a block placed later does. Create never
+breaks your block for it. `state` then says what's `found`.
 
 ### Function 0: `state`
 
@@ -54,34 +64,28 @@ block entity or external node is at the position.
 
 ### Function 1: `set_consumer`
 
-Arguments: `{world:u64, x:i32, y:i32, z:i32, axis:i32, stress:f32}`.
+Arguments: `{world:u64, x:i32, y:i32, z:i32, shafts:i32, stress:f32}`.
 
 Answer: `bool`.
 
-Creates or updates an external kinetic consumer. It joins adjacent Create shafts and cogs along
-its axis, takes their rotation, and adds `stress * abs(speed)` to the network stress. Returns
-false for an invalid axis, a non-finite or negative stress, a position occupied by a Create block
-entity that is not an external node, or a node owned by another caller.
+Creates, updates or renews an external kinetic consumer. It joins Create's shafts and cogs at its
+sides, takes their rotation, and adds `stress * abs(speed)` to the network stress. False for `shafts`
+that aren't on one axis, a stress that's negative or not finite, a position with a Create block
+entity, or a node of another caller. These leave everything as it was.
 
 ### Function 2: `set_generator`
 
-Arguments: `{world:u64, x:i32, y:i32, z:i32, axis:i32, speed:f32, capacity:f32}`.
+Arguments: `{world:u64, x:i32, y:i32, z:i32, shafts:i32, speed:f32, capacity:f32}`.
 
 Answer: `bool`.
 
-Creates or updates an external kinetic generator. `speed` is its signed generated RPM in its axis
-frame, finite and at most Create's `max_rotation_speed` in magnitude, and 0 while it generates
-nothing. `capacity` is its stress capacity per RPM, finite and non-negative, so it adds
-`capacity * abs(speed)` to the network capacity and drives connected Create kinetics.
+Creates, updates or renews an external kinetic generator. `speed` is its signed generated RPM in its
+axis frame, finite and at most Create's `max_rotation_speed` in magnitude, and 0 while it generates
+nothing. `capacity` is its stress capacity per RPM, finite and not negative, so it adds
+`capacity * abs(speed)` to the network capacity and drives what it's joined to.
 
-Returns false for an invalid axis, non-finite or out of range values, a position occupied by a
-non-external Create block entity, a node owned by another caller, or a generator next to a source
-turning the other way. A rejected update leaves the previous node as it was. Calling
-`set_generator` at an existing external consumer's position replaces it, and the other way around;
-calling it again with unchanged values is a no-op.
-
-If propagation later detects a conflicting or excessive external node, Create detaches the
-external node and reports failure rather than breaking its host block.
+False as for a consumer, and where it would turn against another source, which leaves no node.
+Calling `set_generator` where the caller has a consumer replaces it, and the other way around.
 
 ### Function 3: `remove`
 
@@ -110,19 +114,19 @@ Registers or updates an external heater at the position. `level` is Create's boi
 | `1` | fading or kindled, active heat |
 | `2` | seething |
 
-Returns true when the level was stored, updated or removed; false for an out of range level, when
-clearing a position that had no external heater, or when another caller owns the heater.
+Returns true where the heater is as asked now; false for an out of range level, when clearing a
+position that had no external heater, or when another caller owns the heater.
 
 Create consults external heaters before the block's own state when a basin asks for heat and when a
 boiler rescans the cells below it. Changing or clearing a heater marks a boiler directly above it
-to rescan on its next tick. Heat registrations follow the same ownership and lifecycle rules as
-kinetic nodes.
+to rescan on its next tick. A heater has an owner and lasts 100 ticks after its last call, as a
+kinetic node does.
 
 ## Calling from a live plugin
 
 ```calx
 import calcite.{AbiError, LiveCtx}
-import create_api.{Heat, Kinetics}
+import create_api.{Heat, Kinetics, shaft}
 
 struct MyMod {
     kinetics: Kinetics
@@ -137,7 +141,7 @@ fn start(ctx: LiveCtx) -> MyMod ! AbiError {
 
 // An alternator-like block beside a Create shaft: read its speed and add stress.
 fn tick_alternator(ctx: LiveCtx, api: MyMod, world: u64, x: i32, y: i32, z: i32) ! AbiError {
-    _ = try api.kinetics.set_consumer(ctx, world, x, y, z, 0, 64.0)
+    _ = try api.kinetics.set_consumer(ctx, world, x, y, z, shaft(4) + shaft(5), 64.0)
     let st = try api.kinetics.state(ctx, world, x, y, z)
     if st.found and st.speed.abs() > 0.0 and not st.overstressed {
         // produce energy from st.speed
@@ -196,9 +200,6 @@ calls do not run another service's function.
   on Create restart or plugin reload by their owner.
 - A node attached next to a Create source joins its network on the same call. Generator changes
   and node removal update the network immediately, including overload state.
-- The version 1 shape has only an axis, no facing, so a node has a shaft at both ends of its axis.
-  If a generator or consumer needs a single shaft side, model the block as its axis and keep other
-  sides clear, or add a facing field in a later service major version.
 
 ## Not yet provided
 
@@ -215,5 +216,5 @@ These Create-side hooks are not part of this API yet and stay for later slices:
 
 `calx build --plugin --plugin-interrupt --release create.calx` builds the plugin. Tests:
 `tests/kinetics/api.txt`, `api_world.txt`, `api_errors.txt`, `api_owner.txt`, `api_scope.txt`,
-`tests/fluids/api_heat.txt`, `tests/processing/api_heat_basin.txt`, and
+`api_lasting.txt`, `tests/fluids/api_heat.txt`, `tests/processing/api_heat_basin.txt`, and
 `tests/contraptions/api_nbt.txt`.

@@ -78,6 +78,8 @@ pub struct ForeignNode {
     pub generated: f32 = 0.0
     /// The plugin that registered it; only that plugin may update or remove it.
     pub owner: String = ""
+    /// The `Kinetics.clock` after which it goes, unless its owner calls again.
+    pub until: i64 = 0
 }
 
 /// `SequencedGearshiftBlockEntity`.
@@ -106,8 +108,10 @@ pub struct Kinetics {
     pub foreign: Slab<ForeignNode>
     /// The kind row of an external consumer; the generator row is one after it.
     pub foreign_kind: u32 = 0
-    /// Set by propagation when an external node was rejected; read by the service call.
-    pub rejected: bool = false
+    /// External nodes that can't turn with what's next to them, to be taken out.
+    pub refused: List<Be> = []
+    /// Ticks the world wasn't frozen, which external nodes and heaters last by.
+    pub clock: i64 = 0
 }
 
 impl Kinetics {

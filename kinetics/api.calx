@@ -15,6 +15,20 @@ import std.nbt.{Tag, decode_any, encode_any}
 pub const KINETICS_KEY: str = "calcite:service:create.kinetics"
 pub const HEAT_KEY: str = "calcite:service:create.heat"
 
+pub fn register(w: mut World) {
+    foreign.register(mut w)
+    w.hooks.server_tick.push(tick)
+}
+
+fn tick(w: mut World) {
+    foreign.sweep(mut w)
+    if w.frozen { return }
+    w.kinetics.clock += 1
+    if w.kinetics.clock % 20 != 0 { return }
+    foreign.expire(mut w)
+    heat.expire(mut w)
+}
+
 /// Publishes the service handles in the load result so calls can match their target.
 pub fn publish(ctx: GlobalCtx, kinetics: u64, heater: u64) -> i32 {
     var targets = LinkedMap<String, u64>()
@@ -79,11 +93,11 @@ fn world_field(fields: Nbt) -> u64? {
     }
 }
 
-fn coords(fields: Nbt) -> (i32, i32, i32)? {
+fn place(fields: Nbt) -> Pos? {
     let x = int_field(fields, "x") else return none
     let y = int_field(fields, "y") else return none
     let z = int_field(fields, "z") else return none
-    return some((x, y, z))
+    return some(Pos { x: x, y: y, z: z })
 }
 
 fn bool_answer(w: mut World, value: bool) {
@@ -105,8 +119,8 @@ fn state_answer(w: mut World, s: foreign.Snapshot) {
 fn kinetic_state(w: mut World, fields: Nbt) -> i32 {
     let world = world_field(fields) else return STATUS_BAD_ARGUMENT
     let l = known_level(w, world) else return STATUS_NOT_FOUND
-    let (x, y, z) = coords(fields) else return STATUS_BAD_ARGUMENT
-    let snap = foreign.state_at(w, l, x, y, z)
+    let p = place(fields) else return STATUS_BAD_ARGUMENT
+    let snap = foreign.state_at(w, l, p)
     state_answer(mut w, snap)
     return 0
 }
@@ -114,10 +128,10 @@ fn kinetic_state(w: mut World, fields: Nbt) -> i32 {
 fn set_consumer(w: mut World, fields: Nbt, caller: String) -> i32 {
     let world = world_field(fields) else return STATUS_BAD_ARGUMENT
     let l = known_level(w, world) else return STATUS_NOT_FOUND
-    let (x, y, z) = coords(fields) else return STATUS_BAD_ARGUMENT
-    let axis = int_field(fields, "axis") else return STATUS_BAD_ARGUMENT
+    let p = place(fields) else return STATUS_BAD_ARGUMENT
+    let shafts = int_field(fields, "shafts") else return STATUS_BAD_ARGUMENT
     let stress = float_field(fields, "stress") else return STATUS_BAD_ARGUMENT
-    let took = foreign.set_consumer(mut w, l, x, y, z, axis, stress, caller)
+    let took = foreign.set_consumer(mut w, l, p, shafts, stress, caller)
     bool_answer(mut w, took)
     return 0
 }
@@ -125,11 +139,11 @@ fn set_consumer(w: mut World, fields: Nbt, caller: String) -> i32 {
 fn set_generator(w: mut World, fields: Nbt, caller: String) -> i32 {
     let world = world_field(fields) else return STATUS_BAD_ARGUMENT
     let l = known_level(w, world) else return STATUS_NOT_FOUND
-    let (x, y, z) = coords(fields) else return STATUS_BAD_ARGUMENT
-    let axis = int_field(fields, "axis") else return STATUS_BAD_ARGUMENT
+    let p = place(fields) else return STATUS_BAD_ARGUMENT
+    let shafts = int_field(fields, "shafts") else return STATUS_BAD_ARGUMENT
     let speed = float_field(fields, "speed") else return STATUS_BAD_ARGUMENT
     let capacity = float_field(fields, "capacity") else return STATUS_BAD_ARGUMENT
-    let took = foreign.set_generator(mut w, l, x, y, z, axis, speed, capacity, caller)
+    let took = foreign.set_generator(mut w, l, p, shafts, speed, capacity, caller)
     bool_answer(mut w, took)
     return 0
 }
@@ -137,8 +151,8 @@ fn set_generator(w: mut World, fields: Nbt, caller: String) -> i32 {
 fn remove_node(w: mut World, fields: Nbt, caller: String) -> i32 {
     let world = world_field(fields) else return STATUS_BAD_ARGUMENT
     let l = known_level(w, world) else return STATUS_NOT_FOUND
-    let (x, y, z) = coords(fields) else return STATUS_BAD_ARGUMENT
-    let took = foreign.remove(mut w, l, x, y, z, caller)
+    let p = place(fields) else return STATUS_BAD_ARGUMENT
+    let took = foreign.remove(mut w, l, p, caller)
     bool_answer(mut w, took)
     return 0
 }
@@ -146,9 +160,9 @@ fn remove_node(w: mut World, fields: Nbt, caller: String) -> i32 {
 fn set_heat(w: mut World, fields: Nbt, caller: String) -> i32 {
     let world = world_field(fields) else return STATUS_BAD_ARGUMENT
     let l = known_level(w, world) else return STATUS_NOT_FOUND
-    let (x, y, z) = coords(fields) else return STATUS_BAD_ARGUMENT
+    let p = place(fields) else return STATUS_BAD_ARGUMENT
     let level = int_field(fields, "level") else return STATUS_BAD_ARGUMENT
-    let took = heat.set_foreign(mut w, l, Pos { x: x, y: y, z: z }, level, caller)
+    let took = heat.set_foreign(mut w, l, p, level, caller)
     bool_answer(mut w, took)
     return 0
 }

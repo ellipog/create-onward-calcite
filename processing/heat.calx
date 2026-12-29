@@ -8,6 +8,7 @@ import core.stack.{block_in_tag}
 import core.state.{block_of, get, has, on}
 import core.world.{World}
 import data.processing.{Heater}
+import kinetics.foreign.{LEASE}
 import gen.blocks
 import gen.props
 
@@ -46,15 +47,26 @@ pub fn set_foreign(w: mut World, l: usize, p: Pos, level: i32, owner: String) ->
             touch_boiler(mut w, l, p)
             return true
         }
-        if cur == level { return true }
-        w.processing.heats[l].insert(key, Heater { level: level, owner: owner.copy() })
-        touch_boiler(mut w, l, p)
+        w.processing.heats[l].insert(key, Heater { level: level, owner: owner.copy(), until: w.kinetics.clock + LEASE })
+        if cur != level { touch_boiler(mut w, l, p) }
         return true
     }
     if level == -1 { return false }
-    w.processing.heats[l].insert(key, Heater { level: level, owner: owner.copy() })
+    w.processing.heats[l].insert(key, Heater { level: level, owner: owner.copy(), until: w.kinetics.clock + LEASE })
     touch_boiler(mut w, l, p)
     return true
+}
+
+/// Takes out the heaters whose owners haven't called for `LEASE` ticks.
+pub fn expire(w: mut World) {
+    for l in 0..w.processing.heats.len() {
+        var gone = List<i64>()
+        for (key, heater) in w.processing.heats[l] { if heater.until < w.kinetics.clock { gone.push(key) } }
+        for key in gone {
+            _ = w.processing.heats[l].remove(key)
+            touch_boiler(mut w, l, Pos.unpacked(key))
+        }
+    }
 }
 
 /// The heat at a position for a basin: a `BLAZE_...` code of `gen.props`, external heat first.
