@@ -1,0 +1,136 @@
+/// A small second plugin that calls Create's services from its live instance through the copied
+/// public API declarations, driven by the `/kinprobe` command.
+module kinprobe
+
+import calcite.{CALL_KIND_COMMAND, GlobalCtx, LiveCtx}
+import calcite.abi
+import calcite.kit.{CommandInput, arg_spec, arg_text, command_spec, to_bytes}
+import create_api.{Heat, Kinetics}
+import std.nbt.{Tag}
+
+@export_c("calcite_v1_on_load")
+fn load(token: u64) -> i32 {
+    let ctx = GlobalCtx { token: token }
+    let args: List<Tag> = [arg_spec("args", "greedy_string", LinkedMap<String, Tag>(), false)]
+    return match ctx.command_register(command_spec(["kinprobe"], args, 0, "", "live")) {
+        ok(_) => 0,
+        err(e) => e.code,
+    }
+}
+
+@export_c("calcite_v1_on_call")
+fn call(token: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+    return abi.live_call(token, kind, target, input_len, create)
+}
+
+fn create() -> dyn abi.LiveInstance { return Probe {} }
+
+struct Probe {}
+
+fn reply(ctx: LiveCtx, text: String) -> i32 {
+    return match ctx.command_reply(to_bytes(Tag.String(text.copy())), false) {
+        ok => 0,
+        err(e) => e.code,
+    }
+}
+
+fn count(v: f32) -> String { return "{i32.saturate(v)}" }
+
+fn word(parts: List<String>, at: usize, fallback: String = "") -> String {
+    if at >= parts.len() { return fallback.copy() }
+    return parts[at].copy()
+}
+
+fn whole(parts: List<String>, at: usize) -> i32 {
+    let text = word(parts, at)
+    return i32.parse(text) ?? 0
+}
+
+fn real(parts: List<String>, at: usize) -> f32 {
+    let text = word(parts, at)
+    return f32.parse(text) ?? 0.0f32
+}
+
+fn run(ctx: LiveCtx, line: String) -> String {
+    let parts = line.trim().split(" ")
+    if parts.is_empty() { return String("kinprobe: missing action") }
+    let action = parts[0].copy()
+    if action == "state" {
+        let kinetics = match Kinetics.lookup(ctx) {
+            ok(k) => k,
+            err(e) => return "lookup error {e.name()}",
+        }
+        return match kinetics.state(ctx, whole(parts, 1), whole(parts, 2), whole(parts, 3)) {
+            ok(s) => "{s.found} {count(s.speed)} {count(s.stress)} {count(s.capacity)} {s.overstressed}",
+            err(e) => "error {e.name()}",
+        }
+    }
+    if action == "consumer" {
+        let kinetics = match Kinetics.lookup(ctx) {
+            ok(k) => k,
+            err(e) => return "lookup error {e.name()}",
+        }
+        return match kinetics.set_consumer(
+            ctx, whole(parts, 1), whole(parts, 2), whole(parts, 3), whole(parts, 4), real(parts, 5),
+        ) {
+            ok(v) => "{v}",
+            err(e) => "error {e.name()}",
+        }
+    }
+    if action == "generator" {
+        let kinetics = match Kinetics.lookup(ctx) {
+            ok(k) => k,
+            err(e) => return "lookup error {e.name()}",
+        }
+        return match kinetics.set_generator(
+            ctx, whole(parts, 1), whole(parts, 2), whole(parts, 3), whole(parts, 4), real(parts, 5), real(parts, 6),
+        ) {
+            ok(v) => "{v}",
+            err(e) => "error {e.name()}",
+        }
+    }
+    if action == "remove" {
+        let kinetics = match Kinetics.lookup(ctx) {
+            ok(k) => k,
+            err(e) => return "lookup error {e.name()}",
+        }
+        return match kinetics.remove(ctx, whole(parts, 1), whole(parts, 2), whole(parts, 3)) {
+            ok(v) => "{v}",
+            err(e) => "error {e.name()}",
+        }
+    }
+    if action == "heat" {
+        let heat = match Heat.lookup(ctx) {
+            ok(h) => h,
+            err(e) => return "lookup error {e.name()}",
+        }
+        return match heat.set_heater(
+            ctx, whole(parts, 1), whole(parts, 2), whole(parts, 3), whole(parts, 4),
+        ) {
+            ok(v) => "{v}",
+            err(e) => "error {e.name()}",
+        }
+    }
+    return "kinprobe: unknown action {action}"
+}
+
+impl abi.LiveInstance for Probe {
+    fn call(mut self, ctx: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+        var input = List<u8>()
+        if input_len > 0 {
+            let n = abi.invocation_input(ctx, mut input)
+            if n < 0 { return n }
+        }
+        if kind != CALL_KIND_COMMAND { return 0 }
+        let live = LiveCtx { token: ctx }
+        let cmd = match CommandInput.read(input) {
+            ok(c) => c,
+            err(_) => return reply(live, String("bad command")),
+        }
+        let text = match arg_text(cmd, "args") {
+            ok(v) => v ?? String(""),
+            err(_) => String(""),
+        }
+        return reply(live, run(live, text))
+    }
+}

@@ -21,6 +21,11 @@ Then restart the server. The plugin is [Create Onward](https://calcitemc.com/plu
 The server writes `plugins/create/config.toml` on its first start with the plugin, with the settings the mod has in
 `config/create/server.json`.
 
+## Plugin API
+
+Create exports `create.kinetics` and `create.heat` services for other Calcite plugins. See
+[API.md](API.md) for the contract, the copyable declarations in `api/kinetics.calx`, and examples.
+
 ## Play
 
 Players need the mod on Fabric for Minecraft 26.4.1. Download it from its

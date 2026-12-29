@@ -56,10 +56,12 @@ pub struct Processing {
     /// `ITEM_TYPE` and `ITEM_TIME` of item entities, and `HAUNTING` of horses.
     pub fanned: Map<u64, (u32, i32)>
     pub haunted: Map<u64, i32>
+    /// External heaters by level and packed position, from the `create.heat` service.
+    pub heats: List<Map<i64, i32>>
 }
 
 impl Processing {
-    pub fn new() -> Processing { return Processing { mills: Slab.new(), crushers: Slab.new(), basins: Slab.new(), operators: Slab.new(), burners: Slab.new(), saws: Slab.new(), drills: Slab.new(), fans: Slab.new(), nozzles: Slab.new(), fanned: Map<u64, (u32, i32)>(), haunted: Map<u64, i32>() } }
+    pub fn new() -> Processing { return Processing { mills: Slab.new(), crushers: Slab.new(), basins: Slab.new(), operators: Slab.new(), burners: Slab.new(), saws: Slab.new(), drills: Slab.new(), fans: Slab.new(), nozzles: Slab.new(), fanned: Map<u64, (u32, i32)>(), haunted: Map<u64, i32>(), heats: [] } }
 }
 
 /// `BasinBlockEntity`, whose tanks are behaviours.

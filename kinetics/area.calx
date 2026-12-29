@@ -4,6 +4,7 @@ module kinetics.area
 import core.world.{World}
 import kinetics.clock
 import kinetics.crank
+import kinetics.foreign
 import kinetics.gantry
 import kinetics.gauge
 import kinetics.motor
@@ -15,6 +16,7 @@ import kinetics.water_wheel
 
 pub fn register(w: mut World) {
     network.register(mut w)
+    foreign.register(mut w)
     relays.register(mut w)
     motor.register(mut w)
     crank.register(mut w)

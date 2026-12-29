@@ -41,14 +41,19 @@ pub fn host(w: World, l: usize) -> Host { return Host { raw: if l >= VIRTUAL { 0
 /// The number of the level with a handle.
 pub fn level_of(w: mut World, handle: u64) -> usize {
     for i in 0..w.levels.len() {
-        if w.levels[i].handle == handle { return i }
+        if w.levels[i].handle == handle {
+            w.kinetics.active_level = i
+            return i
+        }
     }
     let name = match w.ctx.world_name(Host { raw: handle }) {
         ok(n) => n,
         err(_) => String(),
     }
     w.levels.push(Level { handle: handle, name: name, at: Map<Pos, Be>(), ticking: [], time: 0 })
-    return w.levels.len() - 1
+    let l = w.levels.len() - 1
+    w.kinetics.active_level = l
+    return l
 }
 
 pub fn is_virtual(l: usize) -> bool { return l >= VIRTUAL }
@@ -683,6 +688,8 @@ pub fn settle(w: mut World) {
 
 /// Has clients get it as it is now: with `now` those who see it already too, else only who comes later.
 pub fn show(w: World, be: Be, now: bool) {
+    // External kinetic nodes have no block entity in the server's world.
+    if usize(w.bes[be].kind) >= KIND_COUNT { return }
     let (l, p) = place_of(w, be)
     let bytes = write(w, be, true).bytes()
     if let err(x) = w.ctx.live_block_entity_write(host(w, l), p.x, p.y, p.z, [], bytes, now) { w.failed("live_block_entity_write", x) }
@@ -690,6 +697,10 @@ pub fn show(w: World, be: Be, now: bool) {
 
 /// `saveWithoutMetadata` where the server keeps it.
 pub fn save(w: mut World, be: Be) {
+    if usize(w.bes[be].kind) >= KIND_COUNT {
+        w.bes[be].changed = false
+        return
+    }
     let (l, p) = place_of(w, be)
     w.bes[be].changed = false
     let bytes = write(w, be, false).bytes()

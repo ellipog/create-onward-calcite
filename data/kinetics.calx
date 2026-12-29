@@ -63,6 +63,21 @@ pub struct Instruction {
     pub value: i32 = 1
 }
 
+/// A foreign kinetic node attached through the `create.kinetics` service.
+@marks
+pub struct ForeignNode {
+    /// Its rotation axis: 0 X, 1 Y, 2 Z.
+    pub axis: i32 = 0
+    /// The sides it has a shaft toward, a bit for each direction 0 to 5.
+    pub shafts: u32 = 0
+    /// Stress impact in SU per RPM.
+    pub stress: f32 = 0.0
+    /// Stress capacity in SU per RPM.
+    pub capacity: f32 = 0.0
+    /// Signed generated speed, or 0 while it generates nothing.
+    pub generated: f32 = 0.0
+}
+
 /// `SequencedGearshiftBlockEntity`.
 @marks
 pub struct Sequencer {
@@ -85,6 +100,12 @@ pub struct Kinetics {
     pub gauges: Slab<Gauge>
     pub clocks: Slab<Clock>
     pub sequencers: Slab<Sequencer>
+    /// External kinetic nodes, from `kinetics.foreign`.
+    pub foreign: Slab<ForeignNode>
+    /// The kind row of an external consumer; the generator row is one after it.
+    pub foreign_kind: u32 = 0
+    /// The level Create last worked in, for the worldless service calls.
+    pub active_level: usize = 0
 }
 
 impl Kinetics {
@@ -97,6 +118,7 @@ impl Kinetics {
             gauges: Slab.new(),
             clocks: Slab.new(),
             sequencers: Slab.new(),
+            foreign: Slab.new(),
         }
     }
 }

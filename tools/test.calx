@@ -45,6 +45,7 @@ struct Script {
     /// Whether that one ends in `restart`, which hands its players on.
     handed: bool
     claims: bool
+    probe: bool
     /// Whether it counts the regions the server ticks.
     regions: bool
     /// Whether it says which entity it means by its number, as the client does.
@@ -86,7 +87,7 @@ fn script_of(file: String) -> Script {
         numbers = numbers or script_of(first).numbers
         handed = (fs.read_text(first)! ?? String()).lines().contains(String("restart"))
     }
-    return Script { path: at.copy(), name: "{area}-{path.file_stem(at) ?? String()}", before: before, handed: handed, claims: lines.any(|line| line.starts_with("claim ")), regions: lines.any(|line| line == "regions"), numbers: numbers }
+    return Script { path: at.copy(), name: "{area}-{path.file_stem(at) ?? String()}", before: before, handed: handed, claims: lines.any(|line| line.starts_with("claim ")), probe: lines.any(|line| line.trim() == "with kinprobe"), regions: lines.any(|line| line == "regions"), numbers: numbers }
 }
 
 // The file of the plugin `id`, as the server looks for it on this system.
@@ -131,6 +132,10 @@ impl Tests {
             place("{top}/run/plugins/{library("claims")}", "{dir}/plugins/{library("claims")}")
             fs.copy("{top}/tests/plugins/claims/claims.toml", "{dir}/plugins/claims.toml")!
         }
+        if s.probe {
+            place("{top}/run/plugins/{library("kinprobe")}", "{dir}/plugins/{library("kinprobe")}")
+            fs.copy("{top}/tests/plugins/kinprobe/kinprobe.toml", "{dir}/plugins/kinprobe.toml")!
+        }
         // A data pack of the script's own, in a folder with its name.
         let beside = s.path[0..s.path.len() - ".txt".len()].copy()
         if fs.is_dir(beside) { fs.copy_dir_all(beside, "{dir}/datapacks/test")! }
@@ -142,6 +147,7 @@ impl Tests {
         let log = "{self.top}/run/logs/{s.name}{if first { "-before" } else { "" }}.log"
         var c = Command.new("{self.top}/run/host/gw_host{if os() == "windows" { ".exe" } else { "" }}").args([dir, file.copy(), String("create")])
         if s.claims { c = c.arg("claims") }
+        if s.probe { c = c.arg("kinprobe") }
         if keep { c = c.arg("--keep") }
         c = c.env("GW_CHANNELS", self.channels.copy())
         if self.args.far or self.args.workers { c = c.env("GW_FAR", "1") }
@@ -215,6 +221,15 @@ fn main() {
     if not args.no_build {
         if args.bundle == none { build(top, top, "create.calx", "plugins/{library("create")}") }
         if left.any(|s| s.claims) { build(top, "{top}/tests/plugins/claims", "claims.calx", "plugins/{library("claims")}") }
+        if left.any(|s| s.probe) {
+            let dir = "{top}/run/kinprobe-src"
+            if fs.is_dir(dir) { fs.remove_dir_all(dir)! }
+            fs.make_dir_all(dir)!
+            fs.write_text("{dir}/calx.toml", "[package]\nname = \"kinprobe\"\nversion = \"1.0.0\"\nallow_unsafe_modules = [\"calcite.abi\"]\n\n[dependencies]\ncalcite = \{ path = \"../../sdk\" \}\n")!
+            fs.copy("{top}/tests/plugins/kinprobe/kinprobe.calx", "{dir}/kinprobe.calx")!
+            fs.copy("{top}/api/kinetics.calx", "{dir}/create_api.calx")!
+            build(top, dir, "kinprobe.calx", "plugins/{library("kinprobe")}")
+        }
     }
     // What a client with the mod says it knows as it joins.
     let source = fs.read_text("{top}/core/channels.calx")! ?? String()

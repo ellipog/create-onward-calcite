@@ -1,0 +1,270 @@
+/// External kinetic nodes attached through the `create.kinetics` service.
+///
+/// A foreign node is a synthetic kinetic block entity in Create's live world at a foreign block's
+/// position. It turns like a shaft along its axis and takes part in Create's stress network. The
+/// owning plugin attaches, updates and removes it; Create never reads or writes its host block
+/// entity.
+module kinetics.foreign
+
+import core.level.{add_behaviour, alive, be_at, remove_entity}
+import core.nbt.{NIL}
+import core.pos.{DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, X, Y}
+import core.state.{SYNTHETIC}
+import core.types.{BEHAVIOUR_KINETIC, Be, BlockEntity, Kinetic}
+import core.world.{BlockClass, KindClass, World}
+import data.kinetics.{ForeignNode}
+import kinetics.network
+
+/// The kinetic state a caller reads.
+pub struct Snapshot {
+    pub found: bool = false
+    pub speed: f32 = 0.0
+    pub stress: f32 = 0.0
+    pub capacity: f32 = 0.0
+    pub overstressed: bool = false
+}
+
+/// Adds the synthetic block and kind rows external nodes use. Called once when the world is made.
+pub fn register(w: mut World) {
+    let base = u32.wrap(w.kinds.len())
+    w.kinetics.foreign_kind = base
+    w.kinds.push(KindClass {
+        known: true,
+        kinetic: true,
+        free: some(node_free),
+        stress: some(node_stress),
+        capacity: some(node_capacity),
+        generated: some(node_generated),
+    })
+    w.kinds.push(KindClass {
+        known: true,
+        kinetic: true,
+        generator: true,
+        free: some(node_free),
+        stress: some(node_stress),
+        capacity: some(node_capacity),
+        generated: some(node_generated),
+    })
+    w.blocks.push(BlockClass {
+        axis: some(axis_of_state),
+        shaft: some(shaft_of_state),
+        cog: 0,
+        radius: (0.0, 0.0),
+    })
+}
+
+fn node_free(w: mut World, at: usize) { w.kinetics.foreign.give_back(at) }
+
+fn node_stress(w: World, be: Be) -> f32 { return w.kinetics.foreign.at[w.bes[be].data].stress }
+
+fn node_capacity(w: World, be: Be) -> f32 { return w.kinetics.foreign.at[w.bes[be].data].capacity }
+
+fn node_generated(w: World, be: Be) -> f32 {
+    if not w.kinds[usize(w.bes[be].kind)].generator { return 0.0 }
+    return w.kinetics.foreign.at[w.bes[be].data].generated
+}
+
+fn axis_of_state(s: u32) -> i32 { return i32.wrap((s >> 6) & 3) }
+
+fn shaft_of_state(_w: World, _l: usize, _p: Pos, s: u32, d: i32) -> bool {
+    if d < 0 or d >= 6 { return false }
+    return s & (1u32 << u32.wrap(d)) != 0
+}
+
+fn state_for(axis: i32, shafts: u32) -> u32 {
+    return SYNTHETIC | (u32.wrap(axis) << 6) | (shafts & 63u32)
+}
+
+/// A shaft on both ends of the axis, matching Create's axis-only kinetic shape.
+fn shafts_for_axis(axis: i32) -> u32 {
+    if axis == X { return (1u32 << u32.wrap(EAST)) | (1u32 << u32.wrap(WEST)) }
+    if axis == Y { return (1u32 << u32.wrap(UP)) | (1u32 << u32.wrap(DOWN)) }
+    return (1u32 << u32.wrap(SOUTH)) | (1u32 << u32.wrap(NORTH))
+}
+
+fn is_foreign_kind(w: World, kind: u32) -> bool {
+    let base = w.kinetics.foreign_kind
+    return base != 0 and (kind == base or kind == base + 1)
+}
+
+fn is_foreign(w: World, be: Be) -> bool { return is_foreign_kind(w, w.bes[be].kind) }
+
+fn insert_node(w: mut World, l: usize, p: Pos, node: ForeignNode, generator: bool) -> Be {
+    let at = w.kinetics.foreign.add(node)
+    let kind = w.kinetics.foreign_kind + if generator { 1 } else { 0 }
+    let be = w.bes.insert(BlockEntity {
+        level: l,
+        pos: p,
+        state: state_for(node.axis, node.shafts),
+        kind: kind,
+        behaviours: [],
+        owner: NIL,
+        kin: Kinetic {},
+    })
+    w.bes[be].data = at
+    w.levels[l].at.insert(p, be)
+    w.levels[l].ticking.push(be)
+    add_behaviour(mut w, be, BEHAVIOUR_KINETIC, 0)
+    return be
+}
+
+fn remove_at(w: mut World, l: usize, p: Pos, be: Be) {
+    let witness = network.other_member(mut w, be)
+    remove_entity(mut w, l, p)
+    if let other = witness {
+        if alive(w, other) { network.refresh(mut w, other) }
+    }
+}
+
+fn attach_consumer(w: mut World, l: usize, p: Pos, axis: i32, stress: f32) -> Be {
+    let node = ForeignNode {
+        axis: axis,
+        shafts: shafts_for_axis(axis),
+        stress: stress,
+        capacity: 0.0,
+        generated: 0.0,
+    }
+    let be = insert_node(mut w, l, p, node, false)
+    network.attach(mut w, be)
+    if network.has_network(w, be) {
+        let takes = network.stress_of(mut w, be)
+        network.set_stress(mut w, be, takes)
+    }
+    return be
+}
+
+fn active_index(w: World) -> usize? {
+    if w.levels.is_empty() { return none }
+    let l = w.kinetics.active_level
+    return some(if l < w.levels.len() { l } else { 0 })
+}
+
+fn find_foreign(w: World, p: Pos) -> usize? {
+    if let a = active_index(w) {
+        if let be = be_at(w, a, p) { if is_foreign(w, be) { return some(a) } }
+    }
+    for i in 0..w.levels.len() {
+        if let be = be_at(w, i, p) { if is_foreign(w, be) { return some(i) } }
+    }
+    return none
+}
+
+fn has_kinetic_near(w: World, l: usize, p: Pos) -> bool {
+    for d in 0..6 {
+        if network.kinetic_at(w, l, p.to(d)) != none { return true }
+    }
+    return false
+}
+
+fn attach_level(w: World, p: Pos) -> usize? {
+    if let l = find_foreign(w, p) { return some(l) }
+    if let a = active_index(w) { if be_at(w, a, p) != none { return some(a) } }
+    for i in 0..w.levels.len() {
+        if be_at(w, i, p) != none { return some(i) }
+    }
+    if let a = active_index(w) { if has_kinetic_near(w, a, p) { return some(a) } }
+    for i in 0..w.levels.len() {
+        if has_kinetic_near(w, i, p) { return some(i) }
+    }
+    return active_index(w)
+}
+
+/// Attaches or updates an external consumer at a level and position.
+pub fn set_consumer(w: mut World, x: i32, y: i32, z: i32, axis: i32, stress: f32) -> bool {
+    if axis < 0 or axis > 2 { return false }
+    let p = Pos { x: x, y: y, z: z }
+    let l = attach_level(w, p) else return false
+    if let be = be_at(w, l, p) {
+        if not is_foreign(w, be) { return false }
+        let old = w.kinetics.foreign.at[w.bes[be].data]
+        let generated_kind = w.kinds[usize(w.bes[be].kind)].generator
+        if generated_kind or old.axis != axis {
+            remove_at(mut w, l, p, be)
+            _ = attach_consumer(mut w, l, p, axis, stress)
+            return true
+        }
+        if old.stress != stress {
+            w.kinetics.foreign.at[w.bes[be].data].stress = stress
+            let takes = network.stress_of(mut w, be)
+            if network.has_network(w, be) { network.set_stress(mut w, be, takes) }
+        }
+        return true
+    }
+    _ = attach_consumer(mut w, l, p, axis, stress)
+    return true
+}
+
+/// Attaches or updates an external generator at a level and position.
+pub fn set_generator(w: mut World, x: i32, y: i32, z: i32, axis: i32, speed: f32, capacity: f32) -> bool {
+    if axis < 0 or axis > 2 { return false }
+    let p = Pos { x: x, y: y, z: z }
+    let l = attach_level(w, p) else return false
+    if let be = be_at(w, l, p) {
+        if not is_foreign(w, be) { return false }
+        let old = w.kinetics.foreign.at[w.bes[be].data]
+        let generated_kind = w.kinds[usize(w.bes[be].kind)].generator
+        if not generated_kind or old.axis != axis {
+            remove_at(mut w, l, p, be)
+            let node = ForeignNode {
+                axis: axis,
+                shafts: shafts_for_axis(axis),
+                stress: 0.0,
+                capacity: capacity,
+                generated: speed,
+            }
+            let next = insert_node(mut w, l, p, node, true)
+            network.regenerate(mut w, next)
+            return true
+        }
+        if old.generated != speed or old.capacity != capacity {
+            w.kinetics.foreign.at[w.bes[be].data].generated = speed
+            w.kinetics.foreign.at[w.bes[be].data].capacity = capacity
+            network.regenerate(mut w, be)
+        }
+        return true
+    }
+    let node = ForeignNode {
+        axis: axis,
+        shafts: shafts_for_axis(axis),
+        stress: 0.0,
+        capacity: capacity,
+        generated: speed,
+    }
+    let be = insert_node(mut w, l, p, node, true)
+    network.regenerate(mut w, be)
+    return true
+}
+
+/// Removes an external kinetic node, if there is one.
+pub fn remove(w: mut World, x: i32, y: i32, z: i32) -> bool {
+    let p = Pos { x: x, y: y, z: z }
+    let l = find_foreign(w, p) else return false
+    let be = be_at(w, l, p) else return false
+    if not is_foreign(w, be) { return false }
+    remove_at(mut w, l, p, be)
+    return true
+}
+
+/// The kinetic state at a position, or `found: false`.
+pub fn state_at(w: World, x: i32, y: i32, z: i32) -> Snapshot {
+    let p = Pos { x: x, y: y, z: z }
+    if let l = active_index(w) {
+        if let be = network.kinetic_at(w, l, p) { return snapshot(w, be) }
+        for i in 0..w.levels.len() {
+            if i == l { continue }
+            if let be = network.kinetic_at(w, i, p) { return snapshot(w, be) }
+        }
+    }
+    return Snapshot {}
+}
+
+fn snapshot(w: World, be: Be) -> Snapshot {
+    let k = w.bes[be].kin
+    return Snapshot {
+        found: true,
+        speed: network.speed(w, be),
+        stress: k.stress,
+        capacity: k.capacity,
+        overstressed: k.overstressed,
+    }
+}

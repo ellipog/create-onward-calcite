@@ -1,0 +1,124 @@
+/// Handles `create.kinetics` and `create.heat` service calls in Create's live instance.
+module kinetics.api
+
+import calcite.{STATUS_BAD_ARGUMENT, STATUS_NOT_FOUND}
+import core.nbt.{Nbt}
+import core.pos.{Pos}
+import core.world.{World}
+import kinetics.foreign
+import processing.heat
+import std.bytes.{u32_le}
+import std.nbt.{Tag, decode_any, encode_any}
+
+/// Serves one service call's input: function index, caller ID and NBT arguments.
+pub fn serve(w: mut World, input: List<u8>) -> i32 {
+    if input.len() < 5 { return STATUS_BAD_ARGUMENT }
+    let caller_len = usize(input[4])
+    if input.len() < 5 + caller_len { return STATUS_BAD_ARGUMENT }
+    let function = u32_le(input, 0)
+    let args = input[5 + caller_len..].copy()
+    var at = 0usize
+    let tag = match decode_any(args, mut at) {
+        ok(t) => t,
+        err(_) => return STATUS_BAD_ARGUMENT,
+    }
+    if at != args.len() { return STATUS_BAD_ARGUMENT }
+    let fields = match tag {
+        Tag.Compound(tags) => Nbt { tags: tags },
+        _ => return STATUS_BAD_ARGUMENT,
+    }
+    // `create.heat` has one function, whose arguments carry `level`; `create.kinetics` has four.
+    if function == 0 {
+        if fields.has("level") { return set_heat(mut w, fields) }
+        return kinetic_state(mut w, fields)
+    }
+    if function == 1 { return set_consumer(mut w, fields) }
+    if function == 2 { return set_generator(mut w, fields) }
+    if function == 3 { return remove_node(mut w, fields) }
+    return STATUS_NOT_FOUND
+}
+
+fn int_field(fields: Nbt, key: str) -> i32? {
+    return match fields.get(key) {
+        some(Tag.Int(v)) => some(v),
+        some(Tag.Short(v)) => some(i32(v)),
+        some(Tag.Byte(v)) => some(i32(v)),
+        _ => none,
+    }
+}
+
+fn float_field(fields: Nbt, key: str) -> f32? {
+    return match fields.get(key) {
+        some(Tag.Float(v)) => some(v),
+        some(Tag.Double(v)) => some(f32.nearest(v)),
+        _ => none,
+    }
+}
+
+fn coords(fields: Nbt) -> (i32, i32, i32)? {
+    let x = int_field(fields, "x") else return none
+    let y = int_field(fields, "y") else return none
+    let z = int_field(fields, "z") else return none
+    return some((x, y, z))
+}
+
+fn bool_answer(w: mut World, value: bool) {
+    var out: List<u8> = []
+    encode_any(Tag.Byte(if value { 1 } else { 0 }), mut out)
+    w.answer = out
+}
+
+fn state_answer(w: mut World, s: foreign.Snapshot) {
+    var n = Nbt.new()
+    n.put_bool("found", s.found)
+    n.put_f32("speed", s.speed)
+    n.put_f32("stress", s.stress)
+    n.put_f32("capacity", s.capacity)
+    n.put_bool("overstressed", s.overstressed)
+    w.answer = n.bytes()
+}
+
+fn kinetic_state(w: mut World, fields: Nbt) -> i32 {
+    let (x, y, z) = coords(fields) else return STATUS_BAD_ARGUMENT
+    let snap = foreign.state_at(w, x, y, z)
+    state_answer(mut w, snap)
+    return 0
+}
+
+fn set_consumer(w: mut World, fields: Nbt) -> i32 {
+    let (x, y, z) = coords(fields) else return STATUS_BAD_ARGUMENT
+    let axis = int_field(fields, "axis") else return STATUS_BAD_ARGUMENT
+    let stress = float_field(fields, "stress") else return STATUS_BAD_ARGUMENT
+    let took = foreign.set_consumer(mut w, x, y, z, axis, stress)
+    bool_answer(mut w, took)
+    return 0
+}
+
+fn set_generator(w: mut World, fields: Nbt) -> i32 {
+    let (x, y, z) = coords(fields) else return STATUS_BAD_ARGUMENT
+    let axis = int_field(fields, "axis") else return STATUS_BAD_ARGUMENT
+    let speed = float_field(fields, "speed") else return STATUS_BAD_ARGUMENT
+    let capacity = float_field(fields, "capacity") else return STATUS_BAD_ARGUMENT
+    let took = foreign.set_generator(mut w, x, y, z, axis, speed, capacity)
+    bool_answer(mut w, took)
+    return 0
+}
+
+fn remove_node(w: mut World, fields: Nbt) -> i32 {
+    let (x, y, z) = coords(fields) else return STATUS_BAD_ARGUMENT
+    let took = foreign.remove(mut w, x, y, z)
+    bool_answer(mut w, took)
+    return 0
+}
+
+fn set_heat(w: mut World, fields: Nbt) -> i32 {
+    let (x, y, z) = coords(fields) else return STATUS_BAD_ARGUMENT
+    let level = int_field(fields, "level") else return STATUS_BAD_ARGUMENT
+    let l = heat.heat_level(w, Pos { x: x, y: y, z: z }) else {
+        bool_answer(mut w, false)
+        return 0
+    }
+    let took = heat.set_foreign(mut w, l, Pos { x: x, y: y, z: z }, level)
+    bool_answer(mut w, took)
+    return 0
+}

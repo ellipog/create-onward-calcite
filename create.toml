@@ -2,7 +2,7 @@ id = "create"
 name = "Create Onward"
 version = "1.0.2"
 api_version = "1.26"
-capabilities = ["live", "modded_clients", "registries", "persistence", "files", "providers"]
+capabilities = ["live", "modded_clients", "registries", "persistence", "files", "providers", "messaging"]
 
 # What the plugin store shows. The server doesn't read it.
 [directory]

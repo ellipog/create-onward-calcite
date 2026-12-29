@@ -1,0 +1,5 @@
+id = "kinprobe"
+name = "Kinetics API Probe"
+version = "1.0.0"
+api_version = "1.26"
+capabilities = ["live", "commands", "messaging"]

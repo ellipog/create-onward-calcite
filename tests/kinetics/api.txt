@@ -1,0 +1,67 @@
+# Create's public kinetics service, called through another plugin's live instance.
+with kinprobe
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=east]
+setblock 1 80 0 create:shaft[axis=x]
+tick 5
+kinprobe state 1 80 0
+expect true 16 0 262144 false
+kinprobe state 0 79 0
+expect false
+kinprobe consumer 2 80 0 0 64
+expect true
+kinprobe state 2 80 0
+expect true 16 1024 262144 false
+data get block 1 80 0
+expect Speed: 16.0f
+expect Stress: 1024.0f
+expect Capacity: 262144.0f
+kinprobe consumer 1 80 0 0 64
+expect false
+kinprobe consumer 2 80 0 4 64
+expect false
+setblock 3 80 0 create:shaft[axis=x]
+tick 2
+kinprobe consumer 4 80 0 0 20000
+expect true
+kinprobe state 4 80 0
+expect true 0 321024 262144 true
+kinprobe state 1 80 0
+expect true 0 321024 262144 true
+kinprobe remove 4 80 0
+expect true
+kinprobe remove 4 80 0
+expect false
+kinprobe state 4 80 0
+expect false
+kinprobe state 2 80 0
+expect true 16 1024 262144 false
+setblock 11 80 0 create:shaft[axis=x]
+tick 2
+kinprobe generator 10 80 0 0 32 64
+expect true
+tick 5
+kinprobe state 11 80 0
+expect true 32 0 2048 false
+data get block 11 80 0
+expect Speed: 32.0f
+expect Capacity: 2048.0f
+kinprobe generator 10 80 0 0 16 64
+expect true
+kinprobe state 11 80 0
+expect true 16 0 1024 false
+kinprobe consumer 12 80 0 0 100
+expect true
+kinprobe state 11 80 0
+expect true 0 1600 1024 true
+kinprobe remove 12 80 0
+expect true
+kinprobe state 11 80 0
+expect true 16 0 1024 false
+kinprobe remove 10 80 0
+expect true
+kinprobe state 10 80 0
+expect false
+kinprobe state 11 80 0
+expect true 0 0 0 false

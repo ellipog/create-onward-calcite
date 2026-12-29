@@ -12,6 +12,8 @@ import gen.tables.{BLOCK_DEFAULT, BLOCK_FIRST, BLOCK_FLAGS, BLOCK_ITEM, BLOCK_KI
 pub const BLOCKS: u32 = 1954
 pub const STATES: u32 = 69659
 pub const AIR: u32 = 0
+/// States at or above this are synthetic rows for external kinetic nodes.
+pub const SYNTHETIC: u32 = 0x80000000
 
 const FACT_SIZE: usize = 20
 
@@ -37,18 +39,32 @@ pub const IMMOVEABLE: i32 = 3
 pub const IGNORE_ENTITY: i32 = 4
 
 /// The block of the state.
-pub fn block_of(state: u32) -> u32 { return if state < STATES { u32(STATE_BLOCK[usize(state)]) } else { 0 } }
+pub fn block_of(state: u32) -> u32 {
+    if state < STATES { return u32(STATE_BLOCK[usize(state)]) }
+    if state >= SYNTHETIC and state < 0xFFFFFFFF { return BLOCKS }
+    return 0
+}
 
 pub fn is(state: u32, block: u32) -> bool { return block_of(state) == block }
 
-pub fn default_state(block: u32) -> u32 { return BLOCK_FIRST[usize(block)] + u32(BLOCK_DEFAULT[usize(block)]) }
+pub fn default_state(block: u32) -> u32 {
+    if block >= BLOCKS { return 0 }
+    return BLOCK_FIRST[usize(block)] + u32(BLOCK_DEFAULT[usize(block)])
+}
 
-pub fn first_state(block: u32) -> u32 { return BLOCK_FIRST[usize(block)] }
+pub fn first_state(block: u32) -> u32 {
+    if block >= BLOCKS { return 0 }
+    return BLOCK_FIRST[usize(block)]
+}
 
-pub fn state_count(block: u32) -> u32 { return BLOCK_FIRST[usize(block) + 1] - BLOCK_FIRST[usize(block)] }
+pub fn state_count(block: u32) -> u32 {
+    if block >= BLOCKS { return 0 }
+    return BLOCK_FIRST[usize(block) + 1] - BLOCK_FIRST[usize(block)]
+}
 
 /// Where `prop` is among the rows of `block`'s properties: the row's place, or none.
 fn row_of(block: u32, prop: u32) -> usize? {
+    if block >= BLOCKS { return none }
     for i in usize(PROP_START[usize(block)])..usize(PROP_START[usize(block) + 1]) {
         if u32(PROP_ROWS[i * 4]) == prop { return some(i * 4) }
     }
@@ -109,6 +125,7 @@ pub fn values(block: u32, prop: u32) -> List<i32> {
 pub fn copied(state: u32, block: u32) -> u32 {
     var out = default_state(block)
     let from = block_of(state)
+    if from >= BLOCKS { return out }
     for i in usize(PROP_START[usize(from)])..usize(PROP_START[usize(from) + 1]) {
         let p = u32(PROP_ROWS[i * 4])
         out = with(out, p, get(state, p))
@@ -116,12 +133,16 @@ pub fn copied(state: u32, block: u32) -> u32 {
     return out
 }
 
-pub fn block_name(block: u32) -> String { return String(block_names.BLOCKS[usize(block)]) }
+pub fn block_name(block: u32) -> String {
+    if block >= BLOCKS { return String("create:foreign_kinetics") }
+    return String(block_names.BLOCKS[usize(block)])
+}
 
 /// The state's properties and their values, by name.
 pub fn named_values(state: u32) -> List<(String, String)> {
     let block = block_of(state)
     var out = List<(String, String)>()
+    if block >= BLOCKS { return out }
     for i in usize(PROP_START[usize(block)])..usize(PROP_START[usize(block) + 1]) {
         let place = (state - BLOCK_FIRST[usize(block)]) / u32(PROP_ROWS[i * 4 + 3]) % u32(PROP_ROWS[i * 4 + 2])
         out.push((String(props.NAMES[usize(PROP_ROWS[i * 4])]), String(block_names.VALUES[usize(PROP_ROWS[i * 4 + 1]) + usize(place)])))
@@ -132,6 +153,7 @@ pub fn named_values(state: u32) -> List<(String, String)> {
 /// The state of `block` with the values named in `given`, its defaults for the rest.
 pub fn state_named(block: u32, given: List<(String, String)>) -> u32 {
     var out = default_state(block)
+    if block >= BLOCKS { return out }
     for (name, value) in given {
         for i in usize(PROP_START[usize(block)])..usize(PROP_START[usize(block) + 1]) {
             if name != props.NAMES[usize(PROP_ROWS[i * 4])] { continue }
@@ -252,23 +274,39 @@ fn covers_face(state: u32, d: i32, rim: f64) -> bool {
 }
 
 /// `getDestroySpeed`.
-pub fn hardness(state: u32) -> f32 { return f32.from_bits(BLOCK_NUMBERS[usize(block_of(state)) * 6]) }
+pub fn hardness(state: u32) -> f32 {
+    let block = block_of(state)
+    if block >= BLOCKS { return 0.0 }
+    return f32.from_bits(BLOCK_NUMBERS[usize(block) * 6])
+}
 
-pub fn resistance(state: u32) -> f32 { return f32.from_bits(BLOCK_NUMBERS[usize(block_of(state)) * 6 + 1]) }
+pub fn resistance(state: u32) -> f32 {
+    let block = block_of(state)
+    if block >= BLOCKS { return 0.0 }
+    return f32.from_bits(BLOCK_NUMBERS[usize(block) * 6 + 1])
+}
 
-pub fn friction(state: u32) -> f32 { return f32.from_bits(BLOCK_NUMBERS[usize(block_of(state)) * 6 + 2]) }
+pub fn friction(state: u32) -> f32 {
+    let block = block_of(state)
+    if block >= BLOCKS { return 0.6 }
+    return f32.from_bits(BLOCK_NUMBERS[usize(block) * 6 + 2])
+}
 
-pub fn needs_tool(state: u32) -> bool { return BLOCK_FLAGS[usize(block_of(state))] & 1 != 0 }
+pub fn needs_tool(state: u32) -> bool { return block_of(state) < BLOCKS and BLOCK_FLAGS[usize(block_of(state))] & 1 != 0 }
 
 /// Whether the mod places the block from its item. Those modeled on a vanilla block, such as stairs
 /// and doors, are the server's to place unless their class has a `placement`.
-pub fn placed_here(block: u32) -> bool { return BLOCK_FLAGS[usize(block)] & 4 != 0 }
+pub fn placed_here(block: u32) -> bool { return block < BLOCKS and BLOCK_FLAGS[usize(block)] & 4 != 0 }
 
 /// The item the block is as an item, 0 for none.
-pub fn item_of(block: u32) -> u32 { return u32(BLOCK_ITEM[usize(block)]) }
+pub fn item_of(block: u32) -> u32 {
+    if block >= BLOCKS { return 0 }
+    return u32(BLOCK_ITEM[usize(block)])
+}
 
 /// The block's block entity type by its number, or none.
 pub fn kind_of(block: u32) -> u32? {
+    if block >= BLOCKS { return none }
     let kind = u32(BLOCK_KIND[usize(block)])
     return if kind == 65535 { none } else { some(kind) }
 }

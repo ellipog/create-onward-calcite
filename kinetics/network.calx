@@ -207,6 +207,22 @@ pub fn network_size(w: mut World, be: Be) -> i32 {
     return w.kinetics.networks.at[n].unloaded + i32.wrap(w.kinetics.networks.at[n].members.len())
 }
 
+/// Another live member of its network, if it has one.
+pub fn other_member(w: mut World, be: Be) -> Be? {
+    let n = network(mut w, be) else return none
+    for (other, _) in w.kinetics.networks.at[n].members {
+        if other != be and alive(w, other) { return some(other) }
+    }
+    return none
+}
+
+/// Recomputes its network's stress and capacity now.
+pub fn refresh(w: mut World, be: Be) {
+    if not alive(w, be) { return }
+    let n = network(mut w, be) else return
+    recount(mut w, n)
+}
+
 /// `updateCapacityFor`.
 pub fn set_capacity(w: mut World, be: Be, gives: f32) {
     let n = network(mut w, be) else return
