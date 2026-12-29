@@ -23,8 +23,9 @@ pub fn register(w: mut World) { w.links.got_down = some(got_down) }
 
 /// Handles a call. True where the server is to leave it at that.
 pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
+    if w.refused { return false }
     let done = take(mut w, kind, target, input)
-    settle(mut w)
+    if not w.refused { settle(mut w) }
     return done
 }
 
@@ -205,7 +206,10 @@ fn start(w: mut World) {
             err(e) => w.failed("id_resolve", e),
         }
     }
-    if not numbers_agree(w) { return }
+    if not numbers_agree(w) {
+        w.refused = true
+        return
+    }
     settings.read(mut w)
     if let ok(seed) = w.ctx.random_u64() { w.seed = seed | 1 }
     if let ok(bytes) = w.ctx.live_worlds() {

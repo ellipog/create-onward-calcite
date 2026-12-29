@@ -609,19 +609,22 @@ pub fn apply_recipe(w: mut World, count: i32, i: usize, input: List<Stack>) -> L
     return out.filter(|s| not s.is_empty())
 }
 
-// Puts a stack with those like it, and moves a full stack over to `out`.
+// Puts a stack with those like it, and moves every full stack over to `out`.
 fn gather(w: mut World, out: mut List<Stack>, open: mut List<Stack>, s: Stack) {
     if s.is_empty() { return }
-    let at = open.position(|o| o.item == s.item and o.patch == s.patch) else {
-        open.push(s)
-        return
+    let most = max_count(mut w, s).max(1)
+    if let at = open.position(|o| o.item == s.item and o.patch == s.patch) {
+        let n = open[at].count + s.count
+        let full = n / most
+        let left = n % most
+        for _ in 0..full { out.push(s.of_count(most)) }
+        if left > 0 { open[at] = s.of_count(left) } else { _ = open.remove(at) }
+    } else {
+        let full = s.count / most
+        let left = s.count % most
+        for _ in 0..full { out.push(s.of_count(most)) }
+        if left > 0 { open.push(s.of_count(left)) }
     }
-    let n = open[at].count + s.count
-    let most = max_count(mut w, s)
-    if n >= most {
-        open[at] = Stack { item: s.item, count: n - most, patch: s.patch }
-        out.push(s.of_count(most))
-    } else { open[at] = Stack { item: s.item, count: n, patch: s.patch } }
 }
 
 // Crafting

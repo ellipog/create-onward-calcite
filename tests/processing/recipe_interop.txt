@@ -107,3 +107,16 @@ setblock 8 80 0 create:fluid_tank{Size:1,Height:1,Fluid:{id:"interop:seed_oil",a
 tick 5
 data get block 8 80 0
 expect Fluid: {amount: 1000, id: "interop:seed_oil"}
+
+
+# A pressing recipe yielding more than two full stacks splits both outputs and their accumulation.
+summon item 12.5 80.1 0.5 {Item:{id:"minecraft:emerald",count:1}}
+tick 300
+execute if entity @e[type=item,nbt={Item:{id:"interop:zinc_ingot",count:16}}]
+expect passed
+execute if entity @e[type=item,nbt={Item:{id:"interop:zinc_ingot",count:2}}]
+expect passed
+execute if entity @e[type=item,nbt={Item:{id:"interop:zinc_ingot",count:34}}]
+expect failed
+execute if entity @e[type=item,nbt={Item:{id:"interop:zinc_ingot",count:25}}]
+expect failed

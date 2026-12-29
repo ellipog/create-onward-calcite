@@ -29,8 +29,8 @@ Plugins that register blocks, items, fluids, entity types or other registry entr
 create = "^1.0"
 ```
 
-Create numbers its own entries from generated tables, and refuses to load if another plugin registered entries before
-it, rather than misreading or renaming saved items and fluids.
+Create numbers its own entries from generated tables, and refuses to load or start if another plugin registered
+entries before it, rather than misreading or renaming saved items and fluids.
 
 ## Play
 

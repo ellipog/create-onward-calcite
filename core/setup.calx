@@ -52,12 +52,17 @@ pub fn register(ctx: GlobalCtx) ! AbiError {
         }
         if not started.contains(id) {
             started.insert(id)
-            let got = u32.wrap(entry.raw & 0x7fffffff)
-            let want = if vanilla { first_id(id) } else { 0u32 }
-            if got != want {
-                let message = "The registry order is wrong: {registry} {name} was numbered {got}, not {want}. Load Create before other plugins that add registry entries; addons must depend on create. Refusing to load instead of misreading saved items and fluids."
-                try ctx.log(LOG_LEVEL_ERROR, message.copy())
-                fail AbiError { code: STATUS_BAD_ARGUMENT }
+            // With vanilla registries kept by the host, check the final numbering now. Where the
+            // host only numbers custom entries during load, the live start check refuses instead
+            // once the packs have fixed the numbering.
+            if vanilla {
+                let got = u32.wrap(entry.raw & 0x7fffffff)
+                let want = first_id(id)
+                if got != want {
+                    let message = "The registry order is wrong: {registry} {name} was numbered {got}, not {want}. Load Create before other plugins that add registry entries; addons must depend on create. Refusing to load instead of misreading saved items and fluids."
+                    try ctx.log(LOG_LEVEL_ERROR, message.copy())
+                    fail AbiError { code: STATUS_BAD_ARGUMENT }
+                }
             }
         }
         count += 1

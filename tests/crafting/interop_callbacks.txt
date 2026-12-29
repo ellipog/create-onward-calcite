@@ -4,9 +4,14 @@ with interop
 forceload add -16 -16 16 16
 tick 20
 difficulty peaceful
-fill -2 -61 0 10 -60 8 minecraft:stone
-setblock 0 -59 5 minecraft:stone
-# A powered deployer with a restored foreign stack uses it ahead without a fault, and keeps it.
+join Steve
+gamemode survival Steve
+item replace entity Steve weapon.mainhand with interop:zinc_sheet 1
+# The first summoned entity is Steve's target pig, so its id is 2 (Steve is 1).
+summon minecraft:pig 4.5 -60 5.5 {NoAI:1b,Health:10.0f,Tags:["pig"]}
+tp Steve 2.5 -60 5.5
+# A powered deployer with a restored foreign stack uses it on a block ahead, and keeps it.
+setblock 0 -60 5 minecraft:stone
 setblock 1 -60 3 create:creative_motor[facing=west]
 setblock 0 -60 3 create:deployer[facing=south,axis_along_first=true]{Mode:"use",State:"waiting",Inventory:{Inventory:[{Slot:0b,id:"interop:zinc_sheet",count:1}]}}
 tick 100
@@ -14,20 +19,28 @@ data get block 0 -60 3
 expect interop:zinc_sheet
 execute if block 0 -60 5 minecraft:stone
 expect passed
-# The same against a mob: the deployer reaches no Create entity callback and leaves the mob alone.
+# A use-mode deployer with its pig in the target block runs the entity path without a fault.
 setblock 7 -60 3 create:creative_motor[facing=west]
 setblock 6 -60 3 create:deployer[facing=south,axis_along_first=true]{Mode:"use",State:"waiting",Inventory:{Inventory:[{Slot:0b,id:"interop:zinc_sheet",count:1}]}}
-summon minecraft:pig 6.5 -59 5.5 {NoAI:1b,Health:10.0f,Tags:["target"]}
+summon minecraft:pig 6.5 -60 5.5 {NoAI:1b,Health:10.0f,Tags:["used"]}
 tick 100
 data get block 6 -60 3
 expect interop:zinc_sheet
-data get entity @e[tag=target,limit=1] Health
+data get block 6 -60 3
+expect Reach: 1.25f
+data get entity @e[tag=used,limit=1] Health
 expect 10.0f
+# A punch-mode deployer with the external item hits the pig in the target block; health falling
+# proves the entity attack path actually ran with the foreign item.
+setblock 10 -60 3 create:creative_motor[facing=west]
+setblock 9 -60 3 create:deployer[facing=south,axis_along_first=true]{Mode:"punch",State:"waiting",Inventory:{Inventory:[{Slot:0b,id:"interop:zinc_sheet",count:1}]}}
+summon minecraft:pig 9.5 -60 5.5 {NoAI:1b,Health:100.0f,Tags:["punched"]}
+tick 100
+execute if entity @e[tag=punched,limit=1]
+expect passed
+data get entity @e[tag=punched,limit=1] Health
+expect-not 100.0f
 # A player using the foreign item in air and on a Create block leaves it alone and does not fault.
-join Steve
-gamemode survival Steve
-tp Steve 2 -59 5
-item replace entity Steve weapon.mainhand with interop:zinc_sheet 1
 setblock 2 -60 3 create:shaft[axis=y]
 use 2 -60 3 up
 tick 5
@@ -35,15 +48,18 @@ use-item 0 0
 tick 5
 data get entity Steve SelectedItem
 expect interop:zinc_sheet
-# Interacting with and attacking an entity with it reaches no Create callback and leaves both.
-summon minecraft:pig 4.5 -59 5.5 {NoAI:1b,Health:10.0f,Tags:["pig"]}
-tick 5
-tp Steve 4.5 -59 5.5
+execute if block 2 -60 3 create:shaft[axis=y]
+expect passed
+# Interacting with and attacking target pig 2 with it reaches no Create callback; the interaction
+# leaves the intended pig alone, and the attack damages it.
+tp Steve 4.5 -60 5.5
 interact 2
 tick 5
-attack 2
-tick 5
-execute if entity @e[tag=pig]
-expect passed
 data get entity @e[tag=pig,limit=1] Health
 expect 10.0f
+attack 2
+tick 5
+execute if entity @e[tag=pig,limit=1]
+expect passed
+data get entity @e[tag=pig,limit=1] Health
+expect 9.0f
