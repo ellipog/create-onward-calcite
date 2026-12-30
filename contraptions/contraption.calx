@@ -5,12 +5,13 @@ module contraptions.contraption
 import contraptions.actors.{controlled, data_at, is_type_disabled, set_actors_active, set_data}
 import contraptions.storage.{clear_store, mount, new_store, read_store, store_of, write_store}
 import contraptions.traits.{BUTTON, CONTROLS, STEP_PLATE, has_trait}
-import core.level.{be_at, behaviour, place_of, saved, schedule, state, write, write_safe}
+import core.foreign.{collision_of, is_foreign, no_collision_of, state_of, tag_of}
+import core.level.{be_at, behaviour, client_data, place_of, saved, schedule, state, write, write_safe}
 import core.nbt.{Nbt, Uuid, box_of, box_tag}
 import core.player.{drop_stand_in}
 import core.pos.{Aabb, Pos, Vec3, X, Y, Z}
 import core.stack.{load_all, save_all}
-import core.state.{block_of, collision, copied, state_tag, tag_state, with_flag}
+import core.state.{block_of, copied, with_flag}
 import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_MULTI, Be}
 import core.world.{VIRTUAL, Virtual, World}
 import data.contraptions.{Actor, CONTRAPTION_NAMES, Captured, Con, Contraption, Extra}
@@ -126,7 +127,7 @@ pub fn capture(w: mut World, c: Con, l: usize, p: Pos) -> Captured {
                 out.update = some(write(w, be, true))
             }
         } else {
-            out.update = some(vanilla_update(n))
+            out.update = some(if is_foreign(s) { client_data(w, l, p) } else { vanilla_update(n) })
         }
         out.data = some(n)
     }
@@ -236,7 +237,7 @@ pub fn find_boxes(w: mut World, c: Con) {
         if let f = hidden {
             if f(w, c, p) { continue }
         }
-        for box in collision(s) { boxes.push(box.moved(p.corner())) }
+        for box in collision_of(w, s) { boxes.push(box.moved(p.corner())) }
     }
     var cells = Map<Pos, List<usize>>()
     var widest = Vec3.zero()
@@ -265,9 +266,9 @@ pub fn find_front(w: mut World, c: Con, d: i32) {
     if w.contraptions.all[c].front_side == d { return }
     var out = List<Pos>()
     for (p, s) in w.virtuals.at[w.contraptions.all[c].level - VIRTUAL].blocks {
-        if collision(s).is_empty() { continue }
+        if no_collision_of(w, s) { continue }
         if let ahead = block_in(w, c, p.to(d)) {
-            if not collision(ahead).is_empty() { continue }
+            if not no_collision_of(w, ahead) { continue }
         }
         out.push(p)
     }
@@ -414,7 +415,7 @@ fn write_blocks(w: World, c: Con, client: bool) -> Nbt {
     var n = Nbt.new()
     n.put_compounds("BlockList", list)
     var states = List<Tag>()
-    for (s, _) in palette { states.push(state_tag(s)) }
+    for (s, _) in palette { states.push(tag_of(w, s)) }
     n.put_list("Palette", states)
     return n
 }
@@ -478,12 +479,14 @@ pub fn read_contraption(w: mut World, l: usize, n: Nbt) -> Con? {
 
 fn read_blocks(w: mut World, c: Con, n: Nbt) {
     let level = w.contraptions.all[c].level - VIRTUAL
-    let palette = n.list("Palette").map(|t| tag_state(t))
+    let palette = n.list("Palette").map(|t| state_of(w, t))
     for b in n.compounds("BlockList") {
         let i = b.i32("State")
         if i < 0 or usize.wrap(i) >= palette.len() { continue }
         let p = Pos.unpacked(b.i64("Pos"))
-        w.virtuals.at[level].blocks.insert(p, palette[usize.wrap(i)])
+        // Without its plugin there's nothing to put down again, nor to break what's there for.
+        let s = palette[usize.wrap(i)] else continue
+        w.virtuals.at[level].blocks.insert(p, s)
         let data = b.find_compound("Data")
         if let d = data { w.virtuals.at[level].data.insert(p, d.copy()) }
         if let u = b.find_compound("UpdateTag") {

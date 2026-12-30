@@ -2,11 +2,12 @@
 module contraptions.checks
 
 import contraptions.traits.{ATTACHED_ACTOR, BED, BELL, BOGEY, CARPET, CHASSIS, DIODE, DOOR, FACED, LADDER, PLATE, POT, RAIL, SAIL, SIGN, SLIDING_DOOR, STANDING_SIGN, TORCH, WALL_SIGN, WALL_TORCH, has_trait}
+import core.foreign.{hardness_of, is_foreign, keeps_to_itself, no_collision_of, push_of, replaceable_of, stand_in, state_in_tag}
 import core.level.{be_of, guarded, state}
 import core.multi.{connected}
 import core.pos.{DOWN, Pos, UP, axis_of, opposite}
 import core.stack.{block_in_tag}
-import core.state.{IMMOVEABLE, block_of, get, hardness, has, no_collision, on, push_reaction, replaceable}
+import core.state.{IMMOVEABLE, block_of, get, has, on}
 import core.world.{World}
 import data.contraptions.{UNMOVABLE}
 import gen.blocks
@@ -33,9 +34,9 @@ pub fn movement_setting(w: World, block: u32) -> u8 {
 /// `isMovementNecessary`: whether it's anything to take along at all.
 pub fn movement_needed(w: mut World, s: u32) -> bool {
     if is_brittle(mut w, s) { return true }
-    if block_in_tag(mut w, block_of(s), "create:movable_empty_collider") { return true }
-    if no_collision(s) { return false }
-    return not replaceable(s)
+    if state_in_tag(mut w, s, "create:movable_empty_collider") { return true }
+    if no_collision_of(w, s) { return false }
+    return not replaceable_of(w, s)
 }
 
 /// `isMovementAllowed`.
@@ -43,8 +44,8 @@ pub fn movement_allowed(w: mut World, l: usize, p: Pos, s: u32) -> bool {
     if guarded(w, l, p) { return false }
     let b = block_of(s)
     if has_trait(w, s, CHASSIS) { return true }
-    if hardness(s) == -1.0 { return false }
-    if block_in_tag(mut w, b, "c:relocation_not_supported") or block_in_tag(mut w, b, "create:non_movable") { return false }
+    if hardness_of(w, s) == -1.0 { return false }
+    if state_in_tag(mut w, s, "c:relocation_not_supported") or state_in_tag(mut w, s, "create:non_movable") or keeps_to_itself(w, s) { return false }
     if movement_setting(w, b) == UNMOVABLE { return false }
     if (b == blocks.MECHANICAL_PISTON or b == blocks.STICKY_MECHANICAL_PISTON) and get(s, props.STATE) != props.STATE_MOVING { return true }
     if b == blocks.MECHANICAL_BEARING {
@@ -58,11 +59,15 @@ pub fn movement_allowed(w: mut World, l: usize, p: Pos, s: u32) -> bool {
     }
     if b == blocks.BELT or b == vanilla_blocks.GRINDSTONE { return true }
     if b == blocks.TRACK or b == blocks.TRACK_STATION { return false }
-    return push_reaction(s) != IMMOVEABLE
+    return push_of(w, s) != IMMOVEABLE
 }
 
 /// `isBrittle`: whether it's taken last and put back last, since it would fall off.
 pub fn is_brittle(w: mut World, s: u32) -> bool {
+    if is_foreign(s) {
+        if let like = stand_in(w, s) { if is_brittle(mut w, like) { return true } }
+        return state_in_tag(mut w, s, "create:brittle")
+    }
     let b = block_of(s)
     if has(s, props.HANGING) or has_trait(w, s, LADDER | TORCH | SIGN | PLATE) { return true }
     if has_trait(w, s, FACED) and b != vanilla_blocks.GRINDSTONE and b != blocks.STOCK_LINK { return true }
@@ -75,6 +80,7 @@ pub fn is_brittle(w: mut World, s: u32) -> bool {
 /// `isBlockAttachedTowards`: whether the block at `p` hangs on to the one at its side `d`, and so
 /// comes along with it.
 pub fn attached_toward(w: mut World, l: usize, p: Pos, s: u32, d: i32) -> bool {
+    if is_foreign(s) { return if let like = stand_in(w, s) { attached_toward(mut w, l, p, like, d) } else { false } }
     let b = block_of(s)
     let facing = get(s, props.FACING)
     if has_trait(w, s, LADDER | WALL_TORCH | WALL_SIGN) { return facing == opposite(d) }
@@ -126,4 +132,3 @@ pub fn not_supportive(w: mut World, s: u32, d: i32) -> bool {
     if has_trait(w, s, SLIDING_DOOR) { return false }
     return is_brittle(mut w, s)
 }
-

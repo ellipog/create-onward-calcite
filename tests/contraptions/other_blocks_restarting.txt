@@ -1,0 +1,14 @@
+# A server that stops while a contraption holds another plugin's blocks; other_blocks_restarted.txt goes on with it.
+with movable
+forceload add -16 -16 16 16
+tick 20
+setblock 0 70 0 movable:crate
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+setblock 0 81 0 minecraft:slime_block
+setblock 1 81 0 movable:post[facing=north]
+setblock -1 81 0 movable:crate
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 3
+execute if block -1 81 0 minecraft:air
+expect passed
+restart

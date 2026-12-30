@@ -13,13 +13,14 @@ import core.awards.{award_player}
 import core.breaking.{destroy_as, is_breakable, is_liquid}
 import core.effects.{clip, destroy_progress, drops, sound_named}
 import core.entity.{IS_ITEM, entities_in, entity, feet, hurt, is, kind, motion, read as read_entity, riders, root_vehicle, set_motion, spawn_item}
+import core.foreign.{hardness_of, no_collision_of, state_in_tag}
 import core.inventory.{insert}
 import core.level.{guarded, loaded, state}
 import core.placing.{sounds_of}
 import core.player.{feet_of, level_with, players}
 import core.pos.{Aabb, Pos, UP, Vec3, Y, axis_of, nearest_direction, opposite}
 import core.stack.{block_in_tag}
-import core.state.{block_named, block_of, conductor, get, hardness, is_air, no_collision}
+import core.state.{block_named, block_of, conductor, get, is_air, no_collision}
 import core.types.{Stack}
 import core.world.{MovementClass, World}
 import crafting.handler.{use_by_nobody}
@@ -220,7 +221,7 @@ fn work_on(w: mut World, c: Con, i: usize, how: Works) {
         w.contraptions.all[c].actors[i].stall = false
         return
     }
-    let (hard, pace) = (hardness(s), (breaking_speed(w, c, i) * how.pace).max(1.0 / 128.0).min(16.0))
+    let (hard, pace) = (hardness_of(w, s), (breaking_speed(w, c, i) * how.pace).max(1.0 / 128.0).min(16.0))
     progress += i32.saturate(pace / hard).max(1).min(10 - progress)
     let set = sounds_of(mut w, block_of(s))
     sound_named(w, l, first.center(), w.sound_sets[set].hits, SOUND_SOURCE_NEUTRAL, 0.25, 1.0)
@@ -263,7 +264,7 @@ fn visit_drill(w: mut World, c: Con, i: usize, p: Pos) { visit(mut w, c, i, p, d
 
 fn tick_drill(w: mut World, c: Con, i: usize) { tick(mut w, c, i, drill_works()) }
 
-fn drill_breaks(w: mut World, _l: usize, _p: Pos, s: u32) -> bool { return is_breakable(mut w, s) and not no_collision(s) and not block_in_tag(mut w, block_of(s), "create:tracks") }
+fn drill_breaks(w: mut World, _l: usize, _p: Pos, s: u32) -> bool { return is_breakable(mut w, s) and not no_collision_of(w, s) and not state_in_tag(mut w, s, "create:tracks") }
 
 // Saws
 

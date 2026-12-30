@@ -1,0 +1,15 @@
+# The world of other_blocks_restarting.txt, loaded again: the contraption still has the other plugin's blocks and data.
+with movable
+forceload add -16 -16 16 16
+tick 20
+data get entity @e[type=create:stationary_contraption,limit=1] Contraption.Blocks
+expect movable:post
+expect count: 200
+setblock 0 79 0 minecraft:air
+tick 5
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+execute if entity @e[type=minecraft:item]
+expect Test failed
+data get block 0 81 1
+expect count: 200
