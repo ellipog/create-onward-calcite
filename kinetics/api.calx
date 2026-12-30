@@ -1,4 +1,4 @@
-/// Handles `create.kinetics` and `create.heat` service calls in Create's live instance.
+/// Handles `create.kinetics`, `create.heat` and `create.displays` service calls in Create's live instance.
 module kinetics.api
 
 import calcite.{GlobalCtx, STATUS_BAD_ARGUMENT, STATUS_NOT_FOUND}
@@ -9,11 +9,13 @@ import core.pos.{Pos}
 import core.world.{World}
 import kinetics.foreign
 import processing.heat
+import redstone.display_link.{notify_soon}
 import std.bytes.{u32_le}
 import std.nbt.{Tag, decode_any, encode_any}
 
 pub const KINETICS_KEY: str = "calcite:service:create.kinetics"
 pub const HEAT_KEY: str = "calcite:service:create.heat"
+pub const DISPLAYS_KEY: str = "calcite:service:create.displays"
 
 pub fn register(w: mut World) {
     foreign.register(mut w)
@@ -30,10 +32,11 @@ fn tick(w: mut World) {
 }
 
 /// Publishes the service handles in the load result so calls can match their target.
-pub fn publish(ctx: GlobalCtx, kinetics: u64, heater: u64) -> i32 {
+pub fn publish(ctx: GlobalCtx, kinetics: u64, heater: u64, displays: u64) -> i32 {
     var targets = LinkedMap<String, u64>()
     targets.insert(String(KINETICS_KEY), kinetics)
     targets.insert(String(HEAT_KEY), heater)
+    targets.insert(String(DISPLAYS_KEY), displays)
     return publish_targets(ctx, targets)
 }
 
@@ -41,7 +44,8 @@ pub fn publish(ctx: GlobalCtx, kinetics: u64, heater: u64) -> i32 {
 pub fn serve(w: mut World, token: u64, target: u64, input: List<u8>) -> i32 {
     let is_kinetics = matches_target(token, String(KINETICS_KEY), target)
     let is_heat = matches_target(token, String(HEAT_KEY), target)
-    if not is_kinetics and not is_heat { return STATUS_NOT_FOUND }
+    let is_displays = matches_target(token, String(DISPLAYS_KEY), target)
+    if not is_kinetics and not is_heat and not is_displays { return STATUS_NOT_FOUND }
     foreign.sweep(mut w)
     if input.len() < 5 { return STATUS_BAD_ARGUMENT }
     let caller_len = usize(input[4])
@@ -67,7 +71,17 @@ pub fn serve(w: mut World, token: u64, target: u64, input: List<u8>) -> i32 {
         return STATUS_NOT_FOUND
     }
     if function != 0 { return STATUS_NOT_FOUND }
-    return set_heat(mut w, fields, caller)
+    return if is_displays { display_changed(mut w, fields) } else { set_heat(mut w, fields, caller) }
+}
+
+// `DisplayLinkBlock.notifyGatherers`.
+fn display_changed(w: mut World, fields: Nbt) -> i32 {
+    let world = world_field(fields) else return STATUS_BAD_ARGUMENT
+    let l = known_level(w, world) else return STATUS_NOT_FOUND
+    let p = place(fields) else return STATUS_BAD_ARGUMENT
+    let read = notify_soon(mut w, l, p)
+    bool_answer(mut w, read)
+    return 0
 }
 
 fn int_field(fields: Nbt, key: str) -> i32? {

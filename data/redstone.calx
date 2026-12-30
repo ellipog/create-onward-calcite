@@ -7,7 +7,6 @@ import core.pos.{Pos}
 import core.types.{Be, EMPTY, Slab, Stack}
 import std.nbt.{Tag}
 
-
 /// `AnalogLeverBlockEntity`.
 @marks
 pub struct Lever {
@@ -124,6 +123,10 @@ pub struct DisplayLink {
     pub pulse: i64 = 0
     /// `DisplayLinkContext.flapDisplayContext`: what the source noted for its layout.
     pub noted: i32 = 0
+    /// How many rows the target said it has.
+    pub rows: i32 = 0
+    /// Whether another plugin that was asked for it couldn't say, so the target stays as it is.
+    pub failed: bool = false
 }
 
 /// `FactoryPanelSupportBehaviour`: the factory gauges a block's linked to, by block and `PanelSlot`.

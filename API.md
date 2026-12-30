@@ -1,6 +1,6 @@
 # Plugin API
 
-Create Onward exports two services for other Calcite plugins. They let a foreign plugin attach
+Create Onward exports three services for other Calcite plugins. They let a foreign plugin attach
 kinetic consumers and generators to Create's live kinetic network, read rotation and stress at a
 position, and provide heat to Create basins and boilers. They need no Create internals and no
 Create block IDs.
@@ -17,6 +17,7 @@ The services need the `messaging` capability in the calling plugin's manifest.
 | --- | --- | --- |
 | `create.kinetics` | `1.0.0` | `state`, `set_consumer`, `set_generator`, `remove` |
 | `create.heat` | `1.0.0` | `set_heater` |
+| `create.displays` | `1.0.0` | `changed` |
 
 Lookup is by plugin ID `create`, service name and a `^1` version requirement. The typed helpers in
 `api/kinetics.calx` do that lookup and encode the fields below.
@@ -125,6 +126,49 @@ boiler rescans the cells below it. Changing or clearing a heater wakes a basin o
 directly above it to rescan on its next tick. A heater has an owner and lasts 100 ticks after its
 last call, as a kinetic node does.
 
+## Displays
+
+A display link can read from another plugin's block and write to it. Two kinds of data pack file say so,
+in the plugin's own namespace. The file's ID is the source's or the target's, as `DisplaySource` and
+`DisplayTarget` are registered in Java, and the client's mod has to know a source by it to offer it.
+
+`data/my_mod/create/display_source/charge.json`:
+
+```json
+{ "blocks": ["my_mod:battery", "#my_mod:meters"], "refresh": 100 }
+```
+
+`refresh` is `getPassiveRefreshTicks`, 100 if it isn't given. `data/my_mod/create/display_target/panel.json`
+has only `blocks`. Create's own targets come first.
+
+The plugin the namespace names exports a service `create.displays` that answers a version `^1`, and Create
+calls it. The input and the answer are nameless binary NBT compounds. Each input has `id`, and `world` (long),
+`x`, `y` and `z` (ints) of the block.
+
+| Function | Input besides that | Answer |
+| --- | --- | --- |
+| 0: `text`, for a source | `rows` and `columns` of the target, `config`, what's set for the source | `lines`: a list of strings or of text components, at most 256 |
+| 1: `stats`, for a target | | `rows`, at most 256, and `columns` |
+| 2: `accept`, for a target | `line`, the first, and `lines`, a list of text components | Nothing |
+
+Where a function fails or answers something else, the target stays as it is. Create keeps which link has
+which line of a target and leaves out lines that are another link's or beyond its rows. It's in the middle
+of its own call when it asks, so a service function can't call Create's services back.
+
+### `create.displays`, function 0: `changed`
+
+Has the links on a block read it again in the next tick, `DisplayLinkBlock.notifyGatherers`. Arguments:
+`world`, `x`, `y`, `z`. Gives `true` if any link reads from it.
+
+## Wrench and goggles
+
+A block in the tag `create:wrenchable` is as an `IWrenchable` with nothing of its own: the wrench turns it
+about the side that's clicked, by its `facing`, `axis` or `face`, and takes it up while sneaking. One in
+`create:wrench_pickup` is only taken up. Keep them out of both and answer the use yourself for anything more.
+
+Goggles need nothing here: the client's mod reads what they show from the block entity's data, which its
+plugin sends to clients.
+
 ## Calling from a live plugin
 
 ```calx
@@ -187,7 +231,7 @@ Answers are one nameless NBT tag: `Byte` for `bool`, or for `state` a `Compound`
 `bad_argument`; an unknown world returns `not_found`; an unknown function index or a service call
 aimed at the wrong exported service returns `not_found`.
 
-The function index is 0 to 3 for `create.kinetics` and 0 for `create.heat`. The exported service
+The function index is 0 to 3 for `create.kinetics` and 0 for `create.heat` and `create.displays`. The exported service
 handles are published in the load result and matched against the call's target, so wrong-service
 calls do not run another service's function.
 

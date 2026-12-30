@@ -57,7 +57,15 @@ fn load(token: u64) -> i32 {
             return e.code
         },
     }
-    return kinetic_api.publish(GlobalCtx { token: token }, kinetics_handle, heat_handle)
+    let displays = GlobalCtx { token: token }
+    let displays_handle = match displays.service_export("create.displays", "1.0.0") {
+        ok(s) => s.raw,
+        err(e) => {
+            if let err(_) = displays.log(LOG_LEVEL_ERROR, "service create.displays: {e}") {}
+            return e.code
+        },
+    }
+    return kinetic_api.publish(GlobalCtx { token: token }, kinetics_handle, heat_handle, displays_handle)
 }
 
 @export_c("calcite_v1_on_call")

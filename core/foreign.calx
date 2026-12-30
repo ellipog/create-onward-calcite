@@ -59,9 +59,12 @@ pub fn collision_of(w: World, s: u32) -> List<Aabb> {
 
 pub fn no_collision_of(w: World, s: u32) -> bool { return if let i = info(w, s) { i.flags & BLOCK_FLAG_COLLIDES == 0 } else { no_collision(s) } }
 
+/// The number of the state's block, as the server has it.
+pub fn block_number(w: World, s: u32) -> u32 { return if let i = info(w, s) { u32.wrap(i.block) } else { block_of(s) } }
+
 /// Whether the state's block is in a block tag.
 pub fn state_in_tag(w: mut World, s: u32, tag: str) -> bool {
-    let block = if let i = info(w, s) { u32.wrap(i.block) } else { block_of(s) }
+    let block = block_number(w, s)
     return block_in_tag(mut w, block, tag)
 }
 

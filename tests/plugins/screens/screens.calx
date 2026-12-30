@@ -1,0 +1,90 @@
+/// Test plugin with a gauge that display links read, a panel they write to, and blocks for the wrench.
+import calcite.{AbiError, BLOCK_CALLBACK_PLACE, BlockPlaceCall, CALL_KIND_CALLBACK, CALL_KIND_SERVICE, GlobalCtx, LiveCtx, LOG_LEVEL_ERROR, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, World}
+import calcite.abi
+import std.bytes.{u32_le}
+import std.nbt.{Tag, decode_any, encode_any, parse_snbt}
+
+fn nbt(snbt: String) -> List<u8> {
+    var out = List<u8>()
+    encode_any(parse_snbt(snbt)!, mut out)
+    return out
+}
+
+fn register(ctx: GlobalCtx) ! AbiError {
+    _ = try ctx.registry_register(REGISTRY_BLOCK, String("gauge"), nbt("\{template:'minecraft:stone'\}"))
+    _ = try ctx.registry_register(REGISTRY_BLOCK, String("moody"), nbt("\{template:'minecraft:stone'\}"))
+    _ = try ctx.registry_register(REGISTRY_BLOCK, String("cutter"), nbt("\{template:'minecraft:stone'\}"))
+    _ = try ctx.registry_register(REGISTRY_BLOCK, String("plain"), nbt("\{template:'minecraft:stone'\}"))
+    _ = try ctx.registry_register(REGISTRY_BLOCK, String("bell"), nbt("\{template:'minecraft:stone',callbacks:['place']\}"))
+    _ = try ctx.registry_register(REGISTRY_BLOCK, String("arrow"), nbt("\{template:'minecraft:stone',properties:\{facing:['north','east','south','west']\}\}"))
+    _ = try ctx.registry_register(REGISTRY_BLOCK_ENTITY_TYPE, String("panel"), nbt("\{blocks:['screens:panel']\}"))
+    _ = try ctx.registry_register(REGISTRY_BLOCK, String("panel"), nbt("\{template:'minecraft:stone',block_entity:'screens:panel'\}"))
+    _ = try ctx.service_export("create.displays", "1.0.0")
+}
+
+@export_c("calcite_v1_on_load")
+fn load(token: u64) -> i32 {
+    return match register(GlobalCtx { token: token }) {
+        ok => 0,
+        err(e) => e.code,
+    }
+}
+
+@export_c("calcite_v1_on_call")
+fn call(token: u64, kind: u32, target: u64, input_len: u32) -> i32 { return abi.live_call(token, kind, target, input_len, create) }
+
+fn create() -> dyn abi.LiveInstance { return Screens {} }
+
+struct Screens {
+    asked: i32 = 0
+    moods: i32 = 0
+}
+
+fn number(n: Tag, key: str) -> i64 { return if let v = n.get(key) { v.as_int() ?? 0 } else { 0 } }
+
+impl abi.LiveInstance for Screens {
+    fn call(mut self, ctx: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+        if target == 0 { self.asked += 0 }
+        let c = LiveCtx { token: ctx }
+        var input = List<u8>()
+        if input_len > 0 { _ = abi.invocation_input(ctx, mut input) }
+        if kind == CALL_KIND_CALLBACK and u32_le(input, 0) == BLOCK_CALLBACK_PLACE {
+            // The bell tells links that the gauge north of it changed.
+            let b = BlockPlaceCall.read(input, 4)
+            let service = c.service_lookup(String("create"), String("create.displays"), String("^1"))!
+            let read = c.service_call(service, 0, nbt("\{world:{b.world}L,x:{b.x},y:{b.y},z:{b.z - 1}\}"))!
+            c.log(LOG_LEVEL_ERROR, "bell heard {read.len()}")!
+            return 0
+        }
+        if kind != CALL_KIND_SERVICE { return 0 }
+        // The function, the caller's ID with its length, and the arguments.
+        var at = 5 + usize(input[4])
+        let n = decode_any(input, mut at)!
+        let function = u32_le(input, 0)
+        let id = if let t = n.get("id") { t.to_snbt() } else { String() }
+        if function == 0 and id.contains("moody") {
+            // Says something once, then nonsense, and then fails.
+            self.moods += 1
+            if self.moods == 2 { _ = abi.invocation_output(ctx, nbt("\{lines:42\}")); return 0 }
+            if self.moods == 3 { _ = abi.invocation_output(ctx, nbt("\{lines:[1,2]\}")); return 0 }
+            if self.moods == 4 { _ = abi.invocation_output(ctx, nbt("\{lines:[\{text:42\}]\}")); return 0 }
+            if self.moods > 4 { return -1 }
+            _ = abi.invocation_output(ctx, nbt("\{lines:['good mood']\}"))
+        } else if function == 0 and id.contains("cutter") {
+            // Takes the link above it away while it's asked.
+            _ = c.live_block_set(World { raw: u64.wrap(number(n, "world")) }, i32.wrap(number(n, "x")), i32.wrap(number(n, "y")) + 1, i32.wrap(number(n, "z")), 0, 3)!
+            _ = abi.invocation_output(ctx, nbt("\{lines:['cut']\}"))
+        } else if function == 0 {
+            self.asked += 1
+            let mode = if let config = n.get("config") { number(config, "Mode") } else { -1 }
+            _ = abi.invocation_output(ctx, nbt("\{lines:['asked {self.asked}','room {number(n, "rows")} by {number(n, "columns")}','mode {mode} at {number(n, "x")}']\}"))
+        } else if function == 1 {
+            _ = abi.invocation_output(ctx, nbt("\{rows:5,columns:20\}"))
+        } else if function == 2 {
+            var lines = List<String>()
+            if let Tag.List(all) = n.get("lines") ?? Tag.End { for t in all { lines.push(t.to_snbt().replace("'", "")) } }
+            c.live_block_entity_write(World { raw: u64.wrap(number(n, "world")) }, i32.wrap(number(n, "x")), i32.wrap(number(n, "y")), i32.wrap(number(n, "z")), nbt("\{line:{number(n, "line")},count:{lines.len()},text:'{lines.join(" / ")}'\}"), [], true)!
+        }
+        return 0
+    }
+}

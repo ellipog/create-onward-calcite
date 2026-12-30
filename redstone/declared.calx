@@ -1,0 +1,196 @@
+/// Display sources and targets of other plugins, `DisplaySource` and `DisplayTarget` of an addon. A data
+/// pack file of theirs, `create/display_source` or `create/display_target`, says for which blocks, and
+/// their service `create.displays` is asked for the text or given it.
+module redstone.declared
+
+import core.recipes.{json_tag}
+import core.level.{alive, hear, host}
+import core.nbt.{Nbt}
+import core.pos.{Pos}
+import core.services.{ask, ask_nbt}
+import core.stack.{tag_entries}
+import core.text.{literal}
+import core.types.{Be}
+import core.world.{DisplaySource, DisplayTarget, World}
+import redstone.display_link.{config_of, is_reserved, reserve, source_id, source_place, target_id, target_place}
+import calcite.{REGISTRY_BLOCK}
+import std.json.{parse}
+import std.nbt.{Tag}
+
+/// The service a plugin exports, with these functions. Input and answer are nameless NBT compounds.
+const SERVICE: str = "create.displays"
+const TEXT: u32 = 0
+const STATS: u32 = 1
+const ACCEPT: u32 = 2
+
+/// No display has more: what a plugin answers beyond that is left out.
+const MOST_LINES: usize = 256
+const WIDEST: i32 = 4096
+
+pub fn register(w: mut World) {
+    w.hooks.started.push(read_all)
+    w.hooks.reloaded.push(read_all)
+}
+
+fn read_all(w: mut World) {
+    // Links have places in both lists, so what's gone stays there without a block.
+    for i in 0..w.display_sources.len() { if not w.display_sources[i].named.is_empty() { w.display_sources[i].blocks = [] } }
+    for i in 0..w.display_targets.len() { w.display_targets[i].blocks = [] }
+    for (id, n) in files(w, "create/display_source") {
+        let blocks = blocks_in(w, n)
+        let refresh = if n.has("refresh") { n.i32("refresh").max(1) } else { 100 }
+        let known = w.display_sources.position(|s| s.named == id)
+        if let i = known {
+            w.display_sources[i].blocks = blocks
+            w.display_sources[i].refresh = refresh
+        } else {
+            w.display_sources.push(DisplaySource { id: "", named: id.copy(), blocks: blocks, text: ask_text, refresh: refresh })
+        }
+    }
+    for (id, n) in files(w, "create/display_target") {
+        let blocks = blocks_in(w, n)
+        let known = w.display_targets.position(|t| t.named == id)
+        if let i = known {
+            w.display_targets[i].blocks = blocks
+        } else {
+            w.display_targets.push(DisplayTarget { id: "", named: id.copy(), blocks: blocks, is: never, stats: ask_stats, accept: give_text, plain: true })
+        }
+    }
+}
+
+// The files of a folder by their ID.
+fn files(w: World, folder: str) -> List<(String, Nbt)> {
+    var out = List<(String, Nbt)>()
+    let ok(names) = w.ctx.live_resources(String(folder)) else return out
+    for file in (String.from_utf8(names) ?? String()).split("\0") {
+        let at = file.find(":{folder}/") else continue
+        if not file.ends_with(".json") { continue }
+        let ok(bytes) = w.ctx.live_resource(file) else continue
+        let ok(j) = parse(String.from_utf8(bytes) ?? String()) else {
+            w.say("{file} isn't JSON")
+            continue
+        }
+        out.push(("{file[..at]}:{file[at + folder.len() + 2..file.len() - ".json".len()]}", Nbt.of(json_tag(w, j))))
+    }
+    return out
+}
+
+// The numbers of the blocks a file names, each by its ID or, after a `#`, by a tag.
+fn blocks_in(w: World, n: Nbt) -> List<u32> {
+    var out = List<u32>()
+    for t in n.list("blocks") {
+        let Tag.String(name) = t else continue
+        if name.starts_with("#") {
+            out.extend(tag_entries(w, "minecraft:block", name[1..].copy()))
+        } else if let ok(e) = w.ctx.id_resolve(REGISTRY_BLOCK, name.copy()) {
+            out.push(u32.wrap(e.raw))
+        } else {
+            w.say("A display source or target names {name}, which isn't a block")
+        }
+    }
+    return out
+}
+
+fn never(w: mut World, _block: u32) -> bool {
+    w.same()
+    return false
+}
+
+// Asking
+
+// What each call names: the source or the target, and the block that is one.
+fn about(w: World, link: Be, id: String, p: Pos) -> Nbt {
+    var n = Nbt.new()
+    n.put_text("id", id.copy())
+    n.put_i64("world", i64.wrap(host(w, w.bes[link].level).raw))
+    n.put_i32("x", p.x)
+    n.put_i32("y", p.y)
+    n.put_i32("z", p.z)
+    return n
+}
+
+// What the target shows stays.
+fn fail_link(w: mut World, link: Be) { w.redstone.displays.at[w.bes[link].data].failed = true }
+
+// Whether it's a string or something of a text component's kinds.
+fn is_text(t: Tag) -> bool {
+    match t {
+        Tag.String(_) => return true,
+        Tag.Compound(_) => {
+            let n = Nbt.of(t.copy())
+            for key in ["text", "translate", "keybind", "selector", "nbt", "sprite"] {
+                if let Tag.String(_) = n.get(key) ?? Tag.End { return true }
+            }
+            if let score = n.find_compound("score") {
+                if let Tag.String(_) = score.get("name") ?? Tag.End { if let Tag.String(_) = score.get("objective") ?? Tag.End { return true } }
+            }
+            return match n.get("player") ?? Tag.End {
+                Tag.String(_) => true,
+                Tag.Compound(_) => not n.compound("player").tags.is_empty(),
+                _ => false,
+            }
+        },
+        _ => return false,
+    }
+}
+
+fn is_number(n: Nbt, key: str) -> bool { return if let t = n.get(key) { t.as_int() != none } else { false } }
+
+fn ask_text(w: mut World, link: Be, rows: i32, columns: i32) -> List<Nbt> {
+    let id = source_id(w, link)
+    var n = about(w, link, id, source_place(w, link))
+    n.put_i32("rows", rows)
+    n.put_i32("columns", columns)
+    n.put_compound("config", config_of(w, link))
+    var out = List<Nbt>()
+    let answer = ask_nbt(w, id, SERVICE, TEXT, n) else {
+        fail_link(mut w, link)
+        return out
+    }
+    let fits = if let Tag.List(all) = answer.get("lines") ?? Tag.End { all.all(|t| is_text(t)) } else { false }
+    if not fits {
+        fail_link(mut w, link)
+        return out
+    }
+    for t in answer.list("lines") {
+        if out.len() == MOST_LINES { break }
+        out.push(if let Tag.String(text) = t { literal(text.copy()) } else { Nbt.of(t.copy()) })
+    }
+    return out
+}
+
+fn ask_stats(w: mut World, link: Be) -> (i32, i32) {
+    let id = target_id(w, link)
+    let answer = ask_nbt(w, id, SERVICE, STATS, about(w, link, id, target_place(w, link))) else {
+        fail_link(mut w, link)
+        return (0, 0)
+    }
+    if not is_number(answer, "rows") or not is_number(answer, "columns") {
+        fail_link(mut w, link)
+        return (0, 0)
+    }
+    return (answer.i32("rows").max(0).min(i32.wrap(MOST_LINES)), answer.i32("columns").max(0).min(WIDEST))
+}
+
+fn give_text(w: mut World, link: Be, line: i32, text: List<Nbt>) {
+    // The client says which line.
+    let rows = w.redstone.displays.at[w.bes[link].data].rows
+    if line < 0 or line >= rows { return }
+    var lines = List<Nbt>()
+    for i in 0..i32.wrap(text.len()).min(rows - line) {
+        // The next link's line comes there.
+        if i > 0 and is_reserved(mut w, link, line + i) { break }
+        lines.push(text[usize.wrap(i)].copy())
+    }
+    let id = target_id(w, link)
+    var n = about(w, link, id, target_place(w, link))
+    n.put_i32("line", line)
+    n.put_compounds("lines", lines)
+    if ask(w, id, SERVICE, ACCEPT, n) == none {
+        fail_link(mut w, link)
+        return
+    }
+    // It may have taken the link away meanwhile.
+    hear(mut w)
+    if alive(w, link) { reserve(mut w, link, line) }
+}

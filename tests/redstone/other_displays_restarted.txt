@@ -1,0 +1,10 @@
+# The world of other_displays_restarting.txt, loaded again: the link knows its source and its settings, and goes on.
+with screens
+forceload add -16 -16 16 16
+tick 60
+data get block 0 81 0
+expect Id: "screens:gauge"
+expect Mode: 3
+data get block 0 80 4
+expect asked 1
+expect mode 3
