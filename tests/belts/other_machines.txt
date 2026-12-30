@@ -1,0 +1,157 @@
+# Another plugin's machine works on what's two blocks below it, on depots and on a running belt.
+with works
+forceload add -16 -16 48 48
+tick 20
+# Three ingots become gold one by one, and the rest waits its turn.
+setblock 0 80 0 create:depot
+setblock 0 82 0 works:stamp
+summon item 0.5 81.1 0.5 {Item:{id:"minecraft:iron_ingot",count:3}}
+tick 10
+data get block 0 80 0
+expect minecraft:iron_ingot
+expect-not minecraft:gold_ingot
+tick 60
+data get block 0 80 0
+expect minecraft:gold_ingot
+expect-not minecraft:iron_ingot
+data get block 0 80 0 HeldItem.Item
+expect count: 1
+data get block 0 80 0 Inventory
+expect count: 2
+expect minecraft:gold_ingot
+# What it takes away is gone.
+setblock 4 80 0 create:depot
+setblock 4 82 0 works:stamp
+summon item 4.5 81.1 0.5 {Item:{id:"minecraft:dirt",count:2}}
+tick 30
+data get block 4 80 0
+expect-not minecraft:dirt
+# One stack in the answer that can't be, or no answer, and it stays as it was.
+setblock 8 80 0 create:depot
+setblock 8 82 0 works:stamp
+summon item 8.5 81.1 0.5 {Item:{id:"minecraft:copper_ingot",count:2}}
+setblock 12 80 0 create:depot
+setblock 12 82 0 works:stamp
+summon item 12.5 81.1 0.5 {Item:{id:"minecraft:coal",count:2}}
+# A block of the same plugin that isn't in the tag does nothing.
+setblock 16 80 0 create:depot
+setblock 16 82 0 works:idle
+summon item 16.5 81.1 0.5 {Item:{id:"minecraft:iron_ingot",count:1}}
+tick 40
+data get block 8 80 0
+expect minecraft:copper_ingot
+expect count: 2
+expect-not minecraft:gold_ingot
+data get block 12 80 0
+expect minecraft:coal
+expect count: 2
+data get block 16 80 0
+expect minecraft:iron_ingot
+# Nonsense of other kinds, and a product that stays though its machine would take it if it were held.
+setblock 20 80 0 create:depot
+setblock 20 82 0 works:stamp
+summon item 20.5 81.1 0.5 {Item:{id:"minecraft:redstone",count:2}}
+setblock 24 80 0 create:depot
+setblock 24 82 0 works:stamp
+summon item 24.5 81.1 0.5 {Item:{id:"minecraft:gunpowder",count:2}}
+setblock 28 80 0 create:depot
+setblock 28 82 0 works:stamp
+summon item 28.5 81.1 0.5 {Item:{id:"minecraft:clay_ball",count:2}}
+setblock 32 80 0 create:depot
+setblock 32 82 0 works:stamp
+summon item 32.5 81.1 0.5 {Item:{id:"minecraft:flint",count:1}}
+tick 40
+data get block 20 80 0 HeldItem.Item
+expect minecraft:redstone
+expect count: 2
+data get block 24 80 0 HeldItem.Item
+expect minecraft:gunpowder
+expect count: 2
+data get block 28 80 0 HeldItem.Item
+expect minecraft:clay_ball
+expect count: 2
+data get block 32 80 0 HeldItem.Item
+expect minecraft:amethyst_shard
+expect count: 1
+# On a belt it's held in the middle, and goes on as gold. What it lets pass isn't held.
+setblock 0 80 20 create:belt[facing=east,part=start,slope=horizontal]
+fill 1 80 20 3 80 20 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 4 80 20 create:belt[facing=east,part=end,slope=horizontal]
+setblock 5 80 20 create:depot
+setblock 0 80 21 create:creative_motor[facing=north]
+setblock 2 82 20 works:stamp
+tick 3
+summon item 0.5 81.1 20.5 {Item:{id:"minecraft:iron_ingot",count:2}}
+tick 200
+# The depot has the first, so the second waits at the end of the belt.
+data get block 5 80 20 HeldItem.Item
+expect minecraft:gold_ingot
+expect count: 1
+data get block 0 80 20 Inventory.Items
+expect minecraft:gold_ingot
+expect count: 1
+expect-not minecraft:iron_ingot
+setblock 0 80 30 create:belt[facing=east,part=start,slope=horizontal]
+fill 1 80 30 3 80 30 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 4 80 30 create:belt[facing=east,part=end,slope=horizontal]
+setblock 5 80 30 create:depot
+setblock 0 80 31 create:creative_motor[facing=north]
+setblock 2 82 30 works:stamp
+tick 3
+summon item 0.5 81.1 30.5 {Item:{id:"minecraft:coal",count:2}}
+tick 200
+data get block 5 80 30
+expect minecraft:coal
+expect count: 2
+execute if entity @e[type=minecraft:item]
+expect Test failed
+# What becomes the same goes on, and so does what gets nonsense as it comes, or a count that can't be.
+setblock 40 80 10 create:belt[facing=east,part=start,slope=horizontal]
+fill 41 80 10 43 80 10 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 44 80 10 create:belt[facing=east,part=end,slope=horizontal]
+setblock 45 80 10 create:depot
+setblock 40 80 11 create:creative_motor[facing=north]
+setblock 42 82 10 works:stamp
+setblock 40 80 14 create:belt[facing=east,part=start,slope=horizontal]
+fill 41 80 14 43 80 14 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 44 80 14 create:belt[facing=east,part=end,slope=horizontal]
+setblock 45 80 14 create:depot
+setblock 40 80 15 create:creative_motor[facing=north]
+setblock 42 82 14 works:stamp
+setblock 40 80 6 create:belt[facing=east,part=start,slope=horizontal]
+fill 41 80 6 43 80 6 create:belt[facing=east,part=middle,slope=horizontal]
+setblock 44 80 6 create:belt[facing=east,part=end,slope=horizontal]
+setblock 45 80 6 create:depot
+setblock 40 80 7 create:creative_motor[facing=north]
+setblock 42 82 6 works:stamp
+tick 3
+summon item 40.5 81.1 10.5 {Item:{id:"minecraft:feather",count:1}}
+summon item 40.5 81.1 14.5 {Item:{id:"minecraft:string",count:1}}
+summon item 40.5 81.1 6.5 {Item:{id:"minecraft:leather",count:1}}
+tick 200
+data get block 45 80 10 HeldItem.Item
+expect minecraft:feather
+expect count: 1
+data get block 45 80 14 HeldItem.Item
+expect minecraft:string
+expect count: 1
+data get block 45 80 6 HeldItem.Item
+expect minecraft:leather
+expect count: 1
+# One that makes two of each does it once, over the belt's last block at full speed too.
+setblock 0 80 40 create:belt[facing=east,part=start,slope=horizontal]
+setblock 1 80 40 create:belt[facing=east,part=end,slope=horizontal]
+setblock 0 80 41 create:creative_motor[facing=north]{ScrollValue:256}
+setblock 1 82 40 works:stamp
+tick 3
+summon item 0.5 81.1 40.5 {Item:{id:"minecraft:lapis_lazuli",count:3}}
+tick 100
+# Both threes lie together on the ground.
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:quartz"}}]
+expect Count: 1
+data get entity @e[type=item,nbt={Item:{id:"minecraft:quartz"}},limit=1] Item
+expect count: 6
+execute if entity @e[type=item,nbt={Item:{id:"minecraft:lapis_lazuli"}}]
+expect Test failed
+data get block 0 80 40
+expect-not minecraft:

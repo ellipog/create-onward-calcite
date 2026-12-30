@@ -160,6 +160,26 @@ of its own call when it asks, so a service function can't call Create's services
 Has the links on a block read it again in the next tick, `DisplayLinkBlock.notifyGatherers`. Arguments:
 `world`, `x`, `y`, `z`. Gives `true` if any link reads from it.
 
+## Belts and depots
+
+A block in the tag `create:belt_processing` works on the items two blocks below it, as one with a
+`BeltProcessingBehaviour`. The plugin its ID's namespace names exports a service `create.belts` that answers
+a version `^1`. As for displays the input and the answer are nameless binary NBT compounds.
+
+| Function | Called |
+| --- | --- |
+| 0: `onItemEnters` | As an item gets to the middle of the belt or lies on the depot |
+| 1: `whileItemHeld` | Each tick the item is held |
+
+The input has `world`, `x`, `y` and `z` of the block, and `item`, the stack as `{id, count, components}`. The
+answer has `result`: `pass` lets the item go on, `hold` keeps it there, `remove` takes it away. To make
+something of it, `hold` it first, and then answer function 1 with `outputs` as well, a list of up to 64 stacks,
+and `held`, the stack that's still to be worked on, if any is left. What isn't in either is used up, as in
+`TransportedResult.convertToAndLeaveHeld`. With `outputs` or `held` in it function 0's answer counts as `hold`.
+
+Where the function fails, or anything in the answer isn't what it should be, the item goes on as it is. So use up a fluid or
+the like only as you answer.
+
 ## Wrench and goggles
 
 A block in the tag `create:wrenchable` is as an `IWrenchable` with nothing of its own: the wrench turns it

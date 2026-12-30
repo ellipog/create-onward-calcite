@@ -452,6 +452,14 @@ fn look_up(w: mut World, registry: str, key: own String, id: u32) -> bool {
     return there
 }
 
+/// Whether a tag has nothing in it.
+pub fn empty_tag(w: mut World, registry: str, tag: str) -> bool {
+    let key = "{registry} {tag}"
+    if let have = w.tags.find(key) { return have.is_empty() }
+    _ = look_up(mut w, registry, key.copy(), 0)
+    return if let have = w.tags.find(key) { have.is_empty() } else { true }
+}
+
 /// What a tag holds, in its order.
 pub fn tag_entries(w: World, registry: str, tag: String) -> List<u32> {
     var out = List<u32>()
