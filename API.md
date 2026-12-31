@@ -204,12 +204,13 @@ calls do not run another service's function.
 - A node attached next to a Create source joins its network on the same call. Generator changes
   and node removal update the network immediately, including overload state.
 
+Pipes and pumps fill and empty another plugin's tanks through Calcite's own storage calls. There's
+nothing to call here: a block with `storage: 1b` that answers them is enough.
+
 ## Not yet provided
 
 These Create-side hooks are not part of this API yet and stay for later slices:
 
-- A fluid handler registration hook, so Create pipes, pumps, spouts and drains can fill or empty a
-  foreign tank such as a liquid burner tank. The version 1 services cover kinetics and heat only.
 - A block state replacement or placement hook, for changing a Create block into a foreign block
   while keeping or migrating Create's live state.
 - Item and recipe integration hooks beyond normal Calcite registry calls.

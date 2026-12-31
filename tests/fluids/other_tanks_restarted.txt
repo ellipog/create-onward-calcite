@@ -1,0 +1,12 @@
+# The world of other_tanks_restarting.txt, loaded again. The other plugin keeps nothing, so its tank is empty.
+with othertanks
+forceload add -16 -16 16 16
+tick 20
+othertanks get 4 80 0
+expect tank 0.
+data merge block 0 80 0 {Fluid:{id:"minecraft:water",amount:8100}}
+tick 200
+othertanks get 4 80 0
+expect tank 8100.
+data get block 0 80 0
+expect-not Fluid:

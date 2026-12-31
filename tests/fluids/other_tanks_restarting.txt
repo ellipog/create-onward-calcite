@@ -1,0 +1,17 @@
+with othertanks
+# Pipes still reach another plugin's tank after the server has restarted.
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:fluid_tank
+setblock 1 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 2 80 0 create:mechanical_pump[facing=east]
+setblock 3 80 0 create:fluid_pipe[north=false,south=false,up=false,down=false]
+setblock 4 80 0 othertanks:tank
+tick 3
+setblock 2 81 0 create:cogwheel[axis=x]
+setblock 1 81 0 create:creative_motor[facing=east]
+data merge block 0 80 0 {Fluid:{id:"minecraft:water",amount:8100}}
+tick 100
+othertanks get 4 80 0
+expect tank 8100.
+restart

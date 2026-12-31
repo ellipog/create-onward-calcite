@@ -1,0 +1,93 @@
+/// Tanks of other plugins' blocks, for `Tanks.Other`. The plugin itself says what's in them and how
+/// much really moves, through the server's calls for storage.
+module core.other_tanks
+
+import calcite.{STATUS_BUDGET_EXCEEDED, STATUS_CONFLICT, STATUS_UNSUPPORTED, STORAGE_KIND_FLUID}
+import core.level.{guarded, host, state}
+import core.nbt.{Nbt}
+import core.pos.{Pos}
+import core.stack.{patch_of}
+import core.state.{STATES, SYNTHETIC}
+import core.types.{Fluid, NO_FLUID}
+import core.world.{OtherTank, OtherTanks, Tanks, VIRTUAL, World}
+import std.bytes.{i64_le, put_u32_le, u32_le}
+
+/// Whether a state is another plugin's: neither vanilla's nor one of the mod's.
+pub fn is_others(s: u32) -> bool { return s >= STATES and s < SYNTHETIC }
+
+/// What holds fluids at a position without a block entity of the mod's. None where another plugin
+/// guards it, as with containers.
+pub fn other_tanks_at(w: mut World, l: usize, p: Pos, side: i32) -> Tanks {
+    if l >= VIRTUAL or not is_others(state(w, l, p)) or guarded(w, l, p) { return Tanks.Nothing }
+    ask(mut w, l, p, side)
+    return if w.other_tanks[(l, p, side)].there { Tanks.Other(l, p, side) } else { Tanks.Nothing }
+}
+
+/// The tanks a side reaches.
+pub fn views(w: mut World, l: usize, p: Pos, side: i32) -> List<OtherTank> {
+    ask(mut w, l, p, side)
+    return w.other_tanks[(l, p, side)].tanks.copy()
+}
+
+// Has the plugin say what a side reaches. The server allows only so much time in a tick for asking other
+// plugins, and a pipe asks several times, so that's kept till the tick ends or something's moved.
+fn ask(w: mut World, l: usize, p: Pos, side: i32) {
+    if w.other_tanks.contains((l, p, side)) { return }
+    var there = false
+    var out = List<OtherTank>()
+    if let ok(bytes) = w.ctx.live_storage_read(host(w, l), p.x, p.y, p.z, side_of(side), STORAGE_KIND_FLUID) {
+        there = true
+        var at = 0usize
+        while at + 8 <= bytes.len() {
+            let (size, n) = (usize(u32_le(bytes, at)), usize(u32_le(bytes, at + 4)))
+            let end = at + 8 + n
+            let amount = amount_of(i64_le(bytes, end))
+            out.push(OtherTank { fluid: fluid_of(mut w, bytes[at + 8..end].copy(), amount), capacity: amount_of(i64_le(bytes, end + 8)) })
+            at += 4 + size
+        }
+    }
+    w.other_tanks.insert((l, p, side), OtherTanks { there: there, tanks: out })
+}
+
+/// Whether a tank gives any of what's in it. It's asked for all of that: one that counts in mB gives
+/// nothing where it's asked for a droplet.
+pub fn gives(w: mut World, l: usize, p: Pos, side: i32, tank: usize) -> bool {
+    let all = views(mut w, l, p, side)
+    if tank >= all.len() or all[tank].fluid.is_empty() { return false }
+    if let known = all[tank].gives { return known }
+    let said = move_other(mut w, l, p, side, all[tank].fluid, true, false) > 0
+    w.other_tanks[(l, p, side)].tanks[tank].gives = some(said)
+    return said
+}
+
+/// Puts a fluid in or takes it out, or without `really` tells how much would move. Where the plugin
+/// was asked and failed it may have moved it all the same. Then what was put in counts as gone and
+/// what was taken as not come, as in `calcite.transfer`, or there'd be two of it.
+pub fn move_other(w: mut World, l: usize, p: Pos, side: i32, fluid: Fluid, take: bool, really: bool) -> i32 {
+    if fluid.is_empty() { return 0 }
+    if really { for d in -1..6 { _ = w.other_tanks.remove((l, p, d)) } }
+    return match w.ctx.live_storage_move(host(w, l), p.x, p.y, p.z, side_of(side), STORAGE_KIND_FLUID, variant_of(w, fluid), i64(fluid.amount), take, not really) {
+        ok(n) => amount_of(n).min(fluid.amount),
+        err(e) => if really and not take and not [STATUS_BUDGET_EXCEEDED, STATUS_CONFLICT, STATUS_UNSUPPORTED].contains(e.code) { fluid.amount } else { 0 },
+    }
+}
+
+fn side_of(side: i32) -> u32 { return if side < 0 { 6 } else { u32.wrap(side) } }
+
+fn amount_of(n: i64) -> i32 { return i32.wrap(n.max(0).min(i64(i32.MAX))) }
+
+/// A fluid as the server's calls for storage have it, without its amount.
+pub fn variant_of(w: World, fluid: Fluid) -> List<u8> {
+    var out = List<u8>()
+    if fluid.is_empty() { return out }
+    put_u32_le(mut out, fluid.id)
+    if fluid.patch != 0 { out.extend(w.patches.rows[usize(fluid.patch)].bytes.copy()) }
+    return out
+}
+
+pub fn fluid_of(w: mut World, variant: List<u8>, amount: i32) -> Fluid {
+    if variant.len() < 4 or amount <= 0 { return NO_FLUID }
+    var n = Nbt.new()
+    if variant.len() > 4 { n = Nbt.read(variant[4..].copy()) }
+    return Fluid { id: u32_le(variant, 0), amount: amount, patch: patch_of(mut w, n.tags.copy()) }
+}

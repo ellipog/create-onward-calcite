@@ -10,14 +10,15 @@ import core.nbt.{Nbt}
 import core.pos.{DIRECTION_NAMES, Pos, X, Y, Z, axis_of, direction_on, opposite}
 import core.stack.{block_in_tag}
 import core.state.{block_of, get, hardness, has, on, replaceable}
-import core.tanks.{drain_like, fill, fluid_in, load_fluid, mark_tanks, may_drain, no_tanks, save_fluid, tank_count, tanks_at}
+import core.other_tanks.{is_others}
+import core.tanks.{drain_like, drainable, fill, fill_space, fluid_in, is_other, load_fluid, mark_tanks, may_drain, no_tanks, save_fluid, tank_count, tanks_at}
 import core.types.{BEHAVIOUR_FILTER, BEHAVIOUR_PIPE, Be, Fluid, NO_FLUID}
 import core.values.{passes_fluid}
-import core.world.{BehaviourClass, Tanks, World}
+import core.world.{BehaviourClass, PickFluid, Tanks, World}
 import data.fluids.{Face, FaceSource, Flow, FluidNetwork, OpenEnd, PHASE_FLIP, PHASE_IDLE, PHASE_WAIT, Pipe, PipeSide, SOURCE_BLOCKED, SOURCE_NONE, SOURCE_OPEN, SOURCE_PIPE, SOURCE_TANKS}
 import core.lerp.{CHASE_LINEAR, Lerped}
 import fluids.liquids.{gives_by_hand, is_liquid}
-import fluids.open_ends.{end_count, end_fluid, end_give, end_take, mixed}
+import fluids.open_ends.{end_count, end_fluid, end_give, end_room, end_take, mixed}
 import gen.blocks
 import gen.ids
 import gen.props
@@ -234,7 +235,9 @@ fn find(w: mut World, at: usize, l: usize, p: Pos, d: usize) {
     if w.fluids.pipes.at[at].sides[d].source == SOURCE_NONE and not look(mut w, at, l, p, d) { return }
     if w.fluids.pipes.at[at].sides[d].source == SOURCE_OPEN {
         w.fluids.pipes.at[at].sides[d].end.placed = true
-    } else if not w.fluids.pipes.at[at].sides[d].found { w.fluids.pipes.at[at].sides[d].found = be_at(w, l, p.to(i32.wrap(d))) != none }
+    } else if not w.fluids.pipes.at[at].sides[d].found {
+        w.fluids.pipes.at[at].sides[d].found = w.fluids.pipes.at[at].sides[d].source == SOURCE_TANKS or be_at(w, l, p.to(i32.wrap(d))) != none
+    }
 }
 
 // `determineSource`: false where that isn't loaded.
@@ -248,6 +251,9 @@ fn look(w: mut World, at: usize, l: usize, p: Pos, d: usize) -> bool {
         SOURCE_TANKS
     } else if pipe_at(w, l, there) != none {
         SOURCE_PIPE
+    } else if is_others(state(w, l, there)) {
+        // Its plugin may only have had no time to answer, so it's asked again.
+        return false
     } else {
         SOURCE_BLOCKED
     }
@@ -267,7 +273,8 @@ pub fn is_open(w: mut World, l: usize, p: Pos, d: i32) -> bool {
     if flows(s, opposite(d)) and (pipe_at(w, l, there) != none or block_of(s) == blocks.MECHANICAL_PUMP) { return false }
     if gives_by_hand(s) { return true }
     if solid_side(mut w, s, opposite(d)) and not block_in_tag(mut w, block_of(s), "create:fan_transparent") { return false }
-    if has_tanks(mut w, l, there, opposite(d)) { return false }
+    // The tables take another plugin's block for air, and it mustn't be poured over.
+    if is_others(s) or has_tanks(mut w, l, there, opposite(d)) { return false }
     return (replaceable(s) and hardness(s) != -1.0) or has(s, props.WATERLOGGED)
 }
 
@@ -419,10 +426,16 @@ fn run(w: mut World, n: usize) {
     }
     let fluid = w.fluids.networks.at[n].fluid
     let speed = w.fluids.networks.at[n].speed
+    if is_other(tanks) {
+        let ends = w.fluids.networks.at[n].targets.copy()
+        let most = drainable(mut w, tanks, speed, PickFluid.Like(fluid)).amount
+        _ = hand_out(mut w, l, fluid, most, ends, tanks)
+        return
+    }
     let most = if from == SOURCE_OPEN { end_count(mut w, at, l, start, fluid, speed) } else { count(mut w, tanks, fluid, speed) }
     if most == 0 { return }
     let ends = w.fluids.networks.at[n].targets.copy()
-    let moved = most - hand_out(mut w, l, fluid, most, ends)
+    let moved = most - hand_out(mut w, l, fluid, most, ends, tanks)
     if moved == 0 { return }
     _ = if from == SOURCE_OPEN { end_take(mut w, at, l, start, fluid, moved) } else { drain_like(mut w, tanks, fluid, moved) }
 }
@@ -488,7 +501,8 @@ fn spread(w: mut World, n: usize, l: usize, start: Face) -> bool {
             let next = Face { pos: f.pos, side: i32.wrap(d) }
             let source = w.fluids.pipes.at[at].sides[d].source
             if is_end(source) {
-                w.fluids.networks.at[n].targets.push(FaceSource { face: next, source: source })
+                // It's come to again each time while another branch still leads nowhere.
+                if not w.fluids.networks.at[n].targets.any(|t| same_face(t.face, next)) { w.fluids.networks.at[n].targets.push(FaceSource { face: next, source: source }) }
                 continue
             }
             let there = f.pos.to(next.side)
@@ -504,10 +518,11 @@ fn spread(w: mut World, n: usize, l: usize, start: Face) -> bool {
     return more
 }
 
-// Shares an amount out among the ends, and gives back what none of them took.
-fn hand_out(w: mut World, l: usize, fluid: Fluid, amount: i32, ends: own List<FaceSource>) -> i32 {
+// Shares an amount out among the ends, and gives back what none of them took. Out of another plugin's
+// tanks, `from`, each share is taken as it's given.
+fn hand_out(w: mut World, l: usize, fluid: Fluid, amount: i32, ends: List<FaceSource>, from: Tanks) -> i32 {
     var left = amount
-    var open = ends
+    var open = ends.copy()
     while not open.is_empty() and left > 0 {
         let each = left / i32.wrap(open.len())
         var over = left % i32.wrap(open.len())
@@ -523,13 +538,48 @@ fn hand_out(w: mut World, l: usize, fluid: Fluid, amount: i32, ends: own List<Fa
                 n += 1
                 over -= 1
             }
-            let took = give_end(mut w, l, end, fluid, n)
+            if n == 0 {
+                still.push(end)
+                continue
+            }
+            let took = if is_other(from) { pass(mut w, l, from, end, fluid, n) } else { give_end(mut w, l, end, fluid, n) }
             left -= took
             if took == n { still.push(end) }
         }
         open = still
     }
+    // Another plugin's may move only whole mB, and take or give what's left where it didn't a share.
+    for end in ends {
+        if left <= 0 { break }
+        if is_other(from) {
+            left -= pass(mut w, l, from, end, fluid, left)
+        } else if end.source == SOURCE_TANKS and is_other(tanks_at(mut w, l, end.face.pos.to(end.face.side), opposite(end.face.side))) {
+            left -= give_end(mut w, l, end, fluid, left)
+        }
+    }
     return left
+}
+
+// Gives an end a share out of another plugin's tanks. That plugin may take nothing back, and it or the
+// end's may move only certain amounts, so both say first what they'd do. It's taken for one end at a
+// time, since the server only promises to let two calls through after one that took something: into the
+// end, and what that takes less of than it said back again.
+fn pass(w: mut World, l: usize, from: Tanks, end: FaceSource, fluid: Fluid, n: i32) -> i32 {
+    let fits = end_space(mut w, l, end, fluid, n)
+    let gives = drainable(mut w, from, fits, PickFluid.Like(fluid)).amount
+    if gives == 0 or (gives != fits and end_space(mut w, l, end, fluid, gives) != gives) { return 0 }
+    let got = drain_like(mut w, from, fluid, gives)
+    let put = give_end(mut w, l, end, fluid, got)
+    if put < got { _ = fill(mut w, from, fluid.of_amount(got - put)) }
+    return put
+}
+
+// How much of it `give_end` would take.
+fn end_space(w: mut World, l: usize, end: FaceSource, fluid: Fluid, n: i32) -> i32 {
+    let at = side_at(w, l, end.face) else return 0
+    if end.source == SOURCE_OPEN { return end_room(mut w, at, l, end.face, fluid, n) }
+    let tanks = tanks_at(mut w, l, end.face.pos.to(end.face.side), opposite(end.face.side))
+    return fill_space(mut w, tanks, fluid.of_amount(n))
 }
 
 fn give_end(w: mut World, l: usize, end: FaceSource, fluid: Fluid, n: i32) -> i32 {

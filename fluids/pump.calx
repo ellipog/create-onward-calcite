@@ -5,6 +5,7 @@ import core.assist.{with_water}
 import core.awards.{award}
 import core.level.{UPDATE_ALL, be_at, loaded, place_of, set_block, state}
 import core.nbt.{Nbt}
+import core.other_tanks.{is_others}
 import core.pos.{Pos, Vec3, axis_of, opposite}
 import core.state.{block_of, default_state, get, with}
 import core.types.{Be}
@@ -238,6 +239,8 @@ fn is_end(w: mut World, l: usize, p: Pos, d: i32, pull: bool) -> bool {
         return (get(s, props.FACING) != opposite(d)) != pull
     }
     if pipe_at(w, l, there) != none and flows(s, opposite(d)) { return false }
-    if other != none and has_tanks(mut w, l, there, opposite(d)) { return true }
+    // Another plugin's block counts even while it has no tanks to reach: it may have had no time to
+    // answer, or be in a claim that's lifted later, and nothing would have the pump look again.
+    if is_others(s) or has_tanks(mut w, l, there, opposite(d)) { return true }
     return is_open(mut w, l, p, d)
 }

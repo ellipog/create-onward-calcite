@@ -1,0 +1,7 @@
+id = "othertanks"
+version = "1.0.0"
+api_version = "1.69"
+capabilities = ["live", "registries", "commands", "messaging"]
+
+[dependencies]
+create = "^1.0"

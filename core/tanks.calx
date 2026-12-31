@@ -5,6 +5,7 @@ module core.tanks
 import calcite.{REGISTRY_FLUID, RegistryEntry}
 import core.level.{be_at}
 import core.nbt.{Nbt}
+import core.other_tanks.{gives, move_other, other_tanks_at, views}
 import core.pos.{Pos}
 import core.stack.{full_id, patch_of}
 import core.text.{translate}
@@ -42,7 +43,7 @@ pub fn new_tanks(w: mut World, count: usize, most: i32, kind: u32 = 0, owner: Be
 
 /// What holds fluids at a position, reached through a side, or -1 for none: `FluidHelper.getFluidInventory`.
 pub fn tanks_at(w: mut World, l: usize, p: Pos, side: i32 = -1) -> Tanks {
-    let be = be_at(w, l, p) else return Tanks.Nothing
+    let be = be_at(w, l, p) else return other_tanks_at(mut w, l, p, side)
     let f = w.kinds[usize(w.bes[be].kind)].fluids else return Tanks.Nothing
     return f(mut w, be, side)
 }
@@ -53,6 +54,7 @@ pub fn tank_count(w: mut World, t: Tanks) -> usize {
     return match t {
         Tanks.Nothing => 0usize,
         Tanks.Own(i) => w.tanks.at[i].fluids.len(),
+        Tanks.Other(l, p, side) => views(mut w, l, p, side).len(),
         Tanks.Joined(i) => {
             var n = 0usize
             for each in w.joined_tanks.at[i].copy() { n += tank_count(mut w, each) }
@@ -76,6 +78,10 @@ pub fn fluid_in(w: mut World, t: Tanks, tank: usize = 0) -> Fluid {
     return match t {
         Tanks.Nothing => NO_FLUID,
         Tanks.Own(i) => if tank < w.tanks.at[i].fluids.len() { w.tanks.at[i].fluids[tank] } else { NO_FLUID },
+        Tanks.Other(l, p, side) => {
+            let all = views(mut w, l, p, side)
+            if tank < all.len() { all[tank].fluid } else { NO_FLUID }
+        },
         Tanks.Joined(i) => {
             let (one, at) = part(mut w, i, tank)
             fluid_in(mut w, one, at)
@@ -84,11 +90,11 @@ pub fn fluid_in(w: mut World, t: Tanks, tank: usize = 0) -> Fluid {
     }
 }
 
-/// `setStack`. `mark_tanks` once it's all set.
+/// `setStack`. `mark_tanks` once it's all set. Another plugin's tank can't be set, only filled and drained.
 pub fn set_fluid(w: mut World, t: Tanks, tank: usize, fluid: Fluid) {
     let now = if fluid.is_empty() { NO_FLUID } else { fluid }
     match t {
-        Tanks.Nothing => {},
+        Tanks.Nothing | Tanks.Other(_, _, _) => {},
         Tanks.Own(i) => {
             if tank < w.tanks.at[i].fluids.len() { w.tanks.at[i].fluids[tank] = now }
         },
@@ -110,7 +116,7 @@ fn moved_cargo(w: mut World, i: usize) {
 /// `markDirty`.
 pub fn mark_tanks(w: mut World, t: Tanks) {
     match t {
-        Tanks.Nothing => {},
+        Tanks.Nothing | Tanks.Other(_, _, _) => {},
         Tanks.Own(i) => {
             if let f = w.tank_kinds[usize(w.tanks.at[i].kind)].changed { f(mut w, t) }
         },
@@ -128,6 +134,10 @@ pub fn capacity(w: mut World, t: Tanks, tank: usize = 0) -> i32 {
     return match t {
         Tanks.Nothing => 0,
         Tanks.Own(i) => if let f = w.tank_kinds[usize(w.tanks.at[i].kind)].capacity { f(mut w, t, tank) } else { w.tanks.at[i].capacity },
+        Tanks.Other(l, p, side) => {
+            let all = views(mut w, l, p, side)
+            if tank < all.len() { all[tank].capacity } else { 0 }
+        },
         Tanks.Joined(i) => {
             let (one, at) = part(mut w, i, tank)
             capacity(mut w, one, at)
@@ -140,6 +150,7 @@ pub fn may_fill(w: mut World, t: Tanks, tank: usize, fluid: Fluid) -> bool {
     return match t {
         Tanks.Nothing => false,
         Tanks.Own(i) => if let f = w.tank_kinds[usize(w.tanks.at[i].kind)].may_fill { f(mut w, t, tank, fluid) } else { true },
+        Tanks.Other(_, _, _) => fill_space(mut w, t, fluid) > 0,
         Tanks.Joined(i) => {
             let (one, at) = part(mut w, i, tank)
             may_fill(mut w, one, at, fluid)
@@ -152,6 +163,7 @@ pub fn may_drain(w: mut World, t: Tanks, tank: usize, fluid: Fluid) -> bool {
     return match t {
         Tanks.Nothing => false,
         Tanks.Own(i) => if let f = w.tank_kinds[usize(w.tanks.at[i].kind)].may_drain { f(mut w, t, tank, fluid) } else { true },
+        Tanks.Other(l, p, side) => gives(mut w, l, p, side, tank),
         Tanks.Joined(i) => {
             let (one, at) = part(mut w, i, tank)
             may_drain(mut w, one, at, fluid)
@@ -185,6 +197,7 @@ fn is_variety(w: World, t: Tanks) -> bool {
 
 fn pour(w: mut World, t: Tanks, fluid: Fluid, really: bool) -> i32 {
     if fluid.is_empty() { return 0 }
+    if let Tanks.Other(l, p, side) = t { return move_other(mut w, l, p, side, fluid, false, really) }
     if endless(w, t) { return fluid.amount }
     var left = fluid.amount
     if let Tanks.Joined(j) = t {
@@ -220,11 +233,17 @@ pub fn fill(w: mut World, t: Tanks, fluid: Fluid) -> i32 { return pour(mut w, t,
 /// `countSpace`: how much of it would go in.
 pub fn fill_space(w: mut World, t: Tanks, fluid: Fluid) -> i32 { return pour(mut w, t, fluid, false) }
 
-/// `preciseInsert`: all of it or nothing.
+/// `preciseInsert`: all of it or nothing. Another plugin's tank that takes less than it said still
+/// counts as filled, or what it did take would be there twice.
 pub fn fill_whole(w: mut World, t: Tanks, fluid: Fluid) -> bool {
     if fluid.is_empty() { return true }
-    return fill_space(mut w, t, fluid) == fluid.amount and fill(mut w, t, fluid) == fluid.amount
+    if fill_space(mut w, t, fluid) != fluid.amount { return false }
+    let n = fill(mut w, t, fluid)
+    return n == fluid.amount or (n > 0 and is_other(t))
 }
+
+/// Whether they're another plugin's.
+pub fn is_other(t: Tanks) -> bool { return if let Tanks.Other(_, _, _) = t { true } else { false } }
 
 fn planned(w: mut World, t: Tanks, given: List<Fluid>) -> (List<Fluid>, List<Fluid>) {
     var there = fluids_in(mut w, t)
@@ -275,6 +294,7 @@ pub fn picks_fluid(w: mut World, pick: PickFluid, fluid: Fluid) -> bool {
 /// out. A creative tank gives any fluid that's asked for, also among others.
 pub fn drain_like(w: mut World, t: Tanks, fluid: Fluid, most: i32) -> i32 {
     if most <= 0 or fluid.is_empty() { return 0 }
+    if let Tanks.Other(l, p, side) = t { return move_other(mut w, l, p, side, fluid.of_amount(most), true, true) }
     if endless(w, t) { return most }
     var left = most
     if let Tanks.Joined(j) = t {
@@ -298,8 +318,35 @@ pub fn drain_like(w: mut World, t: Tanks, fluid: Fluid, most: i32) -> i32 {
     return most - left
 }
 
+// `take` from another plugin's tanks.
+fn take_other(w: mut World, t: Tanks, most: i32, pick: PickFluid, really: bool, exact: bool, also: Be?) -> Fluid {
+    let Tanks.Other(l, p, side) = t else return NO_FLUID
+    var tried = List<Fluid>()
+    for tank in views(mut w, l, p, side) {
+        let f = tank.fluid
+        if f.is_empty() or tried.any(|g| g.mixes_with(f)) { continue }
+        tried.push(f)
+        if not picks_fluid(mut w, pick, f) { continue }
+        if let be = also {
+            if let passes = w.links.passes_fluid { if not passes(mut w, be, f) { continue } }
+        }
+        let n = move_other(mut w, l, p, side, f.of_amount(most), true, false)
+        if n == 0 or (exact and n < most) { continue }
+        if not really { return f.of_amount(n) }
+        let got = f.of_amount(move_other(mut w, l, p, side, f.of_amount(n), true, true))
+        if got.is_empty() { return NO_FLUID }
+        if exact and got.amount < most {
+            _ = fill(mut w, t, got)
+            return NO_FLUID
+        }
+        return got
+    }
+    return NO_FLUID
+}
+
 fn take(w: mut World, t: Tanks, most: i32, pick: PickFluid, really: bool, exact: bool, also: Be?) -> Fluid {
     if most <= 0 { return NO_FLUID }
+    if is_other(t) { return take_other(mut w, t, most, pick, really, exact, also) }
     if let PickFluid.Like(asked) = pick {
         if really and also == none and (not exact or endless(w, t)) {
             let n = drain_like(mut w, t, asked, most)

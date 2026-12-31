@@ -705,12 +705,30 @@ pub enum Inv {
     Made(u32, Be, i32)
 }
 
+/// A tank of another plugin's block, as it was last told.
+@marks
+pub struct OtherTank {
+    pub fluid: Fluid
+    pub capacity: i32
+    /// Whether it lets any of it out, once that was asked.
+    pub gives: bool? = none
+}
+
+/// What a side of another plugin's block reaches. `there` also where that's no tanks for now.
+@marks
+pub struct OtherTanks {
+    pub there: bool
+    pub tanks: List<OtherTank>
+}
+
 /// Something that holds fluids. `core.tanks` has the functions.
 @marks
 pub enum Tanks {
     Nothing
     /// `w.tanks.at[i]`.
     Own(usize)
+    /// Those of another plugin's block, reached through a side, or -1 for none. `core.other_tanks`.
+    Other(usize, Pos, i32)
     Joined(usize)
     Made(u32, Be, i32)
 }
@@ -1468,6 +1486,8 @@ pub struct World {
     pub tanks: Slab<TankInv>
     pub tank_kinds: List<TankKind>
     pub joined_tanks: Slab<List<Tanks>>
+    /// What other plugins said this tick is in their tanks.
+    pub other_tanks: Map<(usize, Pos, i32), OtherTanks>
     pub stand_ins: Slab<StandIn>
     pub scrolls: Slab<Scroll>
     pub filters: Slab<Filter>
@@ -1562,6 +1582,7 @@ impl World {
             tanks: Slab.new(),
             tank_kinds: [],
             joined_tanks: Slab.new(),
+            other_tanks: Map<(usize, Pos, i32), OtherTanks>(),
             stand_ins: Slab.new(),
             scrolls: Slab.new(),
             filters: Slab.new(),

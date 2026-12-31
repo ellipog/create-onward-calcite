@@ -7,9 +7,10 @@ import calcite.{LIVE_CALL_BLOCK_ENTITY_DATA, LIVE_CALL_BLOCK_ENTITY_READ, LIVE_C
 import core.inventory.{container_at, is_nothing, mark, may_put, may_take, set, stacks}
 import core.level.{be_at, level_of, load, load_into, save, shaped, show}
 import core.nbt.{Nbt}
+import core.other_tanks.{fluid_of, variant_of}
 import core.packets.{receive}
 import core.pos.{Pos, Vec3}
-import core.stack.{max_count, pack, patch_of, unpack, unpack_all}
+import core.stack.{max_count, pack, unpack, unpack_all}
 import core.tanks.{capacity, drain, drainable, fill, fill_space, fluid_in, fluid_name, tank_count, tanks_at}
 import core.types.{Fluid, NO_FLUID}
 import core.world.{PickFluid, Thrown, Tanks, World}
@@ -97,11 +98,7 @@ pub fn serve(w: mut World, what: u32, input: List<u8>) -> bool {
             let fluid = fluid_in(mut w, tanks, i)
             let cap = i64(capacity(mut w, tanks, i)).max(0)
             let amt = if fluid.is_empty() { 0i64 } else { i64(fluid.amount).max(0).min(cap) }
-            var variant = List<u8>()
-            if not fluid.is_empty() {
-                put_u32_le(mut variant, fluid.id)
-                if fluid.patch != 0 { variant.extend(w.patches.rows[usize(fluid.patch)].bytes.copy()) }
-            }
+            let variant = variant_of(w, fluid)
             var view = List<u8>()
             put_u32_le(mut view, u32.wrap(variant.len()))
             view.extend(variant)
@@ -182,12 +179,9 @@ pub fn serve(w: mut World, what: u32, input: List<u8>) -> bool {
 
 fn fluid_variant(w: mut World, variant: List<u8>, amount: i32) -> Fluid {
     if variant.len() < 4 { return NO_FLUID }
-    let id = u32_le(variant, 0)
     // A fluid is saved by its name, so one without would be gone after a restart.
-    if amount <= 0 or fluid_name(w, id) == "minecraft:empty" { return NO_FLUID }
-    var n = Nbt.new()
-    if variant.len() > 4 { n = Nbt.read(variant[4..].copy()) }
-    return Fluid { id: id, amount: amount, patch: patch_of(mut w, n.tags.copy()) }
+    if fluid_name(w, u32_le(variant, 0)) == "minecraft:empty" { return NO_FLUID }
+    return fluid_of(mut w, variant, amount)
 }
 
 fn has_fluid(w: mut World, tanks: Tanks, fluid: Fluid) -> bool {
