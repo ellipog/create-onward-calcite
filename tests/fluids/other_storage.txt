@@ -11,6 +11,7 @@ setblock 13 -60 8 create:hose_pulley
 setblock 14 -60 8 create:fluid_tank
 setblock 15 -60 8 create:creative_fluid_tank
 setblock 16 -60 8 create:creative_fluid_tank
+setblock 17 -60 8 create:basin
 tick 3
 data merge block 8 -60 8 {Fluid:{id:"minecraft:water",amount:5000}}
 data merge block 11 -60 8 {Inventory:[{id:"minecraft:stone",count:3}]}
@@ -43,3 +44,5 @@ use 2 -61 2 up
 until probe26: empty sim=0 real=0 views=[empty 0/648000] 20
 use 3 -61 2 up
 until probe27: wrong=0/0 lava=100/100 20
+use 0 -61 3 up
+until probe28: sim=81000 put=81000 after=[empty 0/81000][empty 0/81000][water 81000/81000][empty 0/81000] 20

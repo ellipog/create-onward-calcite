@@ -88,14 +88,15 @@ pub fn serve(w: mut World, what: u32, input: List<u8>) -> bool {
     }
     let side = u32_le(input, 24)
     if what == LIVE_CALL_STORAGE_READ {
-        if u32_le(input, 28) != STORAGE_KIND_FLUID { return false }
+        if input.len() < 32 or u32_le(input, 28) != STORAGE_KIND_FLUID { return false }
         let tanks = tanks_at(mut w, l, p, if side < 6 { i32.wrap(side) } else { -1 })
         let count = tank_count(mut w, tanks)
         if count == 0 { return false }
         w.answer.push(1)
         for i in 0..count {
             let fluid = fluid_in(mut w, tanks, i)
-            let cap = i64(capacity(mut w, tanks, i))
+            let cap = i64(capacity(mut w, tanks, i)).max(0)
+            let amt = if fluid.is_empty() { 0i64 } else { i64(fluid.amount).max(0).min(cap) }
             var variant = List<u8>()
             if not fluid.is_empty() {
                 put_u32_le(mut variant, fluid.id)
@@ -104,7 +105,7 @@ pub fn serve(w: mut World, what: u32, input: List<u8>) -> bool {
             var view = List<u8>()
             put_u32_le(mut view, u32.wrap(variant.len()))
             view.extend(variant)
-            put_i64_le(mut view, if fluid.is_empty() { 0 } else { i64(fluid.amount) })
+            put_i64_le(mut view, amt)
             put_i64_le(mut view, cap)
             put_u32_le(mut w.answer, u32.wrap(view.len()))
             w.answer.extend(view)

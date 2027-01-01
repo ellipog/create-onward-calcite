@@ -144,6 +144,10 @@ fn step(ctx: LiveCtx, n: i32, world: World) -> String ! AbiError {
         let sim = moved(ctx, world, 16, 6, lava, i64(100), true, true)
         let real = moved(ctx, world, 16, 6, lava, i64(100), true, false)
         return "probe27: wrong={wrong_sim}/{wrong_real} lava={sim}/{real}"
+    } else if n == 28 {
+        let sim = moved(ctx, world, 17, 6, water, i64(100000), false, true)
+        let put = moved(ctx, world, 17, 6, water, i64(100000), false, false)
+        return "probe28: sim={sim} put={put} after={try views(ctx, world, 17, 6)}"
     }
     return String()
 }
