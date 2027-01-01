@@ -1,0 +1,30 @@
+# Same coordinates in two dimensions must stay isolated through the world field.
+with kinprobe
+forceload add -16 -16 16 16
+execute in minecraft:the_nether run forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=east]
+setblock 1 80 0 create:shaft[axis=x]
+execute in minecraft:the_nether run setblock 0 80 0 create:creative_motor[facing=east]
+execute in minecraft:the_nether run setblock 1 80 0 create:shaft[axis=x]
+tick 5
+kinprobe consumer minecraft:overworld 2 80 0 48 64
+expect true
+kinprobe consumer minecraft:the_nether 2 80 0 48 128
+expect true
+kinprobe state minecraft:overworld 2 80 0
+expect true 16 1024 262144 false
+kinprobe state minecraft:the_nether 2 80 0
+expect true 16 2048 262144 false
+kinprobe state minecraft:the_end 2 80 0
+expect false
+kinprobe remove minecraft:the_nether 2 80 0
+expect true
+kinprobe state minecraft:the_nether 2 80 0
+expect false
+kinprobe state minecraft:overworld 2 80 0
+expect true 16 1024 262144 false
+kinprobe remove minecraft:overworld 2 80 0
+expect true
+kinprobe state minecraft:overworld 2 80 0
+expect false

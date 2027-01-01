@@ -32,6 +32,11 @@ create = "^1.0"
 Create numbers its own entries from generated tables, and refuses to load or start if another plugin registered
 entries before it, rather than misreading or renaming saved items and fluids.
 
+## Plugin API
+
+Create exports `create.kinetics` and `create.heat` services for other Calcite plugins. See
+[API.md](API.md) for the contract, the copyable declarations in `api/kinetics.calx`, and examples.
+
 ## Play
 
 Players need the mod on Fabric for Minecraft 26.4.1. Download it from its

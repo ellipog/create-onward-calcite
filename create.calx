@@ -1,7 +1,7 @@
 /// Create's server side as a Calcite plugin: what the server calls.
 module create
 
-import calcite.{CALL_KIND_CONFIG_TASK, CALL_KIND_PROVIDER, GlobalCtx, LiveCtx, STATUS_DENIED}
+import calcite.{CALL_KIND_CONFIG_TASK, CALL_KIND_PROVIDER, CALL_KIND_SERVICE, GlobalCtx, LiveCtx, LOG_LEVEL_ERROR, STATUS_DENIED}
 import calcite.abi
 import belts.area as belt_area
 import contraptions.area as contraption_area
@@ -25,6 +25,7 @@ import decoration.area as decoration_area
 import equipment.area as equipment_area
 import fluids.area as fluid_area
 import items.area as item_area
+import kinetics.api as kinetic_api
 import kinetics.area as kinetic_area
 import packages.area as package_area
 import processing.area as processing_area
@@ -36,10 +37,27 @@ import worlds.placing.{feature}
 
 @export_c("calcite_v1_on_load")
 fn load(token: u64) -> i32 {
-    return match setup.register(GlobalCtx { token: token }) {
-        ok => 0,
-        err(e) => e.code,
+    match setup.register(GlobalCtx { token: token }) {
+        ok => {},
+        err(e) => return e.code,
     }
+    let kinetics = GlobalCtx { token: token }
+    let kinetics_handle = match kinetics.service_export("create.kinetics", "1.0.0") {
+        ok(s) => s.raw,
+        err(e) => {
+            if let err(_) = kinetics.log(LOG_LEVEL_ERROR, "service create.kinetics: {e}") {}
+            return e.code
+        },
+    }
+    let heat = GlobalCtx { token: token }
+    let heat_handle = match heat.service_export("create.heat", "1.0.0") {
+        ok(s) => s.raw,
+        err(e) => {
+            if let err(_) = heat.log(LOG_LEVEL_ERROR, "service create.heat: {e}") {}
+            return e.code
+        },
+    }
+    return kinetic_api.publish(GlobalCtx { token: token }, kinetics_handle, heat_handle)
 }
 
 @export_c("calcite_v1_on_call")
@@ -96,6 +114,11 @@ impl abi.LiveInstance for Create {
         if got < 0 { return got }
         self.world.ctx = LiveCtx { token: ctx }
         self.world.answer.clear()
+        if kind == CALL_KIND_SERVICE {
+            let status = kinetic_api.serve(mut self.world, ctx, target, input)
+            if status < 0 { return status }
+            return abi.invocation_output(ctx, self.world.answer)
+        }
         let done = handle(mut self.world, kind, target, input)
         if self.world.refused { return STATUS_DENIED }
         if not self.world.answer.is_empty() { return abi.invocation_output(ctx, self.world.answer) }

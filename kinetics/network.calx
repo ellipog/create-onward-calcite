@@ -3,7 +3,7 @@
 module kinetics.network
 
 import core.effects.{particle, particles}
-import core.level.{alive, be_at, break_block, changed, loaded, send, set_block, state}
+import core.level.{alive, be_at, break_block, changed, external_at, loaded, send, set_block, state}
 import core.nbt.{Nbt, text_tag}
 import core.pos.{AXIS_NAMES, Pos, Vec3, axis_of, is_positive, nearest_direction, opposite}
 import core.state.{block_of, get, on}
@@ -64,10 +64,11 @@ pub fn large_cog(w: World, s: u32) -> bool { return w.blocks[usize(block_of(s))]
 
 pub fn is_kinetic(w: World, be: Be) -> bool { return w.kinds[usize(w.bes[be].kind)].kinetic }
 
-/// The kinetic block entity at a position.
+/// The kinetic block entity at a position, including a foreign kinetic overlay node.
 pub fn kinetic_at(w: World, l: usize, p: Pos) -> Be? {
-    let be = be_at(w, l, p) else return none
-    return if is_kinetic(w, be) { some(be) } else { none }
+    if let be = be_at(w, l, p) { return if is_kinetic(w, be) { some(be) } else { none } }
+    if let be = external_at(w, l, p) { return if is_kinetic(w, be) { some(be) } else { none } }
+    return none
 }
 
 /// `getSpeed`: how fast it turns, 0 while there's too much stress on it.
@@ -181,6 +182,12 @@ pub fn leave(w: mut World, be: Be) {
 
 fn is_there(w: World, l: usize, id: u64, n: usize) -> bool { return w.kinetics.ids[l].get(id) == some(n) }
 
+fn network_of(w: World, be: Be) -> usize? {
+    let id = w.bes[be].kin.network else return none
+    let l = w.bes[be].level
+    return if l < w.kinetics.ids.len() { w.kinetics.ids[l].get(id) } else { none }
+}
+
 fn members(w: World, n: usize) -> List<Be> {
     var out = List<Be>()
     for (be, _) in w.kinetics.networks.at[n].members { out.push(be) }
@@ -205,6 +212,35 @@ fn tell(w: mut World, n: usize, be: Be) {
 pub fn network_size(w: mut World, be: Be) -> i32 {
     let n = network(mut w, be) else return 0
     return w.kinetics.networks.at[n].unloaded + i32.wrap(w.kinetics.networks.at[n].members.len())
+}
+
+/// Whether its network has a source other than `exclude`.
+pub fn has_other_source(w: World, be: Be, exclude: Be?) -> bool {
+    let id = w.bes[be].kin.network else return is_source(w, be) and exclude != some(be)
+    let l = w.bes[be].level
+    if l >= w.kinetics.ids.len() { return false }
+    let n = w.kinetics.ids[l].get(id) else return false
+    for (source, _) in w.kinetics.networks.at[n].sources {
+        if exclude == some(source) { continue }
+        if alive(w, source) and is_source(w, source) { return true }
+    }
+    return false
+}
+
+/// Another live member of its network, if it has one.
+pub fn other_member(w: mut World, be: Be) -> Be? {
+    let n = network(mut w, be) else return none
+    for (other, _) in w.kinetics.networks.at[n].members {
+        if other != be and alive(w, other) { return some(other) }
+    }
+    return none
+}
+
+/// Recomputes its network's stress and capacity now.
+pub fn refresh(w: mut World, be: Be) {
+    if not alive(w, be) { return }
+    let n = network(mut w, be) else return
+    recount(mut w, n)
 }
 
 /// `updateCapacityFor`.
@@ -241,19 +277,37 @@ fn recount(w: mut World, n: usize) {
 // `calculateCapacity` or `calculateStress`; drops those that are gone.
 fn sum(w: mut World, n: usize, sources: bool) -> f32 {
     var gone = List<Be>()
-    let total = if sources { sum_of(w, w.kinetics.networks.at[n].sources, true, mut gone) } else { sum_of(w, w.kinetics.networks.at[n].members, false, mut gone) }
+    let (total, extra, count) = if sources { sum_of(w, w.kinetics.networks.at[n].sources, true, mut gone) } else { sum_of(w, w.kinetics.networks.at[n].members, false, mut gone) }
     for be in gone {
         if sources { _ = w.kinetics.networks.at[n].sources.remove(be) } else { _ = w.kinetics.networks.at[n].members.remove(be) }
+    }
+    if sources {
+        w.kinetics.networks.at[n].external_capacity = extra
+    } else {
+        w.kinetics.networks.at[n].external_stress = extra
+        w.kinetics.networks.at[n].external_size = count
     }
     return total + (if sources { w.kinetics.networks.at[n].unloaded_capacity } else { w.kinetics.networks.at[n].unloaded_stress })
 }
 
-fn sum_of(w: World, all: LinkedMap<Be, f32>, sources: bool, gone: mut List<Be>) -> f32 {
+// The sum, and how much of it and how many are other plugins' nodes.
+fn sum_of(w: World, all: LinkedMap<Be, f32>, sources: bool, gone: mut List<Be>) -> (f32, f32, i32) {
     var total: f32 = 0.0
+    var extra: f32 = 0.0
+    var count = 0
     for (be, each) in all {
-        if alive(w, be) { total += each * (if sources { generated(w, be) } else { w.bes[be].kin.speed }).abs() } else { gone.push(be) }
+        if not alive(w, be) {
+            gone.push(be)
+            continue
+        }
+        let amount = each * (if sources { generated(w, be) } else { w.bes[be].kin.speed }).abs()
+        total += amount
+        if is_external(w, be) {
+            extra += amount
+            count += 1
+        }
     }
-    return total
+    return (total, extra, count)
 }
 
 // KineticBlockEntity
@@ -462,6 +516,7 @@ fn put_down(w: mut World, be: Be, _: usize) { reset(mut w, be) }
 
 // `spawnRotationIndicators`.
 fn indicate(w: World, be: Be) {
+    if w.kinds[usize(w.bes[be].kind)].external { return }
     let now = speed(w, be)
     let a = axis(w, w.bes[be].state)
     if now == 0.0 or a < 0 { return }
@@ -496,6 +551,14 @@ fn write(w: World, be: Be, _: usize, n: mut Nbt, client: bool) {
     net.put_f32("Stress", k.stress)
     net.put_f32("Capacity", k.capacity)
     net.put_i32("Size", k.size)
+    if not client {
+        if let at = network_of(w, be) {
+            let (stress, capacity, size) = (w.kinetics.networks.at[at].external_stress, w.kinetics.networks.at[at].external_capacity, w.kinetics.networks.at[at].external_size)
+            if stress != 0.0 { net.put_f32("ExternalStress", stress) }
+            if capacity != 0.0 { net.put_f32("ExternalCapacity", capacity) }
+            if size != 0 { net.put_i32("ExternalSize", size) }
+        }
+    }
     if k.last_stress != 0.0 { net.put_f32("AddedStress", k.last_stress) }
     if k.last_capacity != 0.0 { net.put_f32("AddedCapacity", k.last_capacity) }
     n.put_compound("Network", net)
@@ -510,9 +573,9 @@ fn read(w: mut World, be: Be, _at: usize, n: Nbt, _client: bool) {
     w.bes[be].kin.source = n.find_pos("Source")
     let net = n.find_compound("Network") else return
     w.bes[be].kin.network = some(u64.wrap(net.i64("Id")))
-    w.bes[be].kin.stress = net.f32("Stress")
-    w.bes[be].kin.capacity = net.f32("Capacity")
-    w.bes[be].kin.size = net.i32("Size")
+    w.bes[be].kin.stress = (net.f32("Stress") - net.f32("ExternalStress")).max(0.0)
+    w.bes[be].kin.capacity = (net.f32("Capacity") - net.f32("ExternalCapacity")).max(0.0)
+    w.bes[be].kin.size = (net.i32("Size") - net.i32("ExternalSize")).max(0)
     w.bes[be].kin.last_stress = net.f32("AddedStress")
     w.bes[be].kin.last_capacity = net.f32("AddedCapacity")
     w.bes[be].kin.overstressed = w.bes[be].kin.capacity < w.bes[be].kin.stress and not w.config.disable_stress
@@ -588,8 +651,7 @@ fn apply_speed(w: mut World, be: Be, was: f32, now: f32) {
     if has_source(w, be) {
         if was.abs() >= now.abs() {
             // Slower than what drives it: only the way it turns matters.
-            let (l, p) = (w.bes[be].level, w.bes[be].pos)
-            if sign(was) != sign(now) { _ = break_block(mut w, l, p) }
+            if sign(was) != sign(now) { reject_or_break(mut w, be) }
             return
         }
         detach(mut w, be)
@@ -679,7 +741,7 @@ fn large_to_small(w: World, large: u32, small: u32, diff: Pos) -> bool {
 }
 
 // `getAxisModifier`.
-fn side_ratio(w: World, be: Be, d: i32) -> f32 {
+pub fn side_ratio(w: World, be: Be, d: i32) -> f32 {
     let f = w.kinds[usize(w.bes[be].kind)].side_ratio else return 1.0
     return if has_source(w, be) or is_source(w, be) { f(w, be, d) } else { 1.0 }
 }
@@ -739,6 +801,27 @@ struct Spreading {
     at: usize = 0
 }
 
+fn is_external(w: World, be: Be) -> bool { return w.kinds[usize(w.bes[be].kind)].external }
+
+// Takes an external node out of the network instead of destroying its host block. `foreign.sweep`
+// takes the node itself out once nothing walks the network any more.
+fn reject_external(w: mut World, be: Be) {
+    if not alive(w, be) { return }
+    if w.bes[be].kin.speed != 0.0 { detach(mut w, be) }
+    remove_source(mut w, be)
+    if alive(w, be) { w.bes[be].kin.update_speed = false }
+    w.kinetics.refused.push(be)
+}
+
+fn reject_or_break(w: mut World, be: Be) {
+    if is_external(w, be) {
+        reject_external(mut w, be)
+        return
+    }
+    let (l, p) = (w.bes[be].level, w.bes[be].pos)
+    _ = break_block(mut w, l, p)
+}
+
 /// `propagateNewSource`: gives what it's joined to its speed, or takes theirs. Two that can't turn
 /// together break it.
 pub fn spread(w: mut World, start: Be) {
@@ -761,6 +844,15 @@ pub fn spread(w: mut World, start: Be) {
         let most = f32.nearest(w.config.max_rotation_speed)
         let against = sign(given) * sign(theirs) < 0
         if given.abs() > most or taken.abs() > most or w.bes[be].kin.flicker > MAX_FLICKER or against {
+            if is_external(w, be) {
+                reject_external(mut w, be)
+                _ = stack.pop()
+                continue
+            }
+            if is_external(w, other) {
+                reject_external(mut w, other)
+                continue
+            }
             _ = break_block(mut w, l, p)
             _ = stack.pop()
             continue
@@ -782,7 +874,16 @@ pub fn spread(w: mut World, start: Be) {
         if given.abs() >= theirs.abs() {
             if not has_network(w, be) or w.bes[be].kin.network == w.bes[other].kin.network {
                 // Round in a circle: a loop that speeds itself up breaks.
-                if given.abs() > theirs.abs() + theirs.abs() / 256.0 / 256.0 { _ = break_block(mut w, l, p) }
+                if given.abs() > theirs.abs() + theirs.abs() / 256.0 / 256.0 {
+                    if is_external(w, be) {
+                        reject_external(mut w, be)
+                        _ = stack.pop()
+                    } else if is_external(w, other) {
+                        reject_external(mut w, other)
+                    } else {
+                        _ = break_block(mut w, l, p)
+                    }
+                }
                 continue
             }
             if w.bes[be].kin.source == some(w.bes[other].pos) { remove_source(mut w, be) }

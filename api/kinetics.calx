@@ -1,0 +1,289 @@
+/// Public caller declarations for Create Onward's plugin services.
+///
+/// Copy this file into a plugin that uses Create's kinetics or heat service. It needs only the
+/// Calcite SDK module `calcite` and `std.nbt`. Look up a service once with `Kinetics.lookup` or
+/// `Heat.lookup`, then call its methods with the same context.
+///
+/// The services are exported by the `create` plugin:
+/// - `create.kinetics` 1.0.0
+/// - `create.heat` 1.0.0
+///
+/// Every call takes `world: u64`, the host world handle (Calcite `World.raw`, the world handle
+/// from a live call's input). Create resolves only that world and fails with `not_found` for an
+/// unknown handle. See `API.md` in the Create plugin checkout for the full contract and examples.
+module create_api
+
+import calcite.{AbiError, GlobalCtx, LiveCtx, NetCtx, RegionCtx, ServerCtx, Service, STATUS_BAD_LAYOUT}
+import std.nbt.{Tag, decode_any, encode_any}
+
+pub const PLUGIN: str = "create"
+pub const KINETICS_SERVICE: str = "create.kinetics"
+pub const HEAT_SERVICE: str = "create.heat"
+pub const SERVICE_VERSION: str = "1.0.0"
+pub const SERVICE_REQUIREMENT: str = "^1"
+
+pub const KINETICS_STATE: u32 = 0
+pub const KINETICS_SET_CONSUMER: u32 = 1
+pub const KINETICS_SET_GENERATOR: u32 = 2
+pub const KINETICS_REMOVE: u32 = 3
+pub const HEAT_SET_HEATER: u32 = 0
+
+/// The bit of `shafts` for a side: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
+pub fn shaft(side: i32) -> i32 { return 1 << side }
+
+/// The kinetic state at a position.
+///
+/// `speed` is the effective speed, 0 while overstressed or frozen. `stress` and `capacity` are
+/// the network's current values in SU. `overstressed` is true where stress exceeds capacity.
+pub struct KineticState {
+    /// Whether a kinetic block entity or external node is at the position.
+    pub found: bool = false
+    /// Effective speed, 0 while overstressed or frozen.
+    pub speed: f32 = 0.0
+    /// Network stress in SU.
+    pub stress: f32 = 0.0
+    /// Network capacity in SU.
+    pub capacity: f32 = 0.0
+    /// Whether network stress exceeds capacity.
+    pub overstressed: bool = false
+}
+
+/// A context that can look up and call plugin services.
+pub interface ApiCtx {
+    fn api_lookup(self, plugin: String, name: String, requirement: String) -> Service ! AbiError
+    fn api_call(self, service: Service, function: u32, input: List<u8>) -> List<u8> ! AbiError
+}
+
+impl ApiCtx for LiveCtx {
+    fn api_lookup(self, plugin: String, name: String, requirement: String) -> Service ! AbiError {
+        return try self.service_lookup(plugin, name, requirement)
+    }
+
+    fn api_call(self, service: Service, function: u32, input: List<u8>) -> List<u8> ! AbiError {
+        return try self.service_call(service, function, input)
+    }
+}
+
+impl ApiCtx for RegionCtx {
+    fn api_lookup(self, plugin: String, name: String, requirement: String) -> Service ! AbiError {
+        return try self.service_lookup(plugin, name, requirement)
+    }
+
+    fn api_call(self, service: Service, function: u32, input: List<u8>) -> List<u8> ! AbiError {
+        return try self.service_call(service, function, input)
+    }
+}
+
+impl ApiCtx for GlobalCtx {
+    fn api_lookup(self, plugin: String, name: String, requirement: String) -> Service ! AbiError {
+        return try self.service_lookup(plugin, name, requirement)
+    }
+
+    fn api_call(self, service: Service, function: u32, input: List<u8>) -> List<u8> ! AbiError {
+        return try self.service_call(service, function, input)
+    }
+}
+
+impl ApiCtx for NetCtx {
+    fn api_lookup(self, plugin: String, name: String, requirement: String) -> Service ! AbiError {
+        return try self.service_lookup(plugin, name, requirement)
+    }
+
+    fn api_call(self, service: Service, function: u32, input: List<u8>) -> List<u8> ! AbiError {
+        return try self.service_call(service, function, input)
+    }
+}
+
+impl ApiCtx for ServerCtx {
+    fn api_lookup(self, plugin: String, name: String, requirement: String) -> Service ! AbiError {
+        return try self.service_lookup(plugin, name, requirement)
+    }
+
+    fn api_call(self, service: Service, function: u32, input: List<u8>) -> List<u8> ! AbiError {
+        return try self.service_call(service, function, input)
+    }
+}
+
+fn encode_compound(m: LinkedMap<String, Tag>) -> List<u8> {
+    var out: List<u8> = []
+    encode_any(Tag.Compound(m.copy()), mut out)
+    return out
+}
+
+fn call_tag<C: ApiCtx>(ctx: C, service: Service, function: u32, args: LinkedMap<String, Tag>) -> Tag ! AbiError {
+    let out = try ctx.api_call(service, function, encode_compound(args))
+    var at = 0usize
+    let tag = match decode_any(out, mut at) {
+        ok(t) => t,
+        err(_) => fail AbiError { code: STATUS_BAD_LAYOUT },
+    }
+    if at != out.len() { fail AbiError { code: STATUS_BAD_LAYOUT } }
+    return match tag {
+        Tag.End => fail AbiError { code: STATUS_BAD_LAYOUT },
+        _ => tag,
+    }
+}
+
+fn compound_of(tag: Tag) -> LinkedMap<String, Tag> ! AbiError {
+    return match tag {
+        Tag.Compound(m) => m.copy(),
+        _ => fail AbiError { code: STATUS_BAD_LAYOUT },
+    }
+}
+
+fn bool_of(tag: Tag) -> bool ! AbiError {
+    return match tag {
+        Tag.Byte(b) => b != 0,
+        _ => fail AbiError { code: STATUS_BAD_LAYOUT },
+    }
+}
+
+fn field_f32(m: LinkedMap<String, Tag>, key: str) -> f32 ! AbiError {
+    if let tag = m.find(String(key)) {
+        return match tag.copy() {
+            Tag.Float(v) => v,
+            Tag.Double(v) => f32.nearest(v),
+            _ => fail AbiError { code: STATUS_BAD_LAYOUT },
+        }
+    }
+    fail AbiError { code: STATUS_BAD_LAYOUT }
+}
+
+fn field_bool(m: LinkedMap<String, Tag>, key: str) -> bool ! AbiError {
+    if let tag = m.find(String(key)) { return try bool_of(tag.copy()) }
+    fail AbiError { code: STATUS_BAD_LAYOUT }
+}
+
+fn state_of(tag: Tag) -> KineticState ! AbiError {
+    let m = try compound_of(tag)
+    return KineticState {
+        found: try field_bool(m, "found"),
+        speed: try field_f32(m, "speed"),
+        stress: try field_f32(m, "stress"),
+        capacity: try field_f32(m, "capacity"),
+        overstressed: try field_bool(m, "overstressed"),
+    }
+}
+
+/// The `create.kinetics` service.
+pub struct Kinetics {
+    service: Service
+}
+
+impl Kinetics {
+    /// Finds `create`'s kinetics service at any version with major 1.
+    pub fn lookup<C: ApiCtx>(ctx: C) -> Kinetics ! AbiError {
+        let service = try ctx.api_lookup(
+            String(PLUGIN),
+            String(KINETICS_SERVICE),
+            String(SERVICE_REQUIREMENT),
+        )
+        return Kinetics { service: service }
+    }
+
+    /// Reads the kinetic state at a position in `world`.
+    pub fn state<C: ApiCtx>(self, ctx: C, world: u64, x: i32, y: i32, z: i32) -> KineticState ! AbiError {
+        var args = LinkedMap<String, Tag>()
+        args.insert(String("world"), Tag.Long(i64.wrap(world)))
+        args.insert(String("x"), Tag.Int(x))
+        args.insert(String("y"), Tag.Int(y))
+        args.insert(String("z"), Tag.Int(z))
+        return try state_of(try call_tag(ctx, self.service, KINETICS_STATE, args))
+    }
+
+    /// Attaches or updates an external kinetic consumer at a position in `world`.
+    ///
+    /// `shafts` says which sides have a shaft, `shaft(side)` for one or two of them added for both
+    /// ends of an axis. `stress` is its stress impact in SU per RPM, finite and not negative.
+    ///
+    /// True where the node is there now. It stays for 100 ticks, so call this again as your block
+    /// ticks; with the same values that costs next to nothing. False where it isn't: for values
+    /// that can't be, a place that's Create's or another plugin's, or where it can't turn with
+    /// what's next to it.
+    pub fn set_consumer<C: ApiCtx>(
+        self,
+        ctx: C,
+        world: u64,
+        x: i32,
+        y: i32,
+        z: i32,
+        shafts: i32,
+        stress: f32,
+    ) -> bool ! AbiError {
+        var args = LinkedMap<String, Tag>()
+        args.insert(String("world"), Tag.Long(i64.wrap(world)))
+        args.insert(String("x"), Tag.Int(x))
+        args.insert(String("y"), Tag.Int(y))
+        args.insert(String("z"), Tag.Int(z))
+        args.insert(String("shafts"), Tag.Int(shafts))
+        args.insert(String("stress"), Tag.Float(stress))
+        return try bool_of(try call_tag(ctx, self.service, KINETICS_SET_CONSUMER, args))
+    }
+
+    /// Attaches or updates an external kinetic generator at a position in `world`.
+    ///
+    /// `shafts` as for `set_consumer`. `speed` is its signed generated RPM in its axis frame, finite
+    /// and at most Create's `max_rotation_speed` in magnitude; `capacity` is its stress capacity in
+    /// SU per RPM, finite and not negative. It answers and lasts as `set_consumer` says.
+    pub fn set_generator<C: ApiCtx>(
+        self,
+        ctx: C,
+        world: u64,
+        x: i32,
+        y: i32,
+        z: i32,
+        shafts: i32,
+        speed: f32,
+        capacity: f32,
+    ) -> bool ! AbiError {
+        var args = LinkedMap<String, Tag>()
+        args.insert(String("world"), Tag.Long(i64.wrap(world)))
+        args.insert(String("x"), Tag.Int(x))
+        args.insert(String("y"), Tag.Int(y))
+        args.insert(String("z"), Tag.Int(z))
+        args.insert(String("shafts"), Tag.Int(shafts))
+        args.insert(String("speed"), Tag.Float(speed))
+        args.insert(String("capacity"), Tag.Float(capacity))
+        return try bool_of(try call_tag(ctx, self.service, KINETICS_SET_GENERATOR, args))
+    }
+
+    /// Removes an external kinetic node in `world`. False where there is none, or another plugin
+    /// owns it.
+    pub fn remove<C: ApiCtx>(self, ctx: C, world: u64, x: i32, y: i32, z: i32) -> bool ! AbiError {
+        var args = LinkedMap<String, Tag>()
+        args.insert(String("world"), Tag.Long(i64.wrap(world)))
+        args.insert(String("x"), Tag.Int(x))
+        args.insert(String("y"), Tag.Int(y))
+        args.insert(String("z"), Tag.Int(z))
+        return try bool_of(try call_tag(ctx, self.service, KINETICS_REMOVE, args))
+    }
+}
+
+/// The `create.heat` service.
+pub struct Heat {
+    service: Service
+}
+
+impl Heat {
+    /// Finds `create`'s heat service at any version with major 1.
+    pub fn lookup<C: ApiCtx>(ctx: C) -> Heat ! AbiError {
+        let service = try ctx.api_lookup(String(PLUGIN), String(HEAT_SERVICE), String(SERVICE_REQUIREMENT))
+        return Heat { service: service }
+    }
+
+    /// Sets or clears an external heater at a position in `world`.
+    ///
+    /// `level` is -1 for none, 0 for smouldering, 1 for fading or kindled, and 2 for seething,
+    /// the shape Create's boiler heat lookup uses. It stays for 100 ticks, so call this again as your
+    /// block ticks. True where it's as asked now, false for an invalid level, clearing a position
+    /// with no external heater, or another plugin's.
+    pub fn set_heater<C: ApiCtx>(self, ctx: C, world: u64, x: i32, y: i32, z: i32, level: i32) -> bool ! AbiError {
+        var args = LinkedMap<String, Tag>()
+        args.insert(String("world"), Tag.Long(i64.wrap(world)))
+        args.insert(String("x"), Tag.Int(x))
+        args.insert(String("y"), Tag.Int(y))
+        args.insert(String("z"), Tag.Int(z))
+        args.insert(String("level"), Tag.Int(level))
+        return try bool_of(try call_tag(ctx, self.service, HEAT_SET_HEATER, args))
+    }
+}

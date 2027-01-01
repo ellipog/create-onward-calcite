@@ -1,0 +1,81 @@
+# A node and a heater go by themselves once their owner stops calling, and a node only joins the sides it has shafts on.
+with kinprobe
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 create:creative_motor[facing=east]
+setblock 1 80 0 create:shaft[axis=x]
+tick 5
+# Renewed before the 100 ticks are over, it stays.
+kinprobe consumer minecraft:overworld 2 80 0 48 64
+expect true
+tick 90
+kinprobe consumer minecraft:overworld 2 80 0 48 64
+expect true
+tick 90
+kinprobe state minecraft:overworld 2 80 0
+expect true 16 1024 262144 false
+# Nobody calls any more, as after a crash: it goes, and its stress with it.
+tick 40
+kinprobe state minecraft:overworld 2 80 0
+expect false
+kinprobe state minecraft:overworld 1 80 0
+expect true 16 0 262144 false
+# So does what a generator drives.
+setblock 11 80 0 create:shaft[axis=x]
+tick 2
+kinprobe generator minecraft:overworld 10 80 0 48 32 64
+expect true
+tick 5
+kinprobe state minecraft:overworld 11 80 0
+expect true 32 0 2048 false
+tick 130
+kinprobe state minecraft:overworld 11 80 0
+expect true 0 0 0 false
+# A frozen world's ticks don't count.
+kinprobe generator minecraft:overworld 10 80 0 48 32 64
+expect true
+execute run tick freeze
+tick 200
+execute run tick unfreeze
+tick 1
+kinprobe state minecraft:overworld 10 80 0
+expect true 32
+kinprobe remove minecraft:overworld 10 80 0
+expect true
+# One side only, east: the shaft in the west isn't driven.
+setblock 9 80 0 create:shaft[axis=x]
+tick 2
+kinprobe generator minecraft:overworld 10 80 0 32 32 64
+expect true
+tick 5
+kinprobe state minecraft:overworld 11 80 0
+expect true 32
+kinprobe state minecraft:overworld 9 80 0
+expect true 0
+# Two motors back to back don't matter to one with a shaft on the other side.
+setblock 8 80 0 create:creative_motor[facing=east]
+tick 5
+kinprobe state minecraft:overworld 9 80 0
+expect true 16
+kinprobe generator minecraft:overworld 10 80 0 32 -32 64
+expect true
+tick 2
+kinprobe state minecraft:overworld 11 80 0
+expect true -32
+# With a shaft there too it would turn against the motor: no node is left, and nothing broke.
+kinprobe generator minecraft:overworld 10 80 0 48 -32 64
+expect false
+kinprobe state minecraft:overworld 10 80 0
+expect false
+kinprobe state minecraft:overworld 9 80 0
+expect true 16
+kinprobe consumer minecraft:overworld 10 80 0 48 64
+expect true
+kinprobe state minecraft:overworld 11 80 0
+expect true 16
+# Heat goes too.
+kinprobe heat minecraft:overworld 0 70 0 2
+expect true
+tick 130
+kinprobe heat minecraft:overworld 0 70 0 -1
+expect false

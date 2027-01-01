@@ -26,7 +26,7 @@ import gen.props
 import kinetics.network.{speed}
 import processing.common.{drop_all, holds_nothing, is_item, owner, take_landed}
 import processing.craft.{Given}
-import processing.heat.{heat_of}
+import processing.heat.{heat_at}
 import std.nbt.{Tag}
 
 const SLOTS: usize = 18
@@ -225,8 +225,7 @@ fn fluids_of(w: mut World, be: Be, _: i32) -> Tanks {
 /// What the basin at a block entity gives a recipe, `BasinInput`.
 pub fn given(w: mut World, be: Be) -> Given {
     let (l, p) = place_of(w, be)
-    let below = state(w, l, p.below())
-    let heat = heat_of(mut w, below)
+    let heat = heat_at(mut w, l, p.below())
     return Given { be: be, inv: w.processing.basins.at[w.bes[be].data].inv, tanks: Tanks.Made(TANKS, be, 0), heat: heat, accept: accept }
 }
 

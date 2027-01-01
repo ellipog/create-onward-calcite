@@ -15,6 +15,7 @@ import data.fluids.{Boiler}
 import gen.blocks
 import gen.ids
 import gen.props
+import processing.heat.{foreign_heat}
 
 const SAMPLE_RATE: i32 = 5
 /// `waterSupplyPerLevel`, in droplets a tick.
@@ -131,7 +132,8 @@ fn feel_heat(w: mut World, be: Be) -> bool {
     var (heat, passive) = (0, false)
     for p in cells(w.bes[be].pos.below(), 1, m.width, 1) {
         let s = state(w, l, p)
-        let n = heat_of(mut w, s)
+        var n = heat_of(mut w, s)
+        if let h = foreign_heat(w, l, p) { n = h }
         if n == 0 { passive = true } else if n > 0 { heat += n }
     }
     if heat != 0 { passive = false }

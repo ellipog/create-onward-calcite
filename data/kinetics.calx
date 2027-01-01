@@ -15,6 +15,10 @@ pub struct Network {
     pub stress: f32 = 0.0
     pub unloaded_capacity: f32 = 0.0
     pub unloaded_stress: f32 = 0.0
+    // The part of other plugins' nodes, which aren't saved and so can't come back out of `unloaded`.
+    pub external_capacity: f32 = 0.0
+    pub external_stress: f32 = 0.0
+    pub external_size: i32 = 0
     pub unloaded: i32 = 0
 }
 
@@ -63,6 +67,25 @@ pub struct Instruction {
     pub value: i32 = 1
 }
 
+/// A foreign kinetic node attached through the `create.kinetics` service.
+@marks
+pub struct ForeignNode {
+    /// Its rotation axis: 0 X, 1 Y, 2 Z.
+    pub axis: i32 = 0
+    /// The sides it has a shaft toward, a bit for each direction 0 to 5.
+    pub shafts: u32 = 0
+    /// Stress impact in SU per RPM.
+    pub stress: f32 = 0.0
+    /// Stress capacity in SU per RPM.
+    pub capacity: f32 = 0.0
+    /// Signed generated speed, or 0 while it generates nothing.
+    pub generated: f32 = 0.0
+    /// The plugin that registered it; only that plugin may update or remove it.
+    pub owner: String = ""
+    /// The `Kinetics.clock` after which it goes, unless its owner calls again.
+    pub until: i64 = 0
+}
+
 /// `SequencedGearshiftBlockEntity`.
 @marks
 pub struct Sequencer {
@@ -85,6 +108,14 @@ pub struct Kinetics {
     pub gauges: Slab<Gauge>
     pub clocks: Slab<Clock>
     pub sequencers: Slab<Sequencer>
+    /// External kinetic nodes, from `kinetics.foreign`.
+    pub foreign: Slab<ForeignNode>
+    /// The kind row of an external consumer; the generator row is one after it.
+    pub foreign_kind: u32 = 0
+    /// External nodes that can't turn with what's next to them, to be taken out.
+    pub refused: List<Be> = []
+    /// Ticks the world wasn't frozen, which external nodes and heaters last by.
+    pub clock: i64 = 0
 }
 
 impl Kinetics {
@@ -97,6 +128,7 @@ impl Kinetics {
             gauges: Slab.new(),
             clocks: Slab.new(),
             sequencers: Slab.new(),
+            foreign: Slab.new(),
         }
     }
 }
