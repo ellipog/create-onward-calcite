@@ -3,6 +3,7 @@
 module core.assist
 
 import core.effects.{game_event}
+import core.foreign.{is_foreign, with_value}
 import core.level.{set_block, state}
 import core.placing.{place_sound, placed_by}
 import core.player.{count_stat, creative, hold, looking_order, may_build, may_change, reach_grown}
@@ -38,6 +39,7 @@ pub fn nearest_sides(u: Use) -> List<i32> {
 
 /// `withWater`: the state with water in it where there's water now.
 pub fn with_water(w: World, l: usize, p: Pos, s: u32) -> u32 {
+    if is_foreign(s) { return with_value(w, s, "waterlogged", if fluid(state(w, l, p)) == WATER { "true" } else { "false" }) }
     return if has(s, props.WATERLOGGED) { with_flag(s, props.WATERLOGGED, fluid(state(w, l, p)) == WATER) } else { s }
 }
 

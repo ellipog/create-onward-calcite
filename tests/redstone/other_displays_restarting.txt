@@ -1,0 +1,11 @@
+# A server that stops with a display link on another plugin's block; other_displays_restarted.txt goes on with it.
+with screens
+forceload add -16 -16 16 16
+tick 20
+setblock 0 80 0 screens:gauge
+setblock 0 80 4 screens:panel
+setblock 0 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"screens:gauge",Mode:3}}
+tick 45
+data get block 0 80 4
+expect mode 3
+restart

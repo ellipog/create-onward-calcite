@@ -9,7 +9,7 @@ import core.level.{alive, be_at, be_of, behaviour, changed, loaded, notify, stat
 import core.pos.{HORIZONTALS, Pos, axis_of, opposite}
 import core.state.{block_of, get, on}
 import core.targets.{await_version, still_waiting, target_insert, target_inv}
-import core.transported.{WORK_HOLD, WORK_REMOVE, belt_insert, belt_insert_stack, holds_transported, resting, takes_belts, takes_from, work_asks, work_blocked, worker_above}
+import core.transported.{WORK_DONE, WORK_HOLD, WORK_REMOVE, belt_insert, belt_insert_stack, holds_transported, resting, takes_belts, takes_from, work_asks, work_blocked, worker_above}
 import core.types.{BEHAVIOUR_OBSERVE, Be, EMPTY, Transported}
 import core.values.{passes}
 import core.world.{World}
@@ -25,7 +25,6 @@ import kinetics.network.{speed}
 const EJECT: i32 = 1
 const INSERT: i32 = 2
 const BLOCKED: i32 = 3
-
 
 fn margin(ending: i32) -> f32 { return if ending == INSERT { 0.25 } else if ending == BLOCKED { 0.45 } else { 0.0 } }
 
@@ -187,11 +186,13 @@ fn worked_on(w: mut World, i: Handle<BeltInv>, first: Be, at: usize, t: mut Tran
     if t.locked {
         let segment = i32.saturate(t.at)
         let on_belt = handler_at(w, first, segment) else return false
-        if let by = worker_above(w, l, position(w, first, segment)) {
+        let p = position(w, first, segment)
+        if let by = worker_above(mut w, l, p) {
             store(mut w, i, at, t)
             let result = work_asks(mut w, by, mut t, on_belt, true)
             if result == WORK_REMOVE { return true }
-            if result == WORK_HOLD { return false }
+            // One that became something else is still in its place till the tick ends, and stays there.
+            if result == WORK_HOLD or result == WORK_DONE { return false }
         }
         t.locked = false
         if alive(w, first) { notify(mut w, first) }
@@ -207,7 +208,7 @@ fn worked_on(w: mut World, i: Handle<BeltInv>, first: Be, at: usize, t: mut Tran
         let here = segment
         segment += if positive { 1 } else { -1 }
         let p = position(w, first, here)
-        let by = worker_above(w, l, p) else continue
+        let by = worker_above(mut w, l, p) else continue
         let on_belt = handler_at(w, first, here) else continue
         if work_blocked(w, l, p) { continue }
         store(mut w, i, at, t)

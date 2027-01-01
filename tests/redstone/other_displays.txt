@@ -1,0 +1,113 @@
+# Display links read another plugin's block and write to another's, and the wrench turns and takes up its blocks.
+with screens
+forceload add -16 -16 48 48
+tick 20
+# Its text on a sign, with what's set for the source.
+setblock 0 80 0 screens:gauge
+setblock 0 80 4 minecraft:oak_sign
+setblock 0 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"screens:gauge",Mode:3}}
+tick 45
+data get block 0 80 4 front_text.messages
+expect "asked 1", "room 4 by 15", "mode 3 at 0"
+# On its panel, which says how much room it has, and at once when its plugin says it changed.
+setblock 6 80 0 screens:gauge
+setblock 6 80 4 screens:panel
+setblock 6 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:1,Source:{Id:"screens:gauge"}}
+tick 45
+data get block 6 80 4
+expect line: 1
+expect asked 3
+expect room 5 by 20
+setblock 6 80 1 screens:bell
+tick 2
+data get block 6 80 4
+expect asked 4
+# The next line is another link's, so the first stops before it.
+setblock 6 80 8 screens:gauge
+setblock 6 81 8 create:display_link[facing=up]{TargetOffset:[I;0,-1,-4],TargetLine:2,Source:{Id:"screens:gauge"}}
+tick 80
+setblock 6 80 1 minecraft:air
+setblock 6 80 1 screens:bell
+tick 2
+data get block 6 80 4
+expect line: 1
+expect count: 1
+# A source that isn't the block's, one nobody declares, and a target that isn't one.
+setblock 12 80 0 screens:plain
+setblock 12 80 4 minecraft:oak_sign
+setblock 12 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"screens:gauge"}}
+setblock 18 80 0 screens:gauge
+setblock 18 80 4 screens:plain
+setblock 18 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"screens:gauge"}}
+setblock 24 80 0 screens:gauge
+setblock 24 80 4 minecraft:oak_sign
+setblock 24 81 0 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"gone:gauge"}}
+tick 45
+data get block 12 80 4 front_text.messages
+expect ["", "", "", ""]
+data get block 18 81 0
+expect-not TargetType
+data get block 24 80 4 front_text.messages
+expect ["", "", "", ""]
+# One that fails leaves what's there, one that takes its link away while it's asked writes nothing.
+setblock 0 80 20 screens:moody
+setblock 0 80 24 minecraft:oak_sign
+setblock 0 81 20 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"screens:moody"}}
+tick 130
+data get block 0 80 24 front_text.messages
+expect good mood
+setblock 6 80 20 screens:cutter
+setblock 6 80 24 minecraft:oak_sign
+setblock 6 81 20 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:0,Source:{Id:"screens:cutter"}}
+tick 45
+execute if block 6 81 20 minecraft:air
+expect passed
+data get block 6 80 24 front_text.messages
+expect ["", "", "", ""]
+# Lines beyond the panel's five rows, or before them.
+setblock 12 80 20 screens:gauge
+setblock 12 80 24 screens:panel
+setblock 12 81 20 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:4,Source:{Id:"screens:gauge"}}
+setblock 18 80 20 screens:gauge
+setblock 18 80 24 screens:panel
+setblock 18 81 20 create:display_link[facing=up]{TargetOffset:[I;0,-1,4],TargetLine:2147483647,Source:{Id:"screens:gauge"}}
+tick 45
+data get block 12 80 24
+expect count: 1
+data get block 18 80 24
+expect-not count
+# The wrench turns what's in create:wrenchable about the side that's clicked, where the block can lie that way.
+fill 28 79 28 36 79 36 minecraft:stone
+setworldspawn 32 80 34
+join Wren
+tick 5
+gamemode survival Wren
+item replace entity Wren weapon.mainhand with create:wrench
+setblock 32 80 32 screens:arrow[facing=north]
+setblock 31 80 32 screens:plain
+setblock 33 80 32 screens:panel
+as Wren
+use 32 80 32 up
+tick 2
+execute if block 32 80 32 screens:arrow[facing=east]
+expect passed
+use 32 80 32 south
+tick 2
+execute if block 32 80 32 screens:arrow[facing=east]
+expect passed
+use 31 80 32 up
+tick 2
+execute if block 31 80 32 screens:plain
+expect passed
+# Sneaking takes up those, and what's in create:wrench_pickup, but no other.
+sneak on
+use 31 80 32 up
+use 33 80 32 up
+use 32 80 32 up
+tick 2
+execute if block 31 80 32 screens:plain
+expect passed
+execute if block 33 80 32 minecraft:air
+expect passed
+execute if block 32 80 32 minecraft:air
+expect passed

@@ -3,13 +3,15 @@ module contraptions.transform
 
 import contraptions.traits.{ANY_AXIS, ANY_FACING, BELL, FACED, STAIRS, has_trait}
 import core.bytes.{Writer}
+import core.foreign.{is_foreign, stand_in, stands, taken_from, turned_foreign}
 import core.pos.{DOWN, Pos, SOUTH, Vec3, WEST, X, Y, Z, axis_of, clockwise_about, direction_on, is_positive, opposite}
-import core.state.{block_of, cycled, get, has, with}
+import core.state.{block_of, cycled, get, has, is, with}
 import core.turning.{mirrored, rotated}
 import core.types.{Be}
 import core.world.{World}
 import data.contraptions.{Transform}
 import gen.props
+import gen.vanilla_blocks
 
 /// The constructor for quarter turns about an axis, -1 for none.
 pub fn by_quarters(offset: Pos, axis: i32, quarters: i32, mirror: i32 = 0) -> Transform {
@@ -81,6 +83,17 @@ pub fn apply_entity(w: mut World, t: Transform, be: Be) {
 
 /// `apply` of a state.
 pub fn apply_state(w: World, t: Transform, state: u32) -> u32 {
+    if is_foreign(state) {
+        let flat = turned_foreign(w, state, t.mirror, if t.axis == Y { t.quarters } else { 0 })
+        if t.axis == Y or t.quarters == 0 { return flat }
+        // Its plugin says nothing about tilting, and vanilla has no word for it either. What can't lie or
+        // stand on its head is turned about Y where it's a half turn, as in Java.
+        let like = stand_in(w, flat) else return if t.quarters == 2 { turned_foreign(w, flat, 0, 2) } else { flat }
+        if t.quarters == 2 and is(like, vanilla_blocks.END_ROD) and not stands(w, flat, like) {
+            return if axis_of(get(like, props.FACING)) == t.axis { flat } else { turned_foreign(w, flat, 0, 2) }
+        }
+        return taken_from(w, flat, apply_state(w, Transform { offset: t.offset, angle: t.angle, axis: t.axis, quarters: t.quarters, mirror: 0 }, like))
+    }
     if let f = w.blocks[usize(block_of(state))].transform { return f(state, t.quarters, t.axis, t.mirror) }
     var s = mirrored(w, state, t.mirror)
     if t.axis == Y {

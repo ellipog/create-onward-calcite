@@ -4,16 +4,20 @@ module equipment.wrench
 import core.bytes.{Reader}
 import core.effects.{drops}
 import core.entity.{entity, hurt, kind}
-import core.level.{break_block, guarded, loaded, shaped, state}
+import core.foreign.{is_foreign, stand_in, stands, state_in_tag, taken_from}
+import core.level.{break_block, guarded, loaded, set_block, shaped, state}
+import core.placing.{can_stay}
 import core.player.{body, creative, give, held, level_with, may_build, reaches, spectator}
+import core.pos.{Y, axis_of}
 import core.stack.{block_in_tag, in_tag}
-import core.state.{block_of, get, has, with}
+import core.state.{block_of, get, has, is, with}
 import core.world.{PASS, SUCCESS, Use, World}
 import gen.blocks
 import gen.entity_types
 import gen.items
 import gen.props
-import kinetics.blocks.{remove_sound, rotate_sound, sneak_wrench, wrench}
+import gen.vanilla_blocks
+import kinetics.blocks.{plain_wrenched_state, remove_sound, rotate_sound, sneak_wrench, wrench}
 import kinetics.network.{switch_state}
 
 pub fn register(w: mut World) {
@@ -44,15 +48,38 @@ fn turned_by_menu(w: mut World, player: u64, bytes: List<u8>) {
 // `WrenchItem.useOn`.
 fn use_wrench(w: mut World, u: Use) -> i32 {
     if u.player == 0 or not may_build(w, u.player) { return PASS }
+    if is_foreign(u.state) { return wrench_foreign(mut w, u) }
     let b = block_of(u.state)
     if w.blocks[usize(b)].wrenchable { return if u.sneaking { sneak_wrench(mut w, u) } else { wrench(mut w, u) } }
     if not u.sneaking or guarded(w, u.level, u.pos) or not block_in_tag(mut w, b, "create:wrench_pickup") { return PASS }
+    return take_up(mut w, u)
+}
+
+fn take_up(w: mut World, u: Use) -> i32 {
     if not creative(w, u.player) {
         let who = body(w, u.player)
         for s in drops(mut w, u.level, u.pos, u.state, u.stack, who) { give(mut w, u.player, s) }
     }
     _ = break_block(mut w, u.level, u.pos, false)
     remove_sound(mut w, u.level, u.pos)
+    return SUCCESS
+}
+
+// Another plugin's block: one in `create:wrenchable` is as an `IWrenchable` that says nothing more, one in
+// `create:wrench_pickup` is only taken up. A plugin that wants more answers the use itself.
+fn wrench_foreign(w: mut World, u: Use) -> i32 {
+    let turns = state_in_tag(mut w, u.state, "create:wrenchable")
+    if guarded(w, u.level, u.pos) { return PASS }
+    if u.sneaking { return if turns or state_in_tag(mut w, u.state, "create:wrench_pickup") { take_up(mut w, u) } else { PASS } }
+    if not turns { return PASS }
+    let like = stand_in(w, u.state) else return PASS
+    let about = axis_of(u.face)
+    // One that only faces sideways turns about Y alone.
+    if about != Y and is(like, vanilla_blocks.END_ROD) and not stands(w, u.state, like) { return PASS }
+    var next = taken_from(w, u.state, plain_wrenched_state(like, u.face))
+    if next == u.state or not can_stay(mut w, u.level, u.pos, next) { return PASS }
+    for d in [4, 5, 2, 3, 0, 1] { next = shaped(mut w, u.level, u.pos, next, d) }
+    if set_block(mut w, u.level, u.pos, next) { rotate_sound(mut w, u.level, u.pos) }
     return SUCCESS
 }
 

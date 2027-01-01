@@ -4,20 +4,25 @@
 /// `.belt_work`.
 module core.transported
 
+import core.foreign.{is_foreign, name_of, state_in_tag}
 import core.inventory.{insert_merging, is_nothing, space}
-import core.level.{be_at, state}
+import core.level.{alive, be_at, hear, host, state}
 import core.nbt.{Nbt}
 import core.pos.{Pos}
-import core.stack.{in_tag, load_tag, save_tag}
+import core.services.{ask_nbt}
+import core.stack.{empty_tag, in_tag, load_tag, max_count, save_tag}
 import core.state.{no_collision}
 import core.types.{Be, EMPTY, Stack}
 import core.world.{Inv, Moved, Transported, World}
 import gen.items
+import std.nbt.{Tag}
 
 /// `ProcessingResult`.
 pub const WORK_PASS: i32 = 0
 pub const WORK_HOLD: i32 = 1
 pub const WORK_REMOVE: i32 = 2
+/// It became something else, which isn't to be worked on any more. Only of another plugin's machine.
+pub const WORK_DONE: i32 = 3
 
 /// `FanProcessingType`, by number in `Transported.fan`, 0 for none.
 pub const FAN_NONE: u32 = 0
@@ -157,10 +162,27 @@ pub fn holds_transported(w: World, be: Be) -> bool { return w.kinds[usize(w.bes[
 
 // `BeltProcessingBehaviour`
 
-/// The block entity two blocks above a belt that works on what's below it.
-pub fn worker_above(w: World, l: usize, belt: Pos) -> Be? {
-    let be = be_at(w, l, belt.offset(0, 2, 0)) else return none
-    return if w.kinds[usize(w.bes[be].kind)].belt_work != none { some(be) } else { none }
+/// What works on items two blocks below it: a block entity of the mod's, or another plugin's block with
+/// its state, one in the tag `create:belt_processing`.
+pub enum Worker {
+    Mine(Be)
+    Other(Pos, u32)
+}
+
+/// The service that plugin exports, with the functions `onItemEnters` and `whileItemHeld`.
+const SERVICE: str = "create.belts"
+const TAG: str = "create:belt_processing"
+/// No item becomes more than so many stacks at once.
+const MOST_OUTPUTS: usize = 64
+
+/// What two blocks above a belt works on what's below it.
+pub fn worker_above(w: mut World, l: usize, belt: Pos) -> Worker? {
+    let p = belt.offset(0, 2, 0)
+    if let be = be_at(w, l, p) { return if w.kinds[usize(w.bes[be].kind)].belt_work != none { some(Worker.Mine(be)) } else { none } }
+    // Asked each tick an item lies below, so not at all where no plugin has such a block.
+    if empty_tag(mut w, "minecraft:block", TAG) { return none }
+    let s = state(w, l, p)
+    return if is_foreign(s) and state_in_tag(mut w, s, TAG) { some(Worker.Other(p, s)) } else { none }
 }
 
 /// `isBlocked`: something's in the way above a belt or a depot at `p`.
@@ -171,9 +193,68 @@ pub fn work_blocked(w: World, l: usize, p: Pos) -> bool {
 }
 
 /// `handleReceivedItem`, or with `held` `handleHeldItem`: what `by` says of an item on `on`.
-pub fn work_asks(w: mut World, by: Be, t: mut Transported, on: Be, held: bool) -> i32 {
-    let work = w.kinds[usize(w.bes[by].kind)].belt_work else return WORK_PASS
-    return if held { (work.held)(mut w, by, mut t, on) } else { (work.enters)(mut w, by, mut t, on) }
+pub fn work_asks(w: mut World, by: Worker, t: mut Transported, on: Be, held: bool) -> i32 {
+    let be = match by {
+        Worker.Mine(be) => be,
+        Worker.Other(p, s) => return other_works(mut w, p, s, t, on, held),
+    }
+    let work = w.kinds[usize(w.bes[be].kind)].belt_work else return WORK_PASS
+    return if held { (work.held)(mut w, be, mut t, on) } else { (work.enters)(mut w, be, mut t, on) }
+}
+
+// `work_asks` of another plugin's block. An item it says nothing usable of goes on as it is.
+fn other_works(w: mut World, p: Pos, s: u32, t: Transported, on: Be, held: bool) -> i32 {
+    var n = Nbt.new()
+    n.put_i64("world", i64.wrap(host(w, w.bes[on].level).raw))
+    n.put_i32("x", p.x)
+    n.put_i32("y", p.y)
+    n.put_i32("z", p.z)
+    n.put("item", save_tag(w, t.stack))
+    let said = ask_nbt(w, name_of(w, s), SERVICE, if held { 1 } else { 0 }, n)
+    // It may have changed the world, the belt too, even where it failed.
+    hear(mut w)
+    if not alive(w, on) { return WORK_PASS }
+    let answer = said else return WORK_PASS
+    let says = answer.text("result")
+    let result = if says == "hold" { WORK_HOLD } else if says == "remove" { WORK_REMOVE } else if says == "pass" { WORK_PASS } else { return WORK_PASS }
+    if not answer.has("outputs") and not answer.has("held") { return result }
+    var now = t
+    now.fan = FAN_NONE
+    now.fan_time = 0
+    var left: Transported? = none
+    if let one = answer.get("held") {
+        let stack = whole(mut w, one) else return WORK_PASS
+        left = some(another(mut w, now, stack))
+    }
+    var outputs = List<Transported>()
+    if let given = answer.get("outputs") {
+        let Tag.List(all) = given else return WORK_PASS
+        if all.len() > MOST_OUTPUTS { return WORK_PASS }
+        for one in all {
+            let stack = whole(mut w, one) else return WORK_PASS
+            outputs.push(another(mut w, now, stack))
+        }
+    }
+    // What it becomes comes of an item that's held: one that only gets there would lie before the middle
+    // and come to it once more.
+    if not held { return WORK_HOLD }
+    let m = becomes(outputs, left)
+    if unchanged(m, t.stack) { return WORK_PASS }
+    work_on(mut w, on, now, m)
+    return if left != none { WORK_HOLD } else { WORK_DONE }
+}
+
+// The stack a tag has, none where it isn't one there can be, so that nothing's lost to that.
+fn whole(w: mut World, t: Tag) -> Stack? {
+    let Tag.Compound(_) = t else return none
+    let n = Nbt.of(t.copy())
+    if let count = n.get("count") {
+        let many = count.as_int() else return none
+        if many < 1 or many > 99 { return none }
+    }
+    if n.has("components") and n.find_compound("components") == none { return none }
+    let s = load_tag(mut w, t)
+    return if s.is_empty() or s.count > max_count(mut w, s) { none } else { some(s) }
 }
 
 // `DirectBeltInputBehaviour`
@@ -218,4 +299,3 @@ pub fn to_belt_funnel(w: mut World, be: Be, s: Stack, side: i32, simulate: bool)
     let f = w.links.belt_funnel else return none
     return f(mut w, be, s, side, simulate)
 }
-

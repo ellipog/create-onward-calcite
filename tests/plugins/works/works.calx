@@ -1,0 +1,90 @@
+/// Test plugin with a stamp that works on what's on a belt or a depot below it: iron becomes gold, one after
+/// ten ticks, dirt is taken away, copper gets nonsense, coal has it fail, and the rest goes on.
+import calcite.{AbiError, CALL_KIND_SERVICE, GlobalCtx, REGISTRY_BLOCK}
+import calcite.abi
+import std.bytes.{u32_le}
+import std.nbt.{decode_any, encode_any, parse_snbt}
+
+fn nbt(snbt: String) -> List<u8> {
+    var out = List<u8>()
+    encode_any(parse_snbt(snbt)!, mut out)
+    return out
+}
+
+fn register(ctx: GlobalCtx) ! AbiError {
+    _ = try ctx.registry_register(REGISTRY_BLOCK, String("stamp"), nbt("\{template:'minecraft:stone'\}"))
+    _ = try ctx.registry_register(REGISTRY_BLOCK, String("idle"), nbt("\{template:'minecraft:stone'\}"))
+    _ = try ctx.service_export("create.belts", "1.0.0")
+}
+
+@export_c("calcite_v1_on_load")
+fn load(token: u64) -> i32 {
+    return match register(GlobalCtx { token: token }) {
+        ok => 0,
+        err(e) => e.code,
+    }
+}
+
+@export_c("calcite_v1_on_call")
+fn call(token: u64, kind: u32, target: u64, input_len: u32) -> i32 { return abi.live_call(token, kind, target, input_len, create) }
+
+fn create() -> dyn abi.LiveInstance { return Works {} }
+
+struct Works {
+    ticks: Map<i64, i32> = Map()
+}
+
+impl abi.LiveInstance for Works {
+    fn call(mut self, ctx: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+        if kind != CALL_KIND_SERVICE or target == 0 { return 0 }
+        var input = List<u8>()
+        if input_len > 0 { _ = abi.invocation_input(ctx, mut input) }
+        var at = 5 + usize(input[4])
+        let n = decode_any(input, mut at)!
+        let item = if let t = n.get("item") { t.to_snbt() } else { String() }
+        let x = if let t = n.get("x") { t.as_int() ?? 0 } else { 0 }
+        let count = if let t = n.get("item") { if let c = t.get("count") { c.as_int() ?? 1 } else { 1 } } else { 1 }
+        var answer = String("result:'pass'")
+        if item.contains("iron_ingot") {
+            let done = (self.ticks.get(x) ?? 0) + 1
+            self.ticks.insert(x, if done > 10 { 0 } else { done })
+            answer = if u32_le(input, 0) == 0 or done <= 10 {
+                String("result:'hold'")
+            } else if count > 1 {
+                "result:'hold',outputs:[\{id:'minecraft:gold_ingot',count:1\}],held:\{id:'minecraft:iron_ingot',count:{count - 1}\}"
+            } else {
+                String("result:'hold',outputs:[\{id:'minecraft:gold_ingot',count:1\}]")
+            }
+        } else if item.contains("dirt") {
+            answer = String("result:'remove'")
+        } else if item.contains("copper_ingot") {
+            answer = String("result:'remove',outputs:[\{id:'minecraft:gold_ingot',count:1\},\{id:'nobody:has_this',count:1\}]")
+        } else if item.contains("coal") {
+            return -1
+        } else if item.contains("lapis_lazuli") {
+            // Doubles it, from the first moment on, and lets it go on.
+            answer = "result:'pass',outputs:[\{id:'minecraft:quartz',count:{count}\},\{id:'minecraft:quartz',count:{count}\}]"
+        } else if item.contains("flint") {
+            answer = String("result:'remove',outputs:[\{id:'minecraft:amethyst_shard',count:1\}]")
+        } else if item.contains("amethyst_shard") {
+            // It would take away its own product, were that held.
+            answer = if u32_le(input, 0) == 0 { String("result:'pass'") } else { String("result:'remove'") }
+        } else if item.contains("redstone") {
+            answer = String("result:'hold',outputs:'all of it'")
+        } else if item.contains("gunpowder") {
+            answer = String("result:'perhaps',outputs:[\{id:'minecraft:gold_ingot',count:1\}]")
+        } else if item.contains("feather") {
+            // The same again.
+            answer = String("result:'pass',outputs:[\{id:'minecraft:feather',count:1\}]")
+        } else if item.contains("string") {
+            // Nonsense at first, and it would take it once it's held.
+            answer = if u32_le(input, 0) == 0 { String("result:'hold',outputs:'none'") } else { String("result:'remove'") }
+        } else if item.contains("leather") {
+            answer = String("result:'pass',outputs:[\{id:'minecraft:gold_ingot',count:4294967297L\}]")
+        } else if item.contains("clay_ball") {
+            answer = String("result:'pass',outputs:[\{id:'minecraft:gold_ingot',count:'one'\}]")
+        }
+        _ = abi.invocation_output(ctx, nbt("\{{answer}\}"))
+        return 0
+    }
+}

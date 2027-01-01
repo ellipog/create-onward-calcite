@@ -5,7 +5,8 @@ module redstone.display_link
 import contraptions.transform.{apply_in_place}
 import core.awards.{award}
 import core.bytes.{Reader}
-import core.level.{UPDATE_CLIENTS, be_at, be_of, block, loaded, notify, place_of, send, set_block, show, signal_from, state}
+import core.foreign.{block_number}
+import core.level.{alive, be_at, be_of, block, hear, loaded, notify, place_of, send, set_block, show, signal_from, state, UPDATE_CLIENTS}
 import core.nbt.{Nbt, text_tag}
 import core.placing.{place_item}
 import core.player.{held, hint, hold}
@@ -96,13 +97,29 @@ fn links_at(w: World, l: usize, p: Pos) -> List<Be> {
 }
 
 /// `notifyGatherers`: what a block has to show changed.
-pub fn notify_gatherers(w: mut World, l: usize, p: Pos) { for be in links_at(w, l, p) { tick_source(mut w, be) } }
+pub fn notify_gatherers(w: mut World, l: usize, p: Pos) {
+    for be in links_at(w, l, p) {
+        // Another plugin that's asked for one may take the next away.
+        if alive(w, be) { tick_source(mut w, be) }
+    }
+}
+
+/// `notifyGatherers` for another plugin, which is in the middle of a call and can't be asked now: they
+/// read it in the next tick. Whether any reads from the block.
+pub fn notify_soon(w: mut World, l: usize, p: Pos) -> bool {
+    let all = links_at(w, l, p)
+    for be in all {
+        let i = w.bes[be].data
+        if let source = w.redstone.displays.at[i].source { w.redstone.displays.at[i].ticks = w.display_sources[source].refresh - 1 }
+    }
+    return not all.is_empty()
+}
 
 /// `sendToGatherers`: the links on a block that show a source that `f` is for, unless they're
 /// powered. `amount` is what's passed on to it.
 pub fn send_to_gatherers(w: mut World, l: usize, p: Pos, source: str, amount: i32, f: fn(mut World, Be, i32)) {
     for be in links_at(w, l, p) {
-        if source_id(w, be) == source and not on(w.bes[be].state, props.POWERED) { f(mut w, be, amount) }
+        if alive(w, be) and source_id(w, be) == source and not on(w.bes[be].state, props.POWERED) { f(mut w, be, amount) }
     }
 }
 
@@ -117,10 +134,13 @@ fn create(w: mut World, be: Be) {
 fn free(w: mut World, i: usize) { w.redstone.displays.give_back(i) }
 
 /// Its source's ID, empty without one.
-pub fn source_id(w: World, be: Be) -> String { return if let i = w.redstone.displays.at[w.bes[be].data].source { String(w.display_sources[i].id) } else { String() } }
+pub fn source_id(w: World, be: Be) -> String { return if let i = w.redstone.displays.at[w.bes[be].data].source { id_of(w.display_sources[i].id, w.display_sources[i].named) } else { String() } }
 
 /// Its target's ID.
-pub fn target_id(w: World, be: Be) -> String { return if let i = w.redstone.displays.at[w.bes[be].data].target { String(w.display_targets[i].id) } else { String() } }
+pub fn target_id(w: World, be: Be) -> String { return if let i = w.redstone.displays.at[w.bes[be].data].target { id_of(w.display_targets[i].id, w.display_targets[i].named) } else { String() } }
+
+// One of the mod's has its ID, another plugin's its name.
+fn id_of(id: str, named: String) -> String { return if named.is_empty() { String(id) } else { named.copy() } }
 
 /// `sourceConfig`, what's set for its source.
 pub fn config_of(w: World, be: Be) -> Nbt { return w.redstone.displays.at[w.bes[be].data].config.copy() }
@@ -164,7 +184,7 @@ fn tick_source(w: mut World, be: Be) {
 
 // `DisplaySource.getAll`: whether a source is one of the block's.
 fn reads(w: World, source: usize, l: usize, p: Pos) -> bool {
-    if w.display_sources[source].blocks.contains(block(w, l, p)) { return true }
+    if w.display_sources[source].blocks.contains(block_number(w, state(w, l, p))) { return true }
     let there = be_at(w, l, p) else return false
     return w.display_sources[source].kinds.contains(w.bes[there].kind)
 }
@@ -184,6 +204,11 @@ pub fn gather(w: mut World, be: Be) {
             break
         }
     }
+    if target == none {
+        // One that another plugin declares.
+        let number = block_number(w, state(w, l, to))
+        target = w.display_targets.position(|t| t.blocks.contains(number))
+    }
     var tell = false
     if w.redstone.displays.at[i].target != target {
         w.redstone.displays.at[i].target = target
@@ -199,7 +224,7 @@ pub fn gather(w: mut World, be: Be) {
     if tell { notify(mut w, be) }
     let source = w.redstone.displays.at[i].source else return
     let t = target else return
-    transfer(mut w, be, source, t)
+    if not transfer(mut w, be, source, t) { return }
     w.redstone.displays.at[i].pulse = w.ticks + 1
     send(mut w, be)
     award(mut w, be, "display_link")
@@ -212,26 +237,50 @@ fn single_parts(lines: List<Nbt>) -> List<List<Nbt>> {
     return out
 }
 
-// `transferData`.
-fn transfer(w: mut World, be: Be, source: usize, target: usize) {
+// Whether the link and the blocks at both its ends are still what they were before another plugin was asked,
+// which may have changed any of them.
+fn still_there(w: mut World, be: Be, source: usize, target: usize) -> bool {
+    if w.display_sources[source].named.is_empty() and w.display_targets[target].named.is_empty() { return true }
+    hear(mut w)
+    if not alive(w, be) { return false }
+    let i = w.bes[be].data
+    if w.redstone.displays.at[i].failed or w.redstone.displays.at[i].source != some(source) or w.redstone.displays.at[i].target != some(target) { return false }
+    let (l, to) = (w.bes[be].level, target_place(w, be))
+    if not reads(w, source, l, source_place(w, be)) { return false }
+    let there = state(w, l, to)
+    if not w.display_targets[target].named.is_empty() { return w.display_targets[target].blocks.contains(block_number(w, there)) }
+    let is = w.display_targets[target].is
+    return is(mut w, block_of(there))
+}
+
+// `transferData`. Whether it came to that.
+fn transfer(w: mut World, be: Be, source: usize, target: usize) -> bool {
     let i = w.bes[be].data
     let line = w.redstone.displays.at[i].line
     let (measure, accept, accept_flaps, plain) = (w.display_targets[target].stats, w.display_targets[target].accept, w.display_targets[target].accept_flaps, w.display_targets[target].plain)
     let (read_text, read_flaps) = (w.display_sources[source].text, w.display_sources[source].flaps)
     w.redstone.displays.at[i].noted = 0
+    w.redstone.displays.at[i].failed = false
     let (rows, columns) = measure(mut w, be)
+    if not still_there(mut w, be, source, target) { return false }
+    w.redstone.displays.at[i].rows = rows
     if let f = accept_flaps {
         let lines = if let g = read_flaps {
             g(mut w, be, rows, columns)
         } else {
             single_parts(read_text(mut w, be, rows, columns))
         }
+        if not still_there(mut w, be, source, target) { return false }
         f(mut w, be, line, lines)
+        // `accept` of a board does nothing more, and another plugin isn't asked twice.
+        if not w.display_sources[source].named.is_empty() { return true }
     }
     var text = read_text(mut w, be, rows, columns)
+    if not still_there(mut w, be, source, target) { return false }
     if text.is_empty() { text = [literal("")] }
-    if plain and text.any(|t| clickable(t)) { return }
+    if plain and text.any(|t| clickable(t)) { return true }
     accept(mut w, be, line, text)
+    return still_there(mut w, be, source, target)
 }
 
 // `NBTProcessors.textComponentHasClickEvent`.
@@ -322,7 +371,10 @@ fn turned(w: mut World, be: Be, t: Transform) {
     notify(mut w, be)
 }
 
-fn source_named(w: World, id: String) -> usize? { return w.display_sources.position(|s| s.id == id) }
+fn source_named(w: World, id: String) -> usize? {
+    if id.is_empty() { return none }
+    return w.display_sources.position(|s| s.id == id or s.named == id)
+}
 
 fn configure_packet(w: mut World, player: u64, data: List<u8>) {
     var r = Reader.new(data.copy())
@@ -345,7 +397,7 @@ fn configure_packet(w: mut World, player: u64, data: List<u8>) {
         w.redstone.displays.at[i].config = given
     }
     gather(mut w, be)
-    notify(mut w, be)
+    if alive(w, be) { notify(mut w, be) }
 }
 
 // The item: `ClickToLinkBlockItem`

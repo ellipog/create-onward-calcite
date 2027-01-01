@@ -6,7 +6,7 @@ import core.assist.{with_water}
 import core.effects.{sound_at, sound_named}
 import core.entity.{IS_ITEM, block_pos, entity, is, item_in, pop, remove, scatter, scatter_all, set_item}
 import core.inventory.{insert_all, mark, new_inv}
-import core.level.{add_behaviour, alive, be_at, behaviour, notify, place_of, send, state}
+import core.level.{add_behaviour, alive, be_at, behaviour, notify, place_of, state}
 import core.nbt.{Nbt}
 import core.player.{facing, give, held as in_hand, hold}
 import core.pos.{Vec3, Y, axis_of, from_y_rot, opposite}
@@ -135,7 +135,7 @@ fn tick(w: mut World, be: Be, at: usize) {
     w.depots.at[at].held = some(held)
     if not there or to_funnel(mut w, be, at) { return }
     let (l, p) = place_of(w, be)
-    let worker = worker_above(w, l, p) else return
+    let worker = worker_above(mut w, l, p) else return
     if not held.locked and work_blocked(w, l, p) { return }
     let before = held
     let result = work_asks(mut w, worker, mut held, be, before.locked)
@@ -144,13 +144,13 @@ fn tick(w: mut World, be: Be, at: usize) {
     if let now = w.depots.at[at].held { if now.id == before.id { w.depots.at[at].held = some(held) } }
     if result == WORK_REMOVE {
         w.depots.at[at].held = none
-        send(mut w, be)
+        notify(mut w, be)
         return
     }
     var now = w.depots.at[at].held else return
     now.locked = result == WORK_HOLD
     w.depots.at[at].held = some(now)
-    if now.locked != before.locked or now.stack != before.stack { send(mut w, be) }
+    if now.locked != before.locked or now.stack != before.stack { notify(mut w, be) }
 }
 
 // Moves it on to the middle, and tells whether it's as good as there.

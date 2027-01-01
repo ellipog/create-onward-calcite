@@ -7,6 +7,7 @@ import redstone.boiler
 import redstone.contact
 import redstone.controller
 import redstone.diodes
+import redstone.declared
 import redstone.display_link
 import redstone.lamp
 import redstone.lever
@@ -33,6 +34,7 @@ pub fn register(w: mut World) {
     observer.register(mut w)
     threshold.register(mut w)
     display_link.register(mut w)
+    declared.register(mut w)
     sources.register(mut w)
     boiler.register(mut w)
     targets.register(mut w)
