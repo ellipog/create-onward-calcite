@@ -1,0 +1,138 @@
+# Contraptions take another plugin's blocks along, turn them as their plugin says and keep what it holds in memory.
+with movable
+forceload add -16 -16 64 64
+tick 20
+# A quarter turn: what turns, what hangs on to it, and a crate that counts 200.
+setblock 0 70 0 movable:crate
+setblock 0 80 0 create:mechanical_bearing[facing=up]
+setblock 0 81 0 minecraft:slime_block
+setblock 1 81 0 movable:post[facing=north]
+setblock 0 82 0 movable:beam[axis=x]
+setblock -1 81 0 movable:crate
+setblock 1 82 0 movable:knob[face=floor,facing=east]
+setblock 0 81 1 movable:stuck
+setblock 0 79 0 create:creative_motor[facing=up]
+tick 3
+execute if block 1 81 0 minecraft:air
+expect passed
+execute if block 1 82 0 minecraft:air
+expect passed
+execute if block -1 81 0 minecraft:air
+expect passed
+# What its plugin says can't be moved stays.
+execute if block 0 81 1 movable:stuck
+expect passed
+setblock 0 81 1 minecraft:air
+data get entity @e[type=create:stationary_contraption,limit=1] Contraption.Blocks
+expect movable:crate
+expect count: 200
+tick 16
+setblock 0 79 0 minecraft:air
+tick 5
+execute if entity @e[type=create:stationary_contraption]
+expect Test failed
+execute if block 0 81 -1 movable:post[facing=west]
+expect passed
+execute if block 0 82 0 movable:beam[axis=z]
+expect passed
+execute if block 0 82 -1 movable:knob[face=floor,facing=north]
+expect passed
+data get block 0 81 1
+expect count: 200
+# Nothing of it dropped, and the other crate is as it was.
+execute if entity @e[type=minecraft:item]
+expect Test failed
+data get block 0 70 0
+expect count: 100
+# Tilted about Z, which its plugin has no word for: by the names of its properties, as Java does.
+setblock 20 80 0 create:mechanical_bearing[facing=south]
+setblock 20 80 1 minecraft:slime_block
+setblock 21 80 1 movable:post[facing=up]
+setblock 19 80 1 movable:beam[axis=x]
+setblock 22 80 1 movable:knob[face=wall,facing=east]
+setblock 20 80 -1 create:creative_motor[facing=south]
+tick 19
+setblock 20 80 -1 minecraft:air
+tick 5
+execute if block 20 81 1 movable:post[facing=west]
+expect passed
+execute if block 20 79 1 movable:beam[axis=y]
+expect passed
+execute if block 20 82 1 movable:knob[face=floor]
+expect passed
+# A piston won't start with one that can't be moved in front, and names it.
+setblock 0 80 20 create:mechanical_piston[facing=east,axis_along_first=false]
+setblock -1 80 20 create:piston_extension_pole[facing=east]
+setblock 1 80 20 movable:stuck
+setblock 0 80 21 create:creative_motor[facing=north]
+tick 5
+data get block 0 80 20
+expect Running: 0b
+expect block.movable.stuck
+execute if block 1 80 20 movable:stuck
+expect passed
+# It pushes a crate, and stops before one that can't be moved instead of breaking it.
+setblock 0 80 40 create:mechanical_piston[facing=east,axis_along_first=false]
+setblock -1 80 40 create:piston_extension_pole[facing=east]
+setblock -2 80 40 create:piston_extension_pole[facing=east]
+setblock 1 80 40 movable:crate
+setblock 3 80 40 movable:stuck
+setblock 0 80 41 create:creative_motor[facing=north]
+tick 100
+data get block 0 80 40
+expect Running: 0b
+# The fourth that was placed, as putting one down again counts too.
+data get block 2 80 40
+expect count: 400
+execute if block 3 80 40 movable:stuck
+expect passed
+# A drill breaks one.
+setblock 41 80 0 movable:beam[axis=x]
+setblock 40 80 0 create:mechanical_drill[facing=east]
+setblock 39 80 0 create:creative_motor[facing=east]
+tick 100
+execute if block 41 80 0 minecraft:air
+expect passed
+# One with water in it leaves that behind.
+setblock 41 80 20 movable:wet[waterlogged=true]
+setblock 40 80 20 create:mechanical_drill[facing=east]
+setblock 39 80 20 create:creative_motor[facing=east]
+tick 120
+execute if block 41 80 20 minecraft:water
+expect passed
+# A half turn about Z, for one without a side or axis that tilts: turned about Y, as in Java.
+setblock 20 80 20 create:mechanical_bearing[facing=south]
+setblock 20 80 21 minecraft:slime_block
+setblock 21 80 21 movable:arrow[side=north]
+setblock 20 80 19 create:creative_motor[facing=south]
+tick 38
+setblock 20 80 19 minecraft:air
+tick 5
+execute if block 19 80 21 movable:arrow[side=south]
+expect passed
+# One that only faces sideways is turned about Y as well, with all its plugin says changes then.
+setblock 20 80 60 create:mechanical_bearing[facing=east]
+setblock 21 80 60 minecraft:slime_block
+setblock 21 81 60 movable:sign[facing=north,mark=a]
+setblock 19 80 60 create:creative_motor[facing=east]
+tick 38
+setblock 19 80 60 minecraft:air
+tick 5
+execute if block 21 79 60 movable:sign[facing=south,mark=b]
+expect passed
+# Where it can't be put down, its plugin breaks it with what's in it, 600: the gold is six blocks up.
+setblock 40 80 40 create:mechanical_bearing[facing=up]
+setblock 40 81 40 minecraft:slime_block
+setblock 39 81 40 movable:crate
+data get block 39 81 40
+expect count: 600
+setblock 40 79 40 create:creative_motor[facing=up]
+tick 3
+setblock 40 81 41 minecraft:bedrock
+tick 16
+setblock 40 79 40 minecraft:air
+tick 5
+execute if block 40 81 41 minecraft:bedrock
+expect passed
+execute if block 60 -54 60 minecraft:gold_block
+expect passed

@@ -5,11 +5,12 @@ import calcite.{SOUND_SOURCE_BLOCKS}
 import core.breaking.{destroy_as}
 import core.effects.{destroy_progress, sound_named}
 import core.entity.{spawn_item}
+import core.foreign.{hardness_of}
 import core.level.{place_of, state}
 import core.nbt.{Nbt}
 import core.placing.{sounds_of}
 import core.pos.{Pos, Vec3}
-import core.state.{block_of, hardness}
+import core.state.{block_of}
 import core.types.{Be}
 import core.world.{World}
 import data.processing.{Breaker}
@@ -40,7 +41,7 @@ pub fn break_on(w: mut World, be: Be, was: Breaker, at: Pos, can: fn(mut World, 
         }
         return b
     }
-    let hard = hardness(s)
+    let hard = hardness_of(w, s)
     let pace = (turning / 100.0).abs()
     b.progress += i32.saturate(pace / hard).max(1).min(10 - b.progress)
     let set = sounds_of(mut w, block_of(s))

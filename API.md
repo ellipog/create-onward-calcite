@@ -213,7 +213,16 @@ These Create-side hooks are not part of this API yet and stay for later slices:
 - A block state replacement or placement hook, for changing a Create block into a foreign block
   while keeping or migrating Create's live state.
 - Item and recipe integration hooks beyond normal Calcite registry calls.
-- Contraption rotation and train coupling hooks.
+- Train coupling hooks, and a say for another plugin in how its block behaves on a contraption.
+
+## On contraptions
+
+Contraptions take another plugin's blocks along, with what their block entities hold, turn them and
+put them down again. There's nothing to call. The block's definition says whether it can be moved
+(`push`, or the tags `c:relocation_not_supported` and `create:non_movable`) and how it turns and
+mirrors. Nothing there says how it tilts, so for that Create goes by the names of its properties, such
+as `facing` or `axis`. A block with a block entity needs a server with API 1.173 or newer: an older one
+can't ask its plugin for what it holds, so there it can't be moved.
 
 ## Checks
 

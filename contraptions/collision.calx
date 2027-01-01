@@ -8,10 +8,11 @@ import contraptions.contraption.{block_in, cell_of, find_front, has_block}
 import contraptions.mover.{anchor, before, box_now, con_of, contact_motion, from_world, locate, moving, on_cart, rotation, translates}
 import core.effects.{sound_named}
 import core.entity.{IGNORES_PISTONS, IS_ITEM, IS_PLAYER, bounds, collide, entities_in, entity, feet, is, kind, motion, not_floating, put_at, riders, set_field, set_motion}
+import core.foreign.{no_collision_of, replaceable_of}
 import core.level.{guarded, loaded, state}
 import core.pos.{Aabb, Pos, UP, Vec3, Y, is_positive, nearest_direction}
 import core.stack.{block_in_tag}
-import core.state.{block_of, friction, is as is_block, no_collision, replaceable}
+import core.state.{block_of, friction, is as is_block}
 import core.world.{World}
 import data.contraptions.{CONTROLLED, Con, ELEVATOR, Mover, ORIENTED}
 import gen.blocks
@@ -264,7 +265,7 @@ pub fn hits_world(w: mut World, c: Con, l: usize, at: Pos, d: i32) -> bool {
         // It'd have to be put down in there.
         if guarded(w, l, there) { return true }
         let s = state(w, l, there)
-        let open = no_collision(s)
+        let open = no_collision_of(w, s)
         if is_block(s, vanilla_blocks.COCOA) { continue }
         if let mine = block_in(w, c, p) {
             let row = usize(block_of(mine))
@@ -278,7 +279,7 @@ pub fn hits_world(w: mut World, c: Con, l: usize, at: Pos, d: i32) -> bool {
             }
         }
         if is_block(s, blocks.PULLEY_MAGNET) and p.is_zero() and d == UP { continue }
-        if not replaceable(s) and not open { return true }
+        if not replaceable_of(w, s) and not open { return true }
     }
     return false
 }

@@ -12,13 +12,14 @@ import contraptions.traits.{CARPET, has_trait}
 import core.assist.{default_of, place_offer, pole_offer, with_water}
 import core.awards.{award}
 import core.effects.{sound_at}
+import core.foreign.{push_of}
 import core.level.{UPDATE_ALL, UPDATE_KNOWN, alive, be_at, be_of, break_block, loaded, place_of, schedule, send, set_block, state}
 import core.nbt.{Nbt}
 import core.player.{creative, may_build, use_up}
 import core.pos.{Aabb, Pos, Vec3, X, Z, axis_of, axis_step, clockwise_about, direction_on, opposite}
 import core.sounds.{CONTRAPTION_ASSEMBLE, CONTRAPTION_DISASSEMBLE, SLIME_ADDED}
 import core.stack.{in_tag}
-import core.state.{PUSH_ONLY, block_of, default_state, get, is, push_reaction, with}
+import core.state.{PUSH_ONLY, block_of, default_state, get, is, with}
 import core.text.{number}
 import core.types.{Be, Stack}
 import core.world.{BlockClass, ContraptionClass, LinearClass, PASS, SUCCESS, TRY_EMPTY, Use, World}
@@ -166,8 +167,8 @@ fn frontier(w: mut World, c: Con, l: usize, p: Pos, forced: i32, out: mut Linked
         if not movement_needed(mut w, s) { return Tried.Yes }
         if is_brittle(mut w, s) and not has_trait(w, s, CARPET) { return Tried.Yes }
         if is_head(s) and get(s, props.FACING) == opposite(forced) { return Tried.Yes }
-        if not movement_allowed(mut w, l, q, s) { return if retracting { Tried.Yes } else { unmovable(q, s) } }
-        if retracting and push_reaction(s) == PUSH_ONLY { return Tried.Yes }
+        if not movement_allowed(mut w, l, q, s) { return if retracting { Tried.Yes } else { unmovable(w, q, s) } }
+        if retracting and push_of(w, s) == PUSH_ONLY { return Tried.Yes }
         out.insert(q)
         if not_supportive(mut w, s, d) { return Tried.Yes }
     }
