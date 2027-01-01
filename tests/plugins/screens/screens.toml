@@ -1,0 +1,8 @@
+id = "screens"
+name = "Screens"
+version = "1.0.0"
+api_version = "1.173"
+capabilities = ["live", "registries", "messaging"]
+
+[dependencies]
+create = "^1.0"

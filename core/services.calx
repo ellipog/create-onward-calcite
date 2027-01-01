@@ -1,0 +1,23 @@
+/// Services that other plugins export for Create to ask.
+module core.services
+
+import core.nbt.{Nbt}
+import core.world.{World}
+
+/// An answer with more bytes isn't read.
+const LONGEST: usize = 65536
+
+/// What function `function` of the service `name` answers, of the plugin whose namespace `id` has, with `^1`
+/// of its version. None where there's no such service, or it fails.
+pub fn ask(w: World, id: String, name: str, function: u32, given: Nbt) -> List<u8>? {
+    let colon = id.find(":") else return none
+    let ok(service) = w.ctx.service_lookup(id[..colon].copy(), String(name), String("^1")) else return none
+    let ok(answer) = w.ctx.service_call(service, function, given.bytes()) else return none
+    return if answer.len() > LONGEST { none } else { some(answer) }
+}
+
+/// `ask` where the answer is a compound, none where it's empty as well.
+pub fn ask_nbt(w: World, id: String, name: str, function: u32, given: Nbt) -> Nbt? {
+    let answer = ask(w, id, name, function, given) else return none
+    return if answer.is_empty() { none } else { some(Nbt.read(answer)) }
+}

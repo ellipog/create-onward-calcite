@@ -1,0 +1,201 @@
+/// Other plugins' block states. `core.state` knows vanilla's and the mod's from its tables and takes any
+/// other for air; what's here asks the server about those, and the tables about the rest. On a server
+/// that can't say, they stay air.
+module core.foreign
+
+import calcite.{BLOCK_FLAG_COLLIDES, BLOCK_FLAG_HELD_BY_BLOCK_ENTITY, BLOCK_FLAG_LIQUID, BLOCK_FLAG_REPLACEABLE, BLOCK_SHAPE_KIND_COLLISION, BlockBox, BlockInfo}
+import core.pos.{Aabb, Vec3, Y, axis_of}
+import core.stack.{block_in_tag}
+import core.state.{AIR, PUSH_PULL, STATES, SYNTHETIC, block_name, block_of, collision, fluid, get, hardness, named_values, no_collision, push_reaction, replaceable, state_named, state_tag, tag_state}
+import core.world.{World}
+import gen.props
+import gen.vanilla_blocks
+import std.bytes.{f64_le, put_u32_le, u32_le}
+import std.nbt.{Tag}
+
+/// The first plugin API whose servers have a block entity's plugin write down what it keeps in memory
+/// before another reads it, and tell it what another put there: 1.173.
+const MOVES_DATA: u32 = 0x100AD
+
+pub fn is_foreign(s: u32) -> bool { return s >= STATES and s < SYNTHETIC }
+
+// What the server says of another plugin's state.
+fn info(w: World, s: u32) -> BlockInfo? {
+    if not is_foreign(s) { return none }
+    return if let ok(known) = w.ctx.block_info(s) { some(known) } else { none }
+}
+
+pub fn hardness_of(w: World, s: u32) -> f32 { return if let i = info(w, s) { i.hardness } else { hardness(s) } }
+
+/// `getPistonPushReaction`. The server counts a block with a block entity as one that can't be pushed,
+/// which Java asks apart from it.
+pub fn push_of(w: World, s: u32) -> i32 {
+    let i = info(w, s) else return push_reaction(s)
+    return if i.flags & BLOCK_FLAG_HELD_BY_BLOCK_ENTITY != 0 { PUSH_PULL } else { i32.wrap(i.push) }
+}
+
+pub fn replaceable_of(w: World, s: u32) -> bool { return if let i = info(w, s) { i.flags & BLOCK_FLAG_REPLACEABLE != 0 } else { replaceable(s) } }
+
+/// Whether it's another plugin's block and no liquid. False where the server can't say.
+pub fn solid_foreign(w: World, s: u32) -> bool { return if let i = info(w, s) { i.flags & BLOCK_FLAG_LIQUID == 0 } else { false } }
+
+/// The number of the fluid in it, 0 for none.
+pub fn fluid_of(w: World, s: u32) -> u32 { return if let i = info(w, s) { u32.wrap(i.fluid) } else { fluid(s) } }
+
+/// Whether it's another plugin's block with a block entity.
+pub fn has_entity(w: World, s: u32) -> bool { return if let i = info(w, s) { i.block_entity != 0 } else { false } }
+
+pub fn collision_of(w: World, s: u32) -> List<Aabb> {
+    if not is_foreign(s) { return collision(s) }
+    var out = List<Aabb>()
+    let ok(b) = w.ctx.block_shape(s, BLOCK_SHAPE_KIND_COLLISION) else return out
+    var at = 0usize
+    while at + 48 <= b.len() {
+        out.push(Aabb { min: Vec3 { x: f64_le(b, at), y: f64_le(b, at + 8), z: f64_le(b, at + 16) }, max: Vec3 { x: f64_le(b, at + 24), y: f64_le(b, at + 32), z: f64_le(b, at + 40) } })
+        at += 48
+    }
+    return out
+}
+
+pub fn no_collision_of(w: World, s: u32) -> bool { return if let i = info(w, s) { i.flags & BLOCK_FLAG_COLLIDES == 0 } else { no_collision(s) } }
+
+/// The number of the state's block, as the server has it.
+pub fn block_number(w: World, s: u32) -> u32 { return if let i = info(w, s) { u32.wrap(i.block) } else { block_of(s) } }
+
+/// Whether the state's block is in a block tag.
+pub fn state_in_tag(w: mut World, s: u32, tag: str) -> bool {
+    let block = block_number(w, s)
+    return block_in_tag(mut w, block, tag)
+}
+
+/// Whether both states are the same block's.
+pub fn same_block(w: World, a: u32, b: u32) -> bool {
+    if a == b { return true }
+    if not is_foreign(a) and not is_foreign(b) { return block_of(a) == block_of(b) }
+    let one = info(w, a) else return false
+    let other = info(w, b) else return false
+    return one.block == other.block
+}
+
+/// Whether it has data that its plugin wouldn't write down before it's moved, nor hear of after.
+pub fn keeps_to_itself(w: World, s: u32) -> bool {
+    let i = info(w, s) else return false
+    if i.block_entity == 0 { return false }
+    return if let ok(version) = w.ctx.abi_version() { version < MOVES_DATA } else { true }
+}
+
+// Names
+
+// The state's block, and its properties with their values.
+fn parts(w: World, s: u32) -> (String, List<(String, String)>)? {
+    let ok(full) = w.ctx.block_state_name(s) else return none
+    var values = List<(String, String)>()
+    let open = full.find("[") else return some((full, values))
+    for one in full[open + 1..full.len() - 1].split(",") {
+        let eq = one.find("=") else continue
+        values.push((one[0..eq].copy(), one[eq + 1..].copy()))
+    }
+    return some((full[0..open].copy(), values))
+}
+
+/// The ID of the state's block.
+pub fn name_of(w: World, s: u32) -> String {
+    if is_foreign(s) { if let (name, _) = parts(w, s) { return name } }
+    return block_name(block_of(s))
+}
+
+// The state of a block by its ID and values, or none where it has no such state.
+fn resolve(w: World, name: String, values: List<(String, String)>) -> u32? {
+    let given = if values.is_empty() { String() } else { "[{values.map(|p| "{p.0}={p.1}").join(",")}]" }
+    return if let ok(s) = w.ctx.block_state_resolve("{name}{given}") { some(s) } else { none }
+}
+
+/// `state_tag` of any state.
+pub fn tag_of(w: World, s: u32) -> Tag {
+    if not is_foreign(s) { return state_tag(s) }
+    let (name, values) = parts(w, s) else return state_tag(AIR)
+    if values.is_empty() { return Tag.String(name) }
+    var given = LinkedMap<String, Tag>()
+    for (key, value) in values { given.insert(key.copy(), Tag.String(value.copy())) }
+    var m = LinkedMap<String, Tag>()
+    m.insert("id", Tag.String(name))
+    m.insert("properties", Tag.Compound(given))
+    return Tag.Compound(m)
+}
+
+/// `tag_state` of any state. None where its plugin is gone.
+pub fn state_of(w: World, t: Tag) -> u32? {
+    let known = tag_state(t)
+    if known != AIR { return some(known) }
+    match t {
+        Tag.String(name) => return resolve(w, name, []),
+        Tag.Compound(m) => {
+            let Tag.String(name) = m.find("id") else return some(AIR)
+            var values = List<(String, String)>()
+            if let Tag.Compound(given) = m.find("properties") {
+                for (key, v) in given { if let Tag.String(value) = v { values.push((key.copy(), value.copy())) } }
+            }
+            return resolve(w, name, values) ?? resolve(w, name, [])
+        },
+        _ => return some(AIR),
+    }
+}
+
+// Properties
+
+// The state with those of its values that `from` names, each only where the block has that value.
+fn with_values(w: World, s: u32, from: List<(String, String)>) -> u32 {
+    let (name, start) = parts(w, s) else return s
+    var values = start
+    var out = s
+    for i in 0..values.len() {
+        let next = from.find(|p| p.0 == values[i].0) else continue
+        if next.1 == values[i].1 { continue }
+        let before = values[i].1.copy()
+        values[i].1 = next.1.copy()
+        if let changed = resolve(w, name, values) { out = changed } else { values[i].1 = before }
+    }
+    return out
+}
+
+/// The state with `key` at `value`, or as it is where its block has no such value.
+pub fn with_value(w: World, s: u32, key: str, value: str) -> u32 { return if is_foreign(s) { with_values(w, s, [(String(key), String(value))]) } else { s } }
+
+/// The state of a vanilla block that hangs, leans or lies as another plugin's does, going by the names
+/// of its properties as Java's `BlockStateProperties` has them. None where nothing says how it does.
+pub fn stand_in(w: World, s: u32) -> u32? {
+    if not is_foreign(s) { return none }
+    let (_, values) = parts(w, s) else return none
+    let keys = values.map(|p| p.0.copy())
+    let block = if keys.contains("face") and keys.contains("facing") {
+        vanilla_blocks.LEVER
+    } else if keys.contains("hanging") {
+        vanilla_blocks.LANTERN
+    } else if keys.contains("facing") and keys.contains("half") and keys.contains("shape") {
+        vanilla_blocks.OAK_STAIRS
+    } else if keys.contains("facing") {
+        vanilla_blocks.END_ROD
+    } else if keys.contains("axis") {
+        vanilla_blocks.OAK_LOG
+    } else if keys.contains("type") {
+        vanilla_blocks.OAK_SLAB
+    } else {
+        return none
+    }
+    return some(state_named(block, values))
+}
+
+/// Whether it can face up as well. `like` is its `stand_in`.
+pub fn stands(w: World, s: u32, like: u32) -> bool { return axis_of(get(like, props.FACING)) == Y or with_value(w, s, "facing", "up") != s }
+
+/// The state with what `stand_in` gave, changed since, taken over.
+pub fn taken_from(w: World, s: u32, like: u32) -> u32 { return with_values(w, s, named_values(like)) }
+
+/// `BlockState.mirror`, then `BlockState.rotate`: as its definition says, or as it is.
+pub fn turned_foreign(w: World, s: u32, mirror: i32, quarters: i32) -> u32 {
+    if mirror == 0 and quarters & 3 == 0 { return s }
+    var states = List<u8>()
+    put_u32_le(mut states, s)
+    let ok(out) = w.ctx.blocks_transform(BlockBox {}, states, u32.wrap(mirror), u32.wrap(quarters & 3)) else return s
+    return if out.len() == 4 { u32_le(out, 0) } else { s }
+}

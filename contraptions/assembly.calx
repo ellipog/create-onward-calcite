@@ -14,17 +14,19 @@ import contraptions.transform.{apply_entity, apply_point, apply_pos, apply_state
 import core.assist.{sides_on, with_water}
 import core.effects.{break_effects, conditions, drops}
 import core.entity.{OWN, entities_in, kind, pop, riders, scatter_all}
+import core.foreign.{fluid_of, has_entity, hardness_of, is_foreign, name_of, no_collision_of, push_of, same_block}
 import core.level.{UPDATE_ALL, be_at, be_of, break_block, guarded, loaded, loose_entity, remove_entity, restore, send_block, set_block, shaped, show_loose, spill_loose, state, update_comparators, update_indirect, update_neighbors, update_shapes}
 import core.nbt.{Nbt}
 import core.pos.{Aabb, Pos, Y, axis_of, clockwise, counter_clockwise, opposite}
 import core.stack.{block_in_tag, load, load_tag, save_tag, with_component}
-import core.state.{AIR, ANALOG_OUTPUT, PUSH_ONLY, block_name, block_of, default_state, flag, get, hardness, has, is, item_of, kind_of, no_collision, on, push_reaction, values}
+import core.state.{AIR, ANALOG_OUTPUT, PUSH_ONLY, block_of, default_state, flag, get, has, is, is_air, item_of, kind_of, on, values}
 import core.text.{lang, number, translate}
 import core.types.{EMPTY, Stack}
 import core.world.{World}
 import data.contraptions.{Con, Refusal, Transform, Tried}
 import gen.blocks
 import gen.entity_types
+import gen.fluids.{WATER}
 import gen.ids
 import gen.props
 import gen.vanilla_blocks
@@ -41,8 +43,8 @@ const TAKE: u32 = 64 | 32 | 16 | 2 | 8 | 256
 pub fn refuse(key: str, with: List<Nbt> = [], at: Pos? = none) -> Tried { return Tried.Refused(Refusal { text: lang("gui.assembly.exception.{key}", with), at: at }) }
 
 /// `AssemblyException.unmovableBlock`.
-pub fn unmovable(p: Pos, s: u32) -> Tried {
-    let name = translate("block.{block_name(block_of(s)).replace(":", ".").replace("/", ".")}")
+pub fn unmovable(w: World, p: Pos, s: u32) -> Tried {
+    let name = translate("block.{name_of(w, s).replace(":", ".").replace("/", ".")}")
     return refuse("unmovableBlock", [number(p.x), number(p.y), number(p.z), name], some(p))
 }
 
@@ -124,7 +126,7 @@ fn move_block(w: mut World, c: Con, l: usize, p: Pos, forced: i32, frontier: mut
     if is_anchoring(w, c, p) { return Tried.Yes }
     let s = state(w, l, p)
     if not movement_needed(mut w, s) { return Tried.Yes }
-    if guarded(w, l, p) or not may_move(mut w, c, l, p, s) { return unmovable(p, s) }
+    if guarded(w, l, p) or not may_move(mut w, c, l, p, s) { return unmovable(w, p, s) }
     let b = block_of(s)
     if has_trait(w, s, CHASSIS) {
         let be = be_of(w, l, p, ids.BLOCK_ENTITY_CHASSIS) else return Tried.No
@@ -179,7 +181,7 @@ fn move_block(w: mut World, c: Con, l: usize, p: Pos, forced: i32, frontier: mut
         let there = state(w, l, q)
         if is_anchoring(w, c, q) { continue }
         if not may_move(mut w, c, l, q, there) {
-            if d == forced { return unmovable(p, s) }
+            if d == forced { return unmovable(w, p, s) }
             continue
         }
         var found = List<u64>()
@@ -191,6 +193,8 @@ fn move_block(w: mut World, c: Con, l: usize, p: Pos, forced: i32, frontier: mut
         if glue or attached_toward(mut w, l, q, there, opposite(d)) or sticks(mut w, s, there, d) or (d == forced and not not_supportive(mut w, s, d)) { frontier.insert(q) }
     }
     let got = capture(mut w, c, l, p)
+    // Its plugin has no time left to say what it holds.
+    if got.data == none and has_entity(w, s) { return unmovable(w, p, s) }
     add_block(mut w, c, l, p, got)
     return if block_count(w, c) <= usize.wrap(w.config.max_blocks_moved) { Tried.Yes } else { too_large(w) }
 }
@@ -205,7 +209,7 @@ fn sticks(w: mut World, s: u32, there: u32, d: i32) -> bool {
     } else {
         b == vanilla_blocks.SLIME_BLOCK or b == vanilla_blocks.HONEY_BLOCK
     }
-    if not sticky or push_reaction(s) == PUSH_ONLY or push_reaction(there) == PUSH_ONLY { return false }
+    if not sticky or push_of(w, s) == PUSH_ONLY or push_of(w, there) == PUSH_ONLY { return false }
     return not is_brittle(mut w, there) and not not_supportive(mut w, s, d) and not not_supportive(mut w, there, opposite(d))
 }
 
@@ -317,9 +321,14 @@ pub fn take_blocks(w: mut World, c: Con, l: usize, offset: Pos) {
                 if f(mut w, c, l, at, s) { continue }
             }
             let old = state(w, l, at)
-            if block_of(s) != block_of(old) and not (is(old, blocks.POWERED_SHAFT) and is(s, blocks.SHAFT)) { drop_block(mut w, c, p) }
+            if not same_block(w, s, old) and not (is(old, blocks.POWERED_SHAFT) and is(s, blocks.SHAFT)) {
+                drop_block(mut w, c, p)
+                // Another plugin put something else there meanwhile, or took its own away.
+                if is_foreign(s) or is_foreign(old) { continue }
+            }
             remove_entity(mut w, l, at)
-            _ = set_block(mut w, l, at, if on(old, props.WATERLOGGED) { default_state(vanilla_blocks.WATER) } else { AIR }, TAKE)
+            let wet = on(old, props.WATERLOGGED) or (is_foreign(old) and fluid_of(w, old) == WATER)
+            _ = set_block(mut w, l, at, if wet { default_state(vanilla_blocks.WATER) } else { AIR }, TAKE)
         }
     }
     w.contraptions.all[c].glue.clear()
@@ -417,12 +426,53 @@ fn has_room(w: World, l: usize, at: Pos, s: u32) -> bool {
     let now = conditions(w, l)
     if at.y < now.min_y or at.y >= now.min_y + now.height or guarded(w, l, at) { return false }
     let there = state(w, l, at)
-    return hardness(there) != -1.0 and (not no_collision(s) or no_collision(there))
+    return hardness_of(w, there) != -1.0 and (not no_collision_of(w, s) or no_collision_of(w, there))
+}
+
+// An empty place that nobody guards: the nearest within a few blocks of `at`, else the first above that.
+// None in solid rock up to the build height, where only what the block drops is left.
+fn room_near(w: World, l: usize, at: Pos, s: u32) -> Pos? {
+    let now = conditions(w, l)
+    let top = now.min_y + now.height - 1
+    let from = Pos { x: at.x, y: at.y.min(top).max(now.min_y), z: at.z }
+    for r in 0i32..=6 {
+        for y in -r..=r {
+            for x in -r..=r {
+                for z in -r..=r {
+                    if x.abs().max(y.abs()).max(z.abs()) != r { continue }
+                    let p = Pos { x: from.x + x, y: from.y + y, z: from.z + z }
+                    if is_free(w, l, p, s) { return some(p) }
+                }
+            }
+        }
+    }
+    for y in from.y + 7..=top {
+        let p = Pos { x: from.x, y: y, z: from.z }
+        if is_free(w, l, p, s) { return some(p) }
+    }
+    return none
+}
+
+fn is_free(w: World, l: usize, p: Pos, s: u32) -> bool {
+    if not loaded(w, l, p) { return false }
+    let there = state(w, l, p)
+    return is_air(there) and not is_foreign(there) and has_room(w, l, p, s)
 }
 
 // Drops what breaking a block of the contraption would have, had it been placed.
 fn drop_unplaced(w: mut World, c: Con, l: usize, at: Pos, p: Pos, s: u32, drop: bool) {
     let data = saved_data(mut w, c, p, at, s, false)
+    if data != none and has_entity(w, s) {
+        // Only its plugin knows what's in it, so it's put down where there's room and broken there.
+        if let free = room_near(w, l, at, s) {
+            let dry = with_water(w, l, free, s)
+            if set_block(mut w, l, free, dry) {
+                if let n = saved_data(mut w, c, p, free, s, false) { restore(mut w, l, free, n) }
+                _ = break_block(mut w, l, free, drop)
+                return
+            }
+        }
+    }
     if let be = loose_entity(mut w, l, at, s, data) {
         let hidden = show_loose(mut w, be)
         unmount(mut w, c, p, s, l, at)

@@ -34,7 +34,6 @@ const DIRT: u32 = 10
 /// What the server puts into the data of one that came with a structure, until it's saved.
 const PLACED: str = "calcite:placed"
 
-
 /// The server's handle of a level, none of its own for one in memory.
 pub fn host(w: World, l: usize) -> Host { return Host { raw: if l >= VIRTUAL { 0 } else { w.levels[l].handle } } }
 
@@ -622,6 +621,14 @@ pub fn saved(w: World, l: usize, p: Pos) -> Nbt? {
     // A clipboard has them itself.
     if let t = known.get("components") { if not n.has("components") { n.put("components", t) } }
     return some(n)
+}
+
+/// `getUpdateTag` of another plugin's block entity: what clients get of it, without its place.
+pub fn client_data(w: World, l: usize, p: Pos) -> Nbt {
+    let ok(bytes) = w.ctx.live_block_entity_client(host(w, l), p.x, p.y, p.z) else return Nbt.new()
+    var n = Nbt.read(bytes)
+    for key in ["id", "x", "y", "z"] { n.remove(key) }
+    return n
 }
 
 /// `loadWithComponents` for any block entity that's there.

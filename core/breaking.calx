@@ -3,6 +3,7 @@ module core.breaking
 
 import core.effects.{conditions, drops, level_event, particle, particles}
 import core.entity.{drops_on, spawn}
+import core.foreign.{fluid_of, hardness_of, solid_foreign, state_in_tag}
 import core.level.{guarded, set_block, state}
 import core.nbt.{Nbt}
 import core.player.{count_stat, creative, wear}
@@ -24,7 +25,7 @@ pub fn is_liquid(s: u32) -> bool {
 }
 
 /// `BlockBreakingKineticBlockEntity.isBreakable`.
-pub fn is_breakable(w: mut World, s: u32) -> bool { return not is_liquid(s) and not is_air(s) and hardness(s) != -1.0 and not block_in_tag(mut w, block_of(s), "create:non_breakable") }
+pub fn is_breakable(w: mut World, s: u32) -> bool { return (solid_foreign(w, s) or (not is_liquid(s) and not is_air(s))) and hardness_of(w, s) != -1.0 and not state_in_tag(mut w, s, "create:non_breakable") }
 
 /// `ItemStack.mineBlock`: the tool a player holds wears by a block it broke, and counts as used.
 pub fn mine_with(w: mut World, player: u64, tool: Stack, s: u32) {
@@ -38,7 +39,7 @@ pub fn mine_with(w: mut World, player: u64, tool: Stack, s: u32) {
 pub fn destroy_as(w: mut World, l: usize, p: Pos, player: u64 = 0, tool: Stack = EMPTY, chance: f32 = 1.0) -> List<Stack> {
     if guarded(w, l, p) { return [] }
     let s = state(w, l, p)
-    var left = fluid_block(s)
+    var left = if solid_foreign(w, s) { if fluid_of(w, s) == fluids.WATER { default_state(vanilla_blocks.WATER) } else { AIR } } else { fluid_block(s) }
     if w.random_f32() < chance { level_event(w, l, p, 2001, i32.wrap(s)) }
     if player != 0 {
         mine_with(mut w, player, tool, s)
