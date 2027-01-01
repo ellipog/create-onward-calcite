@@ -56,8 +56,8 @@ pub struct Processing {
     /// `ITEM_TYPE` and `ITEM_TIME` of item entities, and `HAUNTING` of horses.
     pub fanned: Map<u64, (u32, i32)>
     pub haunted: Map<u64, i32>
-    /// External heaters by level and packed position, from the `create.heat` service.
-    pub heats: List<Map<i64, Heater>>
+    /// External heaters by level and position, from the `create.heat` service.
+    pub heats: List<Map<Pos, Heater>>
 }
 
 impl Processing {

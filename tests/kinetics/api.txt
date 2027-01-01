@@ -65,3 +65,20 @@ kinprobe state minecraft:overworld 10 80 0
 expect false
 kinprobe state minecraft:overworld 11 80 0
 expect true 0 0 0 false
+# A 0-speed generator joins an adjacent network immediately on the same call.
+kinprobe generator minecraft:overworld 4 80 0 48 0 64
+expect true
+kinprobe state minecraft:overworld 4 80 0
+expect true 16 1024 262144 false
+kinprobe remove minecraft:overworld 4 80 0
+expect true
+# A generator beside a perpendicular shaft spinning the other way does not falsely conflict.
+setblock 10 82 4 create:creative_motor[facing=down]
+setblock 10 81 4 create:shaft[axis=y]
+tick 3
+kinprobe generator minecraft:overworld 11 81 4 48 32 64
+expect true
+kinprobe state minecraft:overworld 11 81 4
+expect true 32 0 2048 false
+kinprobe remove minecraft:overworld 11 81 4
+expect true

@@ -9,23 +9,26 @@ import core.state.{block_of, get, has, on}
 import core.world.{World}
 import data.processing.{Heater}
 import kinetics.foreign.{LEASE}
-import gen.blocks
+import gen.ids
 import gen.props
 
 /// The external heat level at a position, from `create.heat`: -1 none, 0 smouldering,
 /// 1 fading or kindled, 2 seething. None where no external heater is registered.
 pub fn foreign_heat(w: World, l: usize, p: Pos) -> i32? {
-    if l >= w.processing.heats.len() { return none }
-    if let heater = w.processing.heats[l].find(p.packed()) { return some(heater.level) }
+    if l >= w.processing.heats.len() or be_at(w, l, p) != none { return none }
+    if let heater = w.processing.heats[l].find(p) { return some(heater.level) }
     return none
 }
 
-fn touch_boiler(w: mut World, l: usize, p: Pos) {
+fn touch_above(w: mut World, l: usize, p: Pos) {
     let above = p.to(UP)
-    let s = state(w, l, above)
-    let b = block_of(s)
-    if b != blocks.FLUID_TANK and b != blocks.CREATIVE_FLUID_TANK { return }
     let be = be_at(w, l, above) else return
+    let kind = w.bes[be].kind
+    if kind == ids.BLOCK_ENTITY_BASIN {
+        w.processing.basins.at[w.bes[be].data].changed = true
+        return
+    }
+    if kind != ids.BLOCK_ENTITY_FLUID_TANK and kind != ids.BLOCK_ENTITY_CREATIVE_FLUID_TANK { return }
     let c = controller(w, be) else return
     let i = w.bes[c].data
     if i < w.fluids.vessels.at.len() { w.fluids.vessels.at[i].boiler.needs_heat = true }
@@ -33,38 +36,37 @@ fn touch_boiler(w: mut World, l: usize, p: Pos) {
 
 /// Sets or clears an external heater at a known level and position, for its owner plugin.
 pub fn set_foreign(w: mut World, l: usize, p: Pos, level: i32, owner: String) -> bool {
-    if level < -1 or level > 2 { return false }
-    while w.processing.heats.len() <= l { w.processing.heats.push(Map<i64, Heater>()) }
-    let key = p.packed()
+    if level < -1 or level > 2 or be_at(w, l, p) != none { return false }
+    while w.processing.heats.len() <= l { w.processing.heats.push(Map<Pos, Heater>()) }
     var current: i32? = none
-    if let heater = w.processing.heats[l].find(key) {
+    if let heater = w.processing.heats[l].find(p) {
         if heater.owner.copy() != owner { return false }
         current = some(heater.level)
     }
     if let cur = current {
         if level == -1 {
-            _ = w.processing.heats[l].remove(key)
-            touch_boiler(mut w, l, p)
+            _ = w.processing.heats[l].remove(p)
+            touch_above(mut w, l, p)
             return true
         }
-        w.processing.heats[l].insert(key, Heater { level: level, owner: owner.copy(), until: w.kinetics.clock + LEASE })
-        if cur != level { touch_boiler(mut w, l, p) }
+        w.processing.heats[l].insert(p, Heater { level: level, owner: owner.copy(), until: w.kinetics.clock + LEASE })
+        if cur != level { touch_above(mut w, l, p) }
         return true
     }
     if level == -1 { return false }
-    w.processing.heats[l].insert(key, Heater { level: level, owner: owner.copy(), until: w.kinetics.clock + LEASE })
-    touch_boiler(mut w, l, p)
+    w.processing.heats[l].insert(p, Heater { level: level, owner: owner.copy(), until: w.kinetics.clock + LEASE })
+    touch_above(mut w, l, p)
     return true
 }
 
 /// Takes out the heaters whose owners haven't called for `LEASE` ticks.
 pub fn expire(w: mut World) {
     for l in 0..w.processing.heats.len() {
-        var gone = List<i64>()
-        for (key, heater) in w.processing.heats[l] { if heater.until < w.kinetics.clock { gone.push(key) } }
-        for key in gone {
-            _ = w.processing.heats[l].remove(key)
-            touch_boiler(mut w, l, Pos.unpacked(key))
+        var gone = List<Pos>()
+        for (pos, heater) in w.processing.heats[l] { if heater.until < w.kinetics.clock { gone.push(pos) } }
+        for pos in gone {
+            _ = w.processing.heats[l].remove(pos)
+            touch_above(mut w, l, pos)
         }
     }
 }

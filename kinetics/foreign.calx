@@ -9,7 +9,7 @@ module kinetics.foreign
 
 import core.level.{add_behaviour, alive, be_at, external_at, external_put, remove_external}
 import core.nbt.{NIL}
-import core.pos.{Pos, X, Y, Z, direction_on}
+import core.pos.{Pos, X, Y, Z, direction_on, opposite}
 import core.state.{SYNTHETIC}
 import core.types.{BEHAVIOUR_KINETIC, Be, BlockEntity, Kinetic}
 import core.world.{BlockClass, KindClass, World}
@@ -137,9 +137,11 @@ fn generator_conflicts(w: World, l: usize, p: Pos, shafts: u32, speed: f32, exis
         if shafts & (1u32 << u32.wrap(d)) == 0 { continue }
         let q = p.to(d)
         let other = network.kinetic_at(w, l, q) else continue
-        let theirs = w.bes[other].kin.speed
-        if theirs == 0.0 { continue }
-        if network.sign(speed) * network.sign(theirs) >= 0 { continue }
+        let back = opposite(d)
+        if not network.shaft_toward(w, l, q, w.bes[other].state, back) { continue }
+        let conveyed = w.bes[other].kin.speed * network.side_ratio(w, other, back)
+        if conveyed == 0.0 { continue }
+        if network.sign(speed) * network.sign(conveyed) >= 0 { continue }
         if network.has_other_source(w, other, existing) { return true }
     }
     return false
@@ -179,13 +181,19 @@ fn put(w: mut World, l: usize, p: Pos, given: ForeignNode, generator: bool) -> b
             take_out(mut w, be)
         } else {
             w.kinetics.foreign.at[at] = node
-            if generator { network.regenerate(mut w, be) } else { tell_stress(mut w, be) }
+            if generator {
+                network.regenerate(mut w, be)
+                if alive(w, be) and network.generated(w, be) == 0.0 and not network.has_network(w, be) { network.attach(mut w, be) }
+            } else { tell_stress(mut w, be) }
             return settled(mut w, be)
         }
     }
     if generator and generator_conflicts(w, l, p, node.shafts, node.generated, none) { return false }
     let be = insert_node(mut w, l, p, node, generator)
-    if generator { network.regenerate(mut w, be) } else {
+    if generator {
+        network.regenerate(mut w, be)
+        if alive(w, be) and network.generated(w, be) == 0.0 and not network.has_network(w, be) { network.attach(mut w, be) }
+    } else {
         network.attach(mut w, be)
         tell_stress(mut w, be)
     }

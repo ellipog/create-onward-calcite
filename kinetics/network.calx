@@ -516,6 +516,7 @@ fn put_down(w: mut World, be: Be, _: usize) { reset(mut w, be) }
 
 // `spawnRotationIndicators`.
 fn indicate(w: World, be: Be) {
+    if w.kinds[usize(w.bes[be].kind)].external { return }
     let now = speed(w, be)
     let a = axis(w, w.bes[be].state)
     if now == 0.0 or a < 0 { return }
@@ -740,7 +741,7 @@ fn large_to_small(w: World, large: u32, small: u32, diff: Pos) -> bool {
 }
 
 // `getAxisModifier`.
-fn side_ratio(w: World, be: Be, d: i32) -> f32 {
+pub fn side_ratio(w: World, be: Be, d: i32) -> f32 {
     let f = w.kinds[usize(w.bes[be].kind)].side_ratio else return 1.0
     return if has_source(w, be) or is_source(w, be) { f(w, be, d) } else { 1.0 }
 }

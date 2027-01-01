@@ -30,6 +30,19 @@ data get block 0 80 0
 expect ActiveHeat: 6
 kinprobe heat minecraft:overworld 0 79 0 -1
 expect false
+# Out-of-range y must not alias (0, 79, 0) via 12-bit packed coordinates.
+kinprobe heat minecraft:overworld 0 4175 0 2
+expect true
+tick 2
+data get block 0 80 0
+expect ActiveHeat: 6
+kinprobe heat minecraft:overworld 0 4175 0 -1
+expect true
+# External heaters cannot override a Create block entity.
+setblock 4 79 0 create:blaze_burner[blaze=smouldering]
+tick 2
+kinprobe heat minecraft:overworld 4 79 0 2
+expect false
 # A basin over an external heater makes a heated mixing recipe.
 setblock 8 78 1 create:basin
 setblock 7 79 0 create:creative_motor[facing=up]

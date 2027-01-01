@@ -42,6 +42,7 @@ pub fn serve(w: mut World, token: u64, target: u64, input: List<u8>) -> i32 {
     let is_kinetics = matches_target(token, String(KINETICS_KEY), target)
     let is_heat = matches_target(token, String(HEAT_KEY), target)
     if not is_kinetics and not is_heat { return STATUS_NOT_FOUND }
+    foreign.sweep(mut w)
     if input.len() < 5 { return STATUS_BAD_ARGUMENT }
     let caller_len = usize(input[4])
     if input.len() < 5 + caller_len { return STATUS_BAD_ARGUMENT }

@@ -5,8 +5,9 @@ kinetic consumers and generators to Create's live kinetic network, read rotation
 position, and provide heat to Create basins and boilers. They need no Create internals and no
 Create block IDs.
 
-Copy [`api/kinetics.calx`](api/kinetics.calx) into your plugin and call it from your live instance
-with `LiveCtx`. It uses only the Calcite SDK and `std.nbt`.
+Copy [`api/kinetics.calx`](api/kinetics.calx) into your plugin and call it with `LiveCtx` (or any
+other `ApiCtx` context such as `GlobalCtx`, `RegionCtx`, `NetCtx` or `ServerCtx`). It uses only the
+Calcite SDK and `std.nbt`.
 
 The services need the `messaging` capability in the calling plugin's manifest.
 
@@ -115,13 +116,14 @@ Registers or updates an external heater at the position. `level` is Create's boi
 | `1` | fading or kindled, active heat |
 | `2` | seething |
 
-Returns true where the heater is as asked now; false for an out of range level, when clearing a
-position that had no external heater, or when another caller owns the heater.
+Returns true where the heater is as asked now; false for an out of range level, a position with a
+Create block entity, when clearing a position that had no external heater, or when another caller
+owns the heater.
 
 Create consults external heaters before the block's own state when a basin asks for heat and when a
-boiler rescans the cells below it. Changing or clearing a heater marks a boiler directly above it
-to rescan on its next tick. A heater has an owner and lasts 100 ticks after its last call, as a
-kinetic node does.
+boiler rescans the cells below it. Changing or clearing a heater wakes a basin or marks a boiler
+directly above it to rescan on its next tick. A heater has an owner and lasts 100 ticks after its
+last call, as a kinetic node does.
 
 ## Calling from a live plugin
 
@@ -150,9 +152,9 @@ fn tick_alternator(ctx: LiveCtx, api: MyMod, world: u64, x: i32, y: i32, z: i32)
     return
 }
 
-// A motor-like block: write its current signed speed and capacity each time it changes.
+// A motor-like block: write its current signed speed and capacity as it ticks (and when it changes).
 fn drive_motor(ctx: LiveCtx, api: MyMod, world: u64, x: i32, y: i32, z: i32, rpm: f32) ! AbiError {
-    _ = try api.kinetics.set_generator(ctx, world, x, y, z, 0, rpm, 64.0)
+    _ = try api.kinetics.set_generator(ctx, world, x, y, z, shaft(5), rpm, 64.0)
     return
 }
 
