@@ -108,12 +108,12 @@ pub fn read_order(w: mut World, r: mut Reader) -> Wanted {
 }
 
 /// `orderedStacksMatchOrderedRecipes`.
-pub fn is_all_crafts(w: World, o: Wanted) -> bool {
+pub fn is_all_crafts(w: mut World, o: Wanted) -> bool {
     if o.crafts.is_empty() { return false }
     var (stacks, crafts) = (summary(), summary())
-    for b in o.stacks { add(w, mut stacks, b.stack, b.count) }
+    for b in o.stacks { add(mut w, mut stacks, b.stack, b.count) }
     for c in o.crafts {
-        for b in c.pattern { add(w, mut crafts, b.stack, b.count * c.count) }
+        for b in c.pattern { add(mut w, mut crafts, b.stack, b.count * c.count) }
     }
     let all = listed(stacks)
     return all.len() == listed(crafts).len() and all.all(|b| count_of(crafts, b.stack) == b.count)
@@ -125,7 +125,7 @@ pub fn is_all_crafts(w: World, o: Wanted) -> bool {
 pub fn summary() -> Summary { return Summary { items: LinkedMap<u32, List<Big>>() } }
 
 /// `add` of a stack, so many of it.
-pub fn add(w: World, to: mut Summary, s: Stack, count: i32) {
+pub fn add(w: mut World, to: mut Summary, s: Stack, count: i32) {
     if count == 0 or s.is_empty() { return }
     if to.total < ENDLESS { to.total += count }
     if not to.items.contains(s.item) { to.items.insert(s.item, []) }
@@ -134,7 +134,7 @@ pub fn add(w: World, to: mut Summary, s: Stack, count: i32) {
         if to.items[s.item][i].count < ENDLESS { to.items[s.item][i].count += count }
         return
     }
-    to.items[s.item].push(Big { stack: if s.count > max_count(w, s) { s.of_count(1) } else { s }, count: count })
+    to.items[s.item].push(Big { stack: if s.count > max_count(mut w, s) { s.of_count(1) } else { s }, count: count })
 }
 
 /// `InventorySummary.CODEC`.
@@ -142,18 +142,18 @@ pub fn save_summary(w: World, all: Summary) -> Tag { return save_bigs(w, listed_
 
 pub fn load_summary(w: mut World, t: Tag) -> Summary {
     let all = load_bigs(mut w, some(t.copy()))
-    return summed(w, all)
+    return summed(mut w, all)
 }
 
 /// `add` of another one.
-pub fn add_all(w: World, to: mut Summary, from: Summary) {
-    for b in listed_plain(from) { add(w, mut to, b.stack, b.count) }
+pub fn add_all(w: mut World, to: mut Summary, from: Summary) {
+    for b in listed_plain(from) { add(mut w, mut to, b.stack, b.count) }
     to.links += from.links
 }
 
-pub fn summed(w: World, all: List<Big>) -> Summary {
+pub fn summed(w: mut World, all: List<Big>) -> Summary {
     var out = summary()
-    for b in all { add(w, mut out, b.stack, b.count) }
+    for b in all { add(mut w, mut out, b.stack, b.count) }
     return out
 }
 

@@ -275,6 +275,13 @@ pub struct ItemClass {
     pub dispense: (fn(mut World, usize, Pos, i32, Stack) -> bool)? = none
 }
 
+/// The callbacks of `item`, or none for an item outside the plugin's table, such as an item
+/// another plugin registered.
+pub fn item_class(w: World, item: u32) -> ItemClass? {
+    if usize(item) >= w.items.len() { return none }
+    return some(w.items[usize(item)])
+}
+
 /// Someone using an item over time.
 @marks
 pub struct Using {
@@ -967,6 +974,8 @@ pub struct TankKind {
     /// It's an `InterfaceFluidHandler`: pipes that draw from it call `changed` every tick, so it
     /// stays engaged.
     pub engages: bool = false
+    /// No two slots may hold the same fluid, as in a basin or a variety `SmartTank`.
+    pub variety: (fn(World, Tanks) -> bool)? = none
     pub size: (fn(mut World, Tanks) -> usize)? = none
     pub get: (fn(mut World, Tanks, usize) -> Fluid)? = none
     pub set: fn(mut World, Tanks, usize, Fluid)? = none
@@ -1410,6 +1419,8 @@ pub struct World {
     pub ticks: i64
     /// The server's stopping, and everyone leaves.
     pub stopping: bool = false
+    /// The startup registry check failed; every later live call is refused.
+    pub refused: bool = false
     /// How many ticks ago clients were told the server's speed.
     pub speed_told: i32 = 0
     /// `/tick freeze`: nothing turns, also in the ticks `/tick step` lets go by.

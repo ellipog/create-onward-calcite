@@ -1,0 +1,122 @@
+# Recipes in another plugin's pack can name its items and fluids, and Create can press, mix,
+# persist and hand them to the server.
+with interop
+forceload add -16 -16 16 16
+tick 20
+gamerule spawn_mobs false
+# A press over the ground turns iron into the plugin's sheet and drops it as an entity, through
+# the server's stack bytes.
+setblock 12 79 0 minecraft:stone
+setblock 12 81 -1 create:creative_motor[facing=south]
+setblock 12 81 0 create:mechanical_press[facing=south]
+summon item 12.5 80.1 0.5 {Item:{id:"minecraft:iron_ingot",count:1}}
+tick 300
+execute if entity @e[type=item,nbt={Item:{id:"interop:zinc_sheet"}}]
+expect passed
+kill @e[type=item]
+# A press over a depot keeps the plugin's item in Create's own saved stack form.
+setblock 0 79 0 create:depot
+setblock 0 81 -1 create:creative_motor[facing=south]
+setblock 0 81 0 create:mechanical_press[facing=south]
+tick 2
+join Steve
+tp Steve 0 81 2
+item replace entity Steve weapon.mainhand with minecraft:iron_ingot 2
+use 0 79 0 up
+tick 500
+data get block 0 79 0
+expect interop:zinc_sheet
+expect custom_name
+expect-not minecraft:iron_ingot
+# A saved depot read back is still the plugin's item.
+setblock 6 80 0 create:depot
+data merge block 6 80 0 {HeldItem:{Item:{id:"interop:zinc_sheet",count:1,components:{"minecraft:custom_name":"Plugin Sheet"}},InDirection:0,Pos:0.5f,PrevPos:0.5f}}
+tick 20
+data get block 6 80 0
+expect interop:zinc_sheet
+expect custom_name
+expect Pos: 0.5f
+# A pressing recipe that asks for the item's default max stack reads that metadata from the host,
+# and replaces the plugin's ingot with a nugget.
+setblock 4 79 0 create:depot
+setblock 4 81 -1 create:creative_motor[facing=south]
+setblock 4 81 0 create:mechanical_press[facing=south]
+tick 2
+tp Steve 4 81 2
+item replace entity Steve weapon.mainhand with interop:zinc_ingot 2
+tick 2
+use 4 79 0 up
+tick 500
+data get block 4 79 0
+expect minecraft:iron_nugget
+# A mixing recipe takes the plugin's item through its item tag and puts its fluid in the basin's
+# tank, in the plugin's own saved fluid form.
+setblock 4 78 1 create:basin
+setblock 3 79 0 create:creative_motor[facing=up]
+setblock 3 80 0 create:large_cogwheel[axis=y]
+setblock 4 80 1 create:mechanical_mixer
+tick 5
+summon item 4.5 78.8 1.5 {Item:{id:"interop:zinc_sheet",count:1}}
+tick 300
+data get block 4 78 1
+expect TankContent: {amount: 1000, id: "interop:seed_oil"}
+# A second basin takes the plugin's fluid through its fluid tag from saved input tank NBT and
+# makes the plugin's item.
+setblock 10 78 1 create:basin
+setblock 9 79 0 create:creative_motor[facing=up]
+setblock 9 80 0 create:large_cogwheel[axis=y]
+setblock 10 80 1 create:mechanical_mixer
+tick 5
+data merge block 10 78 1 {InputTanks:[{TankContent:{amount:1000,id:"interop:seed_oil"}}]}
+tick 5
+summon item 10.5 78.8 1.5 {Item:{id:"minecraft:iron_ingot",count:1}}
+tick 300
+data get block 10 78 1
+expect Output: [{count: 1, id: "minecraft:diamond"}]
+expect-not interop:seed_oil
+# The foreign item's host max_stack of 16 splits a stack of 20 into 16 and 4 in a basin.
+setblock 14 78 1 create:basin
+setblock 13 79 0 create:creative_motor[facing=up]
+setblock 13 80 0 create:large_cogwheel[axis=y]
+setblock 14 80 1 create:mechanical_mixer
+tick 5
+summon item 14.5 78.8 1.5 {Item:{id:"minecraft:iron_ingot",count:1}}
+tick 300
+data get block 14 78 1
+expect Output: [{count: 16, id: "interop:zinc_ingot"}, {count: 4, id: "interop:zinc_ingot"}]
+# A stack-level max_stack_size of 8 overrides the item default and splits 10 into 8 and 2.
+setblock 14 78 1 minecraft:air
+tick 2
+setblock 14 78 1 create:basin
+tick 5
+summon item 14.5 78.8 1.5 {Item:{id:"minecraft:gold_ingot",count:1}}
+tick 300
+data get block 14 78 1
+expect Output: [{components: {"minecraft:max_stack_size": 8}, count: 8, id: "interop:zinc_ingot"}, {components: {"minecraft:max_stack_size": 8}, count: 2, id: "interop:zinc_ingot"}]
+# Two stacks of 12 of the foreign ingot merge up to its 16 max stack, leaving 8 on the ground.
+setblock 2 78 1 create:basin
+summon item 2.5 78.8 1.5 {Item:{id:"interop:zinc_ingot",count:12}}
+summon item 2.5 78.8 1.5 {Item:{id:"interop:zinc_ingot",count:12}}
+tick 40
+data get block 2 78 1
+expect Input: [{count: 16, id: "interop:zinc_ingot"}]
+data get entity @e[type=item,limit=1] Item
+expect {count: 8, id: "interop:zinc_ingot"}
+# A fluid tank loads the plugin's fluid from NBT and saves the same name.
+setblock 8 80 0 create:fluid_tank{Size:1,Height:1,Fluid:{id:"interop:seed_oil",amount:1000}}
+tick 5
+data get block 8 80 0
+expect Fluid: {amount: 1000, id: "interop:seed_oil"}
+
+
+# A pressing recipe yielding more than two full stacks splits both outputs and their accumulation.
+summon item 12.5 80.1 0.5 {Item:{id:"minecraft:emerald",count:1}}
+tick 300
+execute if entity @e[type=item,nbt={Item:{id:"interop:zinc_ingot",count:16}}]
+expect passed
+execute if entity @e[type=item,nbt={Item:{id:"interop:zinc_ingot",count:2}}]
+expect passed
+execute if entity @e[type=item,nbt={Item:{id:"interop:zinc_ingot",count:34}}]
+expect failed
+execute if entity @e[type=item,nbt={Item:{id:"interop:zinc_ingot",count:25}}]
+expect failed

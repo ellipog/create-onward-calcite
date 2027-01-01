@@ -66,7 +66,7 @@ fn pick_slot(w: mut World, c: Con, inv: Inv) -> usize? {
     let all = stacks(mut w, inv)
     for (slot, s) in all.enumerate() {
         if s.is_empty() { continue }
-        let most = max_count(w, s)
+        let most = max_count(mut w, s)
         if s.count == 1 and most != 1 {
             set(mut w, inv, slot, EMPTY)
             let from = all_items(mut w, store)
@@ -153,7 +153,7 @@ fn act_on(w: mut World, c: Con, i: usize, p: Pos, s: Stack) -> Stack {
 }
 
 fn behavior_of(w: mut World, s: Stack) -> Act {
-    if item_name(s.item).ends_with("_spawn_egg") { return hatch }
+    if item_name(w, s.item).ends_with("_spawn_egg") { return hatch }
     if s.item == vanilla_items.TNT { return light_tnt }
     if s.item == vanilla_items.FIREWORK_ROCKET { return launch }
     if s.item == vanilla_items.FIRE_CHARGE { return shoot_fire }

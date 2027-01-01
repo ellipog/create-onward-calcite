@@ -1,0 +1,31 @@
+/// A plugin for the tests: registers an item and a fluid outside Create's generated tables.
+import calcite.{AbiError, GlobalCtx, REGISTRY_FLUID, REGISTRY_ITEM, STATUS_BAD_ARGUMENT}
+import calcite.attrs.{plugin}
+import calcite.kit.{Part, to_bytes}
+import std.nbt.{parse_snbt}
+
+@plugin(id: "interop", name: "Interop Tests", version: "1.0.0")
+pub struct Interop {
+    content: Content
+}
+
+pub struct Content {}
+
+impl Part for Content {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        _ = try ctx.registry_register(
+            REGISTRY_ITEM, String("zinc_sheet"),
+            try bytes(#"{max_stack: 16, base: "minecraft:paper", components: {"minecraft:item_name": {translate: "item.interop.foreign_sheet"}}}"#),
+        )
+        _ = try ctx.registry_register(
+            REGISTRY_ITEM, String("zinc_ingot"),
+            try bytes(#"{max_stack: 16, base: "minecraft:paper", components: {"minecraft:item_name": {translate: "item.interop.foreign_ingot"}}}"#),
+        )
+        _ = try ctx.registry_register(REGISTRY_FLUID, String("seed_oil"), try bytes(#"{}"#))
+    }
+}
+
+fn bytes(snbt: str) -> List<u8> ! AbiError {
+    let ok(tag) = parse_snbt(String(snbt)) else fail AbiError { code: STATUS_BAD_ARGUMENT }
+    return to_bytes(tag)
+}

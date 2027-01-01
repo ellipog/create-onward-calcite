@@ -497,7 +497,7 @@ fn may_take(w: mut World, inv: Inv, slot: usize, _s: Stack) -> bool {
 
 fn limit_of(w: mut World, _inv: Inv, _slot: usize, s: Stack) -> i32 {
     w.same()
-    return max_count(w, s)
+    return max_count(mut w, s)
 }
 
 fn touched(w: mut World, inv: Inv) {

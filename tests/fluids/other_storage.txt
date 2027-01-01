@@ -1,0 +1,48 @@
+with storageprobe
+# Other plugins read and move Create's tanks, and reach its item vaults, through the live calls.
+forceload add -16 -16 16 16
+tick 20
+setblock 8 -60 8 create:fluid_tank
+setblock 9 -60 8 create:fluid_tank
+setblock 10 -60 8 create:spout
+setblock 11 -60 8 create:item_vault[axis=x]
+setblock 12 -60 8 minecraft:stone
+setblock 13 -60 8 create:hose_pulley
+setblock 14 -60 8 create:fluid_tank
+setblock 15 -60 8 create:creative_fluid_tank
+setblock 16 -60 8 create:creative_fluid_tank
+setblock 17 -60 8 create:basin
+tick 3
+data merge block 8 -60 8 {Fluid:{id:"minecraft:water",amount:5000}}
+data merge block 11 -60 8 {Inventory:[{id:"minecraft:stone",count:3}]}
+data merge block 16 -60 8 {Fluid:{id:"minecraft:lava",amount:5000}}
+tick 2
+setworldspawn 2 -60 2
+join Prober
+tick 5
+use 0 -61 0 up
+until probe16: [water 5000/648000] stone=err:not_found 20
+use 1 -61 0 up
+until probe17: sim=20000 after=[water 5000/648000] 20
+use 2 -61 0 up
+until probe18: put=20000 after=[water 25000/648000] 20
+use 3 -61 0 up
+until probe19: put=400 after=[water 400/648000 comp] 20
+use 0 -61 1 up
+until probe20: sim=100 take=100 after=[water 300/648000 comp] 20
+use 1 -61 1 up
+until probe21: wrong=0 sim=10000 take=10000 after=[water 15000/648000] 20
+use 2 -61 1 up
+until probe22: down=err:not_found up=[empty 0/81000] 20
+use 3 -61 1 up
+until probe23: slots=20 count=3 20
+use 0 -61 2 up
+until probe24: hose=err:not_found 20
+use 1 -61 2 up
+until probe25: sim=100 put=100 after=[other 100/648000] 20
+use 2 -61 2 up
+until probe26: empty sim=0 real=0 views=[empty 0/648000] 20
+use 3 -61 2 up
+until probe27: wrong=0/0 lava=100/100 20
+use 0 -61 3 up
+until probe28: sim=81000 put=81000 after=[empty 0/81000][empty 0/81000][water 81000/81000][empty 0/81000] 20

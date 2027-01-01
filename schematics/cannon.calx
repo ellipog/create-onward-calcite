@@ -541,7 +541,7 @@ fn tick_paper(w: mut World, be: Be) {
         if not blueprint.is_empty() { begin(mut w, be, blueprint) }
         return
     }
-    if paper.is_empty() or (not output.is_empty() and output.count == max_count(w, output)) {
+    if paper.is_empty() or (not output.is_empty() and output.count == max_count(mut w, output)) {
         if w.schematics.cannons.at[i].book != 0.0 { w.schematics.cannons.at[i].sends = true }
         w.schematics.cannons.at[i].book = 0.0
         w.schematics.cannons.at[i].keep_checklist = false

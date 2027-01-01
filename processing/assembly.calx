@@ -62,15 +62,15 @@ fn steps_of(w: mut World, j: Json, number: i32) -> List<Recipe> ! String {
     for step in sequence { names.push(name_of(mut w, step)) }
     let junk = junk_tag(mut w, j, made.chance)
     let path = {
-        let name = item_name(made.stack.item)
+        let name = item_name(w, made.stack.item)
         name[(name.find(":") ?? 0) + 1..]
     }
     // What the item has once the step before is done.
     var tags = w.patches.rows[usize(half.patch)].tags.copy()
     for i in 0..size {
         let step = sequence[usize.wrap(i) % sequence.len()].copy()
-        let given = if i == 0 { first.copy() } else { stand_in(half.item, "base") }
-        let result = if i == size - 1 { without_chance(end) } else { stand_in(half.item, "id") }
+        let given = if i == 0 { first.copy() } else { stand_in(w, half.item, "base") }
+        let result = if i == size - 1 { without_chance(end) } else { stand_in(w, half.item, "id") }
         var found = false
         let half_done = replaced(step, INGREDIENT, given, mut found)
         found = false
@@ -102,11 +102,11 @@ fn steps_of(w: mut World, j: Json, number: i32) -> List<Recipe> ! String {
 }
 
 // The transitional item as an ingredient, `base`, or as a result, `id`.
-fn stand_in(item: u32, key: str) -> Json {
+fn stand_in(w: World, item: u32, key: str) -> Json {
     var mark = LinkedMap<String, Json>()
     mark.insert(String(HERE), Json.Int(1))
     var m = LinkedMap<String, Json>()
-    m.insert(String(key), Json.Str(item_name(item)))
+    m.insert(String(key), Json.Str(item_name(w, item)))
     m.insert(String("components"), Json.Object(mark))
     if key == "base" { m.insert(String("fabric:type"), Json.Str(String("fabric:components"))) }
     return Json.Object(m)
@@ -194,7 +194,7 @@ fn name_of(w: mut World, step: Json) -> Nbt {
         if need.items.is_empty() { return literal("Invalid") }
         // The port has a kind of text of its own here that looks up the same name.
         let item = need.items[0]
-        let name = if let t = defaults(mut w, item).get("minecraft:item_name") { Nbt.of(t) } else { translate(description_id(item)) }
+        let name = if let t = defaults(mut w, item).get("minecraft:item_name") { Nbt.of(t) } else { translate(description_id(w, item)) }
         return translate("create.recipe.assembly.deploying_item", [name])
     }
     if kind == "create:filling" {

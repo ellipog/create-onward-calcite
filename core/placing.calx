@@ -11,7 +11,7 @@ import core.pos.{Aabb, Pos}
 import core.stack.{block_of_item, component, component_nbt, item_name, item_of_block, pack}
 import core.state.{block_of, collision, default_state, is_air, named_values, placed_here, replaceable, state_named}
 import core.types.{Be, Stack}
-import core.world.{FAIL, Placing, SUCCESS, SoundSet, Use, World}
+import core.world.{FAIL, Placing, SUCCESS, SoundSet, Use, World, item_class}
 import gen.block_names.{SOUND_SETS}
 import gen.tables.{BLOCK_SOUND}
 import std.nbt.{Tag}
@@ -144,7 +144,9 @@ pub fn placed(w: mut World, v: Use, block: u32, sound: (str, f32, f32)? = none) 
         var data = component_nbt(w, v.stack, "minecraft:block_entity_data")
         if let be = be_at(w, l, p) {
             if not data.is_empty() and is_for(w, be, data.text("id")) {
-                if let f = w.items[usize(v.stack.item)].data { data = f(mut w, v.stack, data) }
+                if let row = item_class(w, v.stack.item) {
+                    if let f = row.data { data = f(mut w, v.stack, data) }
+                }
                 // `TypedEntityData.loadInto`: over what it has already.
                 var all = write(w, be, false)
                 all.merge(data)
@@ -153,7 +155,9 @@ pub fn placed(w: mut World, v: Use, block: u32, sound: (str, f32, f32)? = none) 
         }
         var u = v
         u.state = now
-        if let f = w.items[usize(v.stack.item)].placed { f(mut w, u) }
+        if let row = item_class(w, v.stack.item) {
+            if let f = row.placed { f(mut w, u) }
+        }
         placed_by(mut w, u)
     }
     // The client plays it for them.
@@ -163,7 +167,7 @@ pub fn placed(w: mut World, v: Use, block: u32, sound: (str, f32, f32)? = none) 
     } else { place_sound(mut w, l, p, block, except) }
     game_event(w, l, p.center(), "minecraft:block_place")
     if v.player != 0 {
-        count_stat(w, v.player, "minecraft:used", item_name(v.stack.item))
+        count_stat(w, v.player, "minecraft:used", item_name(w, v.stack.item))
         if not creative(w, v.player) { hold(mut w, v.player, v.hand, v.stack.less(1)) }
     }
     if block_of(now) != block { return }

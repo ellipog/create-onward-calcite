@@ -95,11 +95,11 @@ pub fn belt_input_at(w: World, l: usize, p: Pos) -> Be? {
 }
 
 /// `multipliedOutput`: so many times each stack, in whole stacks and what's left.
-pub fn multiplied(w: World, all: List<Stack>, count: i32) -> List<Stack> {
+pub fn multiplied(w: mut World, all: List<Stack>, count: i32) -> List<Stack> {
     var out = List<Stack>()
     for s in all {
         if s.is_empty() { continue }
-        let most = max_count(w, s)
+        let most = max_count(mut w, s)
         var left = count * s.count
         while left > 0 {
             out.push(s.of_count(left.min(most)))

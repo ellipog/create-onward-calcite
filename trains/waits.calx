@@ -116,7 +116,7 @@ fn cargo_changed(w: mut World, t: TrainH, wait: Wait, context: mut Nbt) -> bool 
             let items = all_items(mut w, s)
             for one in stacks(mut w, items) {
                 if not picks(mut w, Pick.Filter(wait.item), one) { continue }
-                there += if not whole { one.count } else if one.count == max_count(w, one) { 1 } else { 0 }
+                there += if not whole { one.count } else if one.count == max_count(mut w, one) { 1 } else { 0 }
             }
         }
         context.put_i32("CurrentDisplay", there)

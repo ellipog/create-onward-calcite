@@ -1,0 +1,7 @@
+id = "storageprobe"
+version = "1.0.0"
+api_version = "1.69"
+capabilities = ["live", "registries"]
+
+[dependencies]
+create = "^1.0"

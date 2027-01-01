@@ -245,7 +245,7 @@ fn in_stock(w: mut World, be: Be, list: Shopping?) -> i32 {
     let at = w.bes[be].data
     let ticker = ticker_at(w, l, w.packages.cloths.at[at].preset.target.plus(p)) else return 0
     let there = recent(mut w, ticker)
-    let others = if let other = list { totals(w, l, other, some(p)).0 } else { summary() }
+    let others = if let other = list { totals(mut w, l, other, some(p)).0 } else { summary() }
     var least = i32.MAX
     for b in w.packages.cloths.at[at].preset.order.stacks {
         if b.count > 0 { least = least.min((count_of(there, b.stack) - count_of(others, b.stack)) / b.count) }

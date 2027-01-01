@@ -135,7 +135,7 @@ fn trigger(w: mut World, be: Be) {
     let network = network_of(w, be)
     let there = network_summary(mut w, network, true)
     var any = false
-    for b in listed(summed(w, order.stacks)) {
+    for b in listed(summed(mut w, order.stacks)) {
         if count_of(there, b.stack) >= b.count {
             any = true
         } else if not w.packages.requesters.at[at].partial {
@@ -216,13 +216,13 @@ fn save_menu(w: mut World, m: usize) {
         now.push(Big { stack: s.of_count(1), count: if i < order.stacks.len() { order.stacks[i].count } else { 1 } })
     }
     order.stacks = now
-    w.packages.requesters.at[at].order = kept_crafts(w, order)
+    w.packages.requesters.at[at].order = kept_crafts(mut w, order)
     changed(mut w, be)
     send(mut w, be)
 }
 
 // An order with its recipes only where they still make up what's ordered.
-fn kept_crafts(w: World, order: Wanted) -> Wanted { return if is_all_crafts(w, order) { order.copy() } else { Wanted.of(order.stacks.copy()) } }
+fn kept_crafts(w: mut World, order: Wanted) -> Wanted { return if is_all_crafts(mut w, order) { order.copy() } else { Wanted.of(order.stacks.copy()) } }
 
 // `onRedstoneRequesterConfiguration`.
 fn configure_packet(w: mut World, player: u64, data: List<u8>) {
@@ -242,7 +242,7 @@ fn configure_packet(w: mut World, player: u64, data: List<u8>) {
     var order = w.packages.requesters.at[at].order.copy()
     for i in 0..order.stacks.len().min(amounts.len()) { if not order.stacks[i].stack.is_empty() { order.stacks[i].count = amounts[i] } }
     w.packages.requesters.at[at].address = address
-    w.packages.requesters.at[at].order = kept_crafts(w, order)
+    w.packages.requesters.at[at].order = kept_crafts(mut w, order)
     w.packages.requesters.at[at].partial = partial
     notify(mut w, be)
 }

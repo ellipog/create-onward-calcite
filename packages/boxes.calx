@@ -139,7 +139,7 @@ pub fn with_order(w: mut World, box: Stack, o: Wanted) -> Stack {
 pub fn hatched(w: mut World, l: usize, p: Pos, s: Stack) -> Stack {
     if s.is_empty() { return s }
     let id = full_component(mut w, s, "minecraft:entity_data") else return s
-    if not is_egg(s) { return s }
+    if not is_egg(w, s) { return s }
     var data = Nbt.of(id)
     let type_number = match w.ctx.id_resolve(REGISTRY_ENTITY_TYPE, data.text("id")) {
         ok(e) => u32.wrap(e.raw & 0xFFFFFFFF),
@@ -152,4 +152,4 @@ pub fn hatched(w: mut World, l: usize, p: Pos, s: Stack) -> Stack {
     return if there == 0 { s } else { s.less(1) }
 }
 
-fn is_egg(s: Stack) -> bool { return item_name(s.item).ends_with("_spawn_egg") }
+fn is_egg(w: World, s: Stack) -> bool { return item_name(w, s.item).ends_with("_spawn_egg") }

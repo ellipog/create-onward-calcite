@@ -1,7 +1,7 @@
 /// Create's server side as a Calcite plugin: what the server calls.
 module create
 
-import calcite.{CALL_KIND_CONFIG_TASK, CALL_KIND_PROVIDER, CALL_KIND_SERVICE, GlobalCtx, LiveCtx, LOG_LEVEL_ERROR}
+import calcite.{CALL_KIND_CONFIG_TASK, CALL_KIND_PROVIDER, CALL_KIND_SERVICE, GlobalCtx, LiveCtx, LOG_LEVEL_ERROR, STATUS_DENIED}
 import calcite.abi
 import belts.area as belt_area
 import contraptions.area as contraption_area
@@ -107,6 +107,7 @@ struct Create {
 
 impl abi.LiveInstance for Create {
     fn call(mut self, ctx: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+        if self.world.refused { return STATUS_DENIED }
         var input = List<u8>()
         input.reserve(usize(input_len))
         let got = abi.invocation_input(ctx, mut input)
@@ -119,6 +120,7 @@ impl abi.LiveInstance for Create {
             return abi.invocation_output(ctx, self.world.answer)
         }
         let done = handle(mut self.world, kind, target, input)
+        if self.world.refused { return STATUS_DENIED }
         if not self.world.answer.is_empty() { return abi.invocation_output(ctx, self.world.answer) }
         return if done { abi.invocation_output(ctx, [1]) } else { 0 }
     }

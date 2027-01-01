@@ -229,7 +229,7 @@ pub fn set_filter(w: mut World, be: Be, s: Stack, side: i32 = -1) -> bool {
         }
     }
     w.filters.at[i].item = s
-    if not w.filters.at[i].up_to and not s.is_empty() { w.filters.at[i].count = w.filters.at[i].count.min(max_count(w, s)) }
+    if not w.filters.at[i].up_to and not s.is_empty() { w.filters.at[i].count = w.filters.at[i].count.min(max_count(mut w, s)) }
     if let f = w.kinds[usize(w.bes[be].kind)].value_changed { f(mut w, be, BEHAVIOUR_FILTER) }
     if not w.bes.contains(be) { return true }
     changed(mut w, be)
@@ -237,7 +237,7 @@ pub fn set_filter(w: mut World, be: Be, s: Stack, side: i32 = -1) -> bool {
     return true
 }
 
-fn most(w: World, s: Stack) -> i32 { return if s.is_empty() { 99 } else { max_count(w, s) } }
+fn most(w: mut World, s: Stack) -> i32 { return if s.is_empty() { 99 } else { max_count(mut w, s) } }
 
 fn free_filter(w: mut World, at: usize) {
     for side in w.filters.at[at].sides.copy() {
@@ -270,7 +270,7 @@ fn read_one(w: mut World, i: usize, n: Nbt) {
     let s = if let t = n.get("Filter") { load_tag(mut w, t) } else { EMPTY }
     let count = n.i32("FilterAmount")
     w.filters.at[i].item = s
-    w.filters.at[i].count = if count == 0 { most(w, s) } else { count }
+    w.filters.at[i].count = if count == 0 { most(mut w, s) } else { count }
     w.filters.at[i].up_to = count == 0 or n.bool("UpTo")
 }
 
@@ -304,12 +304,15 @@ pub fn read_side_filters(w: mut World, be: Be, n: Nbt) {
 }
 
 fn set_filter_settings(w: mut World, be: Be, i: usize, row: i32, value: i32) {
-    let now = (if w.filters.at[i].up_to { 0 } else { 1 }, if w.filters.at[i].count == 0 { most(w, w.filters.at[i].item) } else { w.filters.at[i].count })
+    let item = w.filters.at[i].item
+    let current = if w.filters.at[i].count == 0 { most(mut w, item) } else { w.filters.at[i].count }
+    let now = (if w.filters.at[i].up_to { 0 } else { 1 }, current)
     if now == (row, value) { return }
     if w.filters.at[i].price {
         w.filters.at[i].count = value.max(1)
     } else {
-        w.filters.at[i].count = value.max(1).min(most(w, w.filters.at[i].item))
+        let limit = most(mut w, item)
+        w.filters.at[i].count = value.max(1).min(limit)
         w.filters.at[i].up_to = row == 0
     }
     changed(mut w, be)
@@ -326,7 +329,9 @@ pub fn refuse_filter(w: mut World, player: u64) {
 
 fn copy_filter(w: mut World, be: Be, at: usize, n: mut Nbt, side: i32) -> bool {
     w.same()
-    put_settings(mut n, "Filtering", if w.filters.at[at].up_to { 0 } else { 1 }, if w.filters.at[at].count == 0 { most(w, w.filters.at[at].item) } else { w.filters.at[at].count })
+    let item = w.filters.at[at].item
+    let count = if w.filters.at[at].count == 0 { most(mut w, item) } else { w.filters.at[at].count }
+    put_settings(mut n, "Filtering", if w.filters.at[at].up_to { 0 } else { 1 }, count)
     var mine = n.compound("Filtering")
     mine.put("Filter", save_tag(w, filter_item(w, be, side)))
     n.put_compound("Filtering", mine)

@@ -147,7 +147,7 @@ fn parsed(w: mut World, s: Stack) -> usize {
         f.mode = mode_of(w, s)
         for t in listed(w, s, MATCHED) {
             let one = Nbt.of(t.copy())
-            let a = read_attribute(one.compound("attribute")) else continue
+            let a = read_attribute(w, one.compound("attribute")) else continue
             w.goods.attributes.push(a)
             f.tests.push((w.goods.attributes.len() - 1, one.bool("inverted")))
         }
@@ -180,7 +180,7 @@ pub fn filter_items(w: mut World, s: Stack) -> List<Stack> {
     if not s.is(items.ATTRIBUTE_FILTER) or component_text(w, s, MODE) != some(String(MODES[usize(MODE_ANY)])) { return [] }
     let all = listed(w, s, MATCHED)
     if all.len() != 1 { return [] }
-    let a = read_attribute(Nbt.of(all[0].copy()).compound("attribute")) else return []
+    let a = read_attribute(w, Nbt.of(all[0].copy()).compound("attribute")) else return []
     if a.kind != ATTRIBUTE_IN_TAG { return [] }
     return tag_entries(w, "minecraft:item", a.text).map(|item| Stack.new(item))
 }
@@ -336,7 +336,7 @@ fn filter_packet(w: mut World, player: u64, data: List<u8>) {
         if option == OPTION_DENY { w.goods.menus.at[place].mode = MODE_DENY }
         if option == OPTION_ADD or option == OPTION_ADD_INVERTED {
             let a = n.compound("attribute")
-            if read_attribute(a) == none { return }
+            if read_attribute(w, a) == none { return }
             var one = Nbt.new()
             one.put_compound("attribute", a)
             one.put_bool("inverted", option == OPTION_ADD_INVERTED)

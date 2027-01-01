@@ -216,7 +216,7 @@ fn tick(w: mut World, be: Be) {
                 continue
             }
             let count = if stack.is_empty() { 0 } else { stack.count }
-            let target = (max_count(w, like) + 1) / 2
+            let target = (max_count(mut w, like) + 1) / 2
             if count < target {
                 if has_open(w, p, be) and not take(mut w, inv, target - count, slot, true).is_empty() {
                     unequip(mut w, p, hot, false)
@@ -329,7 +329,7 @@ fn changed(w: mut World, inv: Inv) {
 
 // `canItemsShareCompartment`.
 fn shares(w: mut World, a: Stack, b: Stack) -> bool {
-    if max_count(w, a) == 1 and max_count(w, b) == 1 and wears(mut w, a) and wears(mut w, b) { return a.item == b.item }
+    if max_count(mut w, a) == 1 and max_count(mut w, b) == 1 and wears(mut w, a) and wears(mut w, b) { return a.item == b.item }
     if a.is(items.BELT_CONNECTOR) and b.is(items.BELT_CONNECTOR) { return true }
     return a.stacks_with(b)
 }
@@ -345,7 +345,7 @@ fn distribute(w: mut World, inv: usize, s: Stack, slot: usize, simulate: bool) -
     if s.is_empty() or not fits_in_boxes(s.item) { return 0 }
     let like = w.equipment.filters[inv][slot]
     if like.is_empty() or not shares(mut w, like, s) { return 0 }
-    let most = max_count(w, s)
+    let most = max_count(mut w, s)
     var left = s.count
     for i in slot * STACKS..(slot + 1) * STACKS {
         let there = w.invs.at[inv].slots[i]
@@ -513,8 +513,8 @@ fn settle(w: mut World, inv: usize, slot: usize) -> Stack {
     let space = if stack.is_empty() {
         let like = w.equipment.filters[inv][slot / STACKS]
         if like.is_empty() { return EMPTY }
-        max_count(w, like)
-    } else { max_count(w, stack) - stack.count }
+        max_count(mut w, like)
+    } else { max_count(mut w, stack) - stack.count }
     if space <= 0 { return stack }
     let got = take_between(mut w, inv, space, slot + 1, slot / STACKS * STACKS + STACKS - 1)
     if got.is_empty() { return stack }
@@ -745,7 +745,7 @@ fn equip(w: mut World, p: u64, data: List<u8>) {
             let old = stack_in(mut w, p, i)
             if not old.is_empty() and not old.stacks_with(stack) { continue }
             let had = if old.is_empty() { 0 } else { old.count }
-            let n = remaining.min(max_count(w, stack) - had)
+            let n = remaining.min(max_count(mut w, stack) - had)
             if n <= 0 { continue }
             set_stack_in(mut w, p, i, stack.of_count(had + n))
             remaining -= n

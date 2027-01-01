@@ -21,6 +21,17 @@ Then restart the server. The plugin is [Create Onward](https://calcitemc.com/plu
 The server writes `plugins/create/config.toml` on its first start with the plugin, with the settings the mod has in
 `config/create/server.json`.
 
+Plugins that register blocks, items, fluids, entity types or other registry entries must load after Create. In their
+`plugin.toml`, declare Create as a required dependency:
+
+```toml
+[dependencies]
+create = "^1.0"
+```
+
+Create numbers its own entries from generated tables, and refuses to load or start if another plugin registered
+entries before it, rather than misreading or renaming saved items and fluids.
+
 ## Plugin API
 
 Create exports `create.kinetics` and `create.heat` services for other Calcite plugins. See

@@ -15,7 +15,7 @@ const SYNC_RATE: i32 = 8
 const TANK_KEYS: [str; 3] = ["Tanks", "InputTanks", "OutputTanks"]
 
 pub fn register(w: mut World) {
-    w.tank_kinds[usize(TANKS_SMART)] = TankKind { may_fill: some(may_fill), may_drain: some(may_drain), changed: some(tanks_changed) }
+    w.tank_kinds[usize(TANKS_SMART)] = TankKind { may_fill: some(may_fill), may_drain: some(may_drain), changed: some(tanks_changed), variety: some(has_variety) }
     let row = BehaviourClass { ready: some(ready), tick: some(tick), free: some(free), write: some(write), read: some(read) }
     w.behaviours[usize(BEHAVIOUR_TANK)] = row
     w.behaviours[usize(BEHAVIOUR_INPUT_TANK)] = row
@@ -108,6 +108,11 @@ fn owner(w: World, t: Tanks) -> (Be, usize)? {
         if (b.kind == BEHAVIOUR_TANK or b.kind == BEHAVIOUR_INPUT_TANK or b.kind == BEHAVIOUR_OUTPUT_TANK) and w.smart_tanks.at[b.at].tanks == i { return some((be, b.at)) }
     }
     return none
+}
+
+fn has_variety(w: World, t: Tanks) -> bool {
+    let (_, at) = owner(w, t) else return false
+    return w.smart_tanks.at[at].variety
 }
 
 fn may_fill(w: mut World, t: Tanks, tank: usize, fluid: Fluid) -> bool {
