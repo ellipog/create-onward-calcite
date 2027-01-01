@@ -1,0 +1,141 @@
+/// A plugin for the tests with a tank of its own, `othertanks:tank`. `/othertanks set X Y Z FLUID AMOUNT MANNER`
+/// fills one, `/othertanks get X Y Z` says what's in it, and `/othertanks asked X Y Z` whether it was asked to
+/// move something more than 10000 times. Its manner is one of these:
+/// - `plain`: droplets, 10 buckets.
+/// - `mb`: only whole mB, 81 droplets each.
+/// - `top`: reached only through its top.
+/// - `closed`: gives nothing out and takes nothing in.
+/// - `out`: lets it out but takes nothing in.
+/// - `bare`: shows no tank while it's empty, but takes it in.
+/// - `faces`: only whole mB through its top, droplets through the others. Only what really comes through
+///   the top counts as asked.
+/// - `liar`: really moves half of what it said it would.
+/// - `broken`: really moves it, but doesn't answer.
+module othertanks
+
+import calcite.{AbiError, CALL_KIND_COMMAND, CALL_KIND_LIVE, GlobalCtx, LIVE_CALL_STORAGE_MOVE, LIVE_CALL_STORAGE_READ, LiveCtx, REGISTRY_BLOCK, REGISTRY_FLUID, STORAGE_KIND_FLUID}
+import calcite.abi
+import calcite.kit.{CommandInput, arg_spec, arg_text, command_spec, to_bytes}
+import std.bytes.{i64_le, put_i64_le, put_u32_le, u32_le}
+import std.nbt.{Tag, encode_any, parse_snbt}
+
+const MOST: i64 = 810000
+
+fn register(ctx: GlobalCtx) ! AbiError {
+    var definition = List<u8>()
+    encode_any(parse_snbt("\{template:'minecraft:stone',storage:1b\}")!, mut definition)
+    _ = try ctx.registry_register(REGISTRY_BLOCK, String("tank"), definition)
+    let args: List<Tag> = [arg_spec("args", "greedy_string", LinkedMap<String, Tag>(), false)]
+    _ = try ctx.command_register(command_spec(["othertanks"], args, 0, "", "live"))
+}
+
+@export_c("calcite_v1_on_load")
+fn load(token: u64) -> i32 {
+    return match register(GlobalCtx { token: token }) {
+        ok => 0,
+        err(e) => e.code,
+    }
+}
+
+@export_c("calcite_v1_on_call")
+fn call(token: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+    return abi.live_call(token, kind, target, input_len, create)
+}
+
+fn create() -> dyn abi.LiveInstance { return Tanks { all: Map<(i32, i32, i32), Tank>(), asked: Map<(i32, i32, i32), i64>() } }
+
+struct Tank {
+    fluid: u32
+    amount: i64
+    manner: String
+}
+
+fn empty() -> Tank { return Tank { fluid: 0, amount: 0, manner: String("plain") } }
+
+struct Tanks {
+    all: Map<(i32, i32, i32), Tank>
+    asked: Map<(i32, i32, i32), i64>
+}
+
+fn place(input: List<u8>) -> (i32, i32, i32) { return (i32.wrap(u32_le(input, 8)), i32.wrap(u32_le(input, 12)), i32.wrap(u32_le(input, 16))) }
+
+impl Tanks {
+    fn command(mut self, ctx: LiveCtx, line: String) -> String ! AbiError {
+        let parts = line.trim().split(" ")
+        if parts.len() < 4 { return "othertanks: too few words" }
+        let at = (i32.parse(parts[1]) ?? 0, i32.parse(parts[2]) ?? 0, i32.parse(parts[3]) ?? 0)
+        if parts[0] == "set" {
+            let fluid = u32.wrap((try ctx.id_resolve(REGISTRY_FLUID, parts[4])).raw)
+            self.all.insert(at, Tank { fluid: fluid, amount: i64.parse(parts[5]) ?? 0, manner: parts[6].copy() })
+            return "set"
+        }
+        if parts[0] == "asked" {
+            let n = self.asked.get(at) ?? 0
+            return if n > 10000 { "too often, {n}" } else { "asked {n}, fine" }
+        }
+        let t = self.all.find(at) else return "tank 0."
+        return "tank {t.amount}."
+    }
+
+    fn read(self, input: List<u8>) -> List<u8> {
+        var out = List<u8>()
+        var t = empty()
+        if let known = self.all.find(place(input)) { t = known.copy() }
+        if u32_le(input, 28) != STORAGE_KIND_FLUID or (t.manner == "top" and u32_le(input, 24) != 1) { return out }
+        out.push(1)
+        if t.manner == "bare" and t.amount == 0 { return out }
+        put_u32_le(mut out, if t.amount > 0 { 24 } else { 20 })
+        put_u32_le(mut out, if t.amount > 0 { 4 } else { 0 })
+        if t.amount > 0 { put_u32_le(mut out, t.fluid) }
+        put_i64_le(mut out, t.amount)
+        put_i64_le(mut out, MOST)
+        return out
+    }
+
+    fn move(mut self, input: List<u8>) -> List<u8> {
+        var out = List<u8>()
+        let at = place(input)
+        var t = empty()
+        if let known = self.all.find(at) { t = known.copy() }
+        if u32_le(input, 28) != STORAGE_KIND_FLUID or (t.manner == "top" and u32_le(input, 24) != 1) { return out }
+        let (asked, take, simulate) = (i64_le(input, 32), u32_le(input, 40) == 1, u32_le(input, 44) == 1)
+        let fluid = u32_le(input, 48)
+        var n = asked.min(if take { t.amount } else { MOST - t.amount })
+        if t.manner == "closed" or (t.manner == "out" and not take) or (t.amount > 0 and t.fluid != fluid) { n = 0 }
+        if t.manner == "mb" or (t.manner == "faces" and u32_le(input, 24) == 1) { n = n / 81 * 81 }
+        if t.manner == "liar" and not simulate { n = n / 2 }
+        if t.manner != "faces" or (u32_le(input, 24) == 1 and not take and not simulate and n > 0) { self.asked.insert(at, (self.asked.get(at) ?? 0) + 1) }
+        if not simulate {
+            t.fluid = fluid
+            t.amount += if take { -n } else { n }
+            self.all.insert(at, t.copy())
+            if t.manner == "broken" { return out }
+        }
+        put_i64_le(mut out, n)
+        return out
+    }
+}
+
+impl abi.LiveInstance for Tanks {
+    fn call(mut self, ctx: u64, kind: u32, target: u64, input_len: u32) -> i32 {
+        var input = List<u8>()
+        if input_len > 0 {
+            let got = abi.invocation_input(ctx, mut input)
+            if got < 0 { return got }
+        }
+        if kind == CALL_KIND_LIVE and target == u64(LIVE_CALL_STORAGE_READ) { _ = abi.invocation_output(ctx, self.read(input)) }
+        if kind == CALL_KIND_LIVE and target == u64(LIVE_CALL_STORAGE_MOVE) { _ = abi.invocation_output(ctx, self.move(input)) }
+        if kind != CALL_KIND_COMMAND { return 0 }
+        let live = LiveCtx { token: ctx }
+        let ok(given) = CommandInput.read(input) else return 0
+        let ok(line) = arg_text(given, "args") else return 0
+        let said = match self.command(live, line ?? String()) {
+            ok(text) => text,
+            err(e) => "othertanks: {e.name()}",
+        }
+        return match live.command_reply(to_bytes(Tag.String(said)), false) {
+            ok => 0,
+            err(e) => e.code,
+        }
+    }
+}

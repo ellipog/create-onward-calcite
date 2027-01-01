@@ -72,6 +72,14 @@ pub fn end_take(w: mut World, at: usize, l: usize, f: Face, what: Fluid, most: i
     return most - left
 }
 
+/// How much of it `end_give` would take.
+pub fn end_room(w: mut World, at: usize, l: usize, f: Face, what: Fluid, most: i32) -> i32 {
+    if not put_down(mut w, at, l, f, what, false) { return 0 }
+    let held = w.fluids.pipes.at[at].sides[usize.wrap(f.side)].end.fluid
+    let room = if spills(mut w, what.id) and not has_block(what.id) { 81 } else { BUCKET }
+    return most.min(room - if held.mixes_with(what) { held.amount } else { 0 }).max(0)
+}
+
 /// `insert`.
 pub fn end_give(w: mut World, at: usize, l: usize, f: Face, what: Fluid, most: i32) -> i32 {
     if not put_down(mut w, at, l, f, what, false) { return 0 }
