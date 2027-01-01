@@ -15,6 +15,10 @@ pub struct Network {
     pub stress: f32 = 0.0
     pub unloaded_capacity: f32 = 0.0
     pub unloaded_stress: f32 = 0.0
+    // The part of other plugins' nodes, which aren't saved and so can't come back out of `unloaded`.
+    pub external_capacity: f32 = 0.0
+    pub external_stress: f32 = 0.0
+    pub external_size: i32 = 0
     pub unloaded: i32 = 0
 }
 

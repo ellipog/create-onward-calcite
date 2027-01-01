@@ -182,6 +182,12 @@ pub fn leave(w: mut World, be: Be) {
 
 fn is_there(w: World, l: usize, id: u64, n: usize) -> bool { return w.kinetics.ids[l].get(id) == some(n) }
 
+fn network_of(w: World, be: Be) -> usize? {
+    let id = w.bes[be].kin.network else return none
+    let l = w.bes[be].level
+    return if l < w.kinetics.ids.len() { w.kinetics.ids[l].get(id) } else { none }
+}
+
 fn members(w: World, n: usize) -> List<Be> {
     var out = List<Be>()
     for (be, _) in w.kinetics.networks.at[n].members { out.push(be) }
@@ -271,19 +277,37 @@ fn recount(w: mut World, n: usize) {
 // `calculateCapacity` or `calculateStress`; drops those that are gone.
 fn sum(w: mut World, n: usize, sources: bool) -> f32 {
     var gone = List<Be>()
-    let total = if sources { sum_of(w, w.kinetics.networks.at[n].sources, true, mut gone) } else { sum_of(w, w.kinetics.networks.at[n].members, false, mut gone) }
+    let (total, extra, count) = if sources { sum_of(w, w.kinetics.networks.at[n].sources, true, mut gone) } else { sum_of(w, w.kinetics.networks.at[n].members, false, mut gone) }
     for be in gone {
         if sources { _ = w.kinetics.networks.at[n].sources.remove(be) } else { _ = w.kinetics.networks.at[n].members.remove(be) }
+    }
+    if sources {
+        w.kinetics.networks.at[n].external_capacity = extra
+    } else {
+        w.kinetics.networks.at[n].external_stress = extra
+        w.kinetics.networks.at[n].external_size = count
     }
     return total + (if sources { w.kinetics.networks.at[n].unloaded_capacity } else { w.kinetics.networks.at[n].unloaded_stress })
 }
 
-fn sum_of(w: World, all: LinkedMap<Be, f32>, sources: bool, gone: mut List<Be>) -> f32 {
+// The sum, and how much of it and how many are other plugins' nodes.
+fn sum_of(w: World, all: LinkedMap<Be, f32>, sources: bool, gone: mut List<Be>) -> (f32, f32, i32) {
     var total: f32 = 0.0
+    var extra: f32 = 0.0
+    var count = 0
     for (be, each) in all {
-        if alive(w, be) { total += each * (if sources { generated(w, be) } else { w.bes[be].kin.speed }).abs() } else { gone.push(be) }
+        if not alive(w, be) {
+            gone.push(be)
+            continue
+        }
+        let amount = each * (if sources { generated(w, be) } else { w.bes[be].kin.speed }).abs()
+        total += amount
+        if is_external(w, be) {
+            extra += amount
+            count += 1
+        }
     }
-    return total
+    return (total, extra, count)
 }
 
 // KineticBlockEntity
@@ -526,6 +550,14 @@ fn write(w: World, be: Be, _: usize, n: mut Nbt, client: bool) {
     net.put_f32("Stress", k.stress)
     net.put_f32("Capacity", k.capacity)
     net.put_i32("Size", k.size)
+    if not client {
+        if let at = network_of(w, be) {
+            let (stress, capacity, size) = (w.kinetics.networks.at[at].external_stress, w.kinetics.networks.at[at].external_capacity, w.kinetics.networks.at[at].external_size)
+            if stress != 0.0 { net.put_f32("ExternalStress", stress) }
+            if capacity != 0.0 { net.put_f32("ExternalCapacity", capacity) }
+            if size != 0 { net.put_i32("ExternalSize", size) }
+        }
+    }
     if k.last_stress != 0.0 { net.put_f32("AddedStress", k.last_stress) }
     if k.last_capacity != 0.0 { net.put_f32("AddedCapacity", k.last_capacity) }
     n.put_compound("Network", net)
@@ -540,9 +572,9 @@ fn read(w: mut World, be: Be, _at: usize, n: Nbt, _client: bool) {
     w.bes[be].kin.source = n.find_pos("Source")
     let net = n.find_compound("Network") else return
     w.bes[be].kin.network = some(u64.wrap(net.i64("Id")))
-    w.bes[be].kin.stress = net.f32("Stress")
-    w.bes[be].kin.capacity = net.f32("Capacity")
-    w.bes[be].kin.size = net.i32("Size")
+    w.bes[be].kin.stress = (net.f32("Stress") - net.f32("ExternalStress")).max(0.0)
+    w.bes[be].kin.capacity = (net.f32("Capacity") - net.f32("ExternalCapacity")).max(0.0)
+    w.bes[be].kin.size = (net.i32("Size") - net.i32("ExternalSize")).max(0)
     w.bes[be].kin.last_stress = net.f32("AddedStress")
     w.bes[be].kin.last_capacity = net.f32("AddedCapacity")
     w.bes[be].kin.overstressed = w.bes[be].kin.capacity < w.bes[be].kin.stress and not w.config.disable_stress

@@ -41,8 +41,9 @@ it; other callers get `false` for mutations (reads still work).
 **A node lasts 100 ticks after its owner's last call.** Call `set_consumer` or `set_generator` again
 as your block ticks: with the same values it only renews. So a node goes by itself where your plugin
 stops, your chunk unloads or your block breaks without you noticing, and it's back by itself after
-Create restarted. Ticks the world is frozen don't count. Still remove it as your block goes, so that
-nothing turns for those last ticks.
+Create restarted. Ticks the world is frozen don't count. Create looks every 20 ticks, so a node can
+stay up to 20 ticks longer. Still remove it as your block goes, so that nothing turns for those last
+ticks.
 
 **`true` means the node is there, `false` that you have none there.** One that can't turn with what's
 next to it is taken out, whether the call finds that out or a block placed later does. Create never

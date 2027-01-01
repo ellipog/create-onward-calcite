@@ -1,0 +1,19 @@
+# The world of api_restarting.txt, loaded again: nothing of the other plugin's is left until it calls again.
+with kinprobe
+forceload add -16 -16 16 16
+tick 20
+kinprobe state minecraft:overworld 2 80 0
+expect false
+kinprobe state minecraft:overworld 1 80 0
+expect true 16 0 262144 false
+kinprobe state minecraft:overworld 11 80 0
+expect true 0 0 0 false
+kinprobe consumer minecraft:overworld 2 80 0 48 64
+expect true
+kinprobe generator minecraft:overworld 10 80 0 48 32 64
+expect true
+tick 5
+kinprobe state minecraft:overworld 1 80 0
+expect true 16 1024 262144 false
+kinprobe state minecraft:overworld 11 80 0
+expect true 32 0 2048 false
