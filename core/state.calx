@@ -265,7 +265,7 @@ pub fn needs_tool(state: u32) -> bool { return BLOCK_FLAGS[usize(block_of(state)
 pub fn placed_here(block: u32) -> bool { return BLOCK_FLAGS[usize(block)] & 4 != 0 }
 
 /// The item the block is as an item, 0 for none.
-pub fn item_of(block: u32) -> u32 { return u32(BLOCK_ITEM[usize(block)]) }
+pub fn item_of(block: u32) -> u32 { return if usize(block) < BLOCK_ITEM.len() { u32(BLOCK_ITEM[usize(block)]) } else { 0 } }
 
 /// The block's block entity type by its number, or none.
 pub fn kind_of(block: u32) -> u32? {

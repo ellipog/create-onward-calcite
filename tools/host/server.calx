@@ -369,12 +369,12 @@ fn main() {
         if restarts { panic("nothing can come after restart") }
         if command.starts_with("with ") {
             let names = command.split(" ")
-            let ok = if names.len() > 1 {
+            let fixtures_loaded = if names.len() > 1 {
                 if let d = rig.server.driver.value {
                     names[1..].all(|name| d.host.plugins.any(|p| p.manifest.id == name))
                 } else { false }
             } else { false }
-            if not ok { fail_line(mut heard, command, "a fixture that isn't loaded") }
+            if not fixtures_loaded { fail_line(mut heard, command, "a fixture that isn't loaded") }
             continue
         }
         let words = command.split(" ")

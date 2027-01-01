@@ -59,7 +59,7 @@ pub fn register(ctx: GlobalCtx) ! AbiError {
                 let got = u32.wrap(entry.raw & 0x7fffffff)
                 let want = first_id(id)
                 if got != want {
-                    let message = "The registry order is wrong: {registry} {name} was numbered {got}, not {want}. Load Create before other plugins that add registry entries; addons must depend on create. Refusing to load instead of misreading saved items and fluids."
+                    let message = "The registry order is wrong: {registry} {name} was numbered {got}, not {want}. Load it before other plugins that add registry entries; addons must depend on create. Refusing to load instead of misreading saved items and fluids."
                     try ctx.log(LOG_LEVEL_ERROR, message.copy())
                     fail AbiError { code: STATUS_BAD_ARGUMENT }
                 }

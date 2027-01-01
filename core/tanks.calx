@@ -13,8 +13,8 @@ import core.world.{PickFluid, TankInv, Tanks, World}
 import gen.fluids.{FLUIDS}
 import std.nbt.{Tag}
 
-/// The fluid's ID. A plugin's fluid is named by the host registry; there is no host call for a
-/// custom fluid's display name, so its translation key follows the block.<namespace>.<path> rule.
+/// The fluid's ID. A plugin's fluid is named by the host registry; under `api_version = "1.26"`,
+/// its display translation key follows the `block.<namespace>.<path>` rule.
 pub fn fluid_name(w: World, id: u32) -> String {
     if usize(id) < FLUIDS.len() { return String(FLUIDS[usize(id)]) }
     let entry = RegistryEntry { raw: w.handles[usize(REGISTRY_FLUID)] | u64(id) }
