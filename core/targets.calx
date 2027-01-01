@@ -126,7 +126,7 @@ pub fn target_extract(w: mut World, be: Be, kind: u32, most: i32, exact: bool, p
     let inv = target_inv(mut w, be, kind)
     let found = if exact { count_exact(mut w, inv, most, pick, some(be)) } else { count(mut w, inv, most, pick, some(be)) }
     if found.is_empty() { return EMPTY }
-    let s = found.of_count(found.count.min(max_count(w, found)))
+    let s = found.of_count(found.count.min(max_count(mut w, found)))
     if simulate { return s }
     if not exact { return s.of_count(extract_stack(mut w, inv, s)) }
     return extract_exact(mut w, inv, s.count, Pick.Like(s))

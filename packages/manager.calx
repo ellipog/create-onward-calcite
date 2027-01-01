@@ -53,7 +53,7 @@ fn count_network(w: mut World, freq: Uuid, accurate: bool) {
         let packager = packager_of(w, link) else continue
         all.links += 1
         let part = all_available(mut w, packager)
-        add_all(w, mut all, part)
+        add_all(mut w, mut all, part)
     }
     let now = w.ticks
     if accurate { w.packages.accurate.insert(freq, (now, all)) } else { w.packages.counted.insert(freq, (now, all)) }
@@ -194,7 +194,7 @@ pub fn deduct(w: mut World, freq: Uuid, given: List<Stack>) {
     for s in given {
         if s.is_empty() { continue }
         let n = count_of(all, s).min(s.count)
-        add(w, mut all, s, -n)
+        add(mut w, mut all, s, -n)
     }
     w.packages.accurate.insert(freq, (at, all))
 }

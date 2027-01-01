@@ -63,14 +63,16 @@ pub fn pick(list: mut Shopping, p: Pos, more: i32) {
 }
 
 /// `bakeEntries`: everything on it and what that costs, but for one table cloth's.
-pub fn totals(w: World, l: usize, list: Shopping, ignored: Pos?) -> (Summary, Summary) {
+pub fn totals(w: mut World, l: usize, list: Shopping, ignored: Pos?) -> (Summary, Summary) {
     var (goods, cost) = (summary(), summary())
     for (p, n) in list.picked {
         if ignored == some(p) { continue }
         let be = be_of(w, l, p, ids.BLOCK_ENTITY_TABLE_CLOTH) else continue
         let price = filter_item(w, be)
-        add(w, mut cost, price, (if price.is_empty() { 1 } else { filter_amount(w, be).0 }).wrapping_mul(n))
-        for b in w.packages.cloths.at[w.bes[be].data].preset.order.stacks { add(w, mut goods, b.stack, b.count.wrapping_mul(n)) }
+        let amount = if price.is_empty() { 1 } else { filter_amount(w, be).0 }
+        add(mut w, mut cost, price, amount.wrapping_mul(n))
+        let ordered = w.packages.cloths.at[w.bes[be].data].preset.order.stacks.copy()
+        for b in ordered { add(mut w, mut goods, b.stack, b.count.wrapping_mul(n)) }
     }
     return (goods, cost)
 }

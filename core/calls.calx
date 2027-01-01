@@ -16,15 +16,16 @@ import core.settings
 import core.stack.{block_of_item, pack_all, sweep, unpack, unpack_all}
 import core.state.{block_of, placed_here}
 import core.types.{Stack}
-import core.world.{MAIN_HAND, OFF_HAND, PASS, TRY_EMPTY, Use, World, consumes}
+import core.world.{MAIN_HAND, OFF_HAND, PASS, TRY_EMPTY, Use, World, consumes, item_class}
 import std.bytes.{f64_le, u32_le, u64_le}
 
 pub fn register(w: mut World) { w.links.got_down = some(got_down) }
 
 /// Handles a call. True where the server is to leave it at that.
 pub fn handle(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
+    if w.refused { return false }
     let done = take(mut w, kind, target, input)
-    settle(mut w)
+    if not w.refused { settle(mut w) }
     return done
 }
 
@@ -93,7 +94,8 @@ fn take(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
         }
         let s = held(mut w, c.player, i32.wrap(c.hand))
         if s.is_empty() or cooling(w, c.player, s.item) { return false }
-        let f = w.items[usize(s.item)].use else return false
+        let row = item_class(w, s.item) else return false
+        let f = row.use else return false
         return consumes(f(mut w, c.player, i32.wrap(c.hand)))
     } else if what == LIVE_CALL_USE_ENTITY {
         let c = EntityInteractCall.read(input, 0)
@@ -102,7 +104,8 @@ fn take(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
         }
         let s = held(mut w, c.player, i32.wrap(c.hand))
         if s.is_empty() { return false }
-        let f = w.items[usize(s.item)].use_entity else return false
+        let row = item_class(w, s.item) else return false
+        let f = row.use_entity else return false
         return consumes(f(mut w, c.player, i32.wrap(c.hand), c.entity))
     } else if what == LIVE_CALL_ATTACK_ENTITY {
         let c = EntityInteractCall.read(input, 0)
@@ -111,7 +114,8 @@ fn take(w: mut World, kind: u32, target: u64, input: List<u8>) -> bool {
         }
         let s = held(mut w, c.player)
         if s.is_empty() { return false }
-        let f = w.items[usize(s.item)].attack else return false
+        let row = item_class(w, s.item) else return false
+        let f = row.attack else return false
         return f(mut w, c.player, c.entity)
     } else if what == LIVE_CALL_ENTITY_LOAD or what == LIVE_CALL_ENTITY_UNLOAD {
         let c = LiveEntityCall.read(input, 0)
@@ -202,7 +206,10 @@ fn start(w: mut World) {
             err(e) => w.failed("id_resolve", e),
         }
     }
-    _ = numbers_agree(w)
+    if not numbers_agree(w) {
+        w.refused = true
+        return
+    }
     settings.read(mut w)
     if let ok(seed) = w.ctx.random_u64() { w.seed = seed | 1 }
     if let ok(bytes) = w.ctx.live_worlds() {
@@ -290,9 +297,11 @@ pub fn use_own_block(w: mut World, u: Use) -> i32 {
 pub fn use_item_on(w: mut World, u: Use) -> i32 {
     if u.stack.is_empty() or cooling(w, u.player, u.stack.item) { return PASS }
     if u.player != 0 and not may_build(w, u.player) and not may_use(w, u.player, u.pos, u.stack) { return PASS }
-    if let f = w.items[usize(u.stack.item)].use_on {
-        let result = f(mut w, u)
-        if result != PASS { return result }
+    if let row = item_class(w, u.stack.item) {
+        if let f = row.use_on {
+            let result = f(mut w, u)
+            if result != PASS { return result }
+        }
     }
     if is_block_item(u.stack) {
         let block = block_of_item(u.stack.item)

@@ -1,0 +1,13 @@
+# The world of recipe_interop_restarting.txt, loaded again: the foreign item and fluid keep their
+# names and components.
+with interop
+forceload add -16 -16 16 16
+tick 20
+data get block 6 80 0
+expect interop:zinc_sheet
+expect custom_name
+expect Plugin Sheet
+data get block 2 79 0
+expect interop:seed_oil
+expect custom_name
+expect Plugin Oil

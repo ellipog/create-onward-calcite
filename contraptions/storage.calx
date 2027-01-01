@@ -411,7 +411,7 @@ fn crate(w: mut World, supplied: Stack) -> Mounted {
 fn refill_crate(w: mut World, inv: Inv) {
     if let Inv.Own(i) = inv {
         let supplied = w.contraptions.crates.get(i) ?? EMPTY
-        w.invs.at[i].slots[0] = supplied.of_count(max_count(w, supplied))
+        w.invs.at[i].slots[0] = supplied.of_count(max_count(mut w, supplied))
         w.invs.at[i].slots[1] = EMPTY
     }
 }

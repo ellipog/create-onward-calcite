@@ -280,7 +280,7 @@ fn place_image(w: mut World, u: Use, slot: u32, image: Image) -> bool {
     if block_of(now) == block_of(new) { set_placed(mut w, v) }
     place_sound(mut w, l, p, block_of(new), u.player)
     game_event(w, l, p.center(), "minecraft:block_place", body(w, u.player))
-    count_stat(w, u.player, "minecraft:used", item_name(item), if single { 1 } else { count })
+    count_stat(w, u.player, "minecraft:used", item_name(w, item), if single { 1 } else { count })
     w.equipment.wands.push(slot)
     for f in w.hooks.item_placed.copy() { f(mut w, v) }
     _ = w.equipment.wands.pop()

@@ -19,7 +19,7 @@ import core.stack.{block_in_tag, block_of_item, enchantment, full_component, in_
 import core.state.{AIR, block_of, default_state, fluid, get, hardness, has, is_air, outline, placed_here, replaceable, with}
 import core.transported.{holds_transported}
 import core.types.{EMPTY, Stack}
-import core.world.{MAIN_HAND, PASS, Use, World, consumes}
+import core.world.{MAIN_HAND, PASS, Use, World, consumes, item_class}
 import crafting.buckets.{bucket_holds, is_bucket, use_bucket}
 import gen.entity_types
 import gen.items
@@ -172,7 +172,9 @@ fn strike(w: mut World, p: u64, l: usize, e: LiveEntity) {
     for f in w.hooks.attack_entity.copy() { if f(mut w, p, e.entity) { return } }
     let s = main(w, p)
     if not s.is_empty() {
-        if let f = w.items[usize(s.item)].attack { if f(mut w, p, e.entity) { return } }
+        if let row = item_class(w, s.item) {
+            if let f = row.attack { if f(mut w, p, e.entity) { return } }
+        }
     }
     let box = bounds(e).grown(1.0)
     let before = lying(w, l, box)
@@ -219,7 +221,9 @@ fn interact(w: mut World, p: u64, e: LiveEntity, at: Pos) -> bool {
     if let f = mine { if consumes(f(mut w, p, MAIN_HAND, e.entity, at.corner())) { return true } }
     let s = main(w, p)
     if not s.is_empty() {
-        if let f = w.items[usize(s.item)].use_entity { if consumes(f(mut w, p, MAIN_HAND, e.entity)) { return true } }
+        if let row = item_class(w, s.item) {
+            if let f = row.use_entity { if consumes(f(mut w, p, MAIN_HAND, e.entity)) { return true } }
+        }
     }
     return mine == none and act(mut w, p, Deed { kind: LIVE_ACT_KIND_USE_ENTITY, entity: e.entity, pos: at, hit: at.corner() })
 }
@@ -317,7 +321,8 @@ fn use_ahead(w: mut World, u: Use, from: Vec3, ahead: Vec3) {
     }
     let s = u.stack
     let block = if s.is_empty() { 0u32 } else { block_of_item(s.item) }
-    let ours = not s.is_empty() and (w.items[usize(s.item)].use_on != none or (block != 0 and (placed_here(block) or w.blocks[usize(block)].placement != none)))
+    let has_use_on = if let row = item_class(w, s.item) { row.use_on != none } else { false }
+    let ours = not s.is_empty() and (has_use_on or (block != 0 and (placed_here(block) or w.blocks[usize(block)].placement != none)))
     let lights = s.is(vanilla_items.FLINT_AND_STEEL)
     var first = false
     for f in w.hooks.item_first.copy() { if f(mut w, u) {
@@ -363,9 +368,11 @@ fn use_ahead(w: mut World, u: Use, from: Vec3, ahead: Vec3) {
         polish(mut w, u, from, ahead)
         return
     }
-    if let f = w.items[usize(s.item)].use {
-        _ = f(mut w, p, MAIN_HAND)
-        return
+    if let callbacks = item_class(w, s.item) {
+        if let f = callbacks.use {
+            _ = f(mut w, p, MAIN_HAND)
+            return
+        }
     }
     _ = act(mut w, p, Deed { kind: LIVE_ACT_KIND_USE_ITEM, pos: at, side: u.face, hit: u.hit })
     finish_using(mut w, p, s)

@@ -42,7 +42,7 @@ fn amount_of(w: mut World, list: Checklist, item: u32) -> i32 {
 // only their keys.
 fn sort_name(w: mut World, item: u32) -> String {
     let given = full_component(mut w, Stack.new(item), "minecraft:item_name") ?? text_tag("")
-    var key = description_id(item)
+    var key = description_id(w, item)
     match given {
         Compound(m) => {
             if let t = m.find("translate") { if let String(k) = t { key = k.copy() } }
@@ -76,12 +76,12 @@ fn sorted(w: mut World, list: Checklist) -> (List<(u32, i32)>, List<(u32, i32)>)
     return (missing, done)
 }
 
-fn entry(w: World, item: u32, amount: i32, unfinished: bool, for_book: bool) -> Nbt {
-    let size = max_count(w, Stack.new(item))
+fn entry(w: mut World, item: u32, amount: i32, unfinished: bool, for_book: bool) -> Nbt {
+    let size = max_count(mut w, Stack.new(item))
     var hover = Nbt.new()
     hover.put("action", text_tag("show_item"))
-    hover.put_text("id", item_name(item))
-    var name = translate(description_id(item))
+    hover.put_text("id", item_name(w, item))
+    var name = translate(description_id(w, item))
     name.put_compound("hover_event", hover)
     var text = joined(literal(""), name)
     if not unfinished and for_book { text = joined(text, literal(" ✔")) }
@@ -111,7 +111,7 @@ pub fn written_book(w: mut World, list: Checklist) -> Stack {
                 page = literal("")
             }
             written += 1
-            page = joined(page, entry(w, item, amount, unfinished, true))
+            page = joined(page, entry(mut w, item, amount, unfinished, true))
         }
     }
     pages.push(raw(page))
@@ -156,7 +156,7 @@ pub fn written_clipboard(w: mut World, list: Checklist) -> Stack {
                 page.clear()
             }
             written += 1
-            page.push(line(w, not unfinished, entry(w, item, amount, unfinished, false), Stack.new(item), if unfinished { amount } else { 0 }))
+            page.push(line(w, not unfinished, entry(mut w, item, amount, unfinished, false), Stack.new(item), if unfinished { amount } else { 0 }))
         }
     }
     pages.push(Tag.List(page))

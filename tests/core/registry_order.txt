@@ -1,0 +1,4 @@
+# Another plugin that registers an item before Create would shift Create's generated tables, so
+# Create refuses to start rather than saving foreign IDs as another Create item or fluid.
+# refused: Load it before other plugins
+with aaa_before

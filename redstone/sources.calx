@@ -428,7 +428,7 @@ fn amount_flaps(w: mut World, link: Be, _rows: i32, _columns: i32) -> List<List<
 
 // `FluidStack.getName`.
 fn name_of_fluid(w: World, f: Fluid) -> Nbt {
-    if f.id != POTION { return translate("block.{fluid_name(f.id).replace(":", ".")}") }
+    if f.id != POTION { return translate("block.{fluid_name(w, f.id).replace(":", ".")}") }
     let s = Stack { item: 1, count: 1, patch: f.patch }
     let bottle = component_nbt(w, s, "minecraft:potion_contents")
     if let given = bottle.get("custom_name") { return literal(plain_text(given)) }

@@ -58,5 +58,5 @@ fn get_item(w: mut World, inv: Inv, slot: usize) -> Stack {
     if slot != 0 or not w.bes.contains(be) { return EMPTY }
     let s = filter_item(w, be)
     w.same()
-    return if s.is_empty() { EMPTY } else { s.of_count(max_count(w, s)) }
+    return if s.is_empty() { EMPTY } else { s.of_count(max_count(mut w, s)) }
 }

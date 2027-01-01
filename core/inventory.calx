@@ -236,7 +236,7 @@ pub fn limit(w: mut World, inv: Inv, slot: usize, s: Stack) -> i32 {
         Inv.Made(kind, _, _) => kind,
         _ => 0,
     }
-    if let f = w.inv_kinds[usize(row)].limit_of { return f(mut w, inv, slot, s).min(max_count(w, s)) }
+    if let f = w.inv_kinds[usize(row)].limit_of { return f(mut w, inv, slot, s).min(max_count(mut w, s)) }
     let most = match inv {
         Inv.Own(i) => if let f = w.inv_kinds[usize(w.invs.at[i].kind)].limit { f(mut w, inv, slot) } else { w.invs.at[i].limit },
         Inv.Joined(i) => {
@@ -246,7 +246,7 @@ pub fn limit(w: mut World, inv: Inv, slot: usize, s: Stack) -> i32 {
         Inv.Made(kind, _, _) => if let f = w.inv_kinds[usize(kind)].limit { f(mut w, inv, slot) } else { 99 },
         _ => 99,
     }
-    return most.min(max_count(w, s))
+    return most.min(max_count(mut w, s))
 }
 
 // The slots it can be reached at, in the order they're tried.
@@ -342,7 +342,7 @@ fn planned(w: mut World, inv: Inv, given: List<Stack>, from: usize, to: usize) -
             there[i] = s.of_count(has + n)
             left -= n
         }
-        let most = max_count(w, s)
+        let most = max_count(mut w, s)
         while left > 0 {
             over.push(s.of_count(left.min(most)))
             left -= most
@@ -453,7 +453,7 @@ pub fn first(w: mut World, inv: Inv, pick: Pick) -> Stack { return take(mut w, i
 pub fn extract_full(w: mut World, inv: Inv, pick: Pick) -> Stack {
     let s = first(mut w, inv, pick)
     if s.is_empty() { return EMPTY }
-    let most = max_count(w, s)
+    let most = max_count(mut w, s)
     return extract(mut w, inv, most, Pick.Like(s))
 }
 
@@ -539,12 +539,12 @@ pub fn fullness(w: mut World, inv: Inv) -> i32 {
 }
 
 /// Puts a stack onto a list of stacks, filling those like it first: `ItemHelper.addToList`.
-pub fn add_to_list(w: World, s: Stack, list: mut List<Stack>) {
+pub fn add_to_list(w: mut World, s: Stack, list: mut List<Stack>) {
     var left = s
     for i in 0..list.len() {
         if left.is_empty() { return }
         if not list[i].stacks_with(left) { continue }
-        let n = (max_count(w, list[i]) - list[i].count).min(left.count)
+        let n = (max_count(mut w, list[i]) - list[i].count).min(left.count)
         if n <= 0 { continue }
         list[i] = list[i].more(n)
         left = left.less(n)

@@ -1,0 +1,27 @@
+/// A fixture plugin that loads before Create and registers entries before its generated tables.
+import calcite.{AbiError, GlobalCtx, REGISTRY_FLUID, REGISTRY_ITEM, STATUS_BAD_ARGUMENT}
+import calcite.attrs.{plugin}
+import calcite.kit.{Part, to_bytes}
+import std.nbt.{parse_snbt}
+
+@plugin(id: "aaa_before", name: "Before Create Tests", version: "1.0.0")
+pub struct Before {
+    content: Content
+}
+
+pub struct Content {}
+
+impl Part for Content {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        _ = try ctx.registry_register(
+            REGISTRY_ITEM, String("sheet"),
+            try bytes(#"{max_stack: 16, base: "minecraft:paper"}"#),
+        )
+        _ = try ctx.registry_register(REGISTRY_FLUID, String("oil"), try bytes(#"{}"#))
+    }
+}
+
+fn bytes(snbt: str) -> List<u8> ! AbiError {
+    let ok(tag) = parse_snbt(String(snbt)) else fail AbiError { code: STATUS_BAD_ARGUMENT }
+    return to_bytes(tag)
+}
