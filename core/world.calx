@@ -970,6 +970,8 @@ pub struct TankKind {
     /// It's an `InterfaceFluidHandler`: pipes that draw from it call `changed` every tick, so it
     /// stays engaged.
     pub engages: bool = false
+    /// No two slots may hold the same fluid, as in a basin or a variety `SmartTank`.
+    pub variety: (fn(World, Tanks) -> bool)? = none
     pub size: (fn(mut World, Tanks) -> usize)? = none
     pub get: (fn(mut World, Tanks, usize) -> Fluid)? = none
     pub set: fn(mut World, Tanks, usize, Fluid)? = none

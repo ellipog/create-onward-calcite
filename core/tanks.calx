@@ -175,6 +175,14 @@ fn endless_at(w: mut World, t: Tanks, tank: usize) -> bool {
     return endless_at(mut w, one, at)
 }
 
+fn is_variety(w: World, t: Tanks) -> bool {
+    return match t {
+        Tanks.Own(i) => if let f = w.tank_kinds[usize(w.tanks.at[i].kind)].variety { f(w, t) } else { false },
+        Tanks.Made(kind, _, _) => if let f = w.tank_kinds[usize(kind)].variety { f(w, t) } else { false },
+        _ => false,
+    }
+}
+
 fn pour(w: mut World, t: Tanks, fluid: Fluid, really: bool) -> i32 {
     if fluid.is_empty() { return 0 }
     if endless(w, t) { return fluid.amount }
@@ -187,8 +195,10 @@ fn pour(w: mut World, t: Tanks, fluid: Fluid, really: bool) -> i32 {
         if really and left != fluid.amount { moved_cargo(mut w, j) }
         return fluid.amount - left
     }
+    let unique = is_variety(w, t)
+    var filled_any = false
     for i in 0..tank_count(mut w, t) {
-        if left == 0 { break }
+        if left == 0 or (unique and filled_any) { break }
         // Asked before it's read: the hose pulley's second tank takes from the world to answer.
         if not may_fill(mut w, t, i, fluid) { continue }
         let there = fluid_in(mut w, t, i)
@@ -198,6 +208,7 @@ fn pour(w: mut World, t: Tanks, fluid: Fluid, really: bool) -> i32 {
         if n <= 0 { continue }
         if really { set_fluid(mut w, t, i, fluid.of_amount(has + n)) }
         left -= n
+        filled_any = true
     }
     if really and left != fluid.amount { mark_tanks(mut w, t) }
     return fluid.amount - left

@@ -37,6 +37,9 @@ const TEMPLATES: [(str, str); 16] = [
 // plugin tells the server.
 const DIODES: [str; 5] = ["create:pulse_repeater", "create:pulse_extender", "create:pulse_timer", "create:powered_latch", "create:powered_toggle_latch"]
 
+// The blocks whose block entities answer `fluids` in `core.tanks`.
+const FLUID_STORAGE_BLOCKS: [str; 6] = ["create:fluid_tank", "create:creative_fluid_tank", "create:basin", "create:portable_fluid_interface", "create:spout", "create:item_drain"]
+
 // `AllSynchedDatas`: what the mod adds to vanilla's entities and the server sends. A name, an entity
 // type, its place after vanilla's own and those of the classes above it, and its serializer's number.
 const SYNCED: [(str, str, i64, i64); 5] = [
@@ -859,7 +862,11 @@ fn block_definition(b: Json, shapes: List<Json>, templates: Map<String, List<Lin
     let friction = float(b, "friction")
     if f32.nearest(friction) != 0.6f32 { m.insert("friction", Tag.Float(f32.nearest(friction))) }
     if has.contains("WeakPowerControlBlock") { m.insert("passes_power", Tag.Byte(0)) }
-    if has.contains("ItemInventoryProvider") { m.insert("container", Tag.Byte(1)) }
+    if has.contains("ItemInventoryProvider") {
+        m.insert("container", Tag.Byte(1))
+        m.insert("container_shared", Tag.Byte(1))
+    }
+    if FLUID_STORAGE_BLOCKS.any(|one| id == one) { m.insert("storage", Tag.Byte(1)) }
     weathering(id, mut m)
     // A sticker has its own only where it faces up, which the plugin adds to vanilla's.
     if has.contains("LandingEffectControlBlock") and class != "content.contraptions.chassis.StickerBlock" { m.insert("landing_particles", Tag.Byte(0)) }

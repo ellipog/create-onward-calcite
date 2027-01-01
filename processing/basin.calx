@@ -61,7 +61,7 @@ pub fn register(w: mut World) {
         belt_input: some(BeltInputClass {}),
     }
     w.inv_kinds[usize(INV)] = InvKind { may_put: some(may_put), changed: some(touched) }
-    w.tank_kinds[usize(TANKS)] = TankKind { may_fill: some(may_fill), changed: some(tanks_changed), size: some(four), get: some(get_fluid), set: some(put_fluid), capacity: some(a_bucket) }
+    w.tank_kinds[usize(TANKS)] = TankKind { may_fill: some(may_fill), changed: some(tanks_changed), variety: some(has_variety), size: some(four), get: some(get_fluid), set: some(put_fluid), capacity: some(a_bucket) }
 }
 
 /// Whether a block entity's a press or a mixer.
@@ -305,6 +305,8 @@ fn tanks_changed(w: mut World, t: Tanks) {
     mark_tanks(mut w, puts)
     mark_tanks(mut w, gives)
 }
+
+fn has_variety(_w: World, _t: Tanks) -> bool { return true }
 
 fn may_fill(w: mut World, t: Tanks, tank: usize, fluid: Fluid) -> bool {
     if tank < 2 { return false }
